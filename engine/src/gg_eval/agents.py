@@ -1,0 +1,117 @@
+"""The agents listed in a repository's gg-eval.yaml, and how each kind is asked a question."""
+
+import json
+import shutil
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Annotated, Literal
+
+import yaml
+from inspect_ai.util import subprocess
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from gg_eval import gg_login
+from gg_eval.gg_login import Answer
+
+AGENTS_FILE = "gg-eval.yaml"
+RUNNER = Path(__file__).with_name("python_runner.py")
+TASK_TIMEOUT_S = 600
+
+# The parts of a Claude Code setup that shape its answers. Settings are left out because they can hold hooks, which
+# would run on every task.
+CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md")
+CLAUDE_FOLDERS = (".claude/agents", ".claude/commands", ".claude/rules", ".claude/skills")
+
+Ask = Callable[[str], Awaitable[Answer]]
+
+
+class AgentError(Exception):
+    pass
+
+
+class PythonAgent(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    type: Literal["python"]
+    entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
+    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
+
+    def connect(self, repo: Path) -> Ask:
+        command = [self._interpreter(repo), str(RUNNER), self.entry]
+
+        async def ask(question: str) -> Answer:
+            result = await subprocess(command, input=json.dumps(question), cwd=repo, timeout=TASK_TIMEOUT_S)
+            if not result.success:
+                raise AgentError(f"{self.name} failed:\n{result.stderr.strip()[-2000:]}")
+            return Answer(json.loads(result.stdout))
+
+        return ask
+
+    def _interpreter(self, repo: Path) -> str:
+        if self.python:
+            return str(repo / self.python) if len(Path(self.python).parts) > 1 else self.python
+        for path in (repo / ".venv/bin/python", repo / ".venv/Scripts/python.exe"):
+            if path.exists():
+                return str(path)
+        if found := shutil.which("python3") or shutil.which("python"):
+            return found
+        raise AgentError(f"No Python found for {self.name}. Set `python` in {AGENTS_FILE}.")
+
+
+class ClaudeCodeAgent(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    type: Literal["claude-code"]
+    model: str
+    web: bool = Field(default=False, description="Allow web search and fetch")
+
+    def connect(self, repo: Path) -> Ask:
+        files = claude_files(repo)
+
+        async def ask(question: str) -> Answer:
+            return await gg_login.ask(question, cli="claude", model=self.model, files=files, web=self.web)
+
+        return ask
+
+
+Agent = Annotated[PythonAgent | ClaudeCodeAgent, Field(discriminator="type")]
+
+
+class AgentsFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agents: list[Agent]
+
+    @field_validator("agents")
+    @classmethod
+    def _names_differ(cls, agents: list[Agent]) -> list[Agent]:
+        names = [a.name for a in agents]
+        if repeated := {n for n in names if names.count(n) > 1}:
+            raise ValueError(f"more than one agent is called {', '.join(sorted(repeated))}")
+        return agents
+
+
+def claude_files(repo: Path) -> dict[str, bytes]:
+    root = repo.resolve()
+    paths = [repo / name for name in CLAUDE_FILES]
+    for folder in CLAUDE_FOLDERS:
+        paths += sorted((repo / folder).rglob("*"))
+    # A link to somewhere outside the repository is not part of the agent.
+    return {
+        p.relative_to(repo).as_posix(): p.read_bytes()
+        for p in paths
+        if p.is_file() and p.resolve().is_relative_to(root)
+    }
+
+
+def load_agent(repo: Path, name: str) -> Agent:
+    path = repo / AGENTS_FILE
+    if not path.exists():
+        raise AgentError(f"No {AGENTS_FILE} in {repo.resolve()}.")
+    agents = AgentsFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).agents
+    for agent in agents:
+        if agent.name == name:
+            return agent
+    raise AgentError(f"No agent called {name} in {AGENTS_FILE}. It has: {', '.join(a.name for a in agents) or 'none'}.")

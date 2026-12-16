@@ -1,0 +1,167 @@
+"""Runs one eval on one agent with Inspect."""
+
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+
+from inspect_ai import Task
+from inspect_ai import eval as inspect_eval
+from inspect_ai.log import EvalLog
+from inspect_ai.model import ModelOutput
+from inspect_ai.solver import Generate, Solver, TaskState, solver
+
+from gg_eval import gg_login
+from gg_eval.agents import Ask, ClaudeCodeAgent, load_agent
+from gg_eval.catalog import Eval, load_catalog
+
+# The same tasks every time, so that two runs of a few tasks can be compared.
+SAMPLE_SEED = 1
+
+# Used when no grader is named: the first whose CLI is connected. Every ChatGPT plan with Codex has gpt-6.1-terra.
+GRADERS = {"claude": "gg-login/claude-sonnet-5-5", "codex": "gg-login/gpt-6.1-terra"}
+
+
+class RunError(Exception):
+    pass
+
+
+def _simpleqa_verified() -> Task:
+    from inspect_evals.simpleqa.dataset import SIMPLEQA_VERIFIED_FIELDS
+    from inspect_evals.simpleqa.grader_templates import SIMPLEQA_VERIFIED_GRADER_TEMPLATE
+    from inspect_evals.simpleqa.scorer import simpleqa_scorer
+    from inspect_evals.utils.huggingface import hf_dataset
+
+    return Task(
+        name="simpleqa_verified",
+        # Inspect Evals' own task uses someone else's copy, made before Google corrected a question.
+        dataset=hf_dataset(
+            path="google/simpleqa-verified",
+            revision="0dc97e0d28d8233463e005cdc4475cc2a13ba2dc",
+            split="eval",
+            sample_fields=SIMPLEQA_VERIFIED_FIELDS,
+        ),
+        # The paper's grading. Inspect's default gives the grader a tool, which gg-login can't do.
+        scorer=simpleqa_scorer(grader_template=SIMPLEQA_VERIFIED_GRADER_TEMPLATE),
+    )
+
+
+TASKS: dict[str, Callable[[], Task]] = {"simpleqa_verified": _simpleqa_verified}
+
+
+@dataclass
+class Result:
+    correct: int
+    incorrect: int
+    not_attempted: int
+    errors: list[str]
+    log: str
+    grader: str
+    grader_tokens: int
+    agent_tokens: int | None
+    """None when the agent doesn't report them."""
+    eval_tasks: int
+    published_grader: str | None
+    note: str | None
+
+    @property
+    def graded(self) -> int:
+        return self.correct + self.incorrect + self.not_attempted
+
+    @property
+    def full_run_tokens(self) -> int | None:
+        """What every task would take at this run's rate, or None when there is nothing to go by."""
+        if self.errors or not 0 < self.graded < self.eval_tasks:
+            return None
+        return round((self.grader_tokens + (self.agent_tokens or 0)) / self.graded * self.eval_tasks)
+
+
+def find_eval(eval_id: str) -> Eval:
+    for e in load_catalog():
+        if e.id == eval_id:
+            if e.blocked:
+                raise RunError(f"{e.title} can't run: {e.blocked}.")
+            if e.id not in TASKS:
+                raise RunError(f"gg-eval can't run {e.title} yet.")
+            return e
+    raise RunError(f"No eval called {eval_id}. `gg-eval catalog` lists them.")
+
+
+def _connected_grader(e: Eval) -> str:
+    key = f"To grade with an API key instead, add --grader {e.published_grader or 'PROVIDER/MODEL'}"
+    try:
+        connected = gg_login.connected()
+    except gg_login.GgLoginError as err:
+        raise RunError(f"{err}\n\n{key}") from None
+    if not connected:
+        raise RunError(f"gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.\n\n{key}")
+    return GRADERS[connected[0]]
+
+
+def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit: int | None) -> Result:
+    """With no grader named, whatever the user has connected does the grading."""
+    e = find_eval(eval_id)
+    agent = load_agent(repo, agent_name)
+    if isinstance(agent, ClaudeCodeAgent):
+        gg_login.check("claude")
+    if grader is None:
+        grader = _connected_grader(e)
+    elif grader.startswith("gg-login/"):
+        gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
+    [log] = inspect_eval(
+        TASKS[e.id](),
+        model=None,
+        model_roles={"grader": grader},
+        solver=ask_agent(agent.connect(repo), agent.name),
+        limit=limit,
+        sample_shuffle=SAMPLE_SEED,
+        max_samples=4,
+        fail_on_error=False,
+        log_dir=str(_log_dir(repo)),
+        display="none",
+        metadata={"agent": agent.model_dump()},
+    )
+    return _result(log, e, grader)
+
+
+@solver
+def ask_agent(ask: Ask, name: str) -> Solver:
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        answer = await ask(state.input_text)
+        state.output = ModelOutput.from_content(model=name, content=answer.text)
+        state.output.usage = answer.usage
+        state.messages.append(state.output.message)
+        return state
+
+    return solve
+
+
+def _log_dir(repo: Path) -> Path:
+    # Logs hold the eval's questions and answers, which must not end up in the user's commits.
+    folder = repo / ".gg-eval"
+    folder.mkdir(exist_ok=True)
+    with suppress(FileExistsError), (folder / ".gitignore").open("x", encoding="utf-8") as f:
+        f.write("*\n")
+    return folder / "logs"
+
+
+def _result(log: EvalLog, e: Eval, grader: str) -> Result:
+    if log.status != "success":
+        raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
+    samples = log.samples or []
+    grades = [next(iter(s.scores.values())).as_dict() for s in samples if s.scores and not s.error]
+    agent_usage = [s.output.usage.total_tokens for s in samples if s.output.usage]
+    return Result(
+        correct=sum(g["correct"] == 1 for g in grades),
+        incorrect=sum(g["incorrect"] == 1 for g in grades),
+        not_attempted=sum(g["not_attempted"] == 1 for g in grades),
+        errors=[s.error.message for s in samples if s.error],
+        log=log.location,
+        grader=grader,
+        # Inspect counts only the models it calls itself, which here is the grader.
+        grader_tokens=sum(usage.total_tokens for usage in log.stats.model_usage.values()),
+        agent_tokens=sum(agent_usage) if agent_usage else None,
+        eval_tasks=e.tasks,
+        published_grader=e.published_grader,
+        note=e.note,
+    )
