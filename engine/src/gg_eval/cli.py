@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from gg_eval.catalog import load_catalog
 
+DEFAULT_LIMIT = 5
 FIRST_LOOK = 20
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -42,7 +43,9 @@ def run(
     repo: Annotated[
         Path, typer.Option(help="The folder that holds gg-eval.yaml.", file_okay=False, exists=True)
     ] = Path("."),
-    limit: Annotated[int, typer.Option(min=1, help="How many tasks to run.")] = 5,
+    limit: Annotated[
+        int | None, typer.Option(min=1, help=f"How many tasks to run. {DEFAULT_LIMIT} if not given.")
+    ] = None,
     full: Annotated[bool, typer.Option("--full", help="Run every task.")] = False,
     grader: Annotated[
         str | None,
@@ -52,6 +55,9 @@ def run(
     ] = None,
 ) -> None:
     """Run an eval on one of your agents."""
+    if full and limit:
+        raise typer.BadParameter("--full runs every task, so it can't be used with --limit")
+
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.gg_login import GgLoginError
@@ -59,7 +65,9 @@ def run(
     from gg_eval.run import run as run_eval
 
     try:
-        result = run_eval(eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit)
+        result = run_eval(
+            eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit or DEFAULT_LIMIT
+        )
     except (AgentError, GgLoginError, RunError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None

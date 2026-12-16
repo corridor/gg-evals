@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 import yaml
 from inspect_ai.util import subprocess
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from gg_eval import gg_login
 from gg_eval.gg_login import Answer
@@ -83,6 +83,14 @@ class AgentsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     agents: list[Agent]
+
+    @field_validator("agents")
+    @classmethod
+    def _names_differ(cls, agents: list[Agent]) -> list[Agent]:
+        names = [a.name for a in agents]
+        if repeated := {n for n in names if names.count(n) > 1}:
+            raise ValueError(f"more than one agent is called {', '.join(sorted(repeated))}")
+        return agents
 
 
 def claude_files(repo: Path) -> dict[str, bytes]:

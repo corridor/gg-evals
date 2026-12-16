@@ -36,6 +36,22 @@ def test_async_python_agent(tmp_path):
     assert ask(tmp_path, "bot:answer") == "HÉLLO"
 
 
+def test_python_agent_may_start_worker_processes(tmp_path):
+    code = """
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+
+def shout(q):
+    return q.upper()
+
+def answer(q):
+    with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
+        return pool.submit(shout, q).result()
+"""
+    write(tmp_path, {"bot.py": code})
+    assert ask(tmp_path, "bot:answer") == "HÉLLO"
+
+
 def test_python_agent_that_raises(tmp_path):
     write(tmp_path, {"bot.py": "def answer(q):\n    raise RuntimeError('no key')\n"})
     with pytest.raises(AgentError, match="no key"):
@@ -67,6 +83,13 @@ def test_load_agent(tmp_path):
     assert load_agent(tmp_path, "bot").name == "bot"
     with pytest.raises(AgentError, match="It has: bot"):
         load_agent(tmp_path, "other")
+
+
+def test_two_agents_with_one_name_are_refused(tmp_path):
+    bot = "{name: bot, type: python, entry: 'bot:answer'}"
+    write(tmp_path, {"gg-eval.yaml": f"agents: [{bot}, {bot}]"})
+    with pytest.raises(ValidationError, match="more than one agent is called bot"):
+        load_agent(tmp_path, "bot")
 
 
 def test_a_mistyped_field_is_refused(tmp_path):

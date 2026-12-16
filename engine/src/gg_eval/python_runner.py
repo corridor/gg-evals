@@ -34,4 +34,6 @@ def main() -> None:
         json.dump(answer, answer_out)
 
 
-main()
+# Agents that start worker processes make Python load this file again in each one.
+if __name__ == "__main__":
+    main()

@@ -66,8 +66,8 @@ async def ask(prompt: str, *, cli: str, model: str, files: dict[str, bytes] | No
         "web": web,
         "timeout_s": RUN_TIMEOUT_S,
     }
-    # gg-login stops the run itself when its time is up, so reading has no limit of its own.
-    timeout = httpx.Timeout(10, read=None)
+    # gg-login stops the run itself when its time is up. Silence for longer than that means gg-login is stuck.
+    timeout = httpx.Timeout(10, read=RUN_TIMEOUT_S + 30)
     async with httpx.AsyncClient(base_url=_url(), headers=HEADERS, timeout=timeout, trust_env=False) as client:
         while True:
             async with client.stream("POST", "/run", json=spec) as response:

@@ -1,6 +1,7 @@
 """Runs one eval on one agent with Inspect."""
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,7 +71,7 @@ class Result:
     @property
     def full_run_tokens(self) -> int | None:
         """What every task would take at this run's rate, or None when there is nothing to go by."""
-        if not 0 < self.graded < self.eval_tasks:
+        if self.errors or not 0 < self.graded < self.eval_tasks:
             return None
         return round((self.grader_tokens + (self.agent_tokens or 0)) / self.graded * self.eval_tasks)
 
@@ -139,7 +140,8 @@ def _log_dir(repo: Path) -> Path:
     # Logs hold the eval's questions and answers, which must not end up in the user's commits.
     folder = repo / ".gg-eval"
     folder.mkdir(exist_ok=True)
-    (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    with suppress(FileExistsError), (folder / ".gitignore").open("x", encoding="utf-8") as f:
+        f.write("*\n")
     return folder / "logs"
 
 

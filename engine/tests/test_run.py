@@ -77,6 +77,27 @@ def test_limit_picks_the_same_tasks_every_time(repo, gg_login):
     assert first["prompt"] == second["prompt"]
 
 
+def test_full_and_limit_together_are_refused(repo, gg_login):
+    result = gg_eval(repo, "--agent", "bot", "--full", "--limit", "1")
+    assert result.exit_code == 2
+    assert gg_login.runs == []
+
+
+def test_the_users_own_ignore_rules_are_kept(repo, gg_login):
+    (repo / ".gg-eval").mkdir()
+    (repo / ".gg-eval/.gitignore").write_text("logs\n")
+    assert gg_eval(repo, "--agent", "bot").exit_code == 0
+    assert (repo / ".gg-eval/.gitignore").read_text() == "logs\n"
+
+
+def test_no_estimate_when_some_tasks_failed(repo, gg_login):
+    failed = {"error": "failed", "message": "Usage limit reached"}
+    gg_login.answer = lambda spec: failed if "What is 2" in spec["prompt"] else "A"
+    result = gg_eval(repo, "--agent", "bot")
+    assert "2 of 2 correct" in result.output
+    assert "would take" not in result.output
+
+
 def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
