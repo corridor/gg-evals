@@ -26,10 +26,23 @@ class RunError(Exception):
 
 
 def _simpleqa_verified() -> Task:
-    from inspect_evals.simpleqa import simpleqa_verified
+    from inspect_evals.simpleqa.dataset import SIMPLEQA_VERIFIED_FIELDS
+    from inspect_evals.simpleqa.grader_templates import SIMPLEQA_VERIFIED_GRADER_TEMPLATE
+    from inspect_evals.simpleqa.scorer import simpleqa_scorer
+    from inspect_evals.utils.huggingface import hf_dataset
 
-    # The paper's grading. The default gives the grader a tool, which gg-login can't do.
-    return simpleqa_verified(scorer="original")
+    return Task(
+        name="simpleqa_verified",
+        # Inspect Evals' own task uses someone else's copy, made before Google corrected a question.
+        dataset=hf_dataset(
+            path="google/simpleqa-verified",
+            revision="0dc97e0d28d8233463e005cdc4475cc2a13ba2dc",
+            split="eval",
+            sample_fields=SIMPLEQA_VERIFIED_FIELDS,
+        ),
+        # The paper's grading. Inspect's default gives the grader a tool, which gg-login can't do.
+        scorer=simpleqa_scorer(grader_template=SIMPLEQA_VERIFIED_GRADER_TEMPLATE),
+    )
 
 
 TASKS: dict[str, Callable[[], Task]] = {"simpleqa_verified": _simpleqa_verified}
@@ -48,6 +61,7 @@ class Result:
     """None when the agent doesn't report them."""
     eval_tasks: int
     published_grader: str | None
+    note: str | None
 
     @property
     def graded(self) -> int:
@@ -147,4 +161,5 @@ def _result(log: EvalLog, e: Eval, grader: str) -> Result:
         agent_tokens=sum(agent_usage) if agent_usage else None,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
+        note=e.note,
     )

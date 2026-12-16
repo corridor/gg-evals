@@ -46,6 +46,7 @@ def test_python_agent_graded_through_gg_login(repo, gg_login):
     assert result.exit_code == 0, result.output
     assert "3 of 3 correct, 0 wrong, 0 not attempted" in result.output
     assert "only a first look" in result.output
+    assert "meant for agents without web search" in result.output
     # 15 tokens a call, 3 calls, and the eval has 1,000 tasks.
     assert "Tokens: agent not reported, grader 45\n" in result.output
     assert "All 1,000 tasks would take about 15,000 tokens for grading." in result.output

@@ -6,6 +6,7 @@
   source: https://huggingface.co/datasets/google/simpleqa-verified
   tasks: 1000
   published_grader: openai/gpt-4.1-2025-04-14
+  note: SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.
   code_license:
     spdx: MIT
     url: https://github.com/UKGovernmentBEIS/inspect_evals/blob/main/LICENSE

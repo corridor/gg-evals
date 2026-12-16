@@ -75,6 +75,8 @@ def run(
             "To compare with the published results, use their grader, which needs an API key: "
             f"--grader {result.published_grader}"
         )
+    if result.note:
+        typer.echo(result.note)
     agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
     typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
     if result.full_run_tokens:
