@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from gg_eval.agents import AgentError, LangGraphAgent
 from gg_eval.gg_login import Answer
@@ -127,6 +128,31 @@ asks = StateGraph(MessagesState).add_node("approve", approve).add_edge(START, "a
         ask(repo, code, graph="app/agent.py:asks")
 
 
+def test_graph_with_breakpoints(repo):
+    code = "\npauses = builder.compile(interrupt_before=['reply'])\n"
+    with pytest.raises(AgentError, match="has breakpoints"):
+        ask(repo, code, graph="app/agent.py:pauses")
+
+
+@pytest.mark.parametrize("answer", ["AIMessage(text)", "{'role': 'assistant', 'content': text}"])
+def test_messages_without_langgraphs_reducer(repo, answer):
+    code = f"""
+from typing import TypedDict
+from langchain_core.messages import AIMessage
+class Plain(TypedDict): messages: list
+def shout(state):
+    text = state["messages"][-1].content.upper()
+    return {{"messages": [{answer}]}}
+plain = StateGraph(Plain).add_node("shout", shout).add_edge(START, "shout").compile()
+"""
+    assert ask(repo, code, graph="app/agent.py:plain").text == "HELLO"
+
+
+def test_module_with_relative_imports(repo):
+    (repo / "app/parts.py").write_text("from shout import Shout\n")
+    assert ask(repo, "\nfrom .parts import Shout\n", graph="app.agent:graph").text == "HELLO"
+
+
 def test_graph_without_messages(repo):
     code = """
 from typing import TypedDict
@@ -164,3 +190,6 @@ def test_mistakes_in_langgraph_json_are_explained(repo):
         ask(repo, graph="main")
     with pytest.raises(AgentError, match="written in JavaScript"):
         ask(repo, graph="web")
+    configure(repo, graphs={"main": {}})
+    with pytest.raises(ValidationError, match="path"):
+        ask(repo, graph="main")

@@ -20,7 +20,7 @@ List your agents in a `gg-eval.yaml` at the top of your own repository:
 agents:
   - name: research
     type: langgraph
-    graph: research # a name in your langgraph.json, or path/to/file.py:variable
+    graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable
   - name: support
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
@@ -35,7 +35,7 @@ Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `-
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 ```
 
-- **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't reach your database.
+- **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, because its memories are part of your agent, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
 - **Both kinds** run in your repository's `.venv`, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
 - **Claude Code agents** run through [gg-login](https://github.com/corridor/gg-login) on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files.

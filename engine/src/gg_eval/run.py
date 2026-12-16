@@ -150,7 +150,8 @@ def _result(log: EvalLog, e: Eval, grader: str) -> Result:
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     samples = log.samples or []
     grades = [next(iter(s.scores.values())).as_dict() for s in samples if s.scores and not s.error]
-    agent_usage = [s.output.usage for s in samples if not s.error]
+    # A task whose grading failed still has the agent's answer, and that used tokens too.
+    agent_usage = [s.output.usage for s in samples if s.output.choices]
     return Result(
         correct=sum(g["correct"] == 1 for g in grades),
         incorrect=sum(g["incorrect"] == 1 for g in grades),

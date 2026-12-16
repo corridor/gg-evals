@@ -44,6 +44,18 @@ class PythonAgent(BaseModel):
         return _ask_python(self, repo, "python", self.entry)
 
 
+class LangGraphEntry(BaseModel):
+    path: str
+
+
+class LangGraphFile(BaseModel):
+    """The parts of langgraph.json that decide how a graph is loaded."""
+
+    graphs: dict[str, str | LangGraphEntry] = {}
+    dependencies: list[str] = []
+    env: dict[str, str] | str = {}
+
+
 class LangGraphAgent(BaseModel):
     """A LangGraph graph. Deep Agents are LangGraph graphs too."""
 
@@ -51,37 +63,29 @@ class LangGraphAgent(BaseModel):
 
     name: str
     type: Literal["langgraph"]
-    graph: str = Field(description="A graph's name in langgraph.json, or path/to/file.py:variable")
+    graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
     python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
 
     def connect(self, repo: Path) -> Ask:
         if ":" in self.graph:
             return _ask_python(self, repo, "langgraph", self.graph)
-        # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
-        config = self._config(repo)
-        graphs = config.get("graphs", {})
-        if self.graph not in graphs:
-            raise AgentError(
-                f"No graph called {self.graph} in {LANGGRAPH_FILE}. It has: {', '.join(graphs) or 'none'}."
-            )
-        graph = graphs[self.graph]
-        entry = graph if isinstance(graph, str) else graph["path"]
-        if Path(entry.rpartition(":")[0]).suffix in (".ts", ".tsx", ".js", ".mjs"):
-            raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
-        folders = [str(repo / d) for d in config.get("dependencies", []) if (repo / d).is_dir()]
-        env = config.get("env", {})
-        if isinstance(env, str):
-            env = {k: v for k, v in dotenv_values(repo / env).items() if v is not None}
-        return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
-
-    def _config(self, repo: Path) -> dict:
         path = repo / LANGGRAPH_FILE
         if not path.exists():
             raise AgentError(f"{self.name} needs a {LANGGRAPH_FILE}, or `graph` set to path/to/file.py:variable.")
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except ValueError as err:
-            raise AgentError(f"{LANGGRAPH_FILE} isn't valid JSON: {err}") from None
+        config = LangGraphFile.model_validate_json(path.read_bytes())
+        graph = config.graphs.get(self.graph)
+        if graph is None:
+            names = ", ".join(config.graphs) or "none"
+            raise AgentError(f"No graph called {self.graph} in {LANGGRAPH_FILE}. It has: {names}.")
+        entry = graph if isinstance(graph, str) else graph.path
+        if Path(entry.rpartition(":")[0]).suffix in (".ts", ".tsx", ".js", ".mjs"):
+            raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
+        # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
+        folders = [str(repo / d) for d in config.dependencies if (repo / d).is_dir()]
+        env = config.env
+        if isinstance(env, str):
+            env = {k: v for k, v in dotenv_values(repo / env).items() if v is not None}
+        return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
 
 
 def _ask_python(

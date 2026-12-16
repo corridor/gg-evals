@@ -14,6 +14,8 @@ import os
 import sys
 import uuid
 
+NOBODY_THERE = "Nobody is there to continue it during an eval."
+
 
 def main() -> None:
     # Whatever the agent prints goes to stderr, so stdout holds only the answer.
@@ -65,6 +67,7 @@ def ask_function(function, question: str):
 async def ask_graph(target, question: str):
     """`target` is a LangGraph graph, or a function that makes one."""
     from langchain_core.callbacks import BaseCallbackHandler
+    from langchain_core.messages import HumanMessage, convert_to_messages
 
     class Usage(BaseCallbackHandler):
         def __init__(self):
@@ -90,17 +93,17 @@ async def ask_graph(target, question: str):
             graph = graph.compile()
         if "messages" not in graph.channels:
             raise TypeError("This graph has no `messages` in its state. Use a Python agent that calls it instead.")
+        if graph.interrupt_before_nodes or graph.interrupt_after_nodes:
+            raise RuntimeError(f"The graph has breakpoints. {NOBODY_THERE}")
         if graph.checkpointer:
             from langgraph.checkpoint.memory import InMemorySaver
 
             # Eval questions don't belong in the database where the agent keeps its real conversations.
             graph.checkpointer = InMemorySaver()
-        state = await graph.ainvoke(
-            {"messages": [{"role": "user", "content": question}]}, config={**config, "callbacks": [usage]}
-        )
+        state = await graph.ainvoke({"messages": [HumanMessage(question)]}, config={**config, "callbacks": [usage]})
     if state.get("__interrupt__"):
-        raise RuntimeError("The graph stopped to wait for a person, and nobody is there to answer during an eval.")
-    last = state["messages"][-1]
+        raise RuntimeError(f"The graph stopped to wait for a person. {NOBODY_THERE}")
+    last = convert_to_messages(state["messages"][-1:])[0]
     if last.type != "ai":
         raise RuntimeError(f"The graph ended on a message of type {last.type}, not an answer.")
     return message_text(last.content), total(usage.calls)

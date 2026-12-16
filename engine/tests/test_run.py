@@ -98,6 +98,12 @@ def test_no_estimate_when_some_tasks_failed(repo, gg_login):
     assert "would take" not in result.output
 
 
+def test_agent_tokens_count_when_grading_fails(repo, gg_login):
+    failed = {"error": "failed", "message": "Usage limit reached"}
+    gg_login.answer = lambda spec: "4" if spec["model"] == "claude-test" else failed
+    assert "Tokens: agent 45, grader 0\n" in gg_eval(repo, "--agent", "claude").output
+
+
 def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
