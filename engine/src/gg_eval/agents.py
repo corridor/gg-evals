@@ -11,6 +11,7 @@ from inspect_ai.util import subprocess
 from pydantic import BaseModel, ConfigDict, Field
 
 from gg_eval import gg_login
+from gg_eval.gg_login import Answer
 
 AGENTS_FILE = "gg-eval.yaml"
 RUNNER = Path(__file__).with_name("python_runner.py")
@@ -21,7 +22,7 @@ TASK_TIMEOUT_S = 600
 CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md")
 CLAUDE_FOLDERS = (".claude/agents", ".claude/commands", ".claude/rules", ".claude/skills")
 
-Ask = Callable[[str], Awaitable[str]]
+Ask = Callable[[str], Awaitable[Answer]]
 
 
 class AgentError(Exception):
@@ -39,11 +40,11 @@ class PythonAgent(BaseModel):
     def connect(self, repo: Path) -> Ask:
         command = [self._interpreter(repo), str(RUNNER), self.entry]
 
-        async def ask(question: str) -> str:
+        async def ask(question: str) -> Answer:
             result = await subprocess(command, input=json.dumps(question), cwd=repo, timeout=TASK_TIMEOUT_S)
             if not result.success:
                 raise AgentError(f"{self.name} failed:\n{result.stderr.strip()[-2000:]}")
-            return json.loads(result.stdout)
+            return Answer(json.loads(result.stdout))
 
         return ask
 
@@ -69,8 +70,8 @@ class ClaudeCodeAgent(BaseModel):
     def connect(self, repo: Path) -> Ask:
         files = claude_files(repo)
 
-        async def ask(question: str) -> str:
-            return (await gg_login.run_claude(question, model=self.model, files=files, web=self.web)).text
+        async def ask(question: str) -> Answer:
+            return await gg_login.run_claude(question, model=self.model, files=files, web=self.web)
 
         return ask
 

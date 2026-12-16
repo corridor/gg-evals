@@ -61,10 +61,18 @@ def run(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
-    graded = result.correct + result.incorrect + result.not_attempted
-    typer.echo(f"{result.correct} of {graded} correct, {result.incorrect} wrong, {result.not_attempted} not attempted")
-    if graded < FIRST_LOOK:
+    typer.echo(
+        f"{result.correct} of {result.graded} correct, {result.incorrect} wrong, {result.not_attempted} not attempted"
+    )
+    if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
+    if result.published_grader and grader != result.published_grader:
+        typer.echo(f"Graded by {grader}. The published results used {result.published_grader}.")
+    agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
+    typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
+    if result.full_run_tokens:
+        whose = "" if result.agent_tokens is not None else " for grading"
+        typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
     typer.echo(f"Log: {result.log}")
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)

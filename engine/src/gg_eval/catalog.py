@@ -27,6 +27,8 @@ class Eval(BaseModel):
     tasks: int
     code_license: License | None = None
     data_license: License | None = None
+    published_grader: str | None = None
+    """The model that graded the published results, when the eval needs one."""
 
     @property
     def blocked(self) -> str | None:

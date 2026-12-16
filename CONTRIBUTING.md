@@ -35,6 +35,8 @@ Evals are listed in `engine/src/gg_eval/catalog.yaml`. Before adding one:
 2. Check that both are in `OPEN_LICENSES` in `engine/src/gg_eval/catalog.py`. An eval with no stated license, a non-commercial license or extra conditions can't be added. Adding a license to that list needs its own pull request.
 3. Record each license with the page you found it on and the date you checked.
 
+Evals run as published. Don't change an eval's questions, prompts or grading, even when an agent handles them badly: only the agent changes, so that people can trust the score. If a run has to differ, as when another model does the grading, gg-eval says so next to the score.
+
 gg-eval doesn't take adversarial evals, which send an agent harmful requests or prompt injections. They could get a user's Claude or OpenAI account suspended, whether it's on a plan or an API key.
 
 Never commit an eval's questions, answers or other data. gg-eval downloads them from their source.

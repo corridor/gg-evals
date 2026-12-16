@@ -20,7 +20,7 @@ def ask(repo: Path, entry: str, question: str = "héllo") -> str:
     agent = PythonAgent(name="a", type="python", entry=entry, python=sys.executable)
 
     async def once() -> str:
-        return await agent.connect(repo)(question)
+        return (await agent.connect(repo)(question)).text
 
     return asyncio.run(once())
 

@@ -5,6 +5,7 @@
   description: Short factual questions. Does the agent answer correctly, or say it doesn't know?
   source: https://huggingface.co/datasets/google/simpleqa-verified
   tasks: 1000
+  published_grader: openai/gpt-4.1-2025-04-14
   code_license:
     spdx: MIT
     url: https://github.com/UKGovernmentBEIS/inspect_evals/blob/main/LICENSE

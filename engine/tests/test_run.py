@@ -46,6 +46,9 @@ def test_python_agent_graded_through_gg_login(repo, gg_login):
     assert result.exit_code == 0, result.output
     assert "3 of 3 correct, 0 wrong, 0 not attempted" in result.output
     assert "only a first look" in result.output
+    # 15 tokens a call, 3 calls, and the eval has 1,000 tasks.
+    assert "Tokens: agent not reported, grader 45\n" in result.output
+    assert "All 1,000 tasks would take about 15,000 tokens for grading." in result.output
     assert len(gg_login.runs) == 3
     assert (repo / ".gg-eval/.gitignore").read_text() == "*\n"
 
@@ -57,6 +60,8 @@ def test_claude_code_agent_gets_its_own_files(repo, gg_login):
     gg_login.answer = lambda spec: "B" if grading(spec) else "7"
     result = gg_eval(repo, "--agent", "claude")
     assert "0 of 3 correct, 3 wrong" in result.output
+    assert "Tokens: agent 45, grader 45\n" in result.output
+    assert "All 1,000 tasks would take about 30,000 tokens." in result.output
     asked = [r for r in gg_login.runs if not grading(r)]
     graded = [r for r in gg_login.runs if grading(r)]
     assert [r["files"] for r in asked] == [{"CLAUDE.md": base64.b64encode(b"Be brief.").decode()}] * 3
@@ -75,6 +80,7 @@ def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
     assert "0 of 0 correct" in result.output
+    assert "would take" not in result.output
     assert "3 tasks failed and were not graded" in result.output
     assert "no key" in result.output
     assert gg_login.runs == []
@@ -104,6 +110,13 @@ def test_another_grader_needs_no_gg_login(repo, monkeypatch):
     result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")
     assert result.exit_code == 0, result.output
     assert "0 of 3 correct, 0 wrong, 3 not attempted" in result.output
+
+
+def test_names_the_published_grader_only_when_another_was_used(repo, monkeypatch, gg_login):
+    assert "The published results used openai/gpt-4.1-2025-04-14." in gg_eval(repo, "--agent", "bot").output
+    published = run_module.find_eval("simpleqa_verified").model_copy(update={"published_grader": "mockllm/model"})
+    monkeypatch.setattr(run_module, "find_eval", lambda _: published)
+    assert "The published results used" not in gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model").output
 
 
 def test_an_eval_that_cannot_run_yet(repo):

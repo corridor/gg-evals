@@ -39,6 +39,22 @@ class Result:
     not_attempted: int
     errors: list[str]
     log: str
+    grader_tokens: int
+    agent_tokens: int | None
+    """None when the agent doesn't report them."""
+    eval_tasks: int
+    published_grader: str | None
+
+    @property
+    def graded(self) -> int:
+        return self.correct + self.incorrect + self.not_attempted
+
+    @property
+    def full_run_tokens(self) -> int | None:
+        """What every task would take at this run's rate, or None when there is nothing to go by."""
+        if not 0 < self.graded < self.eval_tasks:
+            return None
+        return round((self.grader_tokens + (self.agent_tokens or 0)) / self.graded * self.eval_tasks)
 
 
 def find_eval(eval_id: str) -> Eval:
@@ -70,13 +86,15 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str, limit: int | 
         display="none",
         metadata={"agent": agent.model_dump()},
     )
-    return _result(log)
+    return _result(log, e)
 
 
 @solver
 def ask_agent(ask: Ask, name: str) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        state.output = ModelOutput.from_content(model=name, content=await ask(state.input_text))
+        answer = await ask(state.input_text)
+        state.output = ModelOutput.from_content(model=name, content=answer.text)
+        state.output.usage = answer.usage
         state.messages.append(state.output.message)
         return state
 
@@ -91,15 +109,21 @@ def _log_dir(repo: Path) -> Path:
     return folder / "logs"
 
 
-def _result(log: EvalLog) -> Result:
+def _result(log: EvalLog, e: Eval) -> Result:
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     samples = log.samples or []
     grades = [next(iter(s.scores.values())).as_dict() for s in samples if s.scores and not s.error]
+    agent_usage = [s.output.usage.total_tokens for s in samples if s.output.usage]
     return Result(
         correct=sum(g["correct"] == 1 for g in grades),
         incorrect=sum(g["incorrect"] == 1 for g in grades),
         not_attempted=sum(g["not_attempted"] == 1 for g in grades),
         errors=[s.error.message for s in samples if s.error],
         log=log.location,
+        # Inspect counts only the models it calls itself, which here is the grader.
+        grader_tokens=sum(usage.total_tokens for usage in log.stats.model_usage.values()),
+        agent_tokens=sum(agent_usage) if agent_usage else None,
+        eval_tasks=e.tasks,
+        published_grader=e.published_grader,
     )

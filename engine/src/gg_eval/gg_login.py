@@ -7,7 +7,7 @@ import base64
 import json
 import os
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import anyio
 import httpx
@@ -27,7 +27,8 @@ class GgLoginError(Exception):
 @dataclass
 class Answer:
     text: str
-    usage: dict[str, int] = field(default_factory=dict)
+    usage: ModelUsage | None = None
+    """The tokens it took, when the agent reports them."""
 
 
 def _url() -> str:
@@ -84,8 +85,20 @@ async def _read(response: httpx.Response) -> Answer:
                 raise GgLoginError(f"Claude Code: {message.get('message') or message['error']}")
             if result.get("is_error") or not isinstance(result.get("result"), str):
                 raise GgLoginError("Claude Code finished without an answer")
-            return Answer(result["result"], result.get("usage") or {})
+            return Answer(result["result"], _usage(result.get("usage") or {}))
     raise GgLoginError("Lost contact with gg-login")
+
+
+def _usage(reported: dict) -> ModelUsage:
+    sent, received = reported.get("input_tokens", 0), reported.get("output_tokens", 0)
+    read, written = reported.get("cache_read_input_tokens", 0), reported.get("cache_creation_input_tokens", 0)
+    return ModelUsage(
+        input_tokens=sent,
+        output_tokens=received,
+        total_tokens=sent + received + read + written,
+        input_tokens_cache_read=read,
+        input_tokens_cache_write=written,
+    )
 
 
 def _decode(line: str) -> dict:
@@ -112,13 +125,5 @@ class GgLoginModel(ModelAPI):
             raise GgLoginError("A model used through gg-login takes a single user message")
         answer = await run_claude(input[0].text, model=self.model_name)
         output = ModelOutput.from_content(model=self.model_name, content=answer.text)
-        read, written = (answer.usage.get(f"cache_{k}_input_tokens", 0) for k in ("read", "creation"))
-        sent, received = answer.usage.get("input_tokens", 0), answer.usage.get("output_tokens", 0)
-        output.usage = ModelUsage(
-            input_tokens=sent,
-            output_tokens=received,
-            total_tokens=sent + received + read + written,
-            input_tokens_cache_read=read,
-            input_tokens_cache_write=written,
-        )
+        output.usage = answer.usage
         return output
