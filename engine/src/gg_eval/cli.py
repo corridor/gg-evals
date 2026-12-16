@@ -45,8 +45,11 @@ def run(
     limit: Annotated[int, typer.Option(min=1, help="How many tasks to run.")] = 5,
     full: Annotated[bool, typer.Option("--full", help="Run every task.")] = False,
     grader: Annotated[
-        str, typer.Option(help="The model that grades answers. gg-login/... uses your Claude plan.")
-    ] = "gg-login/claude-sonnet-5-5",
+        str | None,
+        typer.Option(
+            help="The model that grades answers. Without it, your Claude Code or Codex does, through gg-login."
+        ),
+    ] = None,
 ) -> None:
     """Run an eval on one of your agents."""
     # Inspect takes seconds to import, so the other commands don't wait for it.
@@ -66,8 +69,12 @@ def run(
     )
     if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
-    if result.published_grader and grader != result.published_grader:
-        typer.echo(f"Graded by {grader}. The published results used {result.published_grader}.")
+    typer.echo(f"Graded by {result.grader}.")
+    if result.published_grader and result.grader != result.published_grader:
+        typer.echo(
+            "To compare with the published results, use their grader, which needs an API key: "
+            f"--grader {result.published_grader}"
+        )
     agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
     typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
     if result.full_run_tokens:

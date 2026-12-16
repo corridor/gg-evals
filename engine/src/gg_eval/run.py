@@ -17,6 +17,9 @@ from gg_eval.catalog import Eval, load_catalog
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
 
+# Used when no grader is named: the first whose CLI is connected. Every ChatGPT plan with Codex has gpt-6.1-terra.
+GRADERS = {"claude": "gg-login/claude-sonnet-5-5", "codex": "gg-login/gpt-6.1-terra"}
+
 
 class RunError(Exception):
     pass
@@ -39,6 +42,7 @@ class Result:
     not_attempted: int
     errors: list[str]
     log: str
+    grader: str
     grader_tokens: int
     agent_tokens: int | None
     """None when the agent doesn't report them."""
@@ -68,11 +72,27 @@ def find_eval(eval_id: str) -> Eval:
     raise RunError(f"No eval called {eval_id}. `gg-eval catalog` lists them.")
 
 
-def run(eval_id: str, agent_name: str, *, repo: Path, grader: str, limit: int | None) -> Result:
+def _connected_grader(e: Eval) -> str:
+    key = f"To grade with an API key instead, add --grader {e.published_grader or 'PROVIDER/MODEL'}"
+    try:
+        connected = gg_login.connected()
+    except gg_login.GgLoginError as err:
+        raise RunError(f"{err}\n\n{key}") from None
+    if not connected:
+        raise RunError(f"gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.\n\n{key}")
+    return GRADERS[connected[0]]
+
+
+def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit: int | None) -> Result:
+    """With no grader named, whatever the user has connected does the grading."""
     e = find_eval(eval_id)
     agent = load_agent(repo, agent_name)
-    if isinstance(agent, ClaudeCodeAgent) or grader.startswith("gg-login/"):
-        gg_login.check()
+    if isinstance(agent, ClaudeCodeAgent):
+        gg_login.check("claude")
+    if grader is None:
+        grader = _connected_grader(e)
+    elif grader.startswith("gg-login/"):
+        gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
     [log] = inspect_eval(
         TASKS[e.id](),
         model=None,
@@ -86,7 +106,7 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str, limit: int | 
         display="none",
         metadata={"agent": agent.model_dump()},
     )
-    return _result(log, e)
+    return _result(log, e, grader)
 
 
 @solver
@@ -109,7 +129,7 @@ def _log_dir(repo: Path) -> Path:
     return folder / "logs"
 
 
-def _result(log: EvalLog, e: Eval) -> Result:
+def _result(log: EvalLog, e: Eval, grader: str) -> Result:
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     samples = log.samples or []
@@ -121,6 +141,7 @@ def _result(log: EvalLog, e: Eval) -> Result:
         not_attempted=sum(g["not_attempted"] == 1 for g in grades),
         errors=[s.error.message for s in samples if s.error],
         log=log.location,
+        grader=grader,
         # Inspect counts only the models it calls itself, which here is the grader.
         grader_tokens=sum(usage.total_tokens for usage in log.stats.model_usage.values()),
         agent_tokens=sum(agent_usage) if agent_usage else None,

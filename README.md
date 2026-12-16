@@ -34,7 +34,7 @@ uv run gg-eval run simpleqa_verified --agent support --repo path/to/your/repo
 
 - **Python agents** run in your repository's `.venv`, or the interpreter you name in `python:`, with your own environment variables.
 - **Claude Code agents** run through [gg-login](https://github.com/corridor/gg-login) on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files.
-- **Grading** needs a model too. By default that is also Claude through gg-login. Claude Code adds its own long prompt to every call, about 25,000 tokens in our first run, so an API key uses far fewer tokens. To use one, pass a model such as `--grader openai/gpt-4.1-2025-04-14`, which graded SimpleQA Verified's published results, and set that provider's key.
+- **Grading** needs a model too. By default gg-eval uses whichever you have connected through gg-login: Claude Code, or Codex if you don't have Claude Code. To compare your score with published ones, use the grader they used. gg-eval names it after each run. For SimpleQA Verified, set `OPENAI_API_KEY` and pass `--grader openai/gpt-4.1-2025-04-14`. An API key also uses far fewer tokens: Claude Code adds its own long prompt to every call, about 25,000 tokens in our first run.
 
 After a run, gg-eval shows the tokens it used and about how many the whole eval would take. Python agents don't report theirs yet.
 

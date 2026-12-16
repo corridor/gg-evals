@@ -6,12 +6,12 @@ import pytest
 
 
 class FakeGgLogin:
-    """Speaks gg-login's HTTP API. `answer` takes a run's spec and returns Claude Code's answer, or an exit error."""
+    """Speaks gg-login's HTTP API. `answer` takes a run's spec and returns the CLI's answer, or an exit error."""
 
     def __init__(self) -> None:
         self.runs: list[dict] = []
         self.busy = 0
-        self.claude_found = True
+        self.clis = ["claude"]
         self.answer = lambda spec: "A"
 
 
@@ -30,7 +30,10 @@ def gg_login(monkeypatch):
                 self.wfile.write(json.dumps(message).encode() + b"\n")
 
         def do_GET(self):
-            self._send(200, {"ok": True, "name": "gg-login", "clis": {"claude": {"found": fake.claude_found}}})
+            self._send(
+                200,
+                {"ok": True, "name": "gg-login", "clis": {x: {"found": x in fake.clis} for x in ("claude", "codex")}},
+            )
 
         def do_POST(self):
             spec = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -43,9 +46,21 @@ def gg_login(monkeypatch):
             answer = fake.answer(spec)
             if isinstance(answer, dict):
                 return self._send(200, {"type": "exit", **answer})
-            usage = {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 10}
-            result = {"type": "result", "is_error": False, "result": answer, "usage": usage}
-            lines = [{"type": "system", "subtype": "init"}, result]
+            # Both report 15 tokens, 10 of them cached, each in its own way.
+            if spec["cli"] == "claude":
+                usage = {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 10}
+                result = {"type": "result", "is_error": False, "result": answer, "usage": usage}
+                lines = [{"type": "system", "subtype": "init"}, result]
+            else:
+                usage = {
+                    "input_tokens": 13,
+                    "cached_input_tokens": 10,
+                    "output_tokens": 2,
+                    "reasoning_output_tokens": 1,
+                }
+                messages = [{"type": "agent_message", "text": text} for text in ("Let me see.", answer)]
+                lines = [{"type": "thread.started"}, *({"type": "item.completed", "item": m} for m in messages)]
+                lines.append({"type": "turn.completed", "usage": usage})
             self._send(200, *({"type": "line", "line": json.dumps(x)} for x in lines), {"type": "exit", "error": None})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

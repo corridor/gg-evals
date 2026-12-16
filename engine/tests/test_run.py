@@ -86,6 +86,11 @@ def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
     assert gg_login.runs == []
 
 
+def test_an_empty_answer_is_still_graded(repo, gg_login):
+    gg_login.answer = lambda spec: "" if spec["model"] == "claude-test" else "C"
+    assert "3 not attempted" in gg_eval(repo, "--agent", "claude").output
+
+
 def test_claude_codes_own_error_is_shown(repo, gg_login):
     gg_login.answer = lambda spec: {"error": "failed", "message": "Usage limit reached"}
     result = gg_eval(repo, "--agent", "claude")
@@ -98,11 +103,36 @@ def test_says_how_to_start_gg_login(repo, monkeypatch):
     result = gg_eval(repo, "--agent", "bot")
     assert result.exit_code == 1
     assert "gg-login isn't running" in result.output
+    assert "--grader openai/gpt-4.1-2025-04-14" in result.output
 
 
 def test_says_when_claude_code_is_missing(repo, gg_login):
-    gg_login.claude_found = False
-    assert "can't find Claude Code" in gg_eval(repo, "--agent", "bot").output
+    gg_login.clis = ["codex"]
+    assert "can't find Claude Code." in gg_eval(repo, "--agent", "claude").output
+    assert "can't find Claude Code." in gg_eval(repo, "--agent", "bot", "--grader", "gg-login/sonnet").output
+
+
+def test_codex_grades_when_claude_code_is_missing(repo, gg_login):
+    gg_login.clis = ["codex"]
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 0, result.output
+    assert "3 of 3 correct" in result.output
+    assert "Graded by gg-login/gpt-6.1-terra." in result.output
+    assert "grader 45\n" in result.output
+    assert {(r["cli"], r["model"]) for r in gg_login.runs} == {("codex", "gpt-6.1-terra")}
+
+
+def test_claude_code_grades_when_both_are_connected(repo, gg_login):
+    gg_login.clis = ["claude", "codex"]
+    assert "Graded by gg-login/claude-sonnet-5-5." in gg_eval(repo, "--agent", "bot").output
+
+
+def test_offers_an_api_key_when_nothing_is_connected(repo, gg_login):
+    gg_login.clis = []
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 1
+    assert "can't find Claude Code or Codex" in result.output
+    assert "--grader openai/gpt-4.1-2025-04-14" in result.output
 
 
 def test_another_grader_needs_no_gg_login(repo, monkeypatch):
@@ -112,11 +142,14 @@ def test_another_grader_needs_no_gg_login(repo, monkeypatch):
     assert "0 of 3 correct, 0 wrong, 3 not attempted" in result.output
 
 
-def test_names_the_published_grader_only_when_another_was_used(repo, monkeypatch, gg_login):
-    assert "The published results used openai/gpt-4.1-2025-04-14." in gg_eval(repo, "--agent", "bot").output
+def test_recommends_the_published_grader_only_when_another_was_used(repo, monkeypatch, gg_login):
+    recommendation = "To compare with the published results, use their grader"
+    output = gg_eval(repo, "--agent", "bot").output
+    assert recommendation in output
+    assert "--grader openai/gpt-4.1-2025-04-14\n" in output
     published = run_module.find_eval("simpleqa_verified").model_copy(update={"published_grader": "mockllm/model"})
     monkeypatch.setattr(run_module, "find_eval", lambda _: published)
-    assert "The published results used" not in gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model").output
+    assert recommendation not in gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model").output
 
 
 def test_an_eval_that_cannot_run_yet(repo):

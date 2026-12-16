@@ -71,7 +71,7 @@ class ClaudeCodeAgent(BaseModel):
         files = claude_files(repo)
 
         async def ask(question: str) -> Answer:
-            return await gg_login.run_claude(question, model=self.model, files=files, web=self.web)
+            return await gg_login.ask(question, cli="claude", model=self.model, files=files, web=self.web)
 
         return ask
 
