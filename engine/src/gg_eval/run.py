@@ -1,0 +1,105 @@
+"""Runs one eval on one agent with Inspect."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from inspect_ai import Task
+from inspect_ai import eval as inspect_eval
+from inspect_ai.log import EvalLog
+from inspect_ai.model import ModelOutput
+from inspect_ai.solver import Generate, Solver, TaskState, solver
+
+from gg_eval import gg_login
+from gg_eval.agents import Ask, ClaudeCodeAgent, load_agent
+from gg_eval.catalog import Eval, load_catalog
+
+# The same tasks every time, so that two runs of a few tasks can be compared.
+SAMPLE_SEED = 1
+
+
+class RunError(Exception):
+    pass
+
+
+def _simpleqa_verified() -> Task:
+    from inspect_evals.simpleqa import simpleqa_verified
+
+    # The paper's grading. The default gives the grader a tool, which gg-login can't do.
+    return simpleqa_verified(scorer="original")
+
+
+TASKS: dict[str, Callable[[], Task]] = {"simpleqa_verified": _simpleqa_verified}
+
+
+@dataclass
+class Result:
+    correct: int
+    incorrect: int
+    not_attempted: int
+    errors: list[str]
+    log: str
+
+
+def find_eval(eval_id: str) -> Eval:
+    for e in load_catalog():
+        if e.id == eval_id:
+            if e.blocked:
+                raise RunError(f"{e.title} can't run: {e.blocked}.")
+            if e.id not in TASKS:
+                raise RunError(f"gg-eval can't run {e.title} yet.")
+            return e
+    raise RunError(f"No eval called {eval_id}. `gg-eval catalog` lists them.")
+
+
+def run(eval_id: str, agent_name: str, *, repo: Path, grader: str, limit: int | None) -> Result:
+    e = find_eval(eval_id)
+    agent = load_agent(repo, agent_name)
+    if isinstance(agent, ClaudeCodeAgent) or grader.startswith("gg-login/"):
+        gg_login.check()
+    [log] = inspect_eval(
+        TASKS[e.id](),
+        model=None,
+        model_roles={"grader": grader},
+        solver=ask_agent(agent.connect(repo), agent.name),
+        limit=limit,
+        sample_shuffle=SAMPLE_SEED,
+        max_samples=4,
+        fail_on_error=False,
+        log_dir=str(_log_dir(repo)),
+        display="none",
+        metadata={"agent": agent.model_dump()},
+    )
+    return _result(log)
+
+
+@solver
+def ask_agent(ask: Ask, name: str) -> Solver:
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        state.output = ModelOutput.from_content(model=name, content=await ask(state.input_text))
+        state.messages.append(state.output.message)
+        return state
+
+    return solve
+
+
+def _log_dir(repo: Path) -> Path:
+    # Logs hold the eval's questions and answers, which must not end up in the user's commits.
+    folder = repo / ".gg-eval"
+    folder.mkdir(exist_ok=True)
+    (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    return folder / "logs"
+
+
+def _result(log: EvalLog) -> Result:
+    if log.status != "success":
+        raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
+    samples = log.samples or []
+    grades = [next(iter(s.scores.values())).as_dict() for s in samples if s.scores and not s.error]
+    return Result(
+        correct=sum(g["correct"] == 1 for g in grades),
+        incorrect=sum(g["incorrect"] == 1 for g in grades),
+        not_attempted=sum(g["not_attempted"] == 1 for g in grades),
+        errors=[s.error.message for s in samples if s.error],
+        log=log.location,
+    )

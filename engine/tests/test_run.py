@@ -1,0 +1,112 @@
+import base64
+import sys
+
+import pytest
+from inspect_ai import Task
+from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_evals.simpleqa.scorer import simpleqa_scorer
+from typer.testing import CliRunner
+
+from gg_eval import run as run_module
+from gg_eval.cli import app
+
+
+# Made up for these tests: the eval's own questions must not be in this repository.
+def small_eval() -> Task:
+    samples = [Sample(input=f"What is {n} plus {n}?", target=str(n + n), id=n) for n in range(1, 4)]
+    return Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
+
+
+@pytest.fixture(autouse=True)
+def use_small_eval(monkeypatch):
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", small_eval)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    (tmp_path / "bot.py").write_text("def answer(q):\n    n = int(q.split()[2])\n    return str(n + n)\n")
+    (tmp_path / "broken.py").write_text("def answer(q):\n    raise RuntimeError('no key')\n")
+    (tmp_path / "CLAUDE.md").write_text("Be brief.")
+    (tmp_path / "gg-eval.yaml").write_text(f"""
+agents:
+  - {{name: bot, type: python, entry: "bot:answer", python: '{sys.executable}'}}
+  - {{name: broken, type: python, entry: "broken:answer", python: '{sys.executable}'}}
+  - {{name: claude, type: claude-code, model: claude-test}}
+""")
+    return tmp_path
+
+
+def gg_eval(repo, *args):
+    return CliRunner().invoke(app, ["run", "simpleqa_verified", "--repo", str(repo), *args])
+
+
+def test_python_agent_graded_through_gg_login(repo, gg_login):
+    gg_login.busy = 2
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 0, result.output
+    assert "3 of 3 correct, 0 wrong, 0 not attempted" in result.output
+    assert "only a first look" in result.output
+    assert len(gg_login.runs) == 3
+    assert (repo / ".gg-eval/.gitignore").read_text() == "*\n"
+
+
+def test_claude_code_agent_gets_its_own_files(repo, gg_login):
+    def grading(spec: dict) -> bool:
+        return spec["model"] != "claude-test"
+
+    gg_login.answer = lambda spec: "B" if grading(spec) else "7"
+    result = gg_eval(repo, "--agent", "claude")
+    assert "0 of 3 correct, 3 wrong" in result.output
+    asked = [r for r in gg_login.runs if not grading(r)]
+    graded = [r for r in gg_login.runs if grading(r)]
+    assert [r["files"] for r in asked] == [{"CLAUDE.md": base64.b64encode(b"Be brief.").decode()}] * 3
+    assert [r["files"] for r in graded] == [{}] * 3
+    assert len({r["workspace"] for r in gg_login.runs}) == 6
+
+
+def test_limit_picks_the_same_tasks_every_time(repo, gg_login):
+    for _ in range(2):
+        gg_eval(repo, "--agent", "claude", "--limit", "1")
+    first, _, second, _ = gg_login.runs
+    assert first["prompt"] == second["prompt"]
+
+
+def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
+    result = gg_eval(repo, "--agent", "broken")
+    assert result.exit_code == 1
+    assert "0 of 0 correct" in result.output
+    assert "3 tasks failed and were not graded" in result.output
+    assert "no key" in result.output
+    assert gg_login.runs == []
+
+
+def test_claude_codes_own_error_is_shown(repo, gg_login):
+    gg_login.answer = lambda spec: {"error": "failed", "message": "Usage limit reached"}
+    result = gg_eval(repo, "--agent", "claude")
+    assert result.exit_code == 1
+    assert "Usage limit reached" in result.output
+
+
+def test_says_how_to_start_gg_login(repo, monkeypatch):
+    monkeypatch.setenv("GG_LOGIN_PORT", "1")
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 1
+    assert "gg-login isn't running" in result.output
+
+
+def test_says_when_claude_code_is_missing(repo, gg_login):
+    gg_login.claude_found = False
+    assert "can't find Claude Code" in gg_eval(repo, "--agent", "bot").output
+
+
+def test_another_grader_needs_no_gg_login(repo, monkeypatch):
+    monkeypatch.setenv("GG_LOGIN_PORT", "1")
+    result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")
+    assert result.exit_code == 0, result.output
+    assert "0 of 3 correct, 0 wrong, 3 not attempted" in result.output
+
+
+def test_an_eval_that_cannot_run_yet(repo):
+    result = CliRunner().invoke(app, ["run", "browse_comp", "--repo", str(repo), "--agent", "bot"])
+    assert result.exit_code == 1
+    assert "can't run BrowseComp yet" in result.output

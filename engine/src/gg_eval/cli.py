@@ -1,9 +1,13 @@
 from importlib.metadata import version
+from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 
 from gg_eval.catalog import load_catalog
+
+FIRST_LOOK = 20
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -29,3 +33,39 @@ def catalog() -> None:
     for e in load_catalog():
         licenses = dict.fromkeys(x.spdx for x in (e.code_license, e.data_license) if x)
         typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {e.blocked or ' and '.join(licenses)}")
+
+
+@app.command()
+def run(
+    eval_id: Annotated[str, typer.Argument(metavar="EVAL", help="An eval from `gg-eval catalog`.")],
+    agent: Annotated[str, typer.Option(help="The agent's name in gg-eval.yaml.")],
+    repo: Annotated[
+        Path, typer.Option(help="The folder that holds gg-eval.yaml.", file_okay=False, exists=True)
+    ] = Path("."),
+    limit: Annotated[int, typer.Option(min=1, help="How many tasks to run.")] = 5,
+    full: Annotated[bool, typer.Option("--full", help="Run every task.")] = False,
+    grader: Annotated[
+        str, typer.Option(help="The model that grades answers. gg-login/... uses your Claude plan.")
+    ] = "gg-login/claude-sonnet-5-5",
+) -> None:
+    """Run an eval on one of your agents."""
+    # Inspect takes seconds to import, so the other commands don't wait for it.
+    from gg_eval.agents import AgentError
+    from gg_eval.gg_login import GgLoginError
+    from gg_eval.run import RunError
+    from gg_eval.run import run as run_eval
+
+    try:
+        result = run_eval(eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit)
+    except (AgentError, GgLoginError, RunError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+
+    graded = result.correct + result.incorrect + result.not_attempted
+    typer.echo(f"{result.correct} of {graded} correct, {result.incorrect} wrong, {result.not_attempted} not attempted")
+    if graded < FIRST_LOOK:
+        typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
+    typer.echo(f"Log: {result.log}")
+    if result.errors:
+        typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
+        raise typer.Exit(1)

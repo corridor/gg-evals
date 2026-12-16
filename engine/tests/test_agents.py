@@ -1,0 +1,75 @@
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent
+
+
+def write(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def ask(repo: Path, entry: str, question: str = "héllo") -> str:
+    agent = PythonAgent(name="a", type="python", entry=entry, python=sys.executable)
+
+    async def once() -> str:
+        return await agent.connect(repo)(question)
+
+    return asyncio.run(once())
+
+
+def test_python_agent_may_print_and_have_modules_named_like_ours(tmp_path):
+    code = "import catalog\ndef answer(q):\n    print('thinking')\n    return catalog.PREFIX + q\n"
+    write(tmp_path, {"cli.py": code, "catalog.py": "PREFIX = 'you said '\n"})
+    assert ask(tmp_path, "cli:answer") == "you said héllo"
+
+
+def test_async_python_agent(tmp_path):
+    write(tmp_path, {"bot.py": "async def answer(q):\n    return q.upper()\n"})
+    assert ask(tmp_path, "bot:answer") == "HÉLLO"
+
+
+def test_python_agent_that_raises(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise RuntimeError('no key')\n"})
+    with pytest.raises(AgentError, match="no key"):
+        ask(tmp_path, "bot:answer")
+
+
+def test_python_agent_must_return_text(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    return {'text': q}\n"})
+    with pytest.raises(AgentError, match="returned dict, not text"):
+        ask(tmp_path, "bot:answer")
+
+
+def test_claude_files_are_the_instructions_without_settings(tmp_path):
+    kept = {"CLAUDE.md": "a", ".claude/agents/x.md": "b", ".claude/skills/s/SKILL.md": "c"}
+    write(tmp_path, kept | {".claude/settings.json": "{}", ".claude/settings.local.json": "{}", "main.py": ""})
+    assert claude_files(tmp_path) == {name: text.encode() for name, text in kept.items()}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_claude_files_outside_the_repository_are_left_out(tmp_path):
+    write(tmp_path, {"secret": "s", "repo/CLAUDE.md": "a"})
+    (tmp_path / "repo/.claude/skills").mkdir(parents=True)
+    (tmp_path / "repo/.claude/skills/link").symlink_to(tmp_path / "secret")
+    assert list(claude_files(tmp_path / "repo")) == ["CLAUDE.md"]
+
+
+def test_load_agent(tmp_path):
+    write(tmp_path, {"gg-eval.yaml": "agents: [{name: bot, type: python, entry: 'bot:answer'}]"})
+    assert load_agent(tmp_path, "bot").name == "bot"
+    with pytest.raises(AgentError, match="It has: bot"):
+        load_agent(tmp_path, "other")
+
+
+def test_a_mistyped_field_is_refused(tmp_path):
+    write(tmp_path, {"gg-eval.yaml": "agents: [{name: c, type: claude-code, model: m, wbe: true}]"})
+    with pytest.raises(ValidationError, match="wbe"):
+        load_agent(tmp_path, "c")
