@@ -1,0 +1,46 @@
+# Contributing to gg-eval
+
+Bug reports, fixes and new evals are welcome.
+
+## Reporting a problem
+
+Open an [issue](https://github.com/corridor/gg-evals/issues). To report a vulnerability, use [a private security advisory](https://github.com/corridor/gg-evals/security/advisories/new) instead.
+
+## Setting up
+
+The engine is in `engine/`, written in Python. Install [uv](https://docs.astral.sh/uv/), then:
+
+```sh
+git clone https://github.com/corridor/gg-evals
+cd gg-evals/engine
+uv run gg-eval catalog
+```
+
+## Before each commit
+
+Run these in `engine/`. CI runs the same checks, and the tests on Linux, macOS and Windows:
+
+```sh
+uv run ruff check .
+uv run ruff format .
+uv run ty check
+uv run pytest
+```
+
+## Adding an eval
+
+Evals are listed in `engine/src/gg_eval/catalog.yaml`. Before adding one:
+
+1. Find the license of its code and of its data. They are often different. Use the original source: the repository's license file, or the dataset's own page.
+2. Check that both are in `OPEN_LICENSES` in `engine/src/gg_eval/catalog.py`. An eval with no stated license, a non-commercial license or extra conditions can't be added. Adding a license to that list needs its own pull request.
+3. Record each license with the page you found it on and the date you checked.
+
+Never commit an eval's questions, answers or other data. gg-eval downloads them from their source.
+
+## Opening a pull request
+
+`master` only changes through pull requests. Keep each one to a single change, with tests for it, and update the docs it affects. When it fixes an issue, say `Closes #N` in the description.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).

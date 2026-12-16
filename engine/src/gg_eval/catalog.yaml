@@ -1,0 +1,43 @@
+# Evals whose license a person has checked. See "Adding an eval" in CONTRIBUTING.md.
+
+- id: simpleqa_verified
+  title: SimpleQA Verified
+  description: Short factual questions. Does the agent answer correctly, or say it doesn't know?
+  source: https://huggingface.co/datasets/google/simpleqa-verified
+  tasks: 1000
+  code_license:
+    spdx: MIT
+    url: https://github.com/UKGovernmentBEIS/inspect_evals/blob/main/LICENSE
+    checked: 2026-12-16
+  data_license:
+    spdx: MIT
+    url: https://huggingface.co/datasets/google/simpleqa-verified
+    checked: 2026-12-16
+
+- id: browse_comp
+  title: BrowseComp
+  description: Hard questions that take persistent web research to answer.
+  source: https://github.com/openai/simple-evals
+  tasks: 1266
+  code_license:
+    spdx: MIT
+    url: https://github.com/UKGovernmentBEIS/inspect_evals/blob/main/LICENSE
+    checked: 2026-12-16
+  data_license:
+    spdx: MIT
+    url: https://github.com/openai/simple-evals#evals
+    checked: 2026-12-16
+
+- id: tau2_retail
+  title: τ²-bench retail
+  description: Customer service for a shop, following a written policy over many turns with a simulated customer.
+  source: https://github.com/sierra-research/tau2-bench
+  tasks: 114
+  code_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-16
+  data_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-16
