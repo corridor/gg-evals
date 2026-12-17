@@ -1,9 +1,11 @@
 """The agents listed in a repository's gg-eval.yaml, and how each kind is asked a question."""
 
 import json
+import os
+import posixpath
 import shutil
 from collections.abc import Awaitable, Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Annotated, Literal
 
 import yaml
@@ -32,13 +34,25 @@ class AgentError(Exception):
     pass
 
 
-class PythonAgent(BaseModel):
+class _RunsInPython(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
+    folder: str = Field(default=".", description="Where in the repository the agent runs. Other paths start there")
+    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the nearest .venv")
+
+    @field_validator("folder")
+    @classmethod
+    def _inside_the_repository(cls, folder: str) -> str:
+        folder = posixpath.normpath(PurePath(folder).as_posix())
+        if folder.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
+            raise ValueError("must be a folder inside the repository")
+        return folder
+
+
+class PythonAgent(_RunsInPython):
     type: Literal["python"]
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
-    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
 
     def connect(self, repo: Path) -> Ask:
         return _ask_python(self, repo, "python", self.entry)
@@ -55,36 +69,41 @@ class LangGraphFile(BaseModel):
     dependencies: list[str] = []
     env: dict[str, str] | str = {}
 
+    def entry(self, name: str) -> str:
+        graph = self.graphs[name]
+        return graph if isinstance(graph, str) else graph.path
 
-class LangGraphAgent(BaseModel):
+
+def is_javascript(entry: str) -> bool:
+    file = entry.rpartition(":")[0] or entry
+    return Path(file).suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+class LangGraphAgent(_RunsInPython):
     """A LangGraph graph. Deep Agents are LangGraph graphs too."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    name: str
     type: Literal["langgraph"]
     graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
-    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
 
     def connect(self, repo: Path) -> Ask:
         if ":" in self.graph:
             return _ask_python(self, repo, "langgraph", self.graph)
-        path = repo / LANGGRAPH_FILE
+        home = repo / self.folder
+        path = home / LANGGRAPH_FILE
         if not path.exists():
             raise AgentError(f"{self.name} needs a {LANGGRAPH_FILE}, or `graph` set to path/to/file.py:variable.")
         config = LangGraphFile.model_validate_json(path.read_bytes())
-        graph = config.graphs.get(self.graph)
-        if graph is None:
+        if self.graph not in config.graphs:
             names = ", ".join(config.graphs) or "none"
             raise AgentError(f"No graph called {self.graph} in {LANGGRAPH_FILE}. It has: {names}.")
-        entry = graph if isinstance(graph, str) else graph.path
-        if Path(entry.rpartition(":")[0]).suffix in (".ts", ".tsx", ".js", ".mjs"):
+        entry = config.entry(self.graph)
+        if is_javascript(entry):
             raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
         # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
-        folders = [str(repo / d) for d in config.dependencies if (repo / d).is_dir()]
+        folders = [str(home / d) for d in config.dependencies if (home / d).is_dir()]
         env = config.env
         if isinstance(env, str):
-            env = {k: v for k, v in dotenv_values(repo / env).items() if v is not None}
+            env = {k: v for k, v in dotenv_values(home / env).items() if v is not None}
         return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
 
 
@@ -97,10 +116,13 @@ def _ask_python(
     folders: list[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> Ask:
+    home = repo / agent.folder
+    if not home.is_dir():
+        raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
     command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *(folders or [])]
 
     async def ask(question: str) -> Answer:
-        result = await subprocess(command, input=json.dumps(question), cwd=repo, env=env, timeout=TASK_TIMEOUT_S)
+        result = await subprocess(command, input=json.dumps(question), cwd=home, env=env, timeout=TASK_TIMEOUT_S)
         if not result.success:
             raise AgentError(f"{agent.name} failed:\n{result.stderr.strip()[-2000:]}")
         answer = json.loads(result.stdout)
@@ -110,11 +132,15 @@ def _ask_python(
 
 
 def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
+    home = repo / agent.folder
     if agent.python:
-        return str(repo / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
-    for path in (repo / ".venv/bin/python", repo / ".venv/Scripts/python.exe"):
-        if path.exists():
-            return str(path)
+        return str(home / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
+    for folder in (home, *home.parents):
+        if not folder.is_relative_to(repo):
+            break
+        for path in (folder / ".venv/bin/python", folder / ".venv/Scripts/python.exe"):
+            if path.exists():
+                return str(path)
     if found := shutil.which("python3") or shutil.which("python"):
         return found
     raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
@@ -167,24 +193,35 @@ class AgentsFile(BaseModel):
         return agents
 
 
-def claude_files(repo: Path) -> dict[str, bytes]:
+def claude_paths(repo: Path) -> list[Path]:
     root = repo.resolve()
     paths = [repo / name for name in CLAUDE_FILES]
     for folder in CLAUDE_FOLDERS:
         paths += sorted((repo / folder).rglob("*"))
     # A link to somewhere outside the repository is not part of the agent.
-    return {
-        p.relative_to(repo).as_posix(): p.read_bytes()
-        for p in paths
-        if p.is_file() and p.resolve().is_relative_to(root)
-    }
+    return [p for p in paths if os.path.isfile(p) and p.resolve().is_relative_to(root)]
+
+
+def claude_files(repo: Path) -> dict[str, bytes]:
+    return {p.relative_to(repo).as_posix(): p.read_bytes() for p in claude_paths(repo)}
+
+
+def load_agents(repo: Path) -> list[Agent]:
+    path = repo / AGENTS_FILE
+    if not path.exists():
+        raise AgentError(f"No {AGENTS_FILE} in {repo.resolve()}. `gg-eval find` looks for agents to put in one.")
+    return parse_agents(path.read_text(encoding="utf-8"))
+
+
+def parse_agents(text: str) -> list[Agent]:
+    try:
+        return AgentsFile.model_validate(yaml.safe_load(text)).agents
+    except yaml.YAMLError as err:
+        raise AgentError(f"{AGENTS_FILE} isn't valid YAML: {err}") from None
 
 
 def load_agent(repo: Path, name: str) -> Agent:
-    path = repo / AGENTS_FILE
-    if not path.exists():
-        raise AgentError(f"No {AGENTS_FILE} in {repo.resolve()}.")
-    agents = AgentsFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).agents
+    agents = load_agents(repo)
     for agent in agents:
         if agent.name == name:
             return agent

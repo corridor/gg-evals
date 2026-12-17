@@ -36,13 +36,64 @@ def catalog() -> None:
         typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {e.blocked or ' and '.join(licenses)}")
 
 
+Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=False, exists=True)]
+
+
+@app.command()
+def find(repo: Repo = Path(".")) -> None:
+    """Find the agents in your repository. This only reads files."""
+    from gg_eval.agents import AGENTS_FILE, AgentError, ClaudeCodeAgent, LangGraphAgent
+    from gg_eval.find import find_agents
+
+    try:
+        found = find_agents(repo.resolve())
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+
+    rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
+    for a in found.new:
+        if isinstance(a, LangGraphAgent):
+            rows.append((a.name, f"LangGraph, {a.graph} in {(Path(a.folder) / 'langgraph.json').as_posix()}"))
+        elif isinstance(a, ClaudeCodeAgent):
+            rows.append((a.name, f"Claude Code, on {a.model}"))
+    width = max((len(name) for name, _ in rows), default=0) + 2
+    for name, about in rows:
+        typer.echo(f"{name:<{width}}{about}")
+    for problem in found.problems:
+        typer.echo(problem)
+    if not rows:
+        typer.echo("No agents found.")
+    if found.new:
+        same_repo = "" if repo == Path(".") else ", with the same --repo"
+        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.")
+    typer.echo(
+        f"gg-eval only finds graphs in langgraph.json and Claude Code so far. Add others to {AGENTS_FILE} by hand."
+    )
+
+
+@app.command()
+def add(
+    names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Save agents that `gg-eval find` found to gg-eval.yaml."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.find import add_agents
+
+    try:
+        add_agents(repo.resolve(), names)
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
 @app.command()
 def run(
     eval_id: Annotated[str, typer.Argument(metavar="EVAL", help="An eval from `gg-eval catalog`.")],
     agent: Annotated[str, typer.Option(help="The agent's name in gg-eval.yaml.")],
-    repo: Annotated[
-        Path, typer.Option(help="The folder that holds gg-eval.yaml.", file_okay=False, exists=True)
-    ] = Path("."),
+    repo: Repo = Path("."),
     limit: Annotated[
         int | None, typer.Option(min=1, help=f"How many tasks to run. {DEFAULT_LIMIT} if not given.")
     ] = None,
