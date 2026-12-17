@@ -1,6 +1,7 @@
 """Finds the agents in a repository by reading its files. Nothing in the repository is run."""
 
 import json
+import os
 import re
 import textwrap
 from collections.abc import Iterator
@@ -19,7 +20,7 @@ from gg_eval.agents import (
     ClaudeCodeAgent,
     LangGraphAgent,
     LangGraphFile,
-    claude_files,
+    claude_paths,
     is_javascript,
     load_agents,
     parse_agents,
@@ -53,15 +54,24 @@ def find_agents(repo: Path) -> Found:
         except ValidationError as err:
             found.problems.append(f"Can't read {shown}: {err.errors()[0]['msg']}")
             continue
+        except OSError as err:
+            found.problems.append(f"Can't read {shown}: {err.strerror}")
+            continue
         for graph in config.graphs:
-            if is_javascript(config.entry(graph)):
+            entry = config.entry(graph)
+            if is_javascript(entry):
                 found.problems.append(f"{graph} in {shown} is written in JavaScript, which gg-eval can't run yet.")
+            elif ":" not in entry:
+                found.problems.append(f"{graph} in {shown} doesn't name a variable, as in path/to/file.py:variable.")
+            elif ":" in graph:
+                # In gg-eval.yaml a colon means path/to/file.py:variable.
+                found.problems.append(f"{graph} in {shown} has a colon in its name, which gg-eval can't run.")
             elif (folder, graph) not in graphs:
                 name = _unused_name(graph, folder, names)
                 names.add(name)
                 found.new.append(LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix()))
 
-    if claude_files(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
+    if claude_paths(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
         name = _unused_name("claude-code", Path(), names)
         found.new.append(ClaudeCodeAgent(name=name, type="claude-code", model=_claude_model(repo)))
     return found
@@ -79,17 +89,27 @@ def add_agents(repo: Path, names: list[str]) -> None:
     added = [new[name] for name in dict.fromkeys(names)]
 
     path = repo / AGENTS_FILE
-    text = path.read_text(encoding="utf-8") if path.exists() else "agents:\n"
+    if path.is_symlink():
+        raise AgentError(f"{AGENTS_FILE} is a link to another file, so gg-eval won't change it.")
+    text = path.read_bytes().decode() if path.exists() else ""
     item = re.search(r"^( *)- ", text, re.MULTILINE)
     entries = yaml.safe_dump([a.model_dump(exclude_defaults=True) for a in added], sort_keys=False, allow_unicode=True)
-    text = f"{text.rstrip()}\n{textwrap.indent(entries, item[1] if item else '  ')}"
+    addition = textwrap.indent(entries, item[1] if item else "  ")
+    if not text:
+        addition = f"agents:\n{addition}"
+    elif not text.endswith("\n"):
+        addition = f"\n{addition}"
+    if "\r\n" in text:
+        addition = addition.replace("\n", "\r\n")
     try:
-        fits = parse_agents(text) == [*found.listed, *added]
+        fits = parse_agents(text + addition) == [*found.listed, *added]
     except (AgentError, ValidationError):
         fits = False
     if not fits:
         raise AgentError(f"Can't extend {AGENTS_FILE} as it's laid out. Add this to its agents yourself:\n\n{entries}")
-    path.write_text(text, encoding="utf-8")
+    # Only ever appends, so a write that fails can't lose the agents already there.
+    with path.open("a", encoding="utf-8", newline="") as f:
+        f.write(addition)
 
 
 def _langgraph_files(repo: Path) -> Iterator[Path]:
@@ -97,7 +117,9 @@ def _langgraph_files(repo: Path) -> Iterator[Path]:
         subfolders[:] = sorted(
             name
             for name in subfolders
-            if not name.startswith(".") and name not in SKIPPED_FOLDERS and not (folder / name / "pyvenv.cfg").exists()
+            if not name.startswith(".")
+            and name not in SKIPPED_FOLDERS
+            and not os.path.exists(folder / name / "pyvenv.cfg")
         )
         if LANGGRAPH_FILE in files:
             yield folder / LANGGRAPH_FILE

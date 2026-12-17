@@ -20,7 +20,7 @@ Find the agents in your own repository:
 uv run gg-eval find --repo path/to/your/repo
 ```
 
-It looks through the whole repository for graphs listed in a `langgraph.json`, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It only reads files and never runs your code. Save the agents you want by name:
+It looks through the whole repository for graphs listed in a `langgraph.json`, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages and folders that start with a dot. It only reads files and never runs your code. Save the agents you want by name:
 
 ```sh
 uv run gg-eval add research claude-code --repo path/to/your/repo

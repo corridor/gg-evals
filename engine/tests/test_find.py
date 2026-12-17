@@ -1,7 +1,9 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
@@ -47,12 +49,48 @@ def test_skips_installed_code(tmp_path):
 
 
 def test_says_what_it_cannot_use_and_goes_on(tmp_path):
-    files = {"a": "{", "b": '{"graphs": []}', "c": graphs(chat="./chat.ts:graph", agent="a.py:graph")}
+    odd = {"chat": "./chat.ts:graph", "old": "./chat.cjs", "bare": "a.py", "team:faq": "a.py:graph"}
+    files = {"a": "{", "b": '{"graphs": []}', "c": graphs(**odd, agent="a.py:graph")}
     write(tmp_path, {f"{folder}/langgraph.json": text for folder, text in files.items()})
     found = find_agents(tmp_path)
     assert [a.name for a in found.new] == ["agent"]
-    broken, wrong, javascript = found.problems
-    assert "a/langgraph.json" in broken and "b/langgraph.json" in wrong and "chat in c/langgraph.json" in javascript
+    said = ["a/langgraph.json", "b/langgraph.json", "chat in c", "old in c", "bare in c", "team:faq in c"]
+    assert len(found.problems) == len(said)
+    assert all(words in problem for words, problem in zip(said, found.problems, strict=True))
+    assert "JavaScript" in found.problems[2] and "JavaScript" in found.problems[3]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_links(tmp_path):
+    write(tmp_path, {"repo/CLAUDE.md": "x"})
+    repo = tmp_path / "repo"
+    (repo / "langgraph.json").symlink_to(tmp_path / "gone")
+    (repo / "gg-eval.yaml").symlink_to(tmp_path / "elsewhere.yaml")
+    found = find_agents(repo)
+    assert [a.name for a in found.new] == ["claude-code"] and "langgraph.json" in found.problems[0]
+    with pytest.raises(AgentError, match="is a link"):
+        add_agents(repo, ["claude-code"])
+    assert not (tmp_path / "elsewhere.yaml").exists()
+
+
+def test_add_only_appends(tmp_path):
+    before = b"agents:\r\n- {name: a, type: claude-code, model: m}\r\n\r\n"
+    (tmp_path / "gg-eval.yaml").write_bytes(before)
+    write(tmp_path, {"langgraph.json": graphs(agent="a.py:graph")})
+    add_agents(tmp_path, ["agent"])
+    after = (tmp_path / "gg-eval.yaml").read_bytes()
+    assert after.startswith(before) and after.count(b"\n") == after.count(b"\r\n")
+    assert [a.name for a in load_agents(tmp_path)] == ["a", "agent"]
+
+
+def test_folder_stays_inside_the_repository():
+    def folder(value: str) -> str:
+        return LangGraphAgent(name="a", type="langgraph", graph="g", folder=value).folder
+
+    assert folder("apps/old/../support/") == "apps/support"
+    for outside in ("../other", "apps/../../other", "/etc"):
+        with pytest.raises(ValidationError, match="inside the repository"):
+            folder(outside)
 
 
 @pytest.mark.parametrize(
@@ -123,7 +161,7 @@ def test_commands(tmp_path):
     repo = ["--repo", str(tmp_path)]
     result = CliRunner().invoke(app, ["find", *repo])
     assert result.exit_code == 0
-    assert "LangGraph, agent in app/langgraph.json" in result.output and "gg-eval add agent" in result.output
+    assert "LangGraph, agent in app/langgraph.json" in result.output and "gg-eval add NAME" in result.output
     assert CliRunner().invoke(app, ["add", "agent", *repo]).exit_code == 0
     assert "already in gg-eval.yaml" in CliRunner().invoke(app, ["find", *repo]).output
     assert CliRunner().invoke(app, ["add", "agent", *repo]).exit_code == 1

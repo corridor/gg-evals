@@ -1,4 +1,3 @@
-import shlex
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -66,8 +65,8 @@ def find(repo: Repo = Path(".")) -> None:
     if not rows:
         typer.echo("No agents found.")
     if found.new:
-        where = "" if repo == Path(".") else f" --repo {shlex.quote(str(repo))}"
-        typer.echo(f"\nTo save one to {AGENTS_FILE}: gg-eval add {shlex.quote(found.new[0].name)}{where}")
+        same_repo = "" if repo == Path(".") else ", with the same --repo"
+        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.")
     typer.echo(
         f"gg-eval only finds graphs in langgraph.json and Claude Code so far. Add others to {AGENTS_FILE} by hand."
     )

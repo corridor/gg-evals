@@ -1,9 +1,11 @@
 """The agents listed in a repository's gg-eval.yaml, and how each kind is asked a question."""
 
 import json
+import os
+import posixpath
 import shutil
 from collections.abc import Awaitable, Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Annotated, Literal
 
 import yaml
@@ -39,6 +41,14 @@ class _RunsInPython(BaseModel):
     folder: str = Field(default=".", description="Where in the repository the agent runs. Other paths start there")
     python: str | None = Field(default=None, description="The interpreter to use. Defaults to the nearest .venv")
 
+    @field_validator("folder")
+    @classmethod
+    def _inside_the_repository(cls, folder: str) -> str:
+        folder = posixpath.normpath(PurePath(folder).as_posix())
+        if folder.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
+            raise ValueError("must be a folder inside the repository")
+        return folder
+
 
 class PythonAgent(_RunsInPython):
     type: Literal["python"]
@@ -65,7 +75,8 @@ class LangGraphFile(BaseModel):
 
 
 def is_javascript(entry: str) -> bool:
-    return Path(entry.rpartition(":")[0]).suffix in (".ts", ".tsx", ".js", ".mjs")
+    file = entry.rpartition(":")[0] or entry
+    return Path(file).suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 
 
 class LangGraphAgent(_RunsInPython):
@@ -182,17 +193,17 @@ class AgentsFile(BaseModel):
         return agents
 
 
-def claude_files(repo: Path) -> dict[str, bytes]:
+def claude_paths(repo: Path) -> list[Path]:
     root = repo.resolve()
     paths = [repo / name for name in CLAUDE_FILES]
     for folder in CLAUDE_FOLDERS:
         paths += sorted((repo / folder).rglob("*"))
     # A link to somewhere outside the repository is not part of the agent.
-    return {
-        p.relative_to(repo).as_posix(): p.read_bytes()
-        for p in paths
-        if p.is_file() and p.resolve().is_relative_to(root)
-    }
+    return [p for p in paths if os.path.isfile(p) and p.resolve().is_relative_to(root)]
+
+
+def claude_files(repo: Path) -> dict[str, bytes]:
+    return {p.relative_to(repo).as_posix(): p.read_bytes() for p in claude_paths(repo)}
 
 
 def load_agents(repo: Path) -> list[Agent]:
