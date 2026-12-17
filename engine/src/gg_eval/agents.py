@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
+from dotenv import dotenv_values
+from inspect_ai.model import ModelUsage
 from inspect_ai.util import subprocess
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -14,6 +16,7 @@ from gg_eval import gg_login
 from gg_eval.gg_login import Answer
 
 AGENTS_FILE = "gg-eval.yaml"
+LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
 
@@ -38,25 +41,96 @@ class PythonAgent(BaseModel):
     python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
 
     def connect(self, repo: Path) -> Ask:
-        command = [self._interpreter(repo), str(RUNNER), self.entry]
+        return _ask_python(self, repo, "python", self.entry)
 
-        async def ask(question: str) -> Answer:
-            result = await subprocess(command, input=json.dumps(question), cwd=repo, timeout=TASK_TIMEOUT_S)
-            if not result.success:
-                raise AgentError(f"{self.name} failed:\n{result.stderr.strip()[-2000:]}")
-            return Answer(json.loads(result.stdout))
 
-        return ask
+class LangGraphEntry(BaseModel):
+    path: str
 
-    def _interpreter(self, repo: Path) -> str:
-        if self.python:
-            return str(repo / self.python) if len(Path(self.python).parts) > 1 else self.python
-        for path in (repo / ".venv/bin/python", repo / ".venv/Scripts/python.exe"):
-            if path.exists():
-                return str(path)
-        if found := shutil.which("python3") or shutil.which("python"):
-            return found
-        raise AgentError(f"No Python found for {self.name}. Set `python` in {AGENTS_FILE}.")
+
+class LangGraphFile(BaseModel):
+    """The parts of langgraph.json that decide how a graph is loaded."""
+
+    graphs: dict[str, str | LangGraphEntry] = {}
+    dependencies: list[str] = []
+    env: dict[str, str] | str = {}
+
+
+class LangGraphAgent(BaseModel):
+    """A LangGraph graph. Deep Agents are LangGraph graphs too."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    type: Literal["langgraph"]
+    graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
+    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the repository's .venv")
+
+    def connect(self, repo: Path) -> Ask:
+        if ":" in self.graph:
+            return _ask_python(self, repo, "langgraph", self.graph)
+        path = repo / LANGGRAPH_FILE
+        if not path.exists():
+            raise AgentError(f"{self.name} needs a {LANGGRAPH_FILE}, or `graph` set to path/to/file.py:variable.")
+        config = LangGraphFile.model_validate_json(path.read_bytes())
+        graph = config.graphs.get(self.graph)
+        if graph is None:
+            names = ", ".join(config.graphs) or "none"
+            raise AgentError(f"No graph called {self.graph} in {LANGGRAPH_FILE}. It has: {names}.")
+        entry = graph if isinstance(graph, str) else graph.path
+        if Path(entry.rpartition(":")[0]).suffix in (".ts", ".tsx", ".js", ".mjs"):
+            raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
+        # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
+        folders = [str(repo / d) for d in config.dependencies if (repo / d).is_dir()]
+        env = config.env
+        if isinstance(env, str):
+            env = {k: v for k, v in dotenv_values(repo / env).items() if v is not None}
+        return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
+
+
+def _ask_python(
+    agent: PythonAgent | LangGraphAgent,
+    repo: Path,
+    kind: str,
+    entry: str,
+    *,
+    folders: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> Ask:
+    command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *(folders or [])]
+
+    async def ask(question: str) -> Answer:
+        result = await subprocess(command, input=json.dumps(question), cwd=repo, env=env, timeout=TASK_TIMEOUT_S)
+        if not result.success:
+            raise AgentError(f"{agent.name} failed:\n{result.stderr.strip()[-2000:]}")
+        answer = json.loads(result.stdout)
+        return Answer(answer["text"], _usage(answer["usage"]))
+
+    return ask
+
+
+def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
+    if agent.python:
+        return str(repo / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
+    for path in (repo / ".venv/bin/python", repo / ".venv/Scripts/python.exe"):
+        if path.exists():
+            return str(path)
+    if found := shutil.which("python3") or shutil.which("python"):
+        return found
+    raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
+
+
+def _usage(tokens: dict[str, int] | None) -> ModelUsage | None:
+    if tokens is None:
+        return None
+    read, written = tokens["cache_read"], tokens["cache_write"]
+    return ModelUsage(
+        input_tokens=tokens["input"] - read - written,
+        output_tokens=tokens["output"],
+        total_tokens=tokens["input"] + tokens["output"],
+        input_tokens_cache_read=read,
+        input_tokens_cache_write=written,
+    )
 
 
 class ClaudeCodeAgent(BaseModel):
@@ -76,7 +150,7 @@ class ClaudeCodeAgent(BaseModel):
         return ask
 
 
-Agent = Annotated[PythonAgent | ClaudeCodeAgent, Field(discriminator="type")]
+Agent = Annotated[PythonAgent | LangGraphAgent | ClaudeCodeAgent, Field(discriminator="type")]
 
 
 class AgentsFile(BaseModel):
