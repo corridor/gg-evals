@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from gg_eval.agents import AgentError, LangGraphAgent
+from gg_eval.agents import Agent, AgentError, LangGraphAgent
+from gg_eval.find import find_agents
 from gg_eval.gg_login import Answer
 
 # Shouts the last message back. Each call reports 12 tokens, 4 of them cached.
@@ -54,15 +55,14 @@ def repo(tmp_path):
     return tmp_path
 
 
+async def once(agent: Agent, repo: Path) -> Answer:
+    return await agent.connect(repo)("hello")
+
+
 def ask(repo: Path, code: str = "", graph: str = "app/agent.py:graph") -> Answer:
     with (repo / "app/agent.py").open("a") as f:
         f.write(code)
-    agent = LangGraphAgent(name="a", type="langgraph", graph=graph, python=sys.executable)
-
-    async def once() -> Answer:
-        return await agent.connect(repo)("hello")
-
-    return asyncio.run(once())
+    return asyncio.run(once(LangGraphAgent(name="a", type="langgraph", graph=graph, python=sys.executable), repo))
 
 
 def test_graph_answers_and_reports_its_tokens(repo):
@@ -70,6 +70,19 @@ def test_graph_answers_and_reports_its_tokens(repo):
     assert answer.text == "HELLO"
     assert answer.usage
     assert (answer.usage.input_tokens, answer.usage.input_tokens_cache_read, answer.usage.total_tokens) == (6, 4, 12)
+
+
+def test_found_graph_in_a_subfolder_runs(repo):
+    (repo / "app/langgraph.json").write_text(
+        json.dumps({"graphs": {"agent": "./agent.py:make"}, "dependencies": [".."], "env": ".env"})
+    )
+    (repo / "app/.env").write_text("GREETING=HI")
+    (repo / "app/agent.py").write_text(
+        GRAPH + "import os\ndef make():\n    assert os.environ['GREETING'] == 'HI'\n    return graph\n"
+    )
+    [agent] = find_agents(repo).new
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
 def test_deep_agent(repo):
