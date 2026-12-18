@@ -85,6 +85,33 @@ def test_found_graph_in_a_subfolder_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
+def test_found_python_agents_run(repo):
+    files = {
+        # In a package, with an import that only works as part of it.
+        "pkg/__init__.py": "",
+        "pkg/models.py": "from shout import Shout\n",
+        "pkg/bots/__init__.py": "",
+        "pkg/bots/deep.py": "from deepagents import create_deep_agent\nfrom ..models import Shout\n"
+        "agent = create_deep_agent(model=Shout())\n",
+        # In a folder that is only a package by where it is.
+        "loose/models.py": "from shout import Shout\n",
+        "loose/deep.py": "from deepagents import create_deep_agent\nfrom .models import Shout\n"
+        "loose_agent = create_deep_agent(model=Shout())\n",
+        # Next to a file it imports, and made by a function.
+        "scripts/quiet.py": "from shout import Shout\n",
+        "scripts/bot.py": "from deepagents import create_deep_agent\nimport quiet\n"
+        "def make():\n    return create_deep_agent(model=quiet.Shout())\n",
+    }
+    for name, code in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(code)
+    found = {a.name: a for a in find_agents(repo).new}
+    assert list(found) == ["graph", "loose_agent", "agent", "make"]
+    for name in ("loose_agent", "agent", "make"):
+        agent = found[name].model_copy(update={"python": sys.executable})
+        assert asyncio.run(once(agent, repo)).text == "HELLO"
+
+
 def test_deep_agent(repo):
     (repo / "deep.py").write_text(
         "from deepagents import create_deep_agent\nfrom shout import Shout\nagent = create_deep_agent(model=Shout())\n"

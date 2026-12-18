@@ -43,6 +43,28 @@ def load(entry: str):
     source, _, name = entry.rpartition(":")
     if not source.endswith(".py"):
         return getattr(importlib.import_module(source), name)
+    folder, file = os.path.split(os.path.abspath(source))
+    # Lets the file import the ones next to it, as `python file.py` would. Last, so nothing that already worked changes.
+    sys.path.append(folder)
+    try:
+        return getattr(load_file(source), name)
+    except ImportError as err:
+        if "relative import" not in str(err):
+            raise
+    # The file is part of a package, so it has to be imported as one.
+    package = [file.removesuffix(".py")]
+    while os.path.isfile(os.path.join(folder, "__init__.py")):
+        folder, parent = os.path.split(folder)
+        package.insert(0, parent)
+    here = os.path.relpath(os.path.abspath(source), os.getcwd())
+    if len(package) == 1 and not here.startswith(".."):
+        # No __init__.py, so it's a package only by where it is, starting from the folder the agent runs in.
+        folder, package = os.getcwd(), here.removesuffix(".py").split(os.sep)
+    sys.path.insert(0, folder)
+    return getattr(importlib.import_module(".".join(package).removesuffix(".__init__")), name)
+
+
+def load_file(source: str):
     module_name = "".join(c if c.isalnum() else "_" for c in source)
     spec = importlib.util.spec_from_file_location(module_name, source)
     if spec is None or spec.loader is None:
@@ -50,7 +72,7 @@ def load(entry: str):
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
-    return getattr(module, name)
+    return module
 
 
 def ask_function(function, question: str):

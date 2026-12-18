@@ -165,3 +165,78 @@ def test_commands(tmp_path):
     assert CliRunner().invoke(app, ["add", "agent", *repo]).exit_code == 0
     assert "already in gg-eval.yaml" in CliRunner().invoke(app, ["find", *repo]).output
     assert CliRunner().invoke(app, ["add", "agent", *repo]).exit_code == 1
+
+
+DEEP_AGENT = "from deepagents import create_deep_agent\nagent = create_deep_agent()\n"
+
+
+def test_finds_agents_in_python_code(tmp_path):
+    write(
+        tmp_path,
+        {
+            "agent.py": DEEP_AGENT,
+            "apps/research/pyproject.toml": "",
+            "apps/research/src/research/agent.py": DEEP_AGENT.replace("()", "(name='Research Lead')"),
+            "apps/research/src/research/graph.py": DEEP_AGENT,
+            "apps/research/tests/helpers.py": DEEP_AGENT,
+            "apps/research/src/research/test_agent.py": DEEP_AGENT,
+            "notes.py": "# create_deep_agent is covered in the docs\n",
+        },
+    )
+    found = find_agents(tmp_path)
+    assert found.new == [
+        LangGraphAgent(name="agent", type="langgraph", graph="agent.py:agent"),
+        LangGraphAgent(
+            name="Research-Lead", type="langgraph", graph="src/research/agent.py:agent", folder="apps/research"
+        ),
+        LangGraphAgent(
+            name="graph-agent", type="langgraph", graph="src/research/graph.py:agent", folder="apps/research"
+        ),
+    ]
+    assert found.about["Research-Lead"] == "Deep Agents, agent in apps/research/src/research/agent.py"
+    assert not found.problems and not found.out_of_reach
+
+    add_agents(tmp_path, ["agent", "graph-agent"])
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.listed] == ["agent", "graph-agent"] and [a.name for a in found.new] == [
+        "Research-Lead"
+    ]
+
+
+def test_a_graph_named_in_langgraph_json_is_not_found_again_in_its_file(tmp_path):
+    # Each file has two graphs: `agent`, which `get` also returns, and the one that `make` returns.
+    code = DEEP_AGENT + "def get():\n    return agent\ndef make():\n    return create_deep_agent()\n"
+    listed = {"graphs": {"one": "./a.py:make", "two": "pkg.b:get", "three": "c:agent"}, "dependencies": ["lib"]}
+    write(
+        tmp_path,
+        {
+            "langgraph.json": json.dumps(listed),
+            "a.py": code,
+            "src/pkg/b.py": code,
+            "lib/c/__init__.py": code,
+            "d.py": code,
+        },
+    )
+    found = find_agents(tmp_path)
+    graphs = [a.graph for a in found.new if isinstance(a, LangGraphAgent)]
+    assert graphs == ["one", "two", "three", "d.py:agent", "d.py:make"]
+
+    # Once saved, an agent isn't found again under any of its names, and the file's other one still is.
+    write(tmp_path, {"gg-eval.yaml": "agents:\n- {name: mine, type: langgraph, graph: 'd.py:get'}\n"})
+    found = find_agents(tmp_path)
+    assert [a.graph for a in found.new if isinstance(a, LangGraphAgent)] == ["one", "two", "three", "d.py:make"]
+
+
+def test_says_what_python_code_it_cannot_use(tmp_path):
+    write(
+        tmp_path,
+        {
+            "cli.py": "from deepagents import create_deep_agent\ndef main():\n    create_deep_agent().invoke(q)\n",
+            "template.py": "from deepagents import create_deep_agent\nagent = {% name %}\n",
+        },
+    )
+    found = find_agents(tmp_path)
+    assert found.new == [] and found.out_of_reach == ["cli.py: inside main()"]
+    assert "template.py" in found.problems[0]
+    output = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).output
+    assert "cli.py: inside main()" in output and "write a function" in output

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 import textwrap
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from gg_eval import find_python
 from gg_eval.agents import (
     AGENTS_FILE,
     LANGGRAPH_FILE,
@@ -26,8 +28,15 @@ from gg_eval.agents import (
     parse_agents,
 )
 
-# Other people's code. Virtual environments and folders that start with a dot are skipped too.
-SKIPPED_FOLDERS = {"node_modules", "site-packages"}
+# Other people's code, and tests, whose graphs aren't agents anyone wants scored. Virtual environments and folders
+# that start with a dot are skipped too.
+SKIPPED_FOLDERS = {"node_modules", "site-packages", "tests", "test"}
+
+# Where a Python project starts. An agent found in code runs from the nearest one.
+PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt")
+
+# Generated code. No one writes an agent in a file this long.
+LONGEST_FILE = 1_000_000
 
 # For a Claude Code agent whose repository doesn't name a model.
 CLAUDE_MODEL = "claude-sonnet-5-5"
@@ -36,17 +45,29 @@ CLAUDE_MODEL = "claude-sonnet-5-5"
 @dataclass
 class Found:
     new: list[Agent] = field(default_factory=list)
+    about: dict[str, str] = field(default_factory=dict)
+    """What each new agent is and where it was found, by its name."""
     listed: list[Agent] = field(default_factory=list)
     """Already in gg-eval.yaml."""
     problems: list[str] = field(default_factory=list)
+    out_of_reach: list[str] = field(default_factory=list)
+    """Agents that the code makes somewhere gg-eval can't get them from."""
 
 
 def find_agents(repo: Path) -> Found:
     found = Found(listed=load_agents(repo) if (repo / AGENTS_FILE).exists() else [])
     names = {a.name for a in found.listed}
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
+    # The file and variable of each graph in gg-eval.yaml, so that it isn't found again.
+    known = {
+        _target(repo / a.folder, a.graph) for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph
+    }
+    # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
+    # parts, such as subgraphs.
+    named: set[Path] = set()
+    files = list(_files(repo))
 
-    for path in _langgraph_files(repo):
+    for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
         shown = path.relative_to(repo).as_posix()
         try:
@@ -59,6 +80,8 @@ def find_agents(repo: Path) -> Found:
             continue
         for graph in config.graphs:
             entry = config.entry(graph)
+            if target := _target(path.parent, entry, config.dependencies):
+                named.add(target[0])
             if is_javascript(entry):
                 found.problems.append(f"{graph} in {shown} is written in JavaScript, which gg-eval can't run yet.")
             elif ":" not in entry:
@@ -70,11 +93,76 @@ def find_agents(repo: Path) -> Found:
                 name = _unused_name(graph, folder, names)
                 names.add(name)
                 found.new.append(LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix()))
+                found.about[name] = f"LangGraph, {graph} in {shown}"
+
+    for path in (f for f in files if f.suffix == ".py"):
+        if path.resolve() not in named:
+            _read_python(repo, path, found, names, known)
 
     if claude_paths(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
-        name = _unused_name("claude-code", Path(), names)
-        found.new.append(ClaudeCodeAgent(name=name, type="claude-code", model=_claude_model(repo)))
+        agent = ClaudeCodeAgent(
+            name=_unused_name("claude-code", Path(), names), type="claude-code", model=_claude_model(repo)
+        )
+        found.new.append(agent)
+        found.about[agent.name] = f"Claude Code, on {agent.model}"
     return found
+
+
+def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str] | None]) -> None:
+    shown = path.relative_to(repo).as_posix()
+    try:
+        # A link may lead out of the repository, or to something that isn't a file at all.
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > LONGEST_FILE:
+            return
+        source = path.read_bytes()
+        if not find_python.may_make_a_graph(source):
+            return
+        in_file = find_python.read(source)
+    except OSError as err:
+        found.problems.append(f"Can't read {shown}: {err.strerror}")
+        return
+    except (SyntaxError, ValueError, RecursionError):
+        running = ".".join(map(str, sys.version_info[:2]))
+        found.problems.append(f"Can't read {shown}: it isn't valid in Python {running}, which gg-eval is running on.")
+        return
+    home = next(
+        folder for folder in path.parents if folder == repo or any((folder / f).is_file() for f in PROJECT_FILES)
+    )
+    found.out_of_reach += [f"{shown}: {where}" for where in in_file.out_of_reach]
+    for in_code in in_file.agents:
+        variable, made = in_code.name, in_code.made
+        if any((path.resolve(), same) in known for same in (variable, *in_code.also)):
+            continue
+        # `agent` in research/agent.py is told apart by `research`, and `graph` in it by `agent`.
+        where = path.relative_to(repo).with_suffix("")
+        name = re.sub(r"[^\w.-]+", "-", made.name or "").strip("-") or variable
+        name = _unused_name(name, where.parent if where.name == name else where, names)
+        names.add(name)
+        found.new.append(
+            LangGraphAgent(
+                name=name,
+                type="langgraph",
+                graph=f"{path.relative_to(home).as_posix()}:{variable}",
+                folder=home.relative_to(repo).as_posix(),
+            )
+        )
+        found.about[name] = f"{made.label}, {variable} in {shown}"
+
+
+def _target(home: Path, entry: str, dependencies: list[str] | None = None) -> tuple[Path, str] | None:
+    """The file and variable that a graph's entry points to, if it's clear from the files alone."""
+    source, _, variable = entry.rpartition(":")
+    try:
+        if source.endswith(".py"):
+            return (home / source).resolve(), variable
+        for root in (home, home / "src", *(home / d for d in dependencies or [])) if source else ():
+            module = root.joinpath(*source.split("."))
+            for file in (module.parent / f"{module.name}.py", module / "__init__.py"):
+                if file.is_file():
+                    return file.resolve(), variable
+    except (OSError, RuntimeError):
+        pass
+    return None
 
 
 def add_agents(repo: Path, names: list[str]) -> None:
@@ -112,7 +200,8 @@ def add_agents(repo: Path, names: list[str]) -> None:
         f.write(addition)
 
 
-def _langgraph_files(repo: Path) -> Iterator[Path]:
+def _files(repo: Path) -> Iterator[Path]:
+    """Every langgraph.json and Python file that could belong to the repository's own agents."""
     for folder, subfolders, files in repo.walk():
         subfolders[:] = sorted(
             name
@@ -121,8 +210,13 @@ def _langgraph_files(repo: Path) -> Iterator[Path]:
             and name not in SKIPPED_FOLDERS
             and not os.path.exists(folder / name / "pyvenv.cfg")
         )
-        if LANGGRAPH_FILE in files:
-            yield folder / LANGGRAPH_FILE
+        for name in sorted(files):
+            if name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name)):
+                yield folder / name
+
+
+def _is_test(name: str) -> bool:
+    return name.startswith("test_") or name.endswith("_test.py") or name in ("tests.py", "conftest.py")
 
 
 def _unused_name(name: str, folder: Path, used: set[str]) -> str:

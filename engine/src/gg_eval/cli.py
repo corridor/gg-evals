@@ -42,7 +42,7 @@ Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=
 @app.command()
 def find(repo: Repo = Path(".")) -> None:
     """Find the agents in your repository. This only reads files."""
-    from gg_eval.agents import AGENTS_FILE, AgentError, ClaudeCodeAgent, LangGraphAgent
+    from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import find_agents
 
     try:
@@ -52,11 +52,7 @@ def find(repo: Repo = Path(".")) -> None:
         raise typer.Exit(1) from None
 
     rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
-    for a in found.new:
-        if isinstance(a, LangGraphAgent):
-            rows.append((a.name, f"LangGraph, {a.graph} in {(Path(a.folder) / 'langgraph.json').as_posix()}"))
-        elif isinstance(a, ClaudeCodeAgent):
-            rows.append((a.name, f"Claude Code, on {a.model}"))
+    rows += [(a.name, found.about[a.name]) for a in found.new]
     width = max((len(name) for name, _ in rows), default=0) + 2
     for name, about in rows:
         typer.echo(f"{name:<{width}}{about}")
@@ -64,11 +60,19 @@ def find(repo: Repo = Path(".")) -> None:
         typer.echo(problem)
     if not rows:
         typer.echo("No agents found.")
+    if found.out_of_reach:
+        typer.echo("\ngg-eval also found agents that it can't run as they are:")
+        for where in found.out_of_reach:
+            typer.echo(f"  {where}")
+        typer.echo(
+            f"To run one, write a function that takes no arguments and returns the agent, then add it to {AGENTS_FILE}"
+            " by hand."
+        )
     if found.new:
         same_repo = "" if repo == Path(".") else ", with the same --repo"
         typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.")
     typer.echo(
-        f"gg-eval only finds graphs in langgraph.json and Claude Code so far. Add others to {AGENTS_FILE} by hand."
+        f"gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to {AGENTS_FILE} by hand."
     )
 
 
