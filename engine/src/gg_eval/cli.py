@@ -56,24 +56,31 @@ def find(repo: Repo = Path(".")) -> None:
     width = max((len(name) for name, _ in rows), default=0) + 2
     for name, about in rows:
         typer.echo(f"{name:<{width}}{about}")
-    for problem in found.problems:
-        typer.echo(problem)
     if not rows:
-        typer.echo("No agents found.")
+        typer.echo("No agents found that gg-eval can run.")
     if found.out_of_reach:
-        typer.echo("\ngg-eval also found agents that it can't run as they are:")
-        for where in found.out_of_reach:
-            typer.echo(f"  {where}")
-        typer.echo(
-            f"To run one, write a function that takes no arguments and returns the agent, then add it to {AGENTS_FILE}"
-            " by hand."
+        typer.echo("\nCode that builds an agent, but not one gg-eval can run as it is:")
+        places = [(f"{o.file}:{o.line}", o.why) for o in found.out_of_reach]
+        width = max(len(place) for place, _ in places) + 2
+        for place, why in places:
+            typer.echo(f"  {place:<{width}}{why}")
+
+    # The results are above. What follows is advice, kept apart so that the results can be piped somewhere.
+    for problem in found.problems:
+        typer.echo(problem, err=True)
+    same_repo = "" if repo == Path(".") else ", with the same --repo"
+    if any(o.needs_a_function for o in found.out_of_reach):
+        hint = (
+            "To run one that is built inside other code, write a function that takes no arguments and returns the"
+            f" agent, then run `gg-eval find` again{same_repo}. If it isn't listed then, add it to {AGENTS_FILE} as"
+            " `graph: path/to/file.py:function`."
         )
+        typer.echo(f"\n{hint}", err=True)
     if found.new:
-        same_repo = "" if repo == Path(".") else ", with the same --repo"
-        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.")
-    typer.echo(
-        f"gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to {AGENTS_FILE} by hand."
-    )
+        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.", err=True)
+    else:
+        so_far = "gg-eval finds LangGraph, Deep Agents and Claude Code agents so far."
+        typer.echo(f"\n{so_far} Add others to {AGENTS_FILE} yourself.", err=True)
 
 
 @app.command()

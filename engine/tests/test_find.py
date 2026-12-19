@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
-from gg_eval.find import add_agents, find_agents
+from gg_eval.find import OutOfReach, add_agents, find_agents
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -236,7 +236,134 @@ def test_says_what_python_code_it_cannot_use(tmp_path):
         },
     )
     found = find_agents(tmp_path)
-    assert found.new == [] and found.out_of_reach == ["cli.py: inside main()"]
+    assert found.new == [] and found.out_of_reach == [OutOfReach("cli.py", 3, "inside main()", True)]
     assert "template.py" in found.problems[0]
-    output = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).output
-    assert "cli.py: inside main()" in output and "write a function" in output
+
+    # The results go to one place, and the problems and advice to another.
+    result = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert result.stdout.splitlines() == [
+        "No agents found that gg-eval can run.",
+        "",
+        "Code that builds an agent, but not one gg-eval can run as it is:",
+        "  cli.py:3  inside main()",
+    ]
+    assert "template.py" in result.stderr and "write a function" in result.stderr
+
+
+def test_advice_fits_what_was_found(tmp_path):
+    state = "from langgraph.graph import StateGraph\nclass State(TypedDict):\n    n: int\n"
+    write(tmp_path, {"flow.py": state + "flow = StateGraph(State).compile()"})
+    [where] = find_agents(tmp_path).out_of_reach
+    assert (where.file, where.line, where.needs_a_function) == ("flow.py", 4, False) and "`messages`" in where.why
+    # A function wouldn't help with this one.
+    assert "write a function" not in CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).stderr
+
+    # The function that the advice asks for is found, so nothing has to be written by hand.
+    write(
+        tmp_path,
+        {"bot.py": "from deepagents import create_deep_agent\ndef build(model):\n    return create_deep_agent()\n"},
+    )
+    assert "write a function" in CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).stderr
+    with (tmp_path / "bot.py").open("a") as f:
+        f.write("def research():\n    return build('a model')\n")
+    assert [a.name for a in find_agents(tmp_path).new] == ["research"]
+
+
+def test_links_and_paths_that_lead_nowhere_are_passed_over(tmp_path):
+    repo = write(
+        tmp_path / "repo", {"agent.py": DEEP_AGENT, "langgraph.json": '{"graphs": {"a": "bad\\u0000.py:agent"}}'}
+    )
+    (repo / "loop.py").symlink_to(repo / "loop.py")
+    assert [a.name for a in find_agents(repo).new] == ["a", "agent"]
+
+
+def test_files_outside_the_repository_are_not_read(tmp_path):
+    outside = write(tmp_path / "outside", {"langgraph.json": graphs(secret="a.py:graph"), "gg-eval.yaml": "agents: []"})
+    write(outside, {"settings.json": '{"model": "theirs"}'})
+    repo = write(tmp_path / "repo", {"app/CLAUDE.md": "", "CLAUDE.md": "Be brief."})
+    (repo / "app/langgraph.json").symlink_to(outside / "langgraph.json")
+    # The folder is the link, and the file in it is an ordinary one.
+    (repo / ".claude").symlink_to(outside)
+    found = find_agents(repo)
+    assert [a.name for a in found.new] == ["claude-code"] and found.about["claude-code"].endswith("claude-sonnet-5-5")
+    assert found.problems == ["Didn't read app/langgraph.json: it's a link to a file outside the repository."]
+
+    (repo / "gg-eval.yaml").symlink_to(outside / "gg-eval.yaml")
+    with pytest.raises(AgentError, match="outside the repository"):
+        find_agents(repo)
+
+    # A link that stays inside is the repository's own file.
+    (repo / "app/langgraph.json").unlink()
+    (repo / "gg-eval.yaml").unlink()
+    write(repo, {"shared/langgraph.json": graphs(agent="a.py:graph")})
+    (repo / "app/langgraph.json").symlink_to(repo / "shared/langgraph.json")
+    assert [a.name for a in find_agents(repo).new] == ["agent", "shared-agent", "claude-code"]
+
+
+def test_an_agent_runs_from_the_folder_with_its_own_environment(tmp_path):
+    write(tmp_path, {"apps/research/agent.py": DEEP_AGENT, "apps/research/.venv/pyvenv.cfg": ""})
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent) and (agent.folder, agent.graph) == ("apps/research", "agent.py:agent")
+
+
+def test_names_can_be_given_to_add(tmp_path):
+    write(
+        tmp_path,
+        {
+            "x/agent.py": DEEP_AGENT,
+            "-demo/agent.py": DEEP_AGENT,
+            "langgraph.json": graphs(**{"-a": "a.py:g", "agent": "a.py:h"}),
+        },
+    )
+    names = [a.name for a in find_agents(tmp_path).new]
+    assert names == ["a", "agent", "demo-agent", "x-agent"]
+    assert CliRunner().invoke(app, ["add", *names, "--repo", str(tmp_path)]).exit_code == 0
+
+
+def test_a_graph_that_cannot_be_used_does_not_hide_the_rest_of_its_file(tmp_path):
+    write(tmp_path, {"langgraph.json": graphs(**{"chat:bad": "./a.py:agent"}), "a.py": DEEP_AGENT})
+    assert [a.graph for a in find_agents(tmp_path).new if isinstance(a, LangGraphAgent)] == ["a.py:agent"]
+
+
+def test_a_module_is_looked_for_where_python_would_find_it(tmp_path):
+    listed = {"graphs": {"bot": "bot:agent", "tool": "tool:agent"}, "dependencies": ["lib"]}
+    files = {"src/bot.py": DEEP_AGENT, "lib/bot.py": DEEP_AGENT, "tool.py": DEEP_AGENT, "tool/__init__.py": DEEP_AGENT}
+    write(tmp_path, files | {"langgraph.json": json.dumps(listed)})
+    graphs = [a.graph for a in find_agents(tmp_path).new if isinstance(a, LangGraphAgent)]
+    # In a folder that langgraph.json adds before one that only an installed project has, and a package before a file.
+    assert graphs == ["bot", "tool", "tool.py:agent", "src/bot.py:agent"]
+
+
+def test_a_graph_saved_by_its_file_is_not_offered_again_by_its_name(tmp_path):
+    saved = "agents:\n- {name: mine, type: langgraph, graph: 'bot.py:agent'}\n"
+    write(
+        tmp_path,
+        {"langgraph.json": graphs(prod="bot.py:agent", bad="bot.py:"), "bot.py": DEEP_AGENT, "gg-eval.yaml": saved},
+    )
+    found = find_agents(tmp_path)
+    assert found.new == [] and "bad in langgraph.json doesn't name a variable" in found.problems[0]
+
+
+def test_agents_file_that_is_not_text(tmp_path):
+    (tmp_path / "gg-eval.yaml").write_bytes(b"agents: \xff")
+    with pytest.raises(AgentError, match="UTF-8"):
+        find_agents(tmp_path)
+    (tmp_path / "gg-eval.yaml").unlink()
+    (tmp_path / "gg-eval.yaml").mkdir()
+    with pytest.raises(AgentError, match="Can't read gg-eval.yaml"):
+        find_agents(tmp_path)
+
+
+def test_graphs_gg_eval_cannot_place_are_each_their_own(tmp_path):
+    # Both are in packages that are installed somewhere else, so neither is known to be the other.
+    saved = "agents:\n- {name: mine, type: langgraph, graph: 'theirs.a:agent'}\n"
+    write(tmp_path, {"langgraph.json": graphs(other="theirs.b:agent"), "gg-eval.yaml": saved})
+    assert [a.name for a in find_agents(tmp_path).new] == ["other"]
+
+
+def test_a_package_is_found_before_a_folder_of_the_same_name(tmp_path):
+    listed = {"graphs": {"bot": "pkg.bot:agent"}, "dependencies": ["lib"]}
+    files = {"pkg/bot.py": DEEP_AGENT, "lib/pkg/__init__.py": "", "lib/pkg/bot.py": DEEP_AGENT}
+    write(tmp_path, files | {"langgraph.json": json.dumps(listed)})
+    graphs = [a.graph for a in find_agents(tmp_path).new if isinstance(a, LangGraphAgent)]
+    assert graphs == ["bot", "pkg/bot.py:agent"]

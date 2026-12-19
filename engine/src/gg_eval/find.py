@@ -33,13 +33,24 @@ from gg_eval.agents import (
 SKIPPED_FOLDERS = {"node_modules", "site-packages", "tests", "test"}
 
 # Where a Python project starts. An agent found in code runs from the nearest one.
-PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt")
+PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt", ".venv/pyvenv.cfg")
 
 # Generated code. No one writes an agent in a file this long.
 LONGEST_FILE = 1_000_000
 
 # For a Claude Code agent whose repository doesn't name a model.
 CLAUDE_MODEL = "claude-sonnet-5-5"
+
+
+@dataclass(frozen=True)
+class OutOfReach:
+    """Code that makes an agent somewhere gg-eval can't get it from, or one that it can't run."""
+
+    file: str
+    line: int
+    why: str
+    needs_a_function: bool
+    """Whether a function that returns the agent would let gg-eval run it."""
 
 
 @dataclass
@@ -50,8 +61,7 @@ class Found:
     listed: list[Agent] = field(default_factory=list)
     """Already in gg-eval.yaml."""
     problems: list[str] = field(default_factory=list)
-    out_of_reach: list[str] = field(default_factory=list)
-    """Agents that the code makes somewhere gg-eval can't get them from."""
+    out_of_reach: list[OutOfReach] = field(default_factory=list)
 
 
 def find_agents(repo: Path) -> Found:
@@ -59,9 +69,8 @@ def find_agents(repo: Path) -> Found:
     names = {a.name for a in found.listed}
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
     # The file and variable of each graph in gg-eval.yaml, so that it isn't found again.
-    known = {
-        _target(repo / a.folder, a.graph) for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph
-    }
+    saved = [a for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph]
+    known = {target for a in saved if (target := _target(repo / a.folder, a.graph))}
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
@@ -70,6 +79,9 @@ def find_agents(repo: Path) -> Found:
     for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
         shown = path.relative_to(repo).as_posix()
+        if _leads_outside(repo, path):
+            found.problems.append(f"Didn't read {shown}: it's a link to a file outside the repository.")
+            continue
         try:
             config = LangGraphFile.model_validate_json(path.read_bytes())
         except ValidationError as err:
@@ -80,23 +92,28 @@ def find_agents(repo: Path) -> Found:
             continue
         for graph in config.graphs:
             entry = config.entry(graph)
-            if target := _target(path.parent, entry, config.dependencies):
-                named.add(target[0])
             if is_javascript(entry):
                 found.problems.append(f"{graph} in {shown} is written in JavaScript, which gg-eval can't run yet.")
-            elif ":" not in entry:
+                continue
+            if not all(entry.rpartition(":")):
                 found.problems.append(f"{graph} in {shown} doesn't name a variable, as in path/to/file.py:variable.")
-            elif ":" in graph:
+                continue
+            if ":" in graph:
                 # In gg-eval.yaml a colon means path/to/file.py:variable.
                 found.problems.append(f"{graph} in {shown} has a colon in its name, which gg-eval can't run.")
-            elif (folder, graph) not in graphs:
+                continue
+            if target := _target(path.parent, entry, config.dependencies):
+                named.add(target[0])
+            # Not when gg-eval.yaml has it already, under this name or as the file and variable themselves.
+            if (folder, graph) not in graphs and target not in known:
                 name = _unused_name(graph, folder, names)
                 names.add(name)
                 found.new.append(LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix()))
                 found.about[name] = f"LangGraph, {graph} in {shown}"
 
     for path in (f for f in files if f.suffix == ".py"):
-        if path.resolve() not in named:
+        # A link may lead out of the repository, to itself, or to something that isn't a file at all.
+        if not path.is_symlink() and path.resolve() not in named:
             _read_python(repo, path, found, names, known)
 
     if claude_paths(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
@@ -108,11 +125,10 @@ def find_agents(repo: Path) -> Found:
     return found
 
 
-def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str] | None]) -> None:
+def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str]]) -> None:
     shown = path.relative_to(repo).as_posix()
     try:
-        # A link may lead out of the repository, or to something that isn't a file at all.
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > LONGEST_FILE:
+        if not path.is_file() or path.stat().st_size > LONGEST_FILE:
             return
         source = path.read_bytes()
         if not find_python.may_make_a_graph(source):
@@ -121,14 +137,17 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
     except OSError as err:
         found.problems.append(f"Can't read {shown}: {err.strerror}")
         return
-    except (SyntaxError, ValueError, RecursionError):
+    except RecursionError:
+        found.problems.append(f"Can't read {shown}: its code is nested too deeply.")
+        return
+    except (SyntaxError, ValueError):
         running = ".".join(map(str, sys.version_info[:2]))
         found.problems.append(f"Can't read {shown}: it isn't valid in Python {running}, which gg-eval is running on.")
         return
     home = next(
         folder for folder in path.parents if folder == repo or any((folder / f).is_file() for f in PROJECT_FILES)
     )
-    found.out_of_reach += [f"{shown}: {where}" for where in in_file.out_of_reach]
+    found.out_of_reach += [OutOfReach(shown, o.line, o.why, o.needs_a_function) for o in in_file.out_of_reach]
     for in_code in in_file.agents:
         variable, made = in_code.name, in_code.made
         if any((path.resolve(), same) in known for same in (variable, *in_code.also)):
@@ -155,14 +174,29 @@ def _target(home: Path, entry: str, dependencies: list[str] | None = None) -> tu
     try:
         if source.endswith(".py"):
             return (home / source).resolve(), variable
-        for root in (home, home / "src", *(home / d for d in dependencies or [])) if source else ():
+        # In the order that Python looks when the agent is run, then where a project that is installed keeps its code.
+        # Python takes a package with an __init__.py before a folder that is one only by where it is.
+        loose = None
+        for root in (home, *(home / d for d in dependencies or []), home / "src") if source else ():
             module = root.joinpath(*source.split("."))
-            for file in (module.parent / f"{module.name}.py", module / "__init__.py"):
+            for file in (module / "__init__.py", module.parent / f"{module.name}.py"):
                 if file.is_file():
-                    return file.resolve(), variable
+                    packages = [folder for folder in file.parents if root in folder.parents]
+                    if all((folder / "__init__.py").is_file() for folder in packages):
+                        return file.resolve(), variable
+                    loose = loose or (file.resolve(), variable)
+        return loose
+    except (OSError, RuntimeError, ValueError):
+        # A link that leads to itself, or a path that the system won't take.
+        return None
+
+
+def _leads_outside(repo: Path, path: Path) -> bool:
+    """Whether a file is reached by a link that leaves the repository, where the files aren't its own to show."""
+    try:
+        return not path.resolve().is_relative_to(repo.resolve())
     except (OSError, RuntimeError):
-        pass
-    return None
+        return True
 
 
 def add_agents(repo: Path, names: list[str]) -> None:
@@ -209,6 +243,8 @@ def _files(repo: Path) -> Iterator[Path]:
             if not name.startswith(".")
             and name not in SKIPPED_FOLDERS
             and not os.path.exists(folder / name / "pyvenv.cfg")
+            # Windows has links to folders that aren't called links, and may lead out of the repository.
+            and not os.path.isjunction(folder / name)
         )
         for name in sorted(files):
             if name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name)):
@@ -222,14 +258,16 @@ def _is_test(name: str) -> bool:
 def _unused_name(name: str, folder: Path, used: set[str]) -> str:
     """Graphs in a monorepo are often all called `agent`, so as much of the folder as it takes tells them apart."""
     parts = [*folder.parts, name]
-    names = ("-".join(parts[i:]) for i in reversed(range(len(parts))))
-    numbered = (f"{name}-{n}" for n in count(2))
+    # A name that starts with a dash would be taken for an option of `gg-eval add`.
+    names = ("-".join(parts[i:]).lstrip("-") or "agent" for i in reversed(range(len(parts))))
+    numbered = (f"{name.lstrip('-') or 'agent'}-{n}" for n in count(2))
     return next(n for n in chain(names, numbered) if n not in used)
 
 
 def _claude_model(repo: Path) -> str:
+    settings = repo / ".claude/settings.json"
     try:
-        model = json.loads((repo / ".claude/settings.json").read_bytes())["model"]
+        model = None if _leads_outside(repo, settings) else json.loads(settings.read_bytes())["model"]
     except (OSError, ValueError, KeyError, TypeError):
         return CLAUDE_MODEL
     # gg-login refuses Claude Code's suffix for the longer context window.

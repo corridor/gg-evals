@@ -197,7 +197,8 @@ def claude_paths(repo: Path) -> list[Path]:
     root = repo.resolve()
     paths = [repo / name for name in CLAUDE_FILES]
     for folder in CLAUDE_FOLDERS:
-        paths += sorted((repo / folder).rglob("*"))
+        if (repo / folder).resolve().is_relative_to(root):
+            paths += sorted((repo / folder).rglob("*"))
     # A link to somewhere outside the repository is not part of the agent.
     return [p for p in paths if os.path.isfile(p) and p.resolve().is_relative_to(root)]
 
@@ -210,7 +211,14 @@ def load_agents(repo: Path) -> list[Agent]:
     path = repo / AGENTS_FILE
     if not path.exists():
         raise AgentError(f"No {AGENTS_FILE} in {repo.resolve()}. `gg-eval find` looks for agents to put in one.")
-    return parse_agents(path.read_text(encoding="utf-8"))
+    if path.is_symlink() and not path.resolve().is_relative_to(repo.resolve()):
+        raise AgentError(f"{AGENTS_FILE} is a link to a file outside the repository, so gg-eval won't read it.")
+    try:
+        return parse_agents(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise AgentError(f"{AGENTS_FILE} isn't text in UTF-8.") from None
+    except OSError as err:
+        raise AgentError(f"Can't read {AGENTS_FILE}: {err.strerror}") from None
 
 
 def parse_agents(text: str) -> list[Agent]:
