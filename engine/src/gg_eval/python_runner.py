@@ -7,11 +7,13 @@ needs, and must not import gg_eval. Reads the question from stdin and writes the
 import asyncio
 import contextlib
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
 import os
 import sys
+import traceback
 import uuid
 
 NOBODY_THERE = "Nobody is there to continue it during an eval."
@@ -43,14 +45,149 @@ def load(entry: str):
     source, _, name = entry.rpartition(":")
     if not source.endswith(".py"):
         return getattr(importlib.import_module(source), name)
+    folder = os.path.realpath(os.path.dirname(source) or ".")
+    file = os.path.join(folder, os.path.basename(source))
+    finds_neighbours = False
+    while True:
+        # By itself first, so that a file which loads that way is never loaded any other way.
+        try:
+            return getattr(load_file(source), name)
+        except ImportError as err:
+            if not raised_in(err, file):
+                raise
+            if "relative import" in str(err):
+                break
+            missing = (err.name or "").partition(".")[0]
+            if finds_neighbours or not missing or not is_next_to(folder, missing):
+                raise
+            # The file imports one next to it, as it could if it were run with `python file.py`.
+            sys.meta_path.append(LastResort(folder))
+            finds_neighbours = True
+    # The file is part of a package, so Python has to import it as one.
+    module = name_in_package(folder, file)
+    if module is None:
+        raise ImportError(
+            f"{source} uses relative imports, but Python can't import its folder as a package from here. "
+            "Another module may already have the folder's name."
+        )
+    return getattr(importlib.import_module(module), name)
+
+
+def load_file(source: str):
     module_name = "".join(c if c.isalnum() else "_" for c in source)
     spec = importlib.util.spec_from_file_location(module_name, source)
     if spec is None or spec.loader is None:
         raise ImportError(f"Can't load {source}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return getattr(module, name)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[module_name]
+        raise
+    return module
+
+
+class LastResort:
+    """Finds modules in one folder, and only when Python found them nowhere else, so that nothing it finds changes."""
+
+    def __init__(self, folder, only=None):
+        self.folder, self.only = folder, only
+
+    def find_spec(self, name, path=None, target=None):
+        if path is None and self.only in (None, name):
+            return importlib.machinery.PathFinder.find_spec(name, [self.folder])
+        return None
+
+
+def raised_in(err: BaseException, file: str) -> bool:
+    """Whether it was a line of this file that failed, and not one in something that it imports."""
+    frames = traceback.extract_tb(err.__traceback__)
+    return bool(frames) and same_place(frames[-1].filename, file)
+
+
+def is_next_to(folder: str, module: str) -> bool:
+    return os.path.isfile(os.path.join(folder, f"{module}.py")) or os.path.isdir(os.path.join(folder, module))
+
+
+def name_in_package(folder: str, file: str):
+    """The name under which Python imports this very file, or None if there isn't one.
+
+    Each part of the name is checked to lead to the file's own folders before anything is imported, because a package
+    that is installed under the same name would otherwise be run in its place.
+    """
+    module = os.path.basename(file)[: -len(".py")]
+    # Python loads an __init__.py as a package already, and a dot can't be part of a module's name.
+    if module == "__init__" or "." in module:
+        return None
+    folders = [folder]
+    while has_init(folders[0]) and has_init(os.path.dirname(folders[0])) and os.path.dirname(folders[0]) != folders[0]:
+        folders.insert(0, os.path.dirname(folders[0]))
+    shortest = list(folders)
+    # The shortest name first, then with the folders above, which are packages by where they are.
+    here = os.path.realpath(os.getcwd())
+    while True:
+        if leads_here(folders, file):
+            return dotted(folders, module)
+        if not is_inside(os.path.dirname(folders[0]), here):
+            break
+        folders.insert(0, os.path.dirname(folders[0]))
+    # Python finds it under no name. If the shortest one is free, it can have that one.
+    top = os.path.basename(shortest[0])
+    if top and "." not in top and top not in sys.modules and find_spec(top) is None:
+        finder = LastResort(os.path.dirname(shortest[0]), only=top)
+        sys.meta_path.append(finder)
+        if leads_here(shortest, file):
+            return dotted(shortest, module)
+        sys.meta_path.remove(finder)
+    return None
+
+
+def dotted(folders, module: str) -> str:
+    return ".".join([os.path.basename(folder) for folder in folders] + [module])
+
+
+def leads_here(folders, file: str) -> bool:
+    """Whether importing the folders by their names, outermost first, gets these folders and then this file."""
+    names = [os.path.basename(folder) for folder in folders]
+    if not all(names) or any("." in name for name in names):
+        return False
+    for depth, folder in enumerate(folders):
+        # Past the first name this imports the packages above, which are the file's own by then.
+        spec = (
+            find_spec(".".join(names[: depth + 1]))
+            if depth == 0
+            else importlib.util.find_spec(".".join(names[: depth + 1]))
+        )
+        if not spec or not any(same_place(path, folder) for path in spec.submodule_search_locations or []):
+            return False
+    spec = importlib.util.find_spec(dotted(folders, os.path.basename(file)[: -len(".py")]))
+    return bool(spec) and same_place(spec.origin or "", file)
+
+
+def find_spec(name: str):
+    """What Python would import under a name that has no dots, without importing it. False if it can't say."""
+    try:
+        return importlib.util.find_spec(name)
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def has_init(folder: str) -> bool:
+    return os.path.isfile(os.path.join(folder, "__init__.py"))
+
+
+def same_place(one: str, other: str) -> bool:
+    return bool(one) and os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
+
+
+def is_inside(folder: str, outer: str) -> bool:
+    folder, outer = os.path.normcase(folder), os.path.normcase(outer)
+    try:
+        return os.path.commonpath([folder, outer]) == outer and folder != outer
+    except ValueError:
+        # On another drive.
+        return False
 
 
 def ask_function(function, question: str):
