@@ -1,0 +1,385 @@
+import pytest
+
+from gg_eval.find_python import read
+
+MADE_BY_BUILD = [("build", "LangGraph")]
+
+STATE_GRAPH = """
+from langgraph.graph import START, MessagesState, StateGraph
+
+builder = StateGraph(MessagesState)
+builder.add_node("reply", reply)
+builder.add_edge(START, "reply")
+"""
+
+
+def found(code: str) -> tuple[list[tuple[str, str]], list[str]]:
+    in_file = read(code.encode())
+    return [(a.name, a.made.label) for a in in_file.agents], [o.why for o in in_file.out_of_reach]
+
+
+@pytest.mark.parametrize(
+    ("code", "agents"),
+    [
+        (
+            "from deepagents import create_deep_agent\nagent = create_deep_agent(tools=[search])",
+            [("agent", "Deep Agents")],
+        ),
+        ("import deepagents as da\nagent: Any = da.create_deep_agent()", [("agent", "Deep Agents")]),
+        ("from langchain.agents import create_agent as make\nbot = make(model)", [("bot", "LangChain")]),
+        ("import langgraph.prebuilt\nbot = langgraph.prebuilt.create_react_agent(m, [])", [("bot", "LangGraph")]),
+        (STATE_GRAPH + "graph = builder.compile(checkpointer=saver)", [("graph", "LangGraph")]),
+        (STATE_GRAPH + "graph = builder.compile().with_config(recursion_limit=50)", [("graph", "LangGraph")]),
+        (
+            "from langgraph import graph as lg\napp = lg.StateGraph(S).add_node('a', a).add_edge(lg.START, 'a').compile()",  # noqa: E501
+            [("app", "LangGraph")],
+        ),
+        (
+            "from langgraph_supervisor import create_supervisor\napp = create_supervisor([a], model=m).compile()",
+            [("app", "LangGraph")],
+        ),
+        # Set under a condition, it still exists once the file is imported.
+        (
+            STATE_GRAPH + "if DEBUG:\n    graph = builder.compile(debug=True)\nelse:\n    graph = builder.compile()",
+            [("graph", "LangGraph")],
+        ),
+        # Never compiled, so the builder is what there is to run.
+        (STATE_GRAPH, [("builder", "LangGraph")]),
+        # A function that returns one, on its own or through another.
+        (STATE_GRAPH + "def make_graph():\n    return builder.compile()", [("make_graph", "LangGraph")]),
+        (
+            "from deepagents import create_deep_agent\nasync def make(config: RunnableConfig):\n"
+            "    agent = create_deep_agent()\n    return agent",
+            [("make", "Deep Agents")],
+        ),
+        (
+            "import contextlib\nfrom deepagents import create_deep_agent\n@contextlib.asynccontextmanager\n"
+            "async def make():\n    async with tools() as t:\n        yield create_deep_agent(tools=t)",
+            [("make", "Deep Agents")],
+        ),
+        (
+            "from deepagents import create_deep_agent\ndef _base(tools):\n    return create_deep_agent(tools=tools)\n"
+            "def research():\n    return _base([search])",
+            [("research", "Deep Agents")],
+        ),
+        # The variable is the agent, and the functions behind it aren't listed again.
+        (
+            STATE_GRAPH
+            + "def build():\n    return builder.compile()\ngraph = build()\ndef get_graph():\n    return graph",
+            [("graph", "LangGraph")],
+        ),
+        # Through any number of functions.
+        (
+            "from deepagents import create_deep_agent\ndef make():\n    return build()\n"
+            "def build():\n    return base()\ndef base():\n    return create_deep_agent()\nagent = make()",
+            [("agent", "Deep Agents")],
+        ),
+        # A function that is called for something other than a variable is still the way to the agent.
+        (
+            "import asyncio\nfrom deepagents import create_deep_agent\nasync def make():\n"
+            "    return create_deep_agent()\npicture = make().get_graph()\nrun = asyncio.run(make())",
+            [("make", "Deep Agents")],
+        ),
+        # Two agents from one function are two agents.
+        (
+            "from deepagents import create_deep_agent\ndef make(config):\n    return create_deep_agent()\n"
+            "one = make({})\ntwo = make({})",
+            [("one", "Deep Agents"), ("two", "Deep Agents")],
+        ),
+        # What a name means at the top of the file isn't changed by an import inside a function.
+        (
+            "from langchain.agents import create_agent\nbot = create_agent(model)\n"
+            "def other():\n    from mine import create_agent\n    print(create_agent)",
+            [("bot", "LangChain")],
+        ),
+        # Made when the file is imported, whichever way the check is written.
+        (
+            "from deepagents import create_deep_agent\nif __name__ != '__main__':\n    a = create_deep_agent()\n"
+            "if __name__ == '__main__':\n    main()\nelse:\n    b = create_deep_agent()",
+            [("a", "Deep Agents"), ("b", "Deep Agents")],
+        ),
+        # An argument of a function is not the variable of the same name.
+        (
+            "from deepagents import create_deep_agent\nagent = create_deep_agent()\n"
+            "def team(agent):\n    return create_deep_agent(subagents=[agent])",
+            [("agent", "Deep Agents")],
+        ),
+        # Two names given at once are one agent, and the builder behind them isn't another.
+        (STATE_GRAPH + "app = graph = builder.compile(checkpointer=saver)", [("graph", "LangGraph")]),
+        # Each `with_config` is an agent of its own.
+        (
+            STATE_GRAPH + "base = builder.compile()\nresearch = base.with_config(configurable={'role': 'r'})\n"
+            "writer = base.with_config(configurable={'role': 'w'})",
+            [("base", "LangGraph"), ("research", "LangGraph"), ("writer", "LangGraph")],
+        ),
+        # Imported inside the function that uses it.
+        (
+            "def make():\n    from deepagents import create_deep_agent\n    return create_deep_agent()",
+            [("make", "Deep Agents")],
+        ),
+        # An `async def` only gives the graph when it's waited for, so the function is the way to it.
+        (STATE_GRAPH + "async def make():\n    return builder.compile()\nagent = make()", [("make", "LangGraph")]),
+        # A graph that is handed to another is a part of it.
+        # The outer graph takes the name of the one inside it.
+        (
+            STATE_GRAPH + "graph = builder.compile()\n"
+            "graph = StateGraph(MessagesState).add_node('child', graph).add_edge(START, 'child').compile()",
+            [("graph", "LangGraph")],
+        ),
+        (
+            STATE_GRAPH + "from langgraph.prebuilt import create_react_agent\nhelper = create_react_agent(m, [])\n"
+            "builder.add_node('helper', helper)\ngraph = builder.compile()",
+            [("graph", "LangGraph")],
+        ),
+        (
+            "from deepagents import create_deep_agent\nwriter = create_deep_agent()\n"
+            "lead = create_deep_agent(subagents=[{'name': 'writer', 'runnable': writer}])",
+            [("lead", "Deep Agents")],
+        ),
+        # A part's name is used again, and the graph made after that is still its own.
+        (
+            "from deepagents import create_deep_agent\nhelper = create_deep_agent()\n"
+            "first = create_deep_agent(subagents=[helper])\nhelper = create_deep_agent()\n"
+            "second = create_deep_agent(subagents=[helper])\nthird = create_deep_agent()",
+            [("first", "Deep Agents"), ("second", "Deep Agents"), ("third", "Deep Agents")],
+        ),
+        # A function that can be run is an agent, though one that can't be run calls it.
+        (
+            STATE_GRAPH + "def build():\n    return builder.compile()\n"
+            "def configured(model):\n    return build().with_config(model=model)",
+            [("build", "LangGraph")],
+        ),
+        # gg-eval's call fits these: `config` comes first, and the rest can be left out.
+        (STATE_GRAPH + "def build(config, *, debug=False):\n    return builder.compile(debug=debug)", MADE_BY_BUILD),
+        (STATE_GRAPH + "def build(config=None, name='a', **rest):\n    return builder.compile()", MADE_BY_BUILD),
+        # A function that hands back the file's graph hands back that one, and not another.
+        (
+            STATE_GRAPH + "graph = builder.compile()\ndef get_graph():\n    return graph\napp = get_graph()",
+            [("app", "LangGraph")],
+        ),
+        # Breakpoints that are switched off, and a state whose fields come from somewhere else.
+        (STATE_GRAPH + "graph = builder.compile(interrupt_before=[], interrupt_after=None)", [("graph", "LangGraph")]),
+        (
+            "from langgraph.graph import MessagesState, StateGraph\nclass State(MessagesState):\n    topic: str\n"
+            "graph = StateGraph(State).compile()",
+            [("graph", "LangGraph")],
+        ),
+        (
+            "from langgraph.graph import StateGraph\nclass Asked(TypedDict):\n    messages: list\n"
+            "class State(Asked):\n    topic: str\ngraph = StateGraph(State).compile()",
+            [("graph", "LangGraph")],
+        ),
+        (
+            "from langgraph.graph import MessagesState, StateGraph\nclass Asked(TypedDict):\n    topic: str\n"
+            "graph = StateGraph(MessagesState, input_schema=Asked).compile()",
+            [("graph", "LangGraph")],
+        ),
+        (
+            "from langgraph.graph import StateGraph\nclass State(TypedDict):\n    topic: str\n"
+            "graph = StateGraph(State, output_schema=MessagesState).compile()",
+            [("graph", "LangGraph")],
+        ),
+        # Breakpoints that the code doesn't spell out may be none at all.
+        (STATE_GRAPH + "stops = []\ngraph = builder.compile(interrupt_before=stops)", [("graph", "LangGraph")]),
+        # The config comes first, whatever the function calls it.
+        (STATE_GRAPH + "def build(cfg):\n    return builder.compile()", MADE_BY_BUILD),
+        (STATE_GRAPH + "def build(settings: RunnableConfig):\n    return builder.compile()", MADE_BY_BUILD),
+        # A name that the file takes away again is gone.
+        (STATE_GRAPH + "graph = builder.compile()\nalias = graph\ndel alias", [("graph", "LangGraph")]),
+        # In the order it's written, though the `else` belongs to the block for running as a script.
+        (
+            STATE_GRAPH + "if __name__ == '__main__':\n    pass\nelse:\n    graph = None\ngraph = builder.compile()",
+            [("graph", "LangGraph")],
+        ),
+        # A builder that the file never compiles can be run, but next to a graph it's most likely unfinished.
+        (STATE_GRAPH, [("builder", "LangGraph")]),
+        (STATE_GRAPH + "graph = builder.compile()\nother = StateGraph(MessagesState)", [("graph", "LangGraph")]),
+        # What only runs as a script comes after the `else` here, and a function can be made on the way.
+        (
+            STATE_GRAPH + "if __name__ != '__main__':\n    graph = builder.compile()\nelse:\n    graph = None",
+            [("graph", "LangGraph")],
+        ),
+        (
+            STATE_GRAPH
+            + "if __name__ == '__main__':\n    pass\nelse:\n    def build():\n        return builder.compile()",
+            MADE_BY_BUILD,
+        ),
+        # The function is the one that has the name last.
+        (STATE_GRAPH + "build = None\ndef build():\n    return builder.compile()", MADE_BY_BUILD),
+        # A function that returns what another hands over through `with` can be run, as gg-eval goes into the `with`.
+        (
+            STATE_GRAPH + "from contextlib import contextmanager\n@contextmanager\ndef held(model):\n"
+            "    yield builder.compile()\ndef build():\n    return held('a model')",
+            MADE_BY_BUILD,
+        ),
+        (STATE_GRAPH + "def build(*args):\n    return builder.compile()", MADE_BY_BUILD),
+        (
+            STATE_GRAPH + "from langchain_core.runnables import RunnableConfig as RC\n"
+            "def build(settings: RC):\n    return builder.compile()",
+            MADE_BY_BUILD,
+        ),
+        (STATE_GRAPH + "graph = builder.compile(interrupt_before=options['stops'])", [("graph", "LangGraph")]),
+        # What a function hands over through `with` isn't what calling it gives.
+        (
+            STATE_GRAPH + "from contextlib import contextmanager as cm\n@cm\ndef build():\n"
+            "    yield builder.compile()\ngraph = build()",
+            MADE_BY_BUILD,
+        ),
+        # The same graph, though the function gives it a name of its own on the way.
+        (
+            STATE_GRAPH + "graph = builder.compile()\ndef get():\n    result = graph\n    return result\napp = get()",
+            [("app", "LangGraph")],
+        ),
+    ],
+)
+def test_finds(code, agents):
+    assert found(code) == (agents, [])
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import os\nagent = create_deep_agent()",
+        # Other things with the same names.
+        "from langchain.agents import create_react_agent\nagent = create_react_agent(llm, tools, prompt)",
+        "from mine import StateGraph, create_deep_agent\ngraph = StateGraph().compile()\nagent = create_deep_agent()",
+        # The file's own function, though another function imports LangChain's under the same name.
+        "def create_agent():\n    return {}\ndef other():\n    from langchain.agents import create_agent\n"
+        "app = create_agent()",
+        "import re\nfrom deepagents import create_deep_agent\npattern = re.compile('a')",
+        "from deepagents import create_deep_agent\nagent = create_deep_agent()\nagent = Wrapper(agent)",
+        "from deepagents import create_deep_agent\nanswer = create_deep_agent().invoke(question)['messages']",
+        # Only a type checker reads this.
+        "from typing import TYPE_CHECKING\nfrom deepagents import create_deep_agent\n"
+        "if TYPE_CHECKING:\n    agent = create_deep_agent()",
+        "import typing\nif typing.TYPE_CHECKING and True:\n    from deepagents import create_deep_agent\n"
+        "agent = create_deep_agent()",
+        "from typing import TYPE_CHECKING as TC\nfrom deepagents import create_deep_agent\n"
+        "if TC:\n    agent = create_deep_agent()",
+        # The function's name now belongs to something else, or to nothing.
+        "from deepagents import create_deep_agent\ndef make():\n    return create_deep_agent()\nmake = None",
+        "from deepagents import create_deep_agent\ndef make():\n    return create_deep_agent()\nmake: object = None",
+        "from deepagents import create_deep_agent\ndef make():\n    return create_deep_agent()\ndel make",
+        "from deepagents import create_deep_agent\nagent = create_deep_agent()\nx = 0\ndel (agent, x)",
+        "from deepagents import create_deep_agent\nif __name__ != '__main__':\n    agent = None\n"
+        "else:\n    agent = create_deep_agent()",
+        # This would be handed gg-eval's config, which isn't what it asks for.
+        "from deepagents import create_deep_agent\ndef make(settings: ModelConfig):\n    return create_deep_agent()",
+        # The file's own function has taken the imported name.
+        "from langchain.agents import create_agent\ndef create_agent():\n    return {}\nagent = create_agent()",
+    ],
+)
+def test_finds_nothing(code):
+    assert found(code)[0] == []
+
+
+@pytest.mark.parametrize(
+    ("code", "where"),
+    [
+        ("def main():\n    agent = create_deep_agent()\n    print(agent.invoke(q))", "inside main()"),
+        ("def build(tools, model=None):\n    return create_deep_agent(tools=tools)", "build() takes arguments"),
+        # gg-eval would hand each of these LangGraph's config as its first argument.
+        ("def build(model=None):\n    return create_deep_agent(model=model)", "build() takes arguments"),
+        ("def build(*, config=None):\n    return create_deep_agent()", "build() takes arguments"),
+        ("def build(**options):\n    return create_deep_agent(**options)", "build() takes arguments"),
+        ("class Bots:\n    lead = create_deep_agent()", "inside class Bots"),
+        ("class Bot:\n    def __init__(self):\n        self.agent = create_deep_agent()", "inside Bot.__init__()"),
+        ("def outer():\n    def inner():\n        return create_deep_agent()\n    use(inner)", "inside outer()"),
+        ("if __name__ == '__main__':\n    agent = create_deep_agent()", 'under `if __name__ == "__main__"`'),
+        ("agents = {'a': create_deep_agent()}", "at the top of the file, but not in a variable of its own"),
+        (
+            "if __name__ == '__main__' and DEBUG:\n    agent = create_deep_agent()",
+            'under `if __name__ == "__main__"`',
+        ),
+        # The variable holds a graph that isn't finished until the function is called.
+        (
+            "from langgraph.graph import StateGraph\nbuilder = StateGraph(MessagesState)\n"
+            "def build(model):\n    builder.add_node('reply', model)\n    return builder.compile()",
+            "build() takes arguments",
+        ),
+        (
+            "from langgraph.graph import StateGraph\ngraph = StateGraph(MessagesState).compile(interrupt_before=['a'])",
+            "graph stops at a breakpoint, and nobody is there to continue it during an eval",
+        ),
+        (
+            "from langgraph.prebuilt import create_react_agent\ndef make():\n"
+            "    return create_react_agent(model, [], interrupt_after=['tools'])",
+            "make stops at a breakpoint, and nobody is there to continue it during an eval",
+        ),
+        (
+            "from langgraph.graph import StateGraph\nclass Base(BaseModel):\n    topic: str\n"
+            "class State(Base):\n    count: int\nflow = StateGraph(State).compile()",
+            "flow has no `messages` in its state, which is where the question goes",
+        ),
+        (
+            "from langgraph.graph import StateGraph\nclass State(TypedDict):\n    topic: str\n"
+            "flow = StateGraph(State, input_schema=State).compile()",
+            "flow has no `messages` in its state, which is where the question goes",
+        ),
+        # The question goes in, but the answer isn't among what comes back.
+        (
+            "from langgraph.graph import MessagesState, StateGraph\nclass Out(TypedDict):\n    topic: str\n"
+            "flow = StateGraph(MessagesState, output_schema=Out).compile()",
+            "flow has no `messages` in its state, which is where the question goes",
+        ),
+        (
+            "from langgraph.graph import MessagesState, StateGraph\nfrom typing_extensions import TypedDict as TD\n"
+            "class State(TD):\n    topic: str\nflow = StateGraph(State, input_schema=MessagesState).compile()",
+            "flow has no `messages` in its state, which is where the question goes",
+        ),
+        # A function that returned this one wouldn't make it run.
+        (
+            "from langgraph.prebuilt import create_react_agent\ndef make(model):\n"
+            "    return create_react_agent(model, [], interrupt_before=['tools'])",
+            "make() stops at a breakpoint, and nobody is there to continue it during an eval",
+        ),
+        # The state is a class of the function's own, though another function has one of the same name.
+        (
+            "from langgraph.graph import StateGraph\ndef other():\n    class State(MessagesState): ...\n"
+            "def flow():\n    class State(TypedDict):\n        n: int\n    return StateGraph(State)",
+            "flow has no `messages` in its state, which is where the question goes",
+        ),
+    ],
+)
+def test_says_where_an_agent_is_out_of_reach(code, where):
+    assert found("from deepagents import create_deep_agent\n" + code) == ([], [where])
+
+
+def test_out_of_reach_is_left_out_when_the_file_has_an_agent():
+    code = "from deepagents import create_deep_agent\nagent = create_deep_agent()\ndef node(state):\n"
+    assert found(code + "    return create_deep_agent().invoke(state)") == ([("agent", "Deep Agents")], [])
+
+
+def test_says_which_line():
+    code = "from deepagents import create_deep_agent\n\nclass Bot:\n    def __init__(self):\n        self.tools = []\n"
+    [where] = read((code + "        self.agent = create_deep_agent()\n").encode()).out_of_reach
+    assert (where.line, where.why) == (6, "inside Bot.__init__()")
+    [where] = read(
+        b"from deepagents import create_deep_agent\n\ndef build(model):\n    return create_deep_agent()"
+    ).out_of_reach
+    assert (where.line, where.why) == (3, "build() takes arguments")
+
+
+def test_classes_made_from_many_others_are_read_once_each():
+    classes = "class S0(TypedDict):\n    n: int\n" + "".join(
+        f"class S{n}({', '.join(f'S{m}' for m in reversed(range(n)))}): ...\n" for n in range(1, 60)
+    )
+    code = "from langgraph.graph import StateGraph\n" + classes + "flow = StateGraph(S59).compile()"
+    assert found(code)[1] == ["flow has no `messages` in its state, which is where the question goes"]
+
+
+def test_uses_the_name_the_code_gives():
+    code = "from langchain.agents import create_agent\nagent = create_agent(model, name='research')\n"
+    assert read(code.encode()).agents[0].made.name == "research"
+    assert read((STATE_GRAPH + "g = builder.compile(name='support')").encode()).agents[0].made.name == "support"
+
+
+def test_other_names_for_the_same_graph_are_kept_with_it():
+    code = "from deepagents import create_deep_agent\nagent = create_deep_agent()\ngraph = agent\n"
+    [agent] = read((code + "def get():\n    return graph\n").encode()).agents
+    assert (agent.name, agent.also) == ("graph", ["agent", "get"])
+
+
+def test_a_file_python_cannot_parse():
+    with pytest.raises(SyntaxError):
+        read(b"from deepagents import {{ cookiecutter.name }}")

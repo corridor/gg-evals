@@ -85,6 +85,13 @@ def test_found_graph_in_a_subfolder_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
+def test_found_python_agent_runs(repo):
+    [agent] = find_agents(repo).new
+    assert isinstance(agent, LangGraphAgent) and agent.graph == "app/agent.py:graph"
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, repo)).text == "HELLO"
+
+
 def test_deep_agent(repo):
     (repo / "deep.py").write_text(
         "from deepagents import create_deep_agent\nfrom shout import Shout\nagent = create_deep_agent(model=Shout())\n"

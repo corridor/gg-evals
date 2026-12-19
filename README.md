@@ -20,13 +20,17 @@ Find the agents in your own repository:
 uv run gg-eval find --repo path/to/your/repo
 ```
 
-It looks through the whole repository for graphs listed in a `langgraph.json`, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages and folders that start with a dot. It only reads files and never runs your code. Save the agents you want by name:
+It looks through the whole repository for LangGraph graphs and Deep Agents, both those listed in a `langgraph.json` and those built in Python code, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages, tests, folders that start with a dot and links that lead outside the repository. It only reads files and never runs your code.
+
+In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. An agent built anywhere else, such as inside a class, can't be run as it is. `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state. In a file that a `langgraph.json` points into, only the graphs named there are found. It reads one file at a time, in the Python version gg-eval runs on, and doesn't read notebooks.
+
+Save the agents you want by name:
 
 ```sh
 uv run gg-eval add research claude-code --repo path/to/your/repo
 ```
 
-They go in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. Add the agents that gg-eval can't find yet by hand, such as graphs that aren't in a `langgraph.json` and other Python agents:
+They go in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. Add the agents that gg-eval can't find by hand, such as ones made with other frameworks:
 
 ```yaml
 agents:
