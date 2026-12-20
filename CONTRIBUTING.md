@@ -35,6 +35,14 @@ Evals are listed in `engine/src/gg_eval/catalog.yaml`. Before adding one:
 2. Check that both are in `OPEN_LICENSES` in `engine/src/gg_eval/catalog.py`. An eval with no stated license, a non-commercial license or extra conditions can't be added. Adding a license to that list needs its own pull request.
 3. Record each license with the page you found it on and the date you checked.
 
+Then say how an agent plugs into it:
+
+- `kind` is `question` when a question goes in and an answer comes out, and the agent uses its own tools. It is `tools` when the eval hands the agent tools and a policy, and the agent calls them. It is `container` when the agent works on files and a shell inside a container.
+- `needs` lists `web` when the agent needs web access to do well, and `docker` when the eval runs in Docker. Leave it out when it needs neither.
+- `tags` are short lowercase words for what the eval tests, such as `research`, `coding` or `tool-calling`. Use the ones other evals already have where they fit.
+
+`tasks` is the number of tasks, taken from the eval's source. The catalog can list an eval before gg-eval can run it.
+
 Evals run as published. Don't change an eval's questions, prompts or grading, even when an agent handles them badly: only the agent changes, so that people can trust the score. If a run has to differ, as when another model does the grading, gg-eval says so next to the score.
 
 gg-eval doesn't take adversarial evals, which send an agent harmful requests or prompt injections. They could get a user's Claude or OpenAI account suspended, whether it's on a plan or an API key.

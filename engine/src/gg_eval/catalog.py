@@ -2,11 +2,16 @@
 
 from datetime import date
 from importlib.resources import files
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, HttpUrl, TypeAdapter
+from pydantic import BaseModel, ConfigDict, HttpUrl, StringConstraints, TypeAdapter
 
 OPEN_LICENSES = frozenset({"Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0", "MIT"})
+
+Kind = Literal["question", "tools", "container"]
+Need = Literal["web", "docker"]
+Tag = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 
 
 class License(BaseModel):
@@ -25,6 +30,14 @@ class Eval(BaseModel):
     description: str
     source: HttpUrl
     tasks: int
+    kind: Kind
+    """How an agent plugs in. `question`: a question in, an answer out, and the agent uses its own tools.
+    `tools`: the eval hands the agent tools and a policy, and the agent calls them.
+    `container`: the agent works on files and a shell inside a container."""
+    needs: tuple[Need, ...] = ()
+    """`web`: the agent needs web access to do well. `docker`: the eval runs in Docker."""
+    tags: tuple[Tag, ...] = ()
+    """What the eval tests, in short lowercase words such as `research` or `tool-calling`."""
     code_license: License | None = None
     data_license: License | None = None
     published_grader: str | None = None

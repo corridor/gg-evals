@@ -10,6 +10,12 @@ def test_catalog_lists_every_eval():
     assert [line.split()[0] for line in result.output.splitlines()] == [e.id for e in load_catalog()]
 
 
+def test_catalog_shows_how_an_agent_plugs_in():
+    lines = {line.split()[0]: line for line in CliRunner().invoke(app, ["catalog"]).output.splitlines()}
+    assert "  question, needs web  " in lines["browse_comp"]
+    assert "  tools  " in lines["tau2_retail"]
+
+
 def test_version():
     result = CliRunner().invoke(app, ["--version"])
     assert result.exit_code == 0
