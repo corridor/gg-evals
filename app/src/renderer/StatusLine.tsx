@@ -10,7 +10,13 @@ function found(clis: string[]): string {
   return `Found ${names.join(' and ')}.`;
 }
 
-export function StatusLine({ status, onCheck }: { status: Outcome<Status> | null; onCheck: () => void }) {
+export function StatusLine({
+  status,
+  onCheck,
+}: {
+  status: Outcome<Status> | null;
+  onCheck: () => void;
+}) {
   let body: ReactNode;
   if (status === null) {
     body = <p className="muted">Checking gg-login…</p>;

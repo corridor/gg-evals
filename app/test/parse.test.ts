@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { parseCatalog, parseFind, parseResults, parseRun, parseStatus, parseSuggest, ShapeError } from '../src/main/parse';
+import {
+  parseCatalog,
+  parseFind,
+  parseResults,
+  parseRun,
+  parseStatus,
+  parseSuggest,
+  ShapeError,
+} from '../src/main/parse';
 
 const run = {
   eval: 'simpleqa_verified',
@@ -43,9 +51,12 @@ describe('parseRun', () => {
     expect(parseRun({ ...run, likely: null }).likely).toBeNull();
   });
 
-  it.each([[[0.9, 0.1]], [[0.2, 1.5]], [[0.2]], ['23% to 88%'], [[-0.1, 0.5]]])('refuses likely %j', (bad) => {
-    expect(() => parseRun({ ...run, likely: bad })).toThrow(/likely/);
-  });
+  it.each([[[0.9, 0.1]], [[0.2, 1.5]], [[0.2]], ['23% to 88%'], [[-0.1, 0.5]]])(
+    'refuses likely %j',
+    (bad) => {
+      expect(() => parseRun({ ...run, likely: bad })).toThrow(/likely/);
+    },
+  );
 
   it('refuses the wrong types', () => {
     expect(() => parseRun({ ...run, when: 1734688800 })).toThrow(/when/);
@@ -59,7 +70,10 @@ describe('parseRun', () => {
 
 describe('parseResults', () => {
   it('reads a list of runs and names the one that is wrong', () => {
-    expect(parseResults([run, { ...run, agent: 'other' }]).map((r) => r.agent)).toEqual(['research', 'other']);
+    expect(parseResults([run, { ...run, agent: 'other' }]).map((r) => r.agent)).toEqual([
+      'research',
+      'other',
+    ]);
     expect(parseResults([])).toEqual([]);
     expect(() => parseResults([run, { ...run, when: null }])).toThrow(/results\[1\]\.when/);
     expect(() => parseResults(run)).toThrow(ShapeError);
@@ -69,7 +83,10 @@ describe('parseResults', () => {
 describe('parseStatus', () => {
   it('reads gg-login', () => {
     expect(
-      parseStatus({ version: '0.1.0', gg_login: { running: false, clis: [], start: 'curl x | node' } }),
+      parseStatus({
+        version: '0.1.0',
+        gg_login: { running: false, clis: [], start: 'curl x | node' },
+      }),
     ).toEqual({ version: '0.1.0', ggLogin: { running: false, clis: [], start: 'curl x | node' } });
   });
 
@@ -129,7 +146,9 @@ describe('parseSuggest', () => {
       profile: 'Answers questions.',
       model: 'claude',
       read: ['a.py'],
-      suggestions: [{ eval: 'simpleqa_verified', title: 'SimpleQA', reason: 'facts', cant_run: null }],
+      suggestions: [
+        { eval: 'simpleqa_verified', title: 'SimpleQA', reason: 'facts', cant_run: null },
+      ],
     });
     expect(s.suggestions[0]?.evalId).toBe('simpleqa_verified');
   });

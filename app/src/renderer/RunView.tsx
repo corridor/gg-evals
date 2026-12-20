@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_TASKS, FIRST_LOOK, MAX_TASKS, type CatalogEntry, type TaskCount } from '../shared/api';
+import {
+  type CatalogEntry,
+  DEFAULT_TASKS,
+  FIRST_LOOK,
+  MAX_TASKS,
+  type TaskCount,
+} from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
 import { folderName, scoreText } from './format';
 import { RunDetails } from './RunDetails';
@@ -19,7 +25,8 @@ interface Props {
 }
 
 export function RunView(props: Props) {
-  const { repo, agents, catalog, choice, onChoice, runs, running, onStart, loginDown, onCheck } = props;
+  const { repo, agents, catalog, choice, onChoice, runs, running, onStart, loginDown, onCheck } =
+    props;
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(String(DEFAULT_TASKS));
 
@@ -27,7 +34,13 @@ export function RunView(props: Props) {
   const chosenEval = runnable.find((e) => e.id === choice.evalId) ?? null;
   const n = Number(limit);
   const limitOk = Number.isInteger(n) && n >= 1 && n <= MAX_TASKS;
-  const ready = repo !== null && choice.agent !== null && chosenEval !== null && (all || limitOk) && !running && !loginDown;
+  const ready =
+    repo !== null &&
+    choice.agent !== null &&
+    chosenEval !== null &&
+    (all || limitOk) &&
+    !running &&
+    !loginDown;
 
   return (
     <section className="view">
@@ -125,8 +138,8 @@ export function RunView(props: Props) {
         {!all && !limitOk && <p className="cant-run">Enter a whole number of 1 or more.</p>}
         {all && chosenEval && chosenEval.tasks > FIRST_LOOK && (
           <p className="muted small-text">
-            Every task can take hours and many tokens. A run of a few tasks shows about how many the whole eval would
-            take.
+            Every task can take hours and many tokens. A run of a few tasks shows about how many the
+            whole eval would take.
           </p>
         )}
         <div className="form-actions">
@@ -195,12 +208,13 @@ function Running({ run, open }: { run: SessionRun; open: string | null }) {
       <div>
         <p className="row-title">
           <span className="spinner" aria-hidden="true" />
-          Running <span className="name">{run.evalId}</span> on <span className="name">{run.agent}</span>
+          Running <span className="name">{run.evalId}</span> on{' '}
+          <span className="name">{run.agent}</span>
           {elsewhere(run, open)}
         </p>
         <p className="muted small-text">
-          {run.tasks === 'all' ? 'Every task' : `${String(run.tasks)} tasks`} · {elapsed(now - run.startedAt)}. A run
-          can take many minutes.
+          {run.tasks === 'all' ? 'Every task' : `${String(run.tasks)} tasks`} ·{' '}
+          {elapsed(now - run.startedAt)}. A run can take many minutes.
         </p>
       </div>
       <button
@@ -219,7 +233,10 @@ function Running({ run, open }: { run: SessionRun; open: string | null }) {
 
 function RunHeading({ run, open }: { run: SessionRun; open: string | null }) {
   const o = run.outcome;
-  const time = new Date(run.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(run.startedAt).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
   let summary = '';
   if (o?.ok) {
     summary = scoreText(o.value);

@@ -17,7 +17,7 @@
  * The dark theme's surface-low is darker than the page, and its error and warning fills are strong
  * enough to shout, so panels and messages are mixed from the tokens there instead.
  */
-[data-theme='dark'] {
+[data-theme="dark"] {
   color-scheme: dark;
   /* White on the dark theme's lighter blue is too faint to read, so the text is dark there. */
   --fill-primary: var(--primary-base);
@@ -166,15 +166,15 @@ button.link:hover {
 }
 
 select,
-input[type='search'],
-input[type='number'] {
+input[type="search"],
+input[type="number"] {
   background: var(--surface-lowest);
   border: 1px solid var(--outline-low);
   border-radius: var(--c-radius-md);
   padding: var(--c-space-2) var(--c-space-4);
 }
 
-input[type='search'] {
+input[type="search"] {
   width: 220px;
 }
 

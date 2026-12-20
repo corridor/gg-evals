@@ -41,10 +41,14 @@ async function until(check: () => boolean, ms = 5000): Promise<void> {
 
 describe('callEngine', () => {
   it('reads the JSON document on stdout', async () => {
-    const out = await callEngine(engine(), engineArgs.status(), { cwd: dir, parse: parseStatus }).done;
+    const out = await callEngine(engine(), engineArgs.status(), { cwd: dir, parse: parseStatus })
+      .done;
     expect(out).toEqual({
       ok: true,
-      value: { version: '0.1.0', ggLogin: expect.objectContaining({ running: true, clis: ['claude', 'codex'] }) },
+      value: {
+        version: '0.1.0',
+        ggLogin: expect.objectContaining({ running: true, clis: ['claude', 'codex'] }),
+      },
     });
   });
 
@@ -52,7 +56,10 @@ describe('callEngine', () => {
     const argvFile = path.join(dir, 'argv.json');
     const repo = path.join(dir, 'a repo; echo $HOME');
     const args = engineArgs.run(repo, 'simpleqa_verified', 'research', 3);
-    const out = await callEngine(engine({ FAKE_ENGINE_ARGV: argvFile }), args, { cwd: dir, parse: parseRun }).done;
+    const out = await callEngine(engine({ FAKE_ENGINE_ARGV: argvFile }), args, {
+      cwd: dir,
+      parse: parseRun,
+    }).done;
     expect(JSON.parse(fs.readFileSync(argvFile, 'utf8'))).toEqual(args);
     expect(out.ok && out.value.graded).toBe(3);
     expect(out.ok && out.value.log.startsWith(path.join(repo, '.gg-eval', 'logs'))).toBe(true);
@@ -61,8 +68,12 @@ describe('callEngine', () => {
   it('reads past results, and the run it just made among them', async () => {
     const state = path.join(dir, 'state.json');
     const e = engine({ FAKE_ENGINE_STATE: state });
-    await callEngine(e, engineArgs.run('/repo', 'browse_comp', 'support', 2), { cwd: dir, parse: parseRun }).done;
-    const out = await callEngine(e, engineArgs.results('/repo'), { cwd: dir, parse: parseResults }).done;
+    await callEngine(e, engineArgs.run('/repo', 'browse_comp', 'support', 2), {
+      cwd: dir,
+      parse: parseRun,
+    }).done;
+    const out = await callEngine(e, engineArgs.results('/repo'), { cwd: dir, parse: parseResults })
+      .done;
     expect(out.ok && out.value[0]?.agent).toBe('support');
     expect(out.ok && out.value[0]?.likely?.length).toBe(2);
     expect(out.ok && out.value.length).toBeGreaterThan(1);
@@ -85,7 +96,11 @@ describe('callEngine', () => {
       cwd: dir,
       parse: parseCatalog,
     }).done;
-    expect(out).toEqual({ ok: false, reason: 'engine', error: expect.stringContaining("isn't JSON") });
+    expect(out).toEqual({
+      ok: false,
+      reason: 'engine',
+      error: expect.stringContaining("isn't JSON"),
+    });
   });
 
   it('says when the answer is empty', async () => {
@@ -97,11 +112,19 @@ describe('callEngine', () => {
   });
 
   it('says where the answer has the wrong shape', async () => {
-    const out = await callEngine(engine({ FAKE_ENGINE_MODE: 'bad-shape' }), engineArgs.find('/repo'), {
-      cwd: dir,
-      parse: parseFind,
-    }).done;
-    expect(out).toEqual({ ok: false, reason: 'engine', error: expect.stringContaining('listed should be a list') });
+    const out = await callEngine(
+      engine({ FAKE_ENGINE_MODE: 'bad-shape' }),
+      engineArgs.find('/repo'),
+      {
+        cwd: dir,
+        parse: parseFind,
+      },
+    ).done;
+    expect(out).toEqual({
+      ok: false,
+      reason: 'engine',
+      error: expect.stringContaining('listed should be a list'),
+    });
   });
 
   it('reads a run where tasks failed, which exits 0 with them in errors', async () => {
@@ -124,62 +147,94 @@ describe('callEngine', () => {
 
   it('only needs the exit code for add', async () => {
     const state = path.join(dir, 'state.json');
-    const out = await callEngine(engine({ FAKE_ENGINE_STATE: state }), engineArgs.add('/repo', ['research']), {
-      cwd: dir,
-    }).done;
+    const out = await callEngine(
+      engine({ FAKE_ENGINE_STATE: state }),
+      engineArgs.add('/repo', ['research']),
+      {
+        cwd: dir,
+      },
+    ).done;
     expect(out).toEqual({ ok: true, value: null });
-    expect((JSON.parse(fs.readFileSync(state, 'utf8')) as { saved: string[] }).saved).toEqual(['research']);
+    expect((JSON.parse(fs.readFileSync(state, 'utf8')) as { saved: string[] }).saved).toEqual([
+      'research',
+    ]);
   });
 
   it('reports a missing uv with the install link', async () => {
-    const missing: EngineCommand = { file: path.join(dir, 'no-uv-here'), args: [], env: {}, viaUv: true };
-    const out = await callEngine(missing, engineArgs.status(), { cwd: dir, parse: parseStatus }).done;
+    const missing: EngineCommand = {
+      file: path.join(dir, 'no-uv-here'),
+      args: [],
+      env: {},
+      viaUv: true,
+    };
+    const out = await callEngine(missing, engineArgs.status(), { cwd: dir, parse: parseStatus })
+      .done;
     expect(out).toEqual({ ok: false, reason: 'uv-missing', error: UV_MISSING });
     expect(UV_MISSING).toContain('https://docs.astral.sh/uv/');
   });
 
   it('reports another engine that is missing by its path', async () => {
-    const missing: EngineCommand = { file: path.join(dir, 'nope'), args: [], env: {}, viaUv: false };
-    const out = await callEngine(missing, engineArgs.status(), { cwd: dir, parse: parseStatus }).done;
+    const missing: EngineCommand = {
+      file: path.join(dir, 'nope'),
+      args: [],
+      env: {},
+      viaUv: false,
+    };
+    const out = await callEngine(missing, engineArgs.status(), { cwd: dir, parse: parseStatus })
+      .done;
     expect(out).toEqual({ ok: false, reason: 'engine', error: expect.stringContaining('nope') });
   });
 
-  it.skipIf(process.platform === 'win32')('cancel stops the engine and what it started', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }), engineArgs.catalog(), {
-      cwd: dir,
-      parse: parseCatalog,
-    });
-    await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
-    const [engineFile, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    c.cancel();
-    c.cancel();
-    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
-    await until(() => !alive(engineFile) && !alive(child));
-  });
+  it.skipIf(process.platform === 'win32')(
+    'cancel stops the engine and what it started',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }),
+        engineArgs.catalog(),
+        {
+          cwd: dir,
+          parse: parseCatalog,
+        },
+      );
+      await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
+      const [engineFile, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      c.cancel();
+      c.cancel();
+      expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+      await until(() => !alive(engineFile) && !alive(child));
+    },
+  );
 
-  it.skipIf(process.platform === 'win32')('kills an engine that ignores the request to stop', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(
-      engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids, FAKE_ENGINE_IGNORE_TERM: '1' }),
-      engineArgs.catalog(),
-      { cwd: dir, parse: parseCatalog, graceMs: 200 },
-    );
-    await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
-    const [enginePid] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    const started = Date.now();
-    c.cancel();
-    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
-    await until(() => !alive(enginePid));
-  });
+  it.skipIf(process.platform === 'win32')(
+    'kills an engine that ignores the request to stop',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids, FAKE_ENGINE_IGNORE_TERM: '1' }),
+        engineArgs.catalog(),
+        { cwd: dir, parse: parseCatalog, graceMs: 200 },
+      );
+      await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
+      const [enginePid] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      const started = Date.now();
+      c.cancel();
+      expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+      await until(() => !alive(enginePid));
+    },
+  );
 
   it.skipIf(process.platform === 'win32')(
     'kills what the engine started once the engine exits, even if it ignores SIGTERM',
     async () => {
       const pids = path.join(dir, 'pids.json');
       const c = callEngine(
-        engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids, FAKE_ENGINE_CHILD_IGNORES_TERM: '1' }),
+        engine({
+          FAKE_ENGINE_MODE: 'hang',
+          FAKE_ENGINE_PIDS: pids,
+          FAKE_ENGINE_CHILD_IGNORES_TERM: '1',
+        }),
         engineArgs.catalog(),
         { cwd: dir, parse: parseCatalog, graceMs: 60_000 },
       );
@@ -192,68 +247,92 @@ describe('callEngine', () => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')('kill stops the engine and what it started at once', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(
-      engine({
-        FAKE_ENGINE_MODE: 'hang',
-        FAKE_ENGINE_PIDS: pids,
-        FAKE_ENGINE_IGNORE_TERM: '1',
-        FAKE_ENGINE_CHILD_IGNORES_TERM: '1',
-      }),
-      engineArgs.catalog(),
-      { cwd: dir, parse: parseCatalog, graceMs: 60_000 },
-    );
-    await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
-    const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    c.kill();
-    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
-    await until(() => !alive(enginePid) && !alive(child), 3000);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'kill stops the engine and what it started at once',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({
+          FAKE_ENGINE_MODE: 'hang',
+          FAKE_ENGINE_PIDS: pids,
+          FAKE_ENGINE_IGNORE_TERM: '1',
+          FAKE_ENGINE_CHILD_IGNORES_TERM: '1',
+        }),
+        engineArgs.catalog(),
+        { cwd: dir, parse: parseCatalog, graceMs: 60_000 },
+      );
+      await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
+      const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      c.kill();
+      expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+      await until(() => !alive(enginePid) && !alive(child), 3000);
+    },
+  );
 
-  it.skipIf(process.platform === 'win32')('answers, and stops what the engine started, when that holds the output after the engine exits', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(engine({ FAKE_ENGINE_MODE: 'orphan', FAKE_ENGINE_PIDS: pids }), engineArgs.status(), {
-      cwd: dir,
-      parse: parseStatus,
-      drainMs: 200,
-    });
-    const out = await c.done;
-    expect(out.ok && out.value.version).toBe('0.1.0');
-    const [, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    await until(() => !alive(child), 3000);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'answers, and stops what the engine started, when that holds the output after the engine exits',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({ FAKE_ENGINE_MODE: 'orphan', FAKE_ENGINE_PIDS: pids }),
+        engineArgs.status(),
+        {
+          cwd: dir,
+          parse: parseStatus,
+          drainMs: 200,
+        },
+      );
+      const out = await c.done;
+      expect(out.ok && out.value.version).toBe('0.1.0');
+      const [, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      await until(() => !alive(child), 3000);
+    },
+  );
 
-  it.skipIf(process.platform === 'win32')('cancel still works after the engine exited', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(engine({ FAKE_ENGINE_MODE: 'orphan', FAKE_ENGINE_PIDS: pids }), engineArgs.status(), {
-      cwd: dir,
-      parse: parseStatus,
-      drainMs: 60_000,
-    });
-    await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
-    const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    await until(() => !alive(enginePid));
-    c.cancel();
-    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
-    await until(() => !alive(child), 3000);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'cancel still works after the engine exited',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({ FAKE_ENGINE_MODE: 'orphan', FAKE_ENGINE_PIDS: pids }),
+        engineArgs.status(),
+        {
+          cwd: dir,
+          parse: parseStatus,
+          drainMs: 60_000,
+        },
+      );
+      await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').length > 0);
+      const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      await until(() => !alive(enginePid));
+      c.cancel();
+      expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+      await until(() => !alive(child), 3000);
+    },
+  );
 
-  it.skipIf(process.platform === 'win32')('stops an engine that takes too long, with a plain error', async () => {
-    const pids = path.join(dir, 'pids.json');
-    const c = callEngine(engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }), engineArgs.catalog(), {
-      cwd: dir,
-      parse: parseCatalog,
-      timeoutMs: 1000,
-    });
-    expect(await c.done).toEqual({
-      ok: false,
-      reason: 'engine',
-      error: "The engine didn't answer within 1 second, so gg-eval stopped it.",
-    });
-    const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    await until(() => !alive(enginePid) && !alive(child), 3000);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'stops an engine that takes too long, with a plain error',
+    async () => {
+      const pids = path.join(dir, 'pids.json');
+      const c = callEngine(
+        engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }),
+        engineArgs.catalog(),
+        {
+          cwd: dir,
+          parse: parseCatalog,
+          timeoutMs: 1000,
+        },
+      );
+      expect(await c.done).toEqual({
+        ok: false,
+        reason: 'engine',
+        error: "The engine didn't answer within 1 second, so gg-eval stopped it.",
+      });
+      const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+      await until(() => !alive(enginePid) && !alive(child), 3000);
+    },
+  );
 
   it('does nothing when cancelled after it finished', async () => {
     const c = callEngine(engine(), engineArgs.status(), { cwd: dir, parse: parseStatus });
@@ -280,6 +359,9 @@ describe('interpret', () => {
   });
 
   it('ignores stderr when the engine succeeds', () => {
-    expect(interpret(0, null, '{"a":1}', 'Installed 52 packages', parse)).toEqual({ ok: true, value: { a: 1 } });
+    expect(interpret(0, null, '{"a":1}', 'Installed 52 packages', parse)).toEqual({
+      ok: true,
+      value: { a: 1 },
+    });
   });
 });

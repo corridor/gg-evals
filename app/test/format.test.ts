@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { RunResult } from '../src/shared/api';
 import { change, likelyText, percent, scoreText, share, shortScore } from '../src/renderer/format';
+import type { RunResult } from '../src/shared/api';
 
 // Made by test/make-percent-fixture.py: Python's `:.0%` where it differs from Math.round, and a hash of all of it.
 interface Fixture {
@@ -81,7 +81,8 @@ describe('percent', () => {
 
   it("agrees with Python where Math.round doesn't", () => {
     expect(fixture.shares.length).toBeGreaterThan(0);
-    for (const [k, n, shown] of fixture.shares) expect([k, n, percent(k / n)]).toEqual([k, n, shown]);
+    for (const [k, n, shown] of fixture.shares)
+      expect([k, n, percent(k / n)]).toEqual([k, n, shown]);
     for (const [k, n, low, high, shownLow, shownHigh] of fixture.likely) {
       expect([k, n, percent(low), percent(high)]).toEqual([k, n, shownLow, shownHigh]);
     }

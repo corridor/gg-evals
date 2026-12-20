@@ -25,7 +25,9 @@ export function EvalsView(props: Props) {
   const entries = catalog?.ok ? catalog.value : [];
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = entries.filter((e) => {
-    const text = [e.id, e.title, e.description, e.kind, ...e.tags, ...e.needs, ...e.licenses].join(' ').toLowerCase();
+    const text = [e.id, e.title, e.description, e.kind, ...e.tags, ...e.needs, ...e.licenses]
+      .join(' ')
+      .toLowerCase();
     return words.every((w) => text.includes(w));
   });
 
@@ -118,7 +120,18 @@ export function EvalsView(props: Props) {
 }
 
 function Suggest(props: Props) {
-  const { agents, agent, onAgent, suggestions, asking, onSuggest, onRun, hasRepo, loginDown, onCheck } = props;
+  const {
+    agents,
+    agent,
+    onAgent,
+    suggestions,
+    asking,
+    onSuggest,
+    onRun,
+    hasRepo,
+    loginDown,
+    onCheck,
+  } = props;
   const ask = (again: boolean) => {
     if (agent) onSuggest(agent, again);
   };
@@ -128,7 +141,9 @@ function Suggest(props: Props) {
       <h2>Suggest for this agent</h2>
       {!hasRepo || agents.length === 0 ? (
         <p className="muted">
-          {hasRepo ? 'Save an agent in Agents first.' : 'Choose a repository and save an agent first.'}
+          {hasRepo
+            ? 'Save an agent in Agents first.'
+            : 'Choose a repository and save an agent first.'}
         </p>
       ) : (
         <div className="form-row">
@@ -169,11 +184,13 @@ function Suggest(props: Props) {
           )}
         </div>
       )}
-      {hasRepo && agents.length > 0 && loginDown && <LoginDown action="Suggest" onCheck={onCheck} />}
+      {hasRepo && agents.length > 0 && loginDown && (
+        <LoginDown action="Suggest" onCheck={onCheck} />
+      )}
       {agent && !suggestions && !asking && (
         <p className="muted small-text">
-          Suggest shows up to 8 of this agent&apos;s files, such as its code and README, to your Claude Code or Codex
-          through gg-login, which then says which evals fit.
+          Suggest shows up to 8 of this agent&apos;s files, such as its code and README, to your
+          Claude Code or Codex through gg-login, which then says which evals fit.
         </p>
       )}
       {asking && <Loading>Your Claude Code or Codex is reading the agent…</Loading>}
@@ -183,7 +200,13 @@ function Suggest(props: Props) {
   );
 }
 
-function Suggestions({ result, onRun }: { result: SuggestResult; onRun: (evalId: string) => void }) {
+function Suggestions({
+  result,
+  onRun,
+}: {
+  result: SuggestResult;
+  onRun: (evalId: string) => void;
+}) {
   return (
     <div className="suggestions">
       <h3>What the agent does</h3>
@@ -205,7 +228,9 @@ function Suggestions({ result, onRun }: { result: SuggestResult; onRun: (evalId:
         )}
       </p>
       <h3>Evals that fit</h3>
-      {result.suggestions.length === 0 && <p className="muted">None in the catalog fits this agent.</p>}
+      {result.suggestions.length === 0 && (
+        <p className="muted">None in the catalog fits this agent.</p>
+      )}
       <ul className="rows">
         {result.suggestions.map((s) => (
           <li key={s.evalId} className="row">

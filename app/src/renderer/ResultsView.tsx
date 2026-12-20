@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FIRST_LOOK, type CatalogEntry, type Outcome, type RunResult } from '../shared/api';
+import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
 import { change, dateTime, likelyText, scoreText, shortDate, shortScore } from './format';
 import { RunDetails } from './RunDetails';
 import { Failure, Loading } from './ui';
@@ -79,7 +79,9 @@ export function ResultsView({ hasRepo, results, agents, catalog, onReload }: Pro
     <section className="view">
       {header}
       {runs.length === 0 ? (
-        <p className="muted">No runs in this repository yet. Run an eval and its score shows here.</p>
+        <p className="muted">
+          No runs in this repository yet. Run an eval and its score shows here.
+        </p>
       ) : (
         <>
           <p className="muted small-text">
@@ -102,7 +104,9 @@ export function ResultsView({ hasRepo, results, agents, catalog, onReload }: Pro
                   <tr key={agent}>
                     <th scope="row">
                       <span className="name">{agent}</span>
-                      {unsaved.includes(agent) && <span className="muted small-text"> not saved</span>}
+                      {unsaved.includes(agent) && (
+                        <span className="muted small-text"> not saved</span>
+                      )}
                     </th>
                     {columns.map((c) => {
                       const newest = byCell.get(key(agent, c.id))?.[0];
@@ -119,7 +123,9 @@ export function ResultsView({ hasRepo, results, agents, catalog, onReload }: Pro
                               }}
                             >
                               <span className="cell-score">{shortScore(newest)}</span>
-                              {newest.likely && <span className="cell-line">{likelyText(newest.likely)}</span>}
+                              {newest.likely && (
+                                <span className="cell-line">{likelyText(newest.likely)}</span>
+                              )}
                               <span className="cell-line">
                                 {shortDate(newest.when)}
                                 {newest.graded < FIRST_LOOK && ' · first look'}
@@ -144,7 +150,8 @@ export function ResultsView({ hasRepo, results, agents, catalog, onReload }: Pro
       {selected && cellRuns.length > 0 && (
         <>
           <h2>
-            {columns.find((c) => c.id === selected.evalId)?.title ?? selected.evalId} on {selected.agent}
+            {columns.find((c) => c.id === selected.evalId)?.title ?? selected.evalId} on{' '}
+            {selected.agent}
           </h2>
           <ul className="results">
             {cellRuns.map((r, i) => {

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CatalogEntry, FindResult, Outcome, RunResult, Status, SuggestResult, TaskCount } from '../shared/api';
+import type {
+  CatalogEntry,
+  FindResult,
+  Outcome,
+  RunResult,
+  Status,
+  SuggestResult,
+  TaskCount,
+} from '../shared/api';
 import { AgentsView } from './AgentsView';
 import { EvalsView } from './EvalsView';
 import { RepoBar } from './RepoBar';
@@ -40,7 +48,11 @@ export const suggestKey = (repo: string, agent: string) => JSON.stringify([repo,
 
 const stopped = (outcome: Outcome<unknown>) => !outcome.ok && outcome.reason === 'cancelled';
 
-const failed = (err: unknown): Outcome<never> => ({ ok: false, reason: 'engine', error: String(err) });
+const failed = (err: unknown): Outcome<never> => ({
+  ok: false,
+  reason: 'engine',
+  error: String(err),
+});
 
 // Past this, the first call is taken to be uv installing the engine, and the window says so.
 const SETUP_HINT_MS = 2000;
@@ -135,7 +147,8 @@ export function App() {
   };
 
   const listed = found?.ok ? found.value.listed : [];
-  const agent = choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
+  const agent =
+    choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
   const running = runs.find((r) => r.outcome === null) ?? null;
 
   const startRun = (evalId: string, agentName: string, tasks: TaskCount) => {
@@ -156,7 +169,9 @@ export function App() {
       .run(repo, evalId, agentName, tasks)
       .catch(failed)
       .then((outcome) => {
-        setRuns((list) => list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)));
+        setRuns((list) =>
+          list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
+        );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
       });
   };
@@ -204,7 +219,9 @@ export function App() {
               }}
             >
               <span>{s.label}</span>
-              {s.id === 'agents' && listed.length > 0 && <span className="count">{listed.length}</span>}
+              {s.id === 'agents' && listed.length > 0 && (
+                <span className="count">{listed.length}</span>
+              )}
               {s.id === 'run' && running && <span className="count">running</span>}
             </button>
           ))}

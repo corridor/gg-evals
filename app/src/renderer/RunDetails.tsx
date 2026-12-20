@@ -36,7 +36,10 @@ export function RunDetails({ result: r }: { result: RunResult }) {
             <dt>Published grader</dt>
             <dd>
               <code>{r.publishedGrader}</code>
-              <span className="muted"> — to compare with the published results, grade with it from the command line.</span>
+              <span className="muted">
+                {' '}
+                — to compare with the published results, grade with it from the command line.
+              </span>
             </dd>
           </>
         )}
@@ -49,7 +52,8 @@ export function RunDetails({ result: r }: { result: RunResult }) {
           <>
             <dt>All {formatCount(r.evalTasks)} tasks</dt>
             <dd>
-              About {formatCount(r.fullRunTokens)} tokens{r.agentTokens === null ? ' for grading' : ''}
+              About {formatCount(r.fullRunTokens)} tokens
+              {r.agentTokens === null ? ' for grading' : ''}
             </dd>
           </>
         )}
@@ -70,8 +74,8 @@ export function RunDetails({ result: r }: { result: RunResult }) {
       {r.errors.length > 0 && (
         <Message tone="warning">
           <p>
-            {r.errors.length} {r.errors.length === 1 ? 'task' : 'tasks'} failed and {r.errors.length === 1 ? 'was' : 'were'}{' '}
-            not graded.
+            {r.errors.length} {r.errors.length === 1 ? 'task' : 'tasks'} failed and{' '}
+            {r.errors.length === 1 ? 'was' : 'were'} not graded.
           </p>
           <ul className="errors">
             {r.errors.map((e, i) => (

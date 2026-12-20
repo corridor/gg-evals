@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, type IpcMainInvokeEvent, nativeTheme, session } from 'electron';
 import { resolveEngine } from './engine-command';
 import { killAll, registerIpc, stopAll } from './ipc';
 import { RepoStore } from './repos';
@@ -92,7 +92,9 @@ function createWindow(): void {
   if (!app.isPackaged) {
     window.webContents.on('console-message', (details) => {
       if (details.level === 'error' || details.level === 'warning') {
-        console.log(`[renderer ${details.level}] ${details.message} (${details.sourceId}:${String(details.lineNumber)})`);
+        console.log(
+          `[renderer ${details.level}] ${details.message} (${details.sourceId}:${String(details.lineNumber)})`,
+        );
       }
     });
   }

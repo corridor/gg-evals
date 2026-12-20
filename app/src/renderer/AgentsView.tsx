@@ -22,7 +22,10 @@ export function AgentsView(props: Props) {
       <section className="view">
         <h1>Agents</h1>
         <div className="empty">
-          <p>Choose your repository&apos;s folder. gg-eval looks through it for agents it can run, and only reads files.</p>
+          <p>
+            Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
+            and only reads files.
+          </p>
           <button type="button" className="primary" onClick={props.onChoose}>
             Choose folder…
           </button>
@@ -46,7 +49,14 @@ export function AgentsView(props: Props) {
   );
 }
 
-function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & { result: FindResult }) {
+function Found({
+  result,
+  selected,
+  onSelect,
+  onAdd,
+  onSuggest,
+  onRun,
+}: Props & { result: FindResult }) {
   const [adding, setAdding] = useState<string[]>([]);
   const [addError, setAddError] = useState<Outcome<null> | null>(null);
 
@@ -150,8 +160,8 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
 
       {nothing && (
         <p className="muted">
-          No agents found that gg-eval can run. gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add
-          others to gg-eval.yaml yourself.
+          No agents found that gg-eval can run. gg-eval finds LangGraph, Deep Agents and Claude Code
+          agents so far. Add others to gg-eval.yaml yourself.
         </p>
       )}
 
@@ -171,7 +181,8 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
             ))}
           </ul>
           <p className="muted small-text">
-            To run one, write a function that takes no arguments and returns the agent, then find again.
+            To run one, write a function that takes no arguments and returns the agent, then find
+            again.
           </p>
         </>
       )}

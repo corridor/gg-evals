@@ -63,7 +63,11 @@ function pathKey(env: NodeJS.ProcessEnv): string {
   return Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
 }
 
-export function widenPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string): NodeJS.ProcessEnv {
+export function widenPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  home: string,
+): NodeJS.ProcessEnv {
   const key = pathKey(env);
   const delimiter = platform === 'win32' ? ';' : ':';
   const folders = (env[key] ?? '').split(delimiter).filter(Boolean);

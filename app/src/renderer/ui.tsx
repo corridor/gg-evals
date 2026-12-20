@@ -1,11 +1,17 @@
-import { useState, type ReactNode } from 'react';
-import { UV_INSTALL_URL, type Outcome } from '../shared/api';
+import { type ReactNode, useState } from 'react';
+import { type Outcome, UV_INSTALL_URL } from '../shared/api';
 
 export const api = window.ggEval;
 
 export const formatCount = (n: number): string => n.toLocaleString('en-US');
 
-export function Message({ tone = 'error', children }: { tone?: 'error' | 'warning' | 'info'; children: ReactNode }) {
+export function Message({
+  tone = 'error',
+  children,
+}: {
+  tone?: 'error' | 'warning' | 'info';
+  children: ReactNode;
+}) {
   return (
     <div className={`message message-${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
       {children}

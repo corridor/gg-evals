@@ -14,7 +14,8 @@ function wholePercent(share: number): number {
 
 export const percent = (share: number): string => `${String(wholePercent(share))}%`;
 
-export const likelyText = ([low, high]: [number, number]): string => `likely ${percent(low)} to ${percent(high)}`;
+export const likelyText = ([low, high]: [number, number]): string =>
+  `likely ${percent(low)} to ${percent(high)}`;
 
 export function correctCount(r: RunResult): number | null {
   return r.scores.find((s) => s.name === 'correct')?.count ?? null;
@@ -23,13 +24,17 @@ export function correctCount(r: RunResult): number | null {
 /** "3 of 5 correct", or how many were graded when the eval has no `correct`. */
 export function scoreText(r: RunResult): string {
   const correct = correctCount(r);
-  return correct === null ? `${String(r.graded)} graded` : `${String(correct)} of ${String(r.graded)} correct`;
+  return correct === null
+    ? `${String(r.graded)} graded`
+    : `${String(correct)} of ${String(r.graded)} correct`;
 }
 
 /** "3 of 5", for a grid cell. */
 export function shortScore(r: RunResult): string {
   const correct = correctCount(r);
-  return correct === null ? `${String(r.graded)} graded` : `${String(correct)} of ${String(r.graded)}`;
+  return correct === null
+    ? `${String(r.graded)} graded`
+    : `${String(correct)} of ${String(r.graded)}`;
 }
 
 /** The share correct, or null when nothing was graded. */
@@ -47,7 +52,11 @@ export function shortDate(iso: string): string {
   const d = parsed(iso);
   if (!d) return iso;
   const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
 }
 
 export function dateTime(iso: string): string {
