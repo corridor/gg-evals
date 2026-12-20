@@ -149,6 +149,8 @@ def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
                     config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
                     entry, folders = config.entry(entry), [*config.dependencies, *folders]
             target = _target(repo, home, entry, folders, True) if ":" in entry else None
+            # What `bot.py` leads to when it's a link may not be code at all.
+            target = target if target and target[0].resolve().suffix == ".py" else None
             roots = [home, *(home / folder for folder in folders)]
             code = _with_what_it_imports(repo, target[0], roots) if target else {}
             # The agent's own file, then what the repository says about it, then the files with its prompts and tools.
