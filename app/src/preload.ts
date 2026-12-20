@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import type { GgEvalApi } from './shared/api';
+import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
+import type { GgEvalApi, RunProgress } from './shared/api';
 import { CHANNELS } from './shared/channels';
 
 const api: GgEvalApi = {
@@ -10,7 +10,18 @@ const api: GgEvalApi = {
   find: (repo) => ipcRenderer.invoke(CHANNELS.find, repo),
   add: (repo, names) => ipcRenderer.invoke(CHANNELS.add, repo, names),
   suggest: (repo, agent, again) => ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again),
-  run: (repo, evalId, agent, tasks) => ipcRenderer.invoke(CHANNELS.run, repo, evalId, agent, tasks),
+  run: (repo, evalId, agent, tasks, userModel) =>
+    ipcRenderer.invoke(CHANNELS.run, repo, evalId, agent, tasks, userModel),
+  // The page gets the checked progress alone, never the event, which would reach into Electron.
+  onRunProgress: (listener) => {
+    const heard = (_event: IpcRendererEvent, progress: RunProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(CHANNELS.onRunProgress, heard);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.onRunProgress, heard);
+    };
+  },
   results: (repo) => ipcRenderer.invoke(CHANNELS.results, repo),
   leaveRepo: (repo) => ipcRenderer.invoke(CHANNELS.leaveRepo, repo),
   cancelRun: () => ipcRenderer.invoke(CHANNELS.cancelRun),

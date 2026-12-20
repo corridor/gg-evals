@@ -17,7 +17,25 @@ export interface CatalogEntry {
   licenses: string[];
   cantRun: string | null;
   publishedGrader: string | null;
+  /** The model that played the customer in the published results. Set only for evals that have a customer. */
+  publishedUserModel: string | null;
   note: string | null;
+  /** Others' published scores, in the engine's order. Empty for an engine that doesn't list them. */
+  published: PublishedScore[];
+  /** A caution about comparing with `published`, in the engine's words. */
+  publishedNote: string | null;
+}
+
+export interface PublishedScore {
+  who: string;
+  /** From 0 to 1, correct over graded tasks. */
+  score: number;
+  setup: string;
+  /** An https link. */
+  source: string;
+  /** The date the source was read, as YYYY-MM-DD. */
+  readOn: string;
+  also: string | null;
 }
 
 export interface FoundAgent {
@@ -71,11 +89,16 @@ export interface RunResult {
   /** The range, as fractions, that the share correct on the whole eval is likely in. Null when nothing was graded. */
   likely: [number, number] | null;
   errors: string[];
-  grader: string;
+  /** Null for an eval that checks the agent's work itself, such as τ²-bench. */
+  grader: string | null;
   publishedGrader: string | null;
+  /** The model that played the customer, for an eval that has one. */
+  userModel: string | null;
+  publishedUserModel: string | null;
   note: string | null;
   agentTokens: number | null;
-  graderTokens: number;
+  graderTokens: number | null;
+  userTokens: number | null;
   fullRunTokens: number | null;
   evalTasks: number;
   log: string;
@@ -89,6 +112,20 @@ export type Outcome<T> =
 
 export type TaskCount = number | 'all';
 
+/** How a run is going, from `run --progress`, after the main process has checked it. */
+export type RunProgress =
+  | { event: 'start'; tasks: number }
+  | {
+      event: 'task';
+      done: number;
+      tasks: number;
+      correct: number;
+      incorrect: number;
+      /** Null for an eval that has no such grade. */
+      notAttempted: number | null;
+      errors: number;
+    };
+
 /** The only way the window reaches the main process. One function per action. */
 export interface GgEvalApi {
   status(): Promise<Outcome<Status>>;
@@ -99,7 +136,16 @@ export interface GgEvalApi {
   find(repo: string): Promise<Outcome<FindResult>>;
   add(repo: string, names: string[]): Promise<Outcome<null>>;
   suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
-  run(repo: string, evalId: string, agent: string, tasks: TaskCount): Promise<Outcome<RunResult>>;
+  /** `userModel` plays the customer in evals that have one; null for the others. */
+  run(
+    repo: string,
+    evalId: string,
+    agent: string,
+    tasks: TaskCount,
+    userModel: string | null,
+  ): Promise<Outcome<RunResult>>;
+  /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
+  onRunProgress(listener: (progress: RunProgress) => void): () => void;
   /** Past runs in the repository, newest first. */
   results(repo: string): Promise<Outcome<RunResult[]>>;
   /** Stops the finds, suggestions and result reads still running for a repository the person left. */
@@ -115,3 +161,18 @@ export const DEFAULT_TASKS = 5;
 /** Fewer graded tasks than this is only a first look. */
 export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;
+export const MAX_MODEL_NAME = 200;
+
+/**
+ * Why a customer model can't go on the engine's command line, or null when it can. A conservative set of
+ * characters, since it goes into `--user-model=`. The window says it by the field; the main process refuses with it.
+ */
+export function customerModelProblem(name: string): string | null {
+  if (name.trim() === '') return 'Enter the model that plays the customer, as PROVIDER/MODEL.';
+  if (name.length > MAX_MODEL_NAME) return 'That model name is too long.';
+  if (/^gg-login\//i.test(name))
+    return "gg-login can't play the customer. Use a model you have an API key for.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._:@+/-]+$/.test(name))
+    return 'Write the model as PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.';
+  return null;
+}

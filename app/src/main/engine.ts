@@ -12,10 +12,23 @@ export interface EngineCall<T> {
   kill: () => void;
 }
 
+/** Reads stdout as it comes, in place of keeping it whole for one JSON document. */
+export interface StdoutReader {
+  push(chunk: Buffer): void;
+  /** Called once stdout has ended, or the engine has been waited on long enough. */
+  end(): void;
+  /** The JSON document for `parse`, or '' if there was none. */
+  answer(): string;
+  /** Whether a line was dropped for its length. */
+  tooLong: boolean;
+}
+
 export interface CallOptions<T> {
   cwd: string;
   /** Checks the JSON document on stdout. Leave out for commands that only exit. */
   parse?: (doc: unknown) => T;
+  /** Reads stdout line by line. Without it, stdout is one JSON document. */
+  reader?: StdoutReader;
   /** How long to wait after asking the engine to stop before killing it. */
   graceMs?: number;
   /** How long to keep reading after the engine exits, while something it started holds its output open. */
@@ -101,7 +114,13 @@ export function callEngine<T>(
   let stdoutSize = 0;
   let stdoutOverflow = false;
   let stderr = '';
+  const reader = options.reader;
   child.stdout?.on('data', (chunk: Buffer) => {
+    if (reader) {
+      // Nothing reaches the reader once the call has settled, such as output after a cancel.
+      if (!settled) reader.push(chunk);
+      return;
+    }
     stdoutSize += chunk.length;
     if (stdoutSize > MAX_STDOUT) stdoutOverflow = true;
     else stdout.push(chunk);
@@ -130,11 +149,13 @@ export function callEngine<T>(
   const answer = (code: number | null, signal: NodeJS.Signals | null) => {
     clearTimeout(drainTimer);
     clearTimeout(timeoutTimer);
-    if (stdoutOverflow) {
+    reader?.end();
+    const text = reader ? reader.answer() : Buffer.concat(stdout).toString('utf8');
+    if (stdoutOverflow || (reader?.tooLong && text === '' && code === 0)) {
       finish({ ok: false, reason: 'engine', error: "The engine's answer was too long to read." });
       return;
     }
-    finish(interpret(code, signal, Buffer.concat(stdout).toString('utf8'), stderr, options.parse));
+    finish(interpret(code, signal, text, stderr, options.parse));
   };
 
   child.on('error', (err) => {

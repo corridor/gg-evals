@@ -3,6 +3,7 @@ import type {
   FindResult,
   FoundAgent,
   OutOfReach,
+  PublishedScore,
   RunResult,
   Score,
   Status,
@@ -65,6 +66,56 @@ export function parseStatus(doc: unknown): Status {
   };
 }
 
+function shortText(max: number) {
+  return (v: unknown, at: string): string => {
+    const t = text(v, at);
+    // Characters as Python counts them, so the engine's own limits are the same here.
+    if (t === '' || [...t].length > max) fail(at, `text of 1 to ${String(max)} characters`);
+    return t;
+  };
+}
+
+function https(v: unknown, at: string): string {
+  const t = text(v, at);
+  let url: URL | null = null;
+  try {
+    url = t.length <= 2048 ? new URL(t) : null;
+  } catch {
+    url = null;
+  }
+  if (url?.protocol !== 'https:' || url.username !== '' || url.password !== '')
+    fail(at, 'an https link');
+  return url.href;
+}
+
+function day(v: unknown, at: string): string {
+  const t = text(v, at);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(t) ? new Date(`${t}T00:00:00Z`) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== t) fail(at, 'a date');
+  return t;
+}
+
+const MAX_PUBLISHED = 100;
+
+function publishedScore(v: unknown, at: string): PublishedScore {
+  const o = object(v, at);
+  return {
+    who: shortText(80)(o.who, `${at}.who`),
+    score: fraction(o.score, `${at}.score`),
+    setup: shortText(80)(o.setup, `${at}.setup`),
+    source: https(o.source, `${at}.source`),
+    readOn: day(o.read_on, `${at}.read_on`),
+    also: optional(shortText(60))(o.also, `${at}.also`),
+  };
+}
+
+// An engine from before published scores has neither field, which means it lists none.
+function publishedScores(v: unknown, at: string): PublishedScore[] {
+  const scores = list(publishedScore, true)(v, at);
+  if (scores.length > MAX_PUBLISHED) fail(at, `at most ${String(MAX_PUBLISHED)} scores`);
+  return scores;
+}
+
 function catalogEntry(v: unknown, at: string): CatalogEntry {
   const o = object(v, at);
   return {
@@ -79,7 +130,10 @@ function catalogEntry(v: unknown, at: string): CatalogEntry {
     licenses: textsOrNone(o.licenses, `${at}.licenses`),
     cantRun: optionalText(o.cant_run, `${at}.cant_run`),
     publishedGrader: optionalText(o.published_grader, `${at}.published_grader`),
+    publishedUserModel: optionalText(o.published_user_model, `${at}.published_user_model`),
     note: optionalText(o.note, `${at}.note`),
+    published: publishedScores(o.published, `${at}.published`),
+    publishedNote: optional(shortText(300))(o.published_note, `${at}.published_note`),
   };
 }
 
@@ -166,11 +220,14 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     graded: count(o.graded, f('graded')),
     likely: likely(o.likely, f('likely')),
     errors: textsOrNone(o.errors, f('errors')),
-    grader: text(o.grader, f('grader')),
+    grader: optionalText(o.grader, f('grader')),
     publishedGrader: optionalText(o.published_grader, f('published_grader')),
+    userModel: optionalText(o.user_model, f('user_model')),
+    publishedUserModel: optionalText(o.published_user_model, f('published_user_model')),
     note: optionalText(o.note, f('note')),
     agentTokens: optionalCount(o.agent_tokens, f('agent_tokens')),
-    graderTokens: count(o.grader_tokens, f('grader_tokens')),
+    graderTokens: optionalCount(o.grader_tokens, f('grader_tokens')),
+    userTokens: optionalCount(o.user_tokens, f('user_tokens')),
     fullRunTokens: optionalCount(o.full_run_tokens, f('full_run_tokens')),
     evalTasks: count(o.eval_tasks, f('eval_tasks')),
     log: text(o.log, f('log')),

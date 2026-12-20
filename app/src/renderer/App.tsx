@@ -164,7 +164,7 @@ export function App() {
     };
     setRuns((list) => [entry, ...list]);
     void api
-      .run(repo, evalId, agentName, tasks)
+      .run(repo, evalId, agentName, tasks, null)
       .catch(failed)
       .then((outcome) => {
         setRuns((list) =>

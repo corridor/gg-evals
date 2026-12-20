@@ -8,7 +8,12 @@
 // FAKE_ENGINE_PIDS: with hang, a file to write its own and its child's process ids to
 // FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
-// FAKE_ENGINE_DELAY_MS: how long `run` and `suggest` take (default 0)
+// FAKE_ENGINE_DELAY_MS: how long `suggest` takes, and `run` before its first task, as the dataset loads (default 0)
+// FAKE_ENGINE_TASK_MS: how long each task of `run` takes (default 0)
+// FAKE_ENGINE_NOISE=1: with run --progress, lines the app must drop among the real ones: junk, an unknown event,
+//   impossible counts, and events written in pieces
+// FAKE_ENGINE_RETRY=1: with run --progress, the first task fails, then is run again and gets its grade
+// FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN=off: report gg-login as not running
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
@@ -32,6 +37,7 @@ const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
+const old = env.FAKE_ENGINE_OLD === '1';
 
 function state() {
   try {
@@ -54,7 +60,244 @@ const found = [
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
-// Four entries as the real catalog has them.
+// Published scores as the real catalog has them: [who, score, setup, source, also]. Telecom's top four and
+// BrowseComp's ends are close together on the bar.
+const published = {
+  simpleqa_verified: [
+    [
+      'Gemini 2.5 Pro',
+      0.553,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 55.6, which the paper ranks by',
+    ],
+    [
+      'GPT 5',
+      0.509,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 52.3, which the paper ranks by',
+    ],
+    [
+      'GPT 4o',
+      0.344,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 34.9, which the paper ranks by',
+    ],
+    [
+      'Claude Opus 4',
+      0.192,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 28.3, which the paper ranks by',
+    ],
+    [
+      'GPT 5 Nano',
+      0.102,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 14.4, which the paper ranks by',
+    ],
+    [
+      'Gemini 2.5 Flash Lite',
+      0.102,
+      'no tools, 1,000 questions',
+      'https://arxiv.org/html/2509.07968v2',
+      'F1 11.1, which the paper ranks by',
+    ],
+    [
+      'Gemini 3 Pro',
+      0.721,
+      'reported by Google, tools and grader not stated',
+      'https://deepmind.google/blog/facts-benchmark-suite-systematically-evaluating-the-factuality-of-large-language-models/',
+      null,
+    ],
+  ],
+  browse_comp: [
+    [
+      'GPT-5.6 Sol Ultra',
+      0.922,
+      'with browsing, four agents working in parallel; tools not detailed',
+      'https://openai.com/index/gpt-5-6/',
+      null,
+    ],
+    [
+      'GPT-5.6 Sol',
+      0.904,
+      'with agentic browsing; tools not detailed',
+      'https://openai.com/index/gpt-5-6/',
+      null,
+    ],
+    [
+      'GPT-5.5',
+      0.844,
+      'with agentic browsing; tools not detailed',
+      'https://openai.com/index/gpt-5-6/',
+      null,
+    ],
+    [
+      'Deep Research',
+      0.515,
+      'with browsing, an agent trained for web research',
+      'https://arxiv.org/html/2504.12516v1',
+      null,
+    ],
+    ['OpenAI o1', 0.099, 'no browsing', 'https://arxiv.org/html/2504.12516v1', null],
+    [
+      'GPT-4o w/ browsing',
+      0.019,
+      'with browsing, through a search model',
+      'https://arxiv.org/html/2504.12516v1',
+      null,
+    ],
+    ['GPT-4o', 0.006, 'no browsing', 'https://arxiv.org/html/2504.12516v1', null],
+  ],
+  // Three of the six the real catalog has, for an eval whose ticks are far apart.
+  tau2_retail: [
+    [
+      'Claude-Sonnet-4.5',
+      0.862,
+      'self-reported, unverified; tasks 0.1.3; customer model not given',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/claude-sonnet-4-5_anthropic_2025-10-02/submission.json',
+      null,
+    ],
+    [
+      'GPT-5',
+      0.8158,
+      'tasks 0.1.3; customer GPT-4.1; run by Sierra',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/gpt-5_sierra_2025-08-09/submission.json',
+      null,
+    ],
+    [
+      'GPT-4.1-mini',
+      0.614,
+      "tasks 0.1.3; customer GPT-4.1; from the benchmark's paper",
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/gpt-4-1-mini_openai_2024-06-20/submission.json',
+      null,
+    ],
+  ],
+  tau2_telecom: [
+    [
+      'Qwen3-Max-Thinking',
+      0.9825,
+      'self-submitted; tasks 0.1.3; customer GPT-4.1',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/qwen3-max_qwen_2026-01-23/submission.json',
+      null,
+    ],
+    [
+      'Qwen3.5-397B-A17B',
+      0.9781,
+      'tasks 1.0.1; customer GPT-5.2; run by Sierra',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/qwen3.5-397b-a17b-think_sierra_2026-03-02/submission.json',
+      null,
+    ],
+    [
+      'GPT-5',
+      0.9583,
+      'tasks 0.1.3; customer GPT-4.1; run by Sierra',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/gpt-5_sierra_2025-08-09/submission.json',
+      null,
+    ],
+    [
+      'Claude Opus 4.5',
+      0.9232,
+      'tasks 1.0.1; customer GPT-5.2; high reasoning; run by Sierra',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/claude-opus-4-5_sierra_2026-02-26/submission.json',
+      null,
+    ],
+    [
+      'GPT-5.2',
+      0.5724,
+      'tasks 1.0.1; customer GPT-5.2; no reasoning; run by Sierra',
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/gpt-5-2-none_sierra_2026-02-26/submission.json',
+      null,
+    ],
+    [
+      'GPT-4.1',
+      0.34,
+      "tasks 0.1.3; customer GPT-4.1; from the benchmark's paper",
+      'https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/web/leaderboard/public/submissions/gpt-4-1_openai_2024-06-20/submission.json',
+      null,
+    ],
+  ],
+  terminal_bench_2_1: [
+    [
+      'Codex + GPT-6 Astra',
+      0.8742,
+      'high reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Claude Code + Fable 5',
+      0.8382,
+      'xhigh reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Codex + GPT-5.5',
+      0.8315,
+      'xhigh reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Terminus 2 + Fable 5',
+      0.8045,
+      'high reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Claude Code + Opus 4.8',
+      0.7888,
+      'high reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Terminus 2 + Gemini 3 Pro',
+      0.7393,
+      'high reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Terminus 2 + Opus 4.7',
+      0.6607,
+      'max reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+    [
+      'Claude Code + GLM-5.1',
+      0.5865,
+      'max reasoning; five attempts per task',
+      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      null,
+    ],
+  ],
+};
+
+const readOn = '2026-12-20';
+const publishedOf = (id) =>
+  (published[id] ?? []).map(([who, score, setup, source, also]) => ({
+    who,
+    score,
+    setup,
+    source,
+    read_on: readOn,
+    also,
+  }));
+
+const tau2Note =
+  'One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.';
+const tau2PublishedNote =
+  "Scores move with the model that plays the customer and with the version of the tasks, and each row's setup says which it used.";
+
+// Entries as the real catalog has them.
 const catalog = [
   {
     id: 'simpleqa_verified',
@@ -67,7 +310,11 @@ const catalog = [
     tags: ['knowledge'],
     source: 'https://huggingface.co/datasets/google/simpleqa-verified',
     published_grader: 'openai/gpt-4.1-2025-04-14',
+    published_user_model: null,
     note: 'SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.',
+    published: publishedOf('simpleqa_verified'),
+    published_note:
+      'The paper ranks models by F1, but the scores here are accuracy, correct answers over all questions, which is what gg-eval reports.',
     licenses: ['MIT'],
     cant_run: null,
   },
@@ -81,7 +328,11 @@ const catalog = [
     tags: ['research'],
     source: 'https://github.com/openai/simple-evals',
     published_grader: 'openai/gpt-4.1-2025-04-14',
+    published_user_model: null,
     note: 'BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.',
+    published: publishedOf('browse_comp'),
+    published_note:
+      "These scores depend mostly on the browsing tools the model had, so read an agent's score against the rows that had tools like its own.",
     licenses: ['MIT'],
     cant_run: null,
   },
@@ -96,9 +347,48 @@ const catalog = [
     tags: ['customer-service', 'tool-calling'],
     source: 'https://github.com/sierra-research/tau2-bench',
     published_grader: null,
-    note: null,
+    published_user_model: 'openai/gpt-4.1-2025-04-14',
+    note: tau2Note,
+    published: publishedOf('tau2_retail'),
+    published_note: tau2PublishedNote,
     licenses: ['MIT'],
-    cant_run: "gg-eval can't run it yet",
+    cant_run: null,
+  },
+  {
+    id: 'tau2_telecom',
+    title: '\u03c4\u00b2-bench telecom',
+    description:
+      'Technical support for a phone company, where the simulated customer has tools too and the agent has to guide them.',
+    tasks: 114,
+    kind: 'tools',
+    needs: [],
+    tags: ['customer-service', 'tool-calling'],
+    source: 'https://github.com/sierra-research/tau2-bench',
+    published_grader: null,
+    published_user_model: 'openai/gpt-4.1-2025-04-14',
+    note: tau2Note,
+    published: publishedOf('tau2_telecom'),
+    published_note: tau2PublishedNote,
+    licenses: ['MIT'],
+    cant_run: null,
+  },
+  {
+    id: 'tau2_banking',
+    title: '\u03c4-Knowledge banking',
+    description:
+      'Customer service for a bank, where the policy is spread over many documents that the agent has to search.',
+    tasks: 97,
+    kind: 'tools',
+    needs: [],
+    tags: ['customer-service', 'tool-calling', 'retrieval'],
+    source: 'https://github.com/sierra-research/tau2-bench',
+    published_grader: null,
+    published_user_model: 'openai/gpt-4.1-2025-04-14',
+    note: `${tau2Note} The agent searches the documents with the eval's grep tool, where the leaderboard set it up another way, so scores can't be compared with it.`,
+    published: [],
+    published_note: null,
+    licenses: ['MIT'],
+    cant_run: null,
   },
   {
     id: 'terminal_bench_2_1',
@@ -111,11 +401,22 @@ const catalog = [
     tags: ['coding', 'terminal'],
     source: 'https://github.com/harbor-framework/terminal-bench-2-1',
     published_grader: null,
+    published_user_model: null,
     note: null,
+    published: publishedOf('terminal_bench_2_1'),
+    published_note:
+      'The leaderboard averages five attempts at each task, and its entries choose their own agent and reasoning effort.',
     licenses: ['Apache-2.0'],
     cant_run: "gg-eval can't run it yet",
   },
 ];
+
+/** The catalog as an engine from before published scores gives it. */
+const oldCatalog = () =>
+  catalog.map(({ published: _p, published_note: _n, published_user_model: _u, ...rest }) => rest);
+
+const evalOf = (evalId) => catalog.find((e) => e.id === evalId);
+const hasCustomer = (evalId) => Boolean(evalOf(evalId)?.published_user_model);
 
 // The engine's own Wilson interval at 95%.
 function likely(correct, graded) {
@@ -130,18 +431,30 @@ function likely(correct, graded) {
   ];
 }
 
-const tasksOf = (evalId) => catalog.find((e) => e.id === evalId)?.tasks ?? 1000;
+const tasksOf = (evalId) => evalOf(evalId)?.tasks ?? 1000;
 
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
 const agentTokens = { research: 2568, 'claude-code': 3104 };
 
-function result({ evalId, agent, when, correct, incorrect, notAttempted = 0, errors = [] }) {
+function result({
+  evalId,
+  agent,
+  when,
+  correct,
+  incorrect,
+  notAttempted = 0,
+  errors = [],
+  userModel = null,
+}) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
   const graded = correct + incorrect + (hasNotAttempted ? notAttempted : 0);
   const perTask = agentTokens[agent];
   const agent_tokens = perTask === undefined ? null : perTask * graded;
-  const grader_tokens = 26214 * graded;
+  // An eval with a customer checks the work itself: no grader, and the customer's model uses tokens instead.
+  const customer = hasCustomer(evalId);
+  const grader_tokens = customer ? null : 26214 * graded;
+  const user_tokens = customer ? 41873 * (graded + errors.length) : null;
   const eval_tasks = tasksOf(evalId);
   return {
     eval: evalId,
@@ -153,16 +466,22 @@ function result({ evalId, agent, when, correct, incorrect, notAttempted = 0, err
     graded,
     likely: likely(correct, graded),
     errors,
-    grader: 'gg-login/claude-sonnet-5-5',
-    published_grader: 'openai/gpt-4.1-2025-04-14',
-    note: catalog.find((e) => e.id === evalId)?.note ?? null,
+    grader: customer ? null : 'gg-login/claude-sonnet-5-5',
+    published_grader: evalOf(evalId)?.published_grader ?? null,
+    user_model: customer ? userModel : null,
+    published_user_model: evalOf(evalId)?.published_user_model ?? null,
+    note: evalOf(evalId)?.note ?? null,
     agent_tokens,
     grader_tokens,
+    user_tokens,
     // As the engine works it out: nothing to go by when tasks failed, none were graded, or all of them were.
     full_run_tokens:
       errors.length || !(graded > 0 && graded < eval_tasks)
         ? null
-        : Math.round(((grader_tokens + (agent_tokens ?? 0)) / graded) * eval_tasks),
+        : Math.round(
+            (((grader_tokens ?? 0) + (agent_tokens ?? 0) + (user_tokens ?? 0)) / graded) *
+              eval_tasks,
+          ),
     eval_tasks,
     log: path.join(
       repo,
@@ -178,6 +497,14 @@ const failed = (agent, n) =>
 
 // Runs from before this session, newest first.
 const history = [
+  result({
+    evalId: 'tau2_retail',
+    agent: 'support',
+    when: '2026-12-19T11:40:00+00:00',
+    correct: 7,
+    incorrect: 3,
+    userModel: 'openai/gpt-4.1-2025-04-14',
+  }),
   result({
     evalId: 'simpleqa_verified',
     agent: 'research',
@@ -219,6 +546,137 @@ const history = [
   }),
 ];
 
+const CLAUDE_CODE_NO_TOOLS = "A Claude Code agent can't be given an eval's tools";
+
+function refuse(message, code = 1) {
+  process.stderr.write(`${message}\n`);
+  process.exit(code);
+}
+
+// What `run` refuses before it starts, in the engine's words.
+function check(evalId, agent, userModel) {
+  const e = evalOf(evalId);
+  if (!e) refuse(`No eval called ${evalId}. \`gg-eval catalog\` lists them.`);
+  if (e.cant_run) refuse(`gg-eval can't run ${e.title} yet.`);
+  if (!hasCustomer(evalId)) {
+    if (userModel !== undefined)
+      refuse(`${e.title} has no customer for a model to play. Leave out --user-model.`);
+    return;
+  }
+  if (agent === 'claude-code')
+    refuse(
+      `${e.title} hands the agent its own tools. ${CLAUDE_CODE_NO_TOOLS}. See the README for how.`,
+    );
+  if (userModel === undefined || userModel.startsWith('gg-login/'))
+    refuse(
+      `${e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL. ` +
+        `The published results used ${e.published_user_model}. The customer's tokens are billed to your API key.\n\n` +
+        "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own.",
+    );
+}
+
+// How click turns away an option it doesn't know, in a box as typer draws it.
+function unknownOption(name) {
+  const line = `No such option: ${name}`;
+  const width = 78;
+  process.stderr.write(
+    "Usage: gg-eval run [OPTIONS] {EVAL}\nTry 'gg-eval run --help' for help.\n" +
+      `\u256d\u2500 Error ${'\u2500'.repeat(width - 8)}\u256e\n` +
+      `\u2502 ${line.padEnd(width - 1)}\u2502\n` +
+      `\u2570${'\u2500'.repeat(width)}\u256f\n`,
+  );
+  process.exit(2);
+}
+
+const line = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
+
+/** Each task's grade in the order the tasks end: mixed, as a real run's are, with a failed one last. */
+function outcomes({ correct, incorrect, notAttempted, errors }) {
+  const graded = [
+    ...Array(correct).fill('correct'),
+    ...Array(incorrect).fill('incorrect'),
+    ...Array(notAttempted).fill('not_attempted'),
+  ];
+  const order = graded.map((grade, i) => ({ grade, key: (i * 7919) % (graded.length || 1) }));
+  order.sort((a, b) => a.key - b.key);
+  return [...order.map((o) => o.grade), ...Array(errors).fill('error')];
+}
+
+async function run() {
+  if (old && options.includes('--progress')) unknownOption('--progress');
+  const evalId = positional[0];
+  const agent = option('agent');
+  const userModel = option('user-model');
+  check(evalId, agent, userModel);
+  const progress = options.includes('--progress') && options.includes('--json');
+  // The eval's dataset loads before the first task.
+  await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+  const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
+  // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
+  const errors = agent === 'support' && !hasCustomer(evalId) ? [failed('support', tasks)] : [];
+  const graded = tasks - errors.length;
+  const correct = Math.ceil(graded * 0.6);
+  const hasNotAttempted = evalId === 'simpleqa_verified';
+  const incorrect = hasNotAttempted ? Math.floor((graded - correct) / 2) : graded - correct;
+  const notAttempted = graded - correct - incorrect;
+
+  if (progress) {
+    const noise = env.FAKE_ENGINE_NOISE === '1';
+    if (noise) {
+      process.stdout.write('Downloading the dataset\n[1, 2]\n{"event": "hello"}\n');
+      line({ event: 'start', eval: 'browse_comp', agent: 'someone-else', tasks: 3 });
+    }
+    line({ event: 'start', eval: evalId, agent, tasks });
+    const counts = { correct: 0, incorrect: 0, not_attempted: 0, error: 0 };
+    let done = 0;
+    if (env.FAKE_ENGINE_RETRY === '1') {
+      const none = hasNotAttempted ? { not_attempted: 0 } : {};
+      line({ event: 'task', done: 1, tasks, correct: 0, incorrect: 0, ...none, errors: 1 });
+    }
+    for (const grade of outcomes({ correct, incorrect, notAttempted, errors: errors.length })) {
+      await sleep(Number(env.FAKE_ENGINE_TASK_MS ?? 0));
+      counts[grade] += 1;
+      done += 1;
+      const event = {
+        event: 'task',
+        done,
+        tasks,
+        correct: counts.correct,
+        incorrect: counts.incorrect,
+        ...(hasNotAttempted ? { not_attempted: counts.not_attempted } : {}),
+        errors: counts.error,
+      };
+      if (noise) {
+        line({ ...event, done: tasks + 1 });
+        line({ ...event, correct: done + 1 });
+        const text = `${JSON.stringify(event)}\n`;
+        process.stdout.write(text.slice(0, 9));
+        await sleep(5);
+        process.stdout.write(text.slice(9));
+      } else {
+        line(event);
+      }
+    }
+  } else {
+    await sleep(Number(env.FAKE_ENGINE_TASK_MS ?? 0) * tasks);
+  }
+
+  const result_ = result({
+    evalId,
+    agent,
+    when: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'),
+    correct,
+    incorrect,
+    notAttempted,
+    errors,
+    userModel: userModel ?? null,
+  });
+  const s = state();
+  keep({ ...s, runs: [result_, ...s.runs] });
+  if (progress) line({ event: 'result', ...result_ });
+  else print(result_);
+}
+
 async function answer() {
   switch (command) {
     case 'status':
@@ -232,7 +690,7 @@ async function answer() {
         },
       });
     case 'catalog':
-      return print(catalog);
+      return print(old ? oldCatalog() : catalog);
     case 'find': {
       const names = new Set(state().saved);
       return print({
@@ -277,36 +735,12 @@ async function answer() {
             eval: 'tau2_retail',
             title: '\u03c4\u00b2-bench retail',
             reason: 'It follows a written policy when it uses its tools.',
-            cant_run: "gg-eval can't run it yet",
+            cant_run: positional[0] === 'claude-code' ? CLAUDE_CODE_NO_TOOLS : null,
           },
         ],
       });
-    case 'run': {
-      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
-      const tasks = options.includes('--full')
-        ? tasksOf(positional[0])
-        : Number(option('limit') ?? 5);
-      // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
-      const errors = option('agent') === 'support' ? [failed('support', tasks)] : [];
-      const graded = tasks - errors.length;
-      const correct = Math.ceil(graded * 0.6);
-      const incorrect =
-        positional[0] === 'simpleqa_verified'
-          ? Math.floor((graded - correct) / 2)
-          : graded - correct;
-      const run = result({
-        evalId: positional[0],
-        agent: option('agent'),
-        when: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'),
-        correct,
-        incorrect,
-        notAttempted: graded - correct - incorrect,
-        errors,
-      });
-      const s = state();
-      keep({ ...s, runs: [run, ...s.runs] });
-      return print(run);
-    }
+    case 'run':
+      return run();
     default:
       process.stderr.write(`No such command: ${command}\n`);
       process.exit(2);

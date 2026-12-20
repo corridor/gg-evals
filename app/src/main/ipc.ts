@@ -6,11 +6,12 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   shell,
+  type WebContents,
 } from 'electron';
-import type { Outcome } from '../shared/api';
+import type { Outcome, RunProgress, RunResult } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { engineArgs, httpsUrl, InvalidArgument } from './args';
-import { callEngine, type EngineCall, UV_MISSING } from './engine';
+import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
   parseCatalog,
@@ -20,6 +21,7 @@ import {
   parseStatus,
   parseSuggest,
 } from './parse';
+import { ProgressReader } from './progress';
 import type { RepoStore } from './repos';
 
 export interface IpcContext {
@@ -74,6 +76,7 @@ const BUSY = refuse(
 
 interface Options<T> {
   parse?: (doc: unknown) => T;
+  reader?: StdoutReader;
   timeoutMs?: number;
   leaves?: string;
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
@@ -97,7 +100,12 @@ function start<T>(
   if (!setupDone && timeoutMs !== undefined) timeoutMs = Math.max(timeoutMs, SETUP);
   let c: EngineCall<T>;
   try {
-    c = callEngine(ctx.engine(), argv, { cwd: os.homedir(), parse: options.parse, timeoutMs });
+    c = callEngine(ctx.engine(), argv, {
+      cwd: os.homedir(),
+      parse: options.parse,
+      reader: options.reader,
+      timeoutMs,
+    });
   } catch (err) {
     return failure(err);
   }
@@ -155,12 +163,40 @@ const sameQuestion = (argv: string[]) => {
   ]);
 };
 
+export const ENGINE_TOO_OLD =
+  "The engine is older than this app: it doesn't know `run --progress`, which the app uses to show how a run " +
+  'is going. Use the engine from the same version of gg-eval as the app.';
+
+/*
+ * An engine from before `--progress` stops at its options with click's usage error, before the run starts. It isn't
+ * run again without the flag: the app and its engine ship together, so this is a mismatched setup to fix, and a
+ * quiet second start would hide it.
+ */
+function tooOld(outcome: Outcome<unknown>): Outcome<never> | null {
+  if (outcome.ok || outcome.reason !== 'engine') return null;
+  return /No such option:?\s*['"]?--progress\b/.test(outcome.error)
+    ? { ok: false, reason: 'engine', error: ENGINE_TOO_OLD }
+    : null;
+}
+
+function sendProgress(to: WebContents | undefined, progress: RunProgress): void {
+  if (to && typeof to.send === 'function' && !to.isDestroyed()) {
+    to.send(CHANNELS.onRunProgress, progress);
+  }
+}
+
 export function registerIpc(ctx: IpcContext): void {
-  const handle = (channel: string, fn: (...args: unknown[]) => unknown) => {
+  const handleFrom = (
+    channel: string,
+    fn: (sender: WebContents | undefined, ...args: unknown[]) => unknown,
+  ) => {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       if (!ctx.trusted(event)) throw new Error('Refused a message from an unknown page.');
-      return fn(...args);
+      return fn(event.sender as WebContents | undefined, ...args);
     });
+  };
+  const handle = (channel: string, fn: (...args: unknown[]) => unknown) => {
+    handleFrom(channel, (_sender, ...args) => fn(...args));
   };
   const inRepo = <T>(repo: unknown, fn: (repo: string) => Promise<Outcome<T>>) => {
     const allowed = ctx.repos.allowed(repo);
@@ -237,23 +273,30 @@ export function registerIpc(ctx: IpcContext): void {
     }
   });
 
-  handle(CHANNELS.run, (repo, evalId, agent, tasks) =>
+  handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel) =>
     inRepo(repo, async (r) => {
       if (currentRun) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
       let argv: string[];
       try {
-        argv = engineArgs.run(r, evalId, agent, tasks);
+        argv = engineArgs.run(r, evalId, agent, tasks, userModel);
       } catch (err) {
         return failure(err);
       }
-      const c = start(ctx, argv, { parse: parseRun });
+      let c: EngineCall<RunResult> | Outcome<never> | null = null;
+      // Validated by engineArgs.run above.
+      const names = { evalId: evalId as string, agent: agent as string };
+      const reader = new ProgressReader(names, (progress) => {
+        // Only the run still going is told about; a stopped one's last lines go nowhere.
+        if (c !== null && currentRun === c) sendProgress(sender, progress);
+      });
+      c = start(ctx, argv, { parse: parseRun, reader });
       if (!('done' in c)) return c;
       currentRun = c;
       try {
         const outcome = await track(c, {});
         if (outcome.ok) logs.add(outcome.value.log);
-        return outcome;
+        return tooOld(outcome) ?? outcome;
       } finally {
         currentRun = null;
       }

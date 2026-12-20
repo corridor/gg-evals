@@ -59,7 +59,7 @@ export function RunDetails({ result: r, hero = true }: { result: RunResult; hero
         <dt>Tokens</dt>
         <dd>
           Agent {r.agentTokens === null ? 'not reported' : formatCount(r.agentTokens)}, grader{' '}
-          {formatCount(r.graderTokens)}
+          {formatCount(r.graderTokens ?? 0)}
         </dd>
         {r.fullRunTokens !== null && r.fullRunTokens > 0 && (
           <>

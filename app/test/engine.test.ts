@@ -6,6 +6,8 @@ import { engineArgs } from '../src/main/args';
 import { callEngine, interpret, UV_MISSING } from '../src/main/engine';
 import type { EngineCommand } from '../src/main/engine-command';
 import { parseCatalog, parseFind, parseResults, parseRun, parseStatus } from '../src/main/parse';
+import { ProgressReader } from '../src/main/progress';
+import type { RunProgress } from '../src/shared/api';
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -20,6 +22,14 @@ afterEach(() => {
 
 function engine(env: Record<string, string> = {}): EngineCommand {
   return { file: process.execPath, args: [fake], env: { ...process.env, ...env }, viaUv: false };
+}
+
+/** A run as the app reads it: progress line by line, then the result. */
+function reading(args: string[], heard: RunProgress[] = []) {
+  const at = args.indexOf('--');
+  const evalId = args[at + 1] ?? '';
+  const agent = args.find((a) => a.startsWith('--agent='))?.slice('--agent='.length) ?? '';
+  return new ProgressReader({ evalId, agent }, (p) => heard.push(p));
 }
 
 function alive(pid: number): boolean {
@@ -59,6 +69,7 @@ describe('callEngine', () => {
     const out = await callEngine(engine({ FAKE_ENGINE_ARGV: argvFile }), args, {
       cwd: dir,
       parse: parseRun,
+      reader: reading(args),
     }).done;
     expect(JSON.parse(fs.readFileSync(argvFile, 'utf8'))).toEqual(args);
     expect(out.ok && out.value.graded).toBe(3);
@@ -68,10 +79,8 @@ describe('callEngine', () => {
   it('reads past results, and the run it just made among them', async () => {
     const state = path.join(dir, 'state.json');
     const e = engine({ FAKE_ENGINE_STATE: state });
-    await callEngine(e, engineArgs.run('/repo', 'browse_comp', 'support', 2), {
-      cwd: dir,
-      parse: parseRun,
-    }).done;
+    const args = engineArgs.run('/repo', 'browse_comp', 'support', 2);
+    await callEngine(e, args, { cwd: dir, parse: parseRun, reader: reading(args) }).done;
     const out = await callEngine(e, engineArgs.results('/repo'), { cwd: dir, parse: parseResults })
       .done;
     expect(out.ok && out.value[0]?.agent).toBe('support');
@@ -128,9 +137,11 @@ describe('callEngine', () => {
   });
 
   it('reads a run where tasks failed, which exits 0 with them in errors', async () => {
-    const out = await callEngine(engine(), engineArgs.run('/repo', 'browse_comp', 'support', 5), {
+    const args = engineArgs.run('/repo', 'browse_comp', 'support', 5);
+    const out = await callEngine(engine(), args, {
       cwd: dir,
       parse: parseRun,
+      reader: reading(args),
     }).done;
     expect(out.ok && out.warning).toBeUndefined();
     expect(out.ok && out.value).toMatchObject({
@@ -143,6 +154,59 @@ describe('callEngine', () => {
       agentTokens: null,
       fullRunTokens: null,
     });
+  });
+
+  it('tells how a run goes as each task ends, dropping what is not progress', async () => {
+    const args = engineArgs.run('/repo', 'simpleqa_verified', 'research', 4);
+    const heard: RunProgress[] = [];
+    const out = await callEngine(
+      engine({ FAKE_ENGINE_NOISE: '1', FAKE_ENGINE_TASK_MS: '10' }),
+      args,
+      {
+        cwd: dir,
+        parse: parseRun,
+        reader: reading(args, heard),
+      },
+    ).done;
+    expect(heard[0]).toEqual({ event: 'start', tasks: 4 });
+    expect(heard.slice(1).map((p) => p.event === 'task' && p.done)).toEqual([1, 2, 3, 4]);
+    const last = heard.at(-1);
+    expect(out.ok && last?.event === 'task' && last.correct).toBe(
+      out.ok ? out.value.scores[0]?.count : -1,
+    );
+    expect(out.ok && out.value.graded).toBe(4);
+  });
+
+  it('reads a τ² run, which has a customer and no grader', async () => {
+    const args = engineArgs.run('/repo', 'tau2_retail', 'support', 3, 'openai/gpt-4.1-2025-04-14');
+    const out = await callEngine(engine(), args, {
+      cwd: dir,
+      parse: parseRun,
+      reader: reading(args),
+    }).done;
+    expect(out.ok && out.value).toMatchObject({
+      grader: null,
+      graderTokens: null,
+      userModel: 'openai/gpt-4.1-2025-04-14',
+      publishedUserModel: 'openai/gpt-4.1-2025-04-14',
+      userTokens: expect.any(Number),
+    });
+  });
+
+  it("shows the engine's reason when a τ² run has no customer model", async () => {
+    const args = engineArgs.run('/repo', 'tau2_retail', 'support', 3);
+    const heard: RunProgress[] = [];
+    const out = await callEngine(engine(), args, {
+      cwd: dir,
+      parse: parseRun,
+      reader: reading(args, heard),
+    }).done;
+    expect(out).toEqual({
+      ok: false,
+      reason: 'engine',
+      error: expect.stringContaining('needs a model to play the customer'),
+    });
+    expect(heard).toEqual([]);
   });
 
   it('only needs the exit code for add', async () => {
