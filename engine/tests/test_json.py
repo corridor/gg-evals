@@ -2,6 +2,7 @@
 
 import json
 import sys
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -128,8 +129,10 @@ def test_run(repo, gg_login, monkeypatch):
     assert result == {
         "eval": "simpleqa_verified",
         "agent": "bot",
+        "when": result["when"],
         "scores": {"correct": 1, "incorrect": 2, "not_attempted": 0},
         "graded": 3,
+        "likely": [pytest.approx(0.061, abs=0.001), pytest.approx(0.792, abs=0.001)],
         "errors": [],
         "grader": "gg-login/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
@@ -157,3 +160,99 @@ def test_tasks_that_failed_are_in_the_result(repo, gg_login, monkeypatch):
 def test_an_error_is_plain_text_and_not_json(repo):
     result = CliRunner().invoke(app, ["run", "simpleqa_verified", "--agent", "nobody", "--repo", str(repo), "--json"])
     assert result.exit_code == 1 and result.stdout == "" and "nobody" in result.stderr
+
+
+def test_results(repo, gg_login, monkeypatch):
+    assert printed("results", "--repo", str(repo)) == []
+    assert "No runs yet." in CliRunner().invoke(app, ["results", "--repo", str(repo)]).output
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    gg_login.answer = lambda spec: "A"
+    first = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    gg_login.answer = lambda spec: "B"
+    second = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), "--limit", "2")
+    # The newest first, each as its own run printed it.
+    assert printed("results", "--repo", str(repo)) == [second, first]
+    lines = CliRunner().invoke(app, ["results", "--repo", str(repo)]).output.splitlines()
+    assert [line.split("  ", 1)[1].split() for line in lines] == [
+        ["simpleqa_verified", "bot", "0", "of", "2", "correct,", "likely", "0%", "to", "66%"],
+        ["simpleqa_verified", "bot", "3", "of", "3", "correct,", "likely", "44%", "to", "100%"],
+    ]
+
+
+def test_results_leaves_out_what_is_not_a_run(repo, gg_login, monkeypatch):
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    [run] = [printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))]
+    (repo / ".gg-eval/logs/2026-01-01T00-00-00+00-00_made-up_abc.eval").write_bytes(b"not a log")
+    (repo / ".gg-eval/logs/notes.json").write_text("{}")
+    assert printed("results", "--repo", str(repo)) == [run]
+
+
+@pytest.mark.parametrize("name", ["a#b", "a%41b", "a?b", "sp ace", "ü"])
+def test_results_in_a_folder_with_an_odd_name(tmp_path, gg_login, monkeypatch, name):
+    if sys.platform == "win32" and "?" in name:
+        pytest.skip("Windows doesn't allow such a folder name")
+    repo = tmp_path / name
+    repo.mkdir()
+    (repo / "bot.py").write_text("def answer(q):\n    return 'x'\n")
+    (repo / "gg-eval.yaml").write_text(
+        f"agents:\n  - {{name: bot, type: python, entry: 'bot:answer', python: '{sys.executable}'}}\n"
+    )
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    assert printed("results", "--repo", str(repo)) == [run]
+
+
+def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_login, monkeypatch):
+    from inspect_ai.log import read_eval_log, write_eval_log
+
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    log = read_eval_log(run["log"])
+    assert log.eval.metadata
+    log.eval.metadata = {"agent": log.eval.metadata["agent"]}
+    # As Inspect Evals names its own tasks.
+    log.eval.task = "inspect_evals/simpleqa_verified"
+    write_eval_log(log, run["log"])
+    assert printed("results", "--repo", str(repo)) == [run]
+
+
+def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login, monkeypatch):
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1000)
+    assert printed("results", "--repo", str(repo)) == []
+    monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 10_000_000)
+    assert printed("results", "--repo", str(repo)) == [run]
+
+
+def test_the_likely_range_ends_exactly_at_none_and_all():
+    def likely(correct: int, graded: int) -> tuple[float, float] | None:
+        return run_module.Result(
+            eval="",
+            agent="",
+            when="",
+            correct=correct,
+            incorrect=graded - correct,
+            not_attempted=None,
+            errors=[],
+            log="",
+            grader="",
+            grader_tokens=0,
+            agent_tokens=None,
+            eval_tasks=1,
+            published_grader=None,
+            note=None,
+        ).likely
+
+    assert likely(0, 0) is None
+    assert likely(7, 10) == (pytest.approx(0.3968, abs=1e-4), pytest.approx(0.8922, abs=1e-4))
+    for n in (1, 11, 20, 1266):
+        low, high = likely(0, n) or (None, None)
+        assert low == 0.0 and high == pytest.approx(3.8416 / (n + 3.8416))
+        low, high = likely(n, n) or (None, None)
+        assert high == 1.0 and low == pytest.approx(n / (n + 3.8416))
