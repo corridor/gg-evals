@@ -5,10 +5,16 @@ where the model's would be. The agent runs in its own interpreter, one process f
 would be sent. See python_runner.py for how the two sides talk.
 """
 
+import asyncio
+import contextvars
 import json
+import math
 import os
+import signal
+import sys
 import tempfile
 import uuid
+from collections.abc import Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import IO, Any, NoReturn, cast
@@ -32,19 +38,18 @@ from inspect_ai.solver import TaskState
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
-from gg_eval.agents import AgentError, Launch, reported_usage
+from gg_eval.agents import MOST_ERROR_CHARS, AgentError, Launch, redact, reported_usage
 
-# How long the agent may take to answer the customer or call a tool.
+# How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
 # How long the agent has to finish once its task has ended, before it is stopped.
 END_WAIT_S = 5
 MOST_LINE_BYTES = 50_000_000
-MOST_ERROR_CHARS = 2000
+# Read from the end of what the agent printed, before secrets are taken out and it is cut to MOST_ERROR_CHARS.
+MOST_PRINTED_BYTES = 50_000
 
 # Kept in each task's store, which Inspect writes to the log.
 RUNNER = "gg-eval:runner"
-UNREPORTED = "gg-eval:tokens_unreported"
-"""Set when the agent didn't report the tokens of one of its turns."""
 
 
 @dataclass
@@ -55,8 +60,12 @@ class _Runner:
     lines: BufferedByteReceiveStream
     errors: IO[bytes]
     """What the agent printed, which python_runner.py sends to stderr."""
+    env: dict[str, str] | None
     seen: int = 1
     """How many of the conversation's messages the agent has been sent, starting with the system prompt."""
+    started: bool = False
+    deadline: float = math.inf
+    """When the agent's turn runs out, by anyio's clock."""
 
     async def send(self, message: dict) -> None:
         assert self.process.stdin
@@ -66,17 +75,31 @@ class _Runner:
         return json.loads(await self.lines.receive_until(b"\n", MOST_LINE_BYTES))
 
     def printed(self) -> str:
-        self.errors.seek(0)
-        return self.errors.read().decode("utf-8", "replace").strip()[-MOST_ERROR_CHARS:]
+        self.errors.seek(max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES))
+        return self.said(self.errors.read().decode("utf-8", "replace"))
+
+    def said(self, text: str) -> str:
+        """Something the agent wrote, fit to go in an error."""
+        return redact(text.strip(), self.env)[-MOST_ERROR_CHARS:]
 
     async def close(self) -> None:
-        with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
-            await self.send({"type": "end"})
-        with anyio.move_on_after(END_WAIT_S):
-            await self.process.wait()
+        if sys.platform == "win32":
+            # Windows has no process group to end, and once the runner is gone nothing leads to what it started, so
+            # the runner and everything it started are ended at once, without its say.
+            taskkill = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
+            with anyio.move_on_after(END_WAIT_S), suppress(OSError):
+                await anyio.run_process([taskkill, "/pid", str(self.process.pid), "/T", "/F"], check=False)
+        else:
+            # A child that never reads could keep this waiting, as could one that doesn't end.
+            with anyio.move_on_after(END_WAIT_S):
+                with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
+                    await self.send({"type": "end"})
+                await self.process.wait()
+            # And whatever the agent started, which is in the runner's process group.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(self.process.pid, signal.SIGKILL)
         if self.process.returncode is None:
             self.process.kill()
-            await self.process.wait()
         await self.process.aclose()
         self.errors.close()
 
@@ -93,26 +116,33 @@ class AgentModel(ModelAPI):
         self, input: list[ChatMessage], tools: list[ToolInfo], tool_choice: ToolChoice, config: GenerateConfig
     ) -> ModelOutput:
         # The eval's sampling settings, such as its temperature, are left to the agent, which has its own.
-        runner = await self._runner(input, tools)
+        runner = await self._runner(input)
         new = input[runner.seen :]
         if not new:
             # Inspect retrying a call. The agent has already been sent this, and would take it as another turn.
             self._fail(f"{self.model_name} was asked the same thing twice.")
+        messages, said = [], []
+        if not runner.started:
+            specs = [
+                {"name": t.name, "description": t.description, "parameters": t.parameters.model_dump(exclude_none=True)}
+                for t in tools
+            ]
+            messages.append({"type": "start", "system": input[0].text, "tools": specs})
+        for message in new:
+            if isinstance(message, ChatMessageTool):
+                # As tau2-bench gives a tool's error to the agent.
+                content = f"Error: {message.error.message}" if message.error else message.text
+                messages.append({"type": "tool_result", "id": message.tool_call_id, "content": content})
+            elif isinstance(message, ChatMessageUser):
+                said.append(message.text)
+            else:
+                self._fail(f"The eval sent {self.model_name} a message from the {message.role}.")
+        if said:
+            # A new turn. The tool calls in it don't add to its time.
+            runner.deadline = anyio.current_time() + TURN_TIMEOUT_S
+            messages.append({"type": "user", "text": "\n\n".join(said)})
         try:
-            with anyio.fail_after(TURN_TIMEOUT_S):
-                said = []
-                for message in new:
-                    if isinstance(message, ChatMessageTool):
-                        # As tau2-bench gives a tool's error to the agent.
-                        content = f"Error: {message.error.message}" if message.error else message.text
-                        await runner.send({"type": "tool_result", "id": message.tool_call_id, "content": content})
-                    elif isinstance(message, ChatMessageUser):
-                        said.append(message.text)
-                    else:
-                        self._fail(f"The eval sent {self.model_name} a message from the {message.role}.")
-                if said:
-                    await runner.send({"type": "user", "text": "\n\n".join(said)})
-                event = await runner.receive()
+            event = await _apart(self._exchange(runner, messages))
         except TimeoutError:
             self._fail(f"{self.model_name} took longer than {TURN_TIMEOUT_S} seconds to answer.")
         except (anyio.IncompleteRead, anyio.BrokenResourceError, anyio.DelimiterNotFound, ValueError):
@@ -127,13 +157,19 @@ class AgentModel(ModelAPI):
             case "reply":
                 output = ModelOutput.from_content(model=self.model_name, content=event["text"])
                 output.usage = reported_usage(event["usage"])
-                if output.usage is None:
-                    store().set(UNREPORTED, True)
                 return output
             case _:
-                self._fail(f"{self.model_name} failed:\n{event.get('message') or runner.printed()}")
+                message = event.get("message")
+                self._fail(f"{self.model_name} failed:\n{runner.said(message) if message else runner.printed()}")
 
-    async def _runner(self, input: list[ChatMessage], tools: list[ToolInfo]) -> _Runner:
+    async def _exchange(self, runner: _Runner, messages: list[dict]) -> dict:
+        with anyio.fail_after(max(0.0, runner.deadline - anyio.current_time())):
+            for message in messages:
+                await runner.send(message)
+            runner.started = True
+            return await runner.receive()
+
+    async def _runner(self, input: list[ChatMessage]) -> _Runner:
         """The agent's process for this task, started on the task's first call."""
         key = store().get(RUNNER)
         if key is not None:
@@ -151,19 +187,15 @@ class AgentModel(ModelAPI):
                 cwd=self.launch.folder,
                 env={**os.environ, **(self.launch.env or {})},
                 stderr=errors,
+                # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
+                start_new_session=sys.platform != "win32",
             )
-        except OSError as err:
+        except Exception as err:
             errors.close()
-            self._fail(f"{self.model_name} couldn't start: {err}")
+            self._fail(f"{self.model_name} couldn't start: {redact(str(err), self.launch.env)}")
         assert process.stdout
-        runner = self.runners[key] = _Runner(process, BufferedByteReceiveStream(process.stdout), errors)
-        specs = [
-            {"name": t.name, "description": t.description, "parameters": t.parameters.model_dump(exclude_none=True)}
-            for t in tools
-        ]
-        with suppress(anyio.BrokenResourceError):
-            # A runner that is already gone says why when it's read.
-            await runner.send({"type": "start", "system": input[0].text, "tools": specs})
+        runner = _Runner(process, BufferedByteReceiveStream(process.stdout), errors, self.launch.env)
+        self.runners[key] = runner
         return runner
 
     def _fail(self, message: str) -> NoReturn:
@@ -176,10 +208,20 @@ class AgentModel(ModelAPI):
         raise error
 
     async def end(self, state: TaskState) -> None:
-        """Stops the agent's process for a task, however the task ended."""
+        """Stops the agent's process for a task, and what it started, however the task ended."""
         runner = self.runners.pop(state.store.get(RUNNER), None)
         if runner is not None:
             await runner.close()
+
+
+async def _apart[T](work: Coroutine[Any, Any, T]) -> T:
+    """Does the work in a task that can't reach the task it's for.
+
+    A deadline's timer stays in the event loop until its time, even once it is cancelled, and keeps what the task that
+    set it could reach, its store included. In τ²-bench that is two copies of the eval's database, about 60 MB, for
+    each task that has ended, until gg-eval's 10-minute deadline for its last turn comes.
+    """
+    return await asyncio.get_running_loop().create_task(work, context=contextvars.Context())
 
 
 def agent_model(name: str, launch: Launch) -> tuple[Model, AgentModel]:

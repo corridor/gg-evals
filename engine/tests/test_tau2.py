@@ -1,7 +1,11 @@
 """τ²-bench, with made-up tasks and a scripted customer, and agents that take the eval's own tools."""
 
 import json
+import os
+import subprocess
 import sys
+import time
+import zipfile
 from dataclasses import replace
 
 import anyio
@@ -20,6 +24,12 @@ SCRIPTS = {
     "one-turn": ["Please add 2 and 3."],
     "two-turns": ["Hi, I need a sum.", "Please add 2 and 3."],
     "bad-sum": ["Please add 2 and three."],
+    # Too long for the pipe to the agent to take at once.
+    "long": ["Please add 2 and 3." + " " * 1_000_000],
+    "unreported": ["Please add 2 and 3."],
+    "silent": ["Please add 2 and 3."],
+    "erring": ["Please add 2 and 3."],
+    "cut-short": ["Hi, I need a sum.", "Please add 2 and 3."],
 }
 
 
@@ -31,8 +41,18 @@ def _customer() -> type[ModelAPI]:
                 raise RuntimeError("No such model")
             turn = sum(isinstance(m, ChatMessageAssistant) for m in input)
             lines = SCRIPTS[self.model_name]
-            output = ModelOutput.from_content(self.model_name, lines[turn] if turn < len(lines) else "###STOP###")
+            done = turn >= len(lines)
+            output = ModelOutput.from_content(self.model_name, "###STOP###" if done else lines[turn])
             output.usage = ModelUsage(input_tokens=8, output_tokens=2, total_tokens=10)
+            # Each of these goes wrong in its last answer, or in its first for cut-short.
+            if done and self.model_name == "unreported":
+                output.usage = None
+            if done and self.model_name == "silent":
+                output = ModelOutput(model=self.model_name, choices=[])
+            if done and self.model_name == "erring":
+                output.error = "The model is overloaded."
+            if turn == 0 and self.model_name == "cut-short":
+                output.choices[0].stop_reason = "max_tokens"
             return output
 
     return Customer
@@ -73,6 +93,7 @@ class Adder(BaseChatModel):
 
 # As the README has it.
 GRAPH = """
+import os
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from adder import Adder
@@ -102,6 +123,32 @@ def idle(tools, system_prompt):
 def broken(tools, system_prompt):
     def agent(state):
         raise RuntimeError("no key")
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def unrun(tools, system_prompt):
+    from langchain_core.messages import AIMessage
+
+    def agent(state):
+        call = {"id": "call_1", "name": "calculate", "args": {"expression": "2 + 3"}}
+        return {"messages": [AIMessage("", tool_calls=[call])]}
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def fails_later(tools, system_prompt):
+    graph = with_tools(tools, system_prompt)
+
+    def check(state):
+        if sum(m.type == "human" for m in state["messages"]) > 1:
+            raise RuntimeError("no key")
+        return {}
+
+    outer = StateGraph(MessagesState).add_node("check", check).add_node("graph", graph)
+    return outer.add_edge(START, "check").add_edge("check", "graph").compile()
+
+def tells_its_key(tools, system_prompt):
+    def agent(state):
+        raise RuntimeError(f"Refused: {os.environ['MADE_UP_API_KEY']}")
 
     return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
@@ -159,6 +206,42 @@ def make_hanging_chat(tools, system_prompt):
         time.sleep(600)
 
     return respond
+
+def make_impatient_chat(tools, system_prompt):
+    import asyncio
+
+    calculate = next(t for t in tools if t.name == "calculate")
+
+    async def respond(message):
+        try:
+            # Gives up on the call before its result can come back, which then comes back all the same.
+            await asyncio.wait_for(calculate(expression="1 + 1"), 0)
+        except TimeoutError:
+            pass
+        return f"It comes to {await calculate(expression='2 + 3')}."
+
+    return respond
+
+def make_slow_chat(tools, system_prompt):
+    import time
+
+    calculate = next(t for t in tools if t.name == "calculate")
+
+    def respond(message):
+        # Each call is quick enough, but not the three of them.
+        for _ in range(3):
+            time.sleep(0.8)
+            result = calculate(expression="2 + 3")
+        return f"It comes to {result}."
+
+    return respond
+
+def make_parent_chat(tools, system_prompt):
+    import pathlib, subprocess, sys
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    pathlib.Path("child").write_text(str(child.pid))
+    return make_chat(tools, system_prompt)
 
 def make_waiting_chat(tools, system_prompt):
     import os, pathlib, time
@@ -226,8 +309,16 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "deep.py").write_text(DEEP)
     (tmp_path / "plain.py").write_text(PLAIN)
     python = f"python: '{sys.executable}'"
-    graphs = ["with_tools", "idle", "broken", "noisy"]
-    plain = ["make_chat", "make_async_chat", "make_hanging_chat", "make_waiting_chat"]
+    graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key"]
+    plain = [
+        "make_chat",
+        "make_async_chat",
+        "make_hanging_chat",
+        "make_waiting_chat",
+        "make_impatient_chat",
+        "make_slow_chat",
+        "make_parent_chat",
+    ]
     lines = [
         f"  - {{name: {f}, type: langgraph, graph: 'graph.py:idle', with_tools: 'graph.py:{f}', {python}}}"
         for f in graphs
@@ -339,7 +430,8 @@ def test_an_agent_that_hangs_is_stopped(repo, monkeypatch):
 def test_an_agent_is_stopped_when_its_task_is_cancelled(repo, monkeypatch, started):
     from functools import partial
 
-    # Inspect cancels a task that runs out of time.
+    # gg-eval sets no time limit of Inspect's. One is set here only to have Inspect cancel a task in the middle of a
+    # turn.
     monkeypatch.setattr(run_module, "inspect_eval", partial(run_module.inspect_eval, time_limit=1))
     monkeypatch.setattr(agent_model, "END_WAIT_S", 0.1)
     result = gg_eval(repo, "make_hanging_chat", "--user-model", "customer/one-turn", "--limit", "1")
@@ -471,3 +563,165 @@ def test_an_agent_without_with_tools_cant_be_started_with_them(tmp_path):
     assert agent.type == "python"
     with pytest.raises(AgentError, match="a needs `with_tools`"):
         agent.with_tools_launch(tmp_path)
+
+
+def json_run(repo, agent, *args):
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", agent, "--json", *args]
+    result = CliRunner().invoke(app, args)
+    return json.loads(result.stdout)
+
+
+def test_an_agent_that_never_reads_is_stopped(repo, monkeypatch):
+    from gg_eval.agents import Launch, PythonAgent
+
+    def never_reads(self, repo):
+        return Launch([sys.executable, "-c", "import time; time.sleep(600)"], repo, None)
+
+    monkeypatch.setattr(PythonAgent, "with_tools_launch", never_reads)
+    monkeypatch.setattr(agent_model, "TURN_TIMEOUT_S", 1)
+    monkeypatch.setattr(agent_model, "END_WAIT_S", 0.1)
+    began = time.monotonic()
+    result = gg_eval(repo, "make_chat", "--user-model", "customer/long", "--limit", "1")
+    assert result.exit_code == 1
+    assert "make_chat took longer than 1 seconds to answer." in result.output
+    assert time.monotonic() - began < 60
+
+
+def test_a_tool_call_the_agent_gave_up_on_doesnt_stop_later_ones(repo):
+    result = gg_eval(repo, "make_impatient_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 0, result.output
+    assert "1 of 1 correct" in result.output
+
+
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        found = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in found.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_what_the_agent_started_ends_with_its_task(repo):
+    result = gg_eval(repo, "make_parent_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 0, result.output
+    pid = int((repo / "child").read_text())
+    # Once it has been ended, whatever took it in has to notice.
+    for _ in range(100):
+        if not alive(pid):
+            break
+        time.sleep(0.05)
+    assert not alive(pid)
+
+
+def test_the_time_limit_is_for_the_whole_turn(repo, monkeypatch):
+    monkeypatch.setattr(agent_model, "TURN_TIMEOUT_S", 2)
+    result = gg_eval(repo, "make_slow_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 1
+    assert "make_slow_chat took longer than 2 seconds to answer." in result.output
+
+
+def test_a_graph_that_ends_on_a_tool_call_is_an_error(repo):
+    result = gg_eval(repo, "unrun", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 1
+    assert "1 tasks failed and were not graded" in result.output
+    assert "The graph ended its turn with a tool call it didn't run: calculate" in result.output
+
+
+@pytest.mark.parametrize(
+    ("customer", "why"),
+    [("silent", "it sent nothing back"), ("erring", "The model is overloaded.")],
+)
+def test_a_customer_that_gives_no_answer_is_an_error(repo, customer, why):
+    result = gg_eval(repo, "with_tools", "--user-model", f"customer/{customer}", "--limit", "1")
+    assert result.exit_code == 1
+    assert f"The first: The customer's model gave no answer: {why}" in result.output
+
+
+def test_a_customer_cut_short_along_the_way_is_left_as_the_eval_has_it(repo):
+    result = gg_eval(repo, "with_tools", "--user-model", "customer/cut-short", "--limit", "1")
+    assert result.exit_code == 0, result.output
+    assert "1 of 1 correct" in result.output
+
+
+def test_tokens_that_werent_all_reported_are_unknown(repo):
+    customer = json_run(repo, "with_tools", "--user-model", "customer/unreported", "--limit", "1")
+    assert (customer["agent_tokens"], customer["user_tokens"]) == (24, None)
+    # Its first turn reported 12 tokens, and its second failed. The customer answered twice.
+    agent = json_run(repo, "fails_later", "--user-model", "customer/two-turns", "--limit", "1")
+    assert agent["errors"] and (agent["agent_tokens"], agent["user_tokens"]) == (None, 20)
+
+
+def test_the_agents_secrets_are_left_out_of_its_errors(repo, monkeypatch):
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    run = json_run(repo, "tells_its_key", "--user-model", "customer/one-turn", "--limit", "1")
+    assert "Refused: [MADE_UP_API_KEY]" in run["errors"][0]
+    with zipfile.ZipFile(run["log"]) as log:
+        assert all(key.encode() not in log.read(name) for name in log.namelist())
+    assert key not in json.dumps(run)
+
+
+def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
+    from pydantic import ValidationError
+
+    for with_tools in ["../agent.py:build", "/agent.py:build", "src/../../agent.py:build", "a\x01.py:build"]:
+        with pytest.raises(ValidationError, match="with_tools"):
+            parse_agents(
+                json.dumps({"agents": [{"name": "a", "type": "python", "entry": "a:b", "with_tools": with_tools}]})
+            )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "agent.py").write_text("")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    try:
+        (repo / "agent.py").symlink_to(outside / "agent.py")
+    except OSError:
+        pytest.skip("This system won't make links.")
+    [agent] = parse_agents("agents: [{name: a, type: python, entry: 'a:b', with_tools: 'agent.py:build'}]")
+    assert agent.type == "python"
+    with pytest.raises(AgentError, match="doesn't lead into the repository"):
+        agent.with_tools_launch(repo)
+
+
+def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
+    from gg_eval.agents import Launch, PythonAgent
+
+    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo: Launch(["python\x00"], repo, None))
+    result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 1
+    assert "1 tasks failed and were not graded" in result.output
+    assert "make_chat couldn't start: embedded null byte" in result.output
+
+
+@pytest.mark.parametrize(
+    ("model", "why"),
+    [
+        ("gpt-4.1", "gpt-4.1 isn't the name of a model, which is PROVIDER/MODEL"),
+        ("nosuch/model", "nosuch/model can't play the customer: Model API nosuch"),
+        ("gg-agent/with_tools", "gg-agent is how gg-eval gives your agent to an eval, so it can't play the customer."),
+    ],
+)
+def test_a_customer_model_that_cant_be_made_is_an_error_in_plain_words(repo, started, model, why):
+    result = gg_eval(repo, "with_tools", "--user-model", model)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert why in result.output
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    ("model", "why"),
+    [
+        ("nonsense", "nonsense isn't the name of a model"),
+        ("nosuch/model", "nosuch/model can't grade: Model API nosuch"),
+        ("gg-agent/bot", "so it can't grade."),
+    ],
+)
+def test_a_grader_that_cant_be_made_is_an_error_in_plain_words(repo, model, why):
+    args = ["run", "simpleqa_verified", "--repo", str(repo), "--agent", "make_chat", "--grader", model]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert why in result.output

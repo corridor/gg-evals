@@ -32,7 +32,8 @@ import traceback
 import uuid
 
 NOBODY_THERE = "Nobody is there to continue it during an eval."
-MOST_ERROR_CHARS = 2000
+# gg-eval takes secrets out of it before cutting it shorter.
+MOST_ERROR_CHARS = 20_000
 
 
 def main() -> None:
@@ -129,7 +130,8 @@ async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool):
     return graph
 
 
-def reply_of(state) -> str:
+def reply_of(state, *, tools: bool = False) -> str:
+    """The graph's answer. With `tools`, the graph was given an eval's tools, and an answer is never a call to one."""
     from langchain_core.messages import convert_to_messages
 
     if state.get("__interrupt__"):
@@ -137,6 +139,8 @@ def reply_of(state) -> str:
     last = convert_to_messages(state["messages"][-1:])[0]
     if last.type != "ai":
         raise RuntimeError(f"The graph ended on a message of type {last.type}, not an answer.")
+    if tools and (calls := getattr(last, "tool_calls", None)):
+        raise RuntimeError(f"The graph ended its turn with a tool call it didn't run: {calls[0]['name']}")
     return message_text(last.content)
 
 
@@ -210,8 +214,10 @@ class Engine:
             if message["type"] == "tool_result":
                 # A tool's result goes straight to whoever called it, which may be a thread that is waiting for it.
                 waiting = self.waiting.pop(message["id"], None)
-                if waiting is not None:
-                    waiting.set_result(message["content"])
+                # Not if the agent stopped waiting, as when it gave up on the call.
+                with contextlib.suppress(concurrent.futures.InvalidStateError):
+                    if waiting is not None:
+                        waiting.set_result(message["content"])
             else:
                 self.loop.call_soon_threadsafe(self.inbox.put_nowait, message)
                 if message["type"] == "end":
@@ -274,7 +280,7 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
     async def turn(text: str):
         usage = usage_counter()
         state = await graph.ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
-        return reply_of(state), total(usage.calls)
+        return reply_of(state, tools=True), total(usage.calls)
 
     return turn
 

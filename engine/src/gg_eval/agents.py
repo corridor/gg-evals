@@ -3,9 +3,10 @@
 import json
 import os
 import posixpath
+import re
 import shutil
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
@@ -23,6 +24,11 @@ AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
+# The end of what an agent printed, for an error.
+MOST_ERROR_CHARS = 2000
+# Environment variables whose values aren't to be written or shown, from an agent's own error text.
+SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL")
+SHORTEST_SECRET = 8
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
 # The parts of a Claude Code setup that shape its answers. Settings are left out because they can hold hooks, which
@@ -49,7 +55,7 @@ class _RunsInPython(BaseModel):
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
     with_tools: str | None = Field(
         default=None,
-        pattern=r"^([\w.]+|[^:]+\.py):\w+$",
+        pattern=r"^([\w.]+|[^:\x00-\x1f\x7f]+\.py):\w+$",
         description="module:function or path/to/file.py:function that builds the agent with an eval's tools and system"
         " prompt, for evals that hand the agent their own tools",
     )
@@ -68,6 +74,11 @@ class _RunsInPython(BaseModel):
             reached = posixpath.normpath(posixpath.join(self.folder, PurePath(folder).as_posix()))
             if reached.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
                 raise ValueError("python_path must be folders inside the repository")
+        file = self.with_tools.rpartition(":")[0] if self.with_tools else ""
+        if file.endswith(".py"):
+            reached = posixpath.normpath(posixpath.join(self.folder, PurePath(file).as_posix()))
+            if reached.split("/")[0] in ("", "..") or PurePath(file).is_absolute():
+                raise ValueError("with_tools must be in a file inside the repository")
         return self
 
 
@@ -169,17 +180,39 @@ def _launch(
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
     for folder in agent.python_path:
-        # By where it leads, since a link inside the repository can point out of it.
-        try:
-            inside = (home / folder).resolve().is_relative_to(repo.resolve())
-        except (OSError, RuntimeError, ValueError):
-            # A link that leads to itself, or a path that the system won't take.
-            inside = False
-        if not inside:
+        if not _leads_inside(home / folder, repo):
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
+    file = entry.rpartition(":")[0]
+    if kind.endswith("-tools") and file.endswith(".py") and not _leads_inside(home / file, repo):
+        raise AgentError(f"{agent.name} has {file} in with_tools, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     _forget_own_environment()
     return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
+
+
+def _leads_inside(path: Path, repo: Path) -> bool:
+    # By where it leads, since a link inside the repository can point out of it.
+    try:
+        return path.resolve().is_relative_to(repo.resolve())
+    except (OSError, RuntimeError, ValueError):
+        # A link that leads to itself, or a path that the system won't take.
+        return False
+
+
+def redact(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Text that an agent wrote, such as its error, with the values of secrets in its environment taken out.
+
+    Its environment is gg-eval's own and the variables given to it. A secret is a variable whose name says it is one.
+    """
+    secrets = {
+        name: value
+        for name, value in {**os.environ, **(env or {})}.items()
+        if SECRET_NAME.search(name.upper()) and len(value) >= SHORTEST_SECRET
+    }
+    # The longest first, in case one holds another.
+    for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):
+        text = text.replace(value, f"[{name}]")
+    return text
 
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
@@ -188,7 +221,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
             launch.command, input=json.dumps(question), cwd=launch.folder, env=launch.env, timeout=TASK_TIMEOUT_S
         )
         if not result.success:
-            raise AgentError(f"{agent.name} failed:\n{result.stderr.strip()[-2000:]}")
+            raise AgentError(f"{agent.name} failed:\n{redact(result.stderr.strip(), launch.env)[-MOST_ERROR_CHARS:]}")
         answer = json.loads(result.stdout)
         return Answer(answer["text"], reported_usage(answer["usage"]))
 

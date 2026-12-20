@@ -1,27 +1,30 @@
 """Runs one eval on one agent with Inspect."""
 
+import json
 import math
 import re
 import zipfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
 from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.event import ModelEvent
-from inspect_ai.log import EvalLog, EvalSample
-from inspect_ai.model import ModelOutput
+from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
+from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.solver import Generate, Solver, TaskState, solver
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from gg_eval import gg_login, store
-from gg_eval.agent_model import UNREPORTED, agent_model
+from gg_eval.agent_model import agent_model
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 
@@ -122,8 +125,13 @@ TASKS = {
     **{f"tau2_{d}": Runner(_tau2(d), _tau2_grade, customer=True) for d in ("retail", "airline", "telecom", "banking")},
 }
 
-# The logs of a full run of the largest eval here are a few megabytes.
+# For the logs of runs made before results were kept beside them. The logs of a full run of the largest question eval
+# here are a few megabytes, but τ²-bench keeps its database in each task's log, about 18 MB a task.
 MOST_LOG_BYTES = 200_000_000
+
+# A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json.
+RESULT_FORMAT = 1
+MOST_RESULT_BYTES = 500_000
 
 NO_VERDICT = "The grader's reply had no verdict."
 
@@ -185,6 +193,32 @@ class Result:
         tokens = (self.grader_tokens or 0) + (self.agent_tokens or 0) + (self.user_tokens or 0)
         return round(tokens / self.graded * self.eval_tasks)
 
+    def as_json(self) -> dict:
+        """As `run --json` prints it."""
+        scores = {"correct": self.correct, "incorrect": self.incorrect}
+        if self.not_attempted is not None:
+            scores["not_attempted"] = self.not_attempted
+        return {
+            "eval": self.eval,
+            "agent": self.agent,
+            "when": self.when,
+            "scores": scores,
+            "graded": self.graded,
+            "likely": list(self.likely) if self.likely else None,
+            "errors": self.errors,
+            "grader": self.grader,
+            "published_grader": self.published_grader,
+            "user_model": self.user_model,
+            "published_user_model": self.published_user_model,
+            "note": self.note,
+            "agent_tokens": self.agent_tokens,
+            "grader_tokens": self.grader_tokens,
+            "user_tokens": self.user_tokens,
+            "full_run_tokens": self.full_run_tokens,
+            "eval_tasks": self.eval_tasks,
+            "log": self.log,
+        }
+
 
 def find_eval(eval_id: str) -> Eval:
     for e in load_catalog():
@@ -234,8 +268,10 @@ def run(
             gg_login.check("claude")
         if grader is None:
             grader = _connected_grader(e)
-        elif grader.startswith("gg-login/"):
-            gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
+        else:
+            _check_model(grader, "grade")
+            if grader.startswith("gg-login/"):
+                gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(agent.connect(repo), agent.name), None
     try:
         task = runner.task(grader)
@@ -251,6 +287,8 @@ def run(
             log_dir=str(store.folder(repo, "logs")),
             display="none",
             metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
+            # The tasks are read back one at a time below. A τ²-bench task's log is about 18 MB.
+            log_header_only=True,
         )
     except PrerequisiteError as err:
         # A grader or customer whose API key or package is missing.
@@ -260,7 +298,26 @@ def run(
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
-    return _result(log, e, grader, agent.name, str(Path(log.location)), user_model)
+    location = str(Path(log.location))
+    samples = read_eval_log_samples(location, exclude_fields={"store", "attachments"})
+    result = _result(log, samples, e, grader, agent.name, location, user_model)
+    _keep(repo, result)
+    return result
+
+
+def _check_model(name: str, does: str) -> None:
+    """Fails in plain words, before anything starts, for a model that Inspect can't make."""
+    if not all(name.partition("/")):
+        raise RunError(f"{name} isn't the name of a model, which is PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.")
+    if name.startswith("gg-agent/"):
+        raise RunError(f"gg-agent is how gg-eval gives your agent to an eval, so it can't {does}.")
+    try:
+        get_model(name)
+    except PrerequisiteError as err:
+        # Its API key or package is missing.
+        raise RunError(f"{name} can't {does}: {_plain(str(err.message))}") from None
+    except ValueError as err:
+        raise RunError(f"{name} can't {does}: {_plain(str(err))}") from None
 
 
 def _check_customer(e: Eval, agent: Agent, grader: str | None, user_model: str | None) -> str:
@@ -276,6 +333,7 @@ def _check_customer(e: Eval, agent: Agent, grader: str | None, user_model: str |
             f" The published results used {published}. The customer's tokens are billed to your API key."
             f"\n\n{GG_LOGIN_CANT_BE_THE_CUSTOMER}"
         )
+    _check_model(user_model, "play the customer")
     return user_model
 
 
@@ -284,32 +342,163 @@ def results(repo: Path) -> list[Result]:
     folder = repo / store.FOLDER / "logs"
     if folder.is_symlink() or (repo / store.FOLDER).is_symlink() or not folder.is_dir():
         return []
-    evals = {e.id: e for e in load_catalog()}
+    evals = {e.id: e for e in load_catalog() if e.id in TASKS}
+    kept = _kept(repo, folder, evals)
     found = []
     for file in sorted(folder.iterdir()):
         # A log can be from another version of Inspect, cut short, or not a log at all.
         with suppress(Exception):
             if file.suffix not in (".eval", ".json") or file.is_symlink() or not file.is_file():
                 continue
-            # Inspect's own listing gives an address that a `#` or `%` in a folder's name breaks.
-            log = _read(file)
-            if log is None:
-                continue
-            said = log.eval.metadata or {}
-            # Before the eval's id was recorded, there was the task's name, which Inspect Evals starts with its own.
-            e = evals.get(str(said.get("eval") or log.eval.task.rpartition("/")[2]))
-            roles = log.eval.model_roles or {}
-            grader = said.get("grader") or getattr(roles.get("grader"), "model", None)
-            user_model = said.get("user_model") or getattr(roles.get("user"), "model", None)
-            name = (said.get("agent") or {}).get("name")
-            if not (e and e.id in TASKS and log.status == "success" and isinstance(name, str)):
-                continue
-            if not (isinstance(user_model, str) if TASKS[e.id].customer else isinstance(grader, str)):
-                continue
-            result = _result(log, e, grader, name, str(file), user_model)
+            if file.stem in kept:
+                # A run whose result can't be read isn't listed: its log could be too large to read instead.
+                result = kept[file.stem]
+                if result is None:
+                    continue
+            else:
+                # From before results were kept beside their logs.
+                result = _from_log(file, evals)
+                if result is None:
+                    continue
             # A log's time is to the second, so runs within one second go by when their files were written.
-            found.append(((log.eval.created, file.stat().st_mtime_ns), result))
+            found.append(((result.when, file.stat().st_mtime_ns), result))
     return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
+
+
+def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
+    # Inspect's own listing gives an address that a `#` or `%` in a folder's name breaks.
+    log = _read(file)
+    if log is None:
+        return None
+    said = log.eval.metadata or {}
+    # Before the eval's id was recorded, there was the task's name, which Inspect Evals starts with its own.
+    e = evals.get(str(said.get("eval") or log.eval.task.rpartition("/")[2]))
+    roles = log.eval.model_roles or {}
+    grader = said.get("grader") or getattr(roles.get("grader"), "model", None)
+    user_model = said.get("user_model") or getattr(roles.get("user"), "model", None)
+    name = (said.get("agent") or {}).get("name")
+    if not (e and log.status == "success" and isinstance(name, str)):
+        return None
+    if not (isinstance(user_model, str) if TASKS[e.id].customer else isinstance(grader, str)):
+        return None
+    return _result(log, log.samples or [], e, grader, name, str(file), user_model)
+
+
+def _keep(repo: Path, result: Result) -> None:
+    """Keeps a run's result beside its log, for `results` to list without reading the log, which can be large."""
+    # It only saves reading the log again, so it doesn't matter if it can't be kept.
+    with suppress(OSError, store.StoreError):
+        file = store.folder(repo, "results") / f"{Path(result.log).stem}.json"
+        # Never over a file or link that is there already.
+        with file.open("x", encoding="utf-8") as f:
+            json.dump({"format": RESULT_FORMAT, **result.as_json()}, f)
+
+
+Count = Annotated[int, Field(ge=0, le=100_000_000)]
+Tokens = Annotated[int, Field(ge=0, le=10**15)]
+Share = Annotated[float, Field(ge=0, le=1)]
+Name = Annotated[str, Field(max_length=1000)]
+Text = Annotated[str, Field(max_length=20_000)]
+
+
+class _KeptScores(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    correct: Count
+    incorrect: Count
+    not_attempted: Count | None = None
+
+
+class _KeptResult(BaseModel):
+    """A result kept beside its log. Someone else may have written it, as a repository can come from anyone."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    format: Literal[1]
+    eval: Name
+    agent: Name
+    when: Name
+    scores: _KeptScores
+    graded: Count
+    likely: tuple[Share, Share] | None
+    errors: list[Text] = Field(max_length=100_000)
+    grader: Name | None
+    published_grader: Name | None
+    user_model: Name | None
+    published_user_model: Name | None
+    note: Text | None
+    agent_tokens: Tokens | None
+    grader_tokens: Tokens | None
+    user_tokens: Tokens | None
+    full_run_tokens: Tokens | None
+    eval_tasks: Annotated[int, Field(ge=1, le=100_000_000)]
+    log: Annotated[str, Field(max_length=4096)]
+
+    @field_validator("when")
+    @classmethod
+    def _a_time(cls, when: str) -> str:
+        datetime.fromisoformat(when)
+        return when
+
+
+def _kept(repo: Path, logs: Path, evals: dict[str, Eval]) -> dict[str, Result | None]:
+    """The results kept beside the logs, by the name of their log. None for one that can't be read."""
+    folder = repo / store.FOLDER / "results"
+    if folder.is_symlink() or not folder.is_dir():
+        return {}
+    found: dict[str, Result | None] = {}
+    for file in folder.iterdir():
+        if file.suffix != ".json":
+            continue
+        found[file.stem] = None
+        with suppress(OSError, ValueError, ValidationError):
+            if file.is_symlink() or not file.is_file():
+                continue
+            with file.open("rb") as f:
+                data = f.read(MOST_RESULT_BYTES + 1)
+            if len(data) > MOST_RESULT_BYTES:
+                continue
+            found[file.stem] = _checked(_KeptResult.model_validate_json(data), file.stem, logs, evals)
+    return found
+
+
+def _checked(kept: _KeptResult, stem: str, logs: Path, evals: dict[str, Eval]) -> Result | None:
+    e = evals.get(kept.eval)
+    log = Path(kept.log)
+    # Its own log, which is a file in this repository's logs.
+    if e is None or not log.is_absolute() or log.stem != stem or log.is_symlink() or not log.is_file():
+        return None
+    if log.parent.resolve() != logs.resolve():
+        return None
+    scores = kept.scores
+    if (scores.not_attempted is not None) != TASKS[e.id].not_attempted:
+        return None
+    if kept.graded != scores.correct + scores.incorrect + (scores.not_attempted or 0):
+        return None
+    return Result(
+        eval=e.id,
+        agent=_plain_text(kept.agent, lines=False),
+        when=kept.when,
+        correct=scores.correct,
+        incorrect=scores.incorrect,
+        not_attempted=scores.not_attempted,
+        errors=[_plain_text(error) for error in kept.errors],
+        log=str(log),
+        grader=_plain_text(kept.grader, lines=False) if kept.grader else None,
+        grader_tokens=kept.grader_tokens,
+        agent_tokens=kept.agent_tokens,
+        eval_tasks=kept.eval_tasks,
+        published_grader=_plain_text(kept.published_grader, lines=False) if kept.published_grader else None,
+        note=_plain_text(kept.note) if kept.note else None,
+        user_model=_plain_text(kept.user_model, lines=False) if kept.user_model else None,
+        published_user_model=_plain_text(kept.published_user_model, lines=False) if kept.published_user_model else None,
+        user_tokens=kept.user_tokens,
+    )
+
+
+def _plain_text(text: str, *, lines: bool = True) -> str:
+    """Text without control characters, which could change what a terminal shows. With `lines`, lines and tabs stay."""
+    return "".join(c if c.isprintable() or (lines and c in "\n\t") else "?" for c in text)
 
 
 def _read(file: Path) -> EvalLog | None:
@@ -363,33 +552,40 @@ def ask_agent(ask: Ask, name: str) -> Solver:
 
 
 def _result(
-    log: EvalLog, e: Eval, grader: str | None, agent: str, location: str, user_model: str | None = None
+    log: EvalLog,
+    samples: Iterable[EvalSample],
+    e: Eval,
+    grader: str | None,
+    agent: str,
+    location: str,
+    user_model: str | None = None,
 ) -> Result:
-    samples = log.samples or []
+    """The result of a run, from its log's header and its tasks, which are read one at a time."""
     runner = TASKS[e.id]
-    errors = [s.error.message for s in samples if s.error]
-    if runner.customer:
-        failed = {id(s): reason for s in samples if not s.error and (reason := _customer_failed(s))}
-        errors += failed.values()
-        samples_graded = [s for s in samples if not s.error and id(s) not in failed]
-    else:
-        samples_graded = [s for s in samples if not s.error]
-    grades = Counter(runner.grade(next(iter(s.scores.values())).value) for s in samples_graded if s.scores)
-    if runner.customer:
-        # The agent is Inspect's model here, and its tokens are counted as any model's are.
-        unreported = any(s.store.get(UNREPORTED) for s in samples)
-        used = [s.model_usage[log.eval.model].total_tokens for s in samples if log.eval.model in s.model_usage]
-        agent_tokens = None if unreported else sum(used)
-        grader_tokens = None
-        user_usage = log.stats.role_usage.get("user")
-        user_tokens = user_usage.total_tokens if user_usage else 0
-    else:
-        # A task whose grading failed still has the agent's answer, and that used tokens too.
-        agent_usage = [s.output.usage for s in samples if s.output.choices]
-        agent_tokens = sum(u.total_tokens for u in agent_usage if u) if agent_usage and all(agent_usage) else None
-        # Inspect counts only the models it calls itself, which here is the grader.
-        grader_tokens = sum(usage.total_tokens for usage in log.stats.model_usage.values())
-        user_tokens = None
+    grades: Counter[str | None] = Counter()
+    errors: list[str] = []
+    agent_tokens: int | None = 0
+    user_tokens: int | None = 0
+    agent_answers = 0
+    for s in samples:
+        failed = s.error.message if s.error else _customer_failed(s) if runner.customer else None
+        if failed:
+            errors.append(failed)
+        elif s.scores:
+            grades[runner.grade(next(iter(s.scores.values())).value)] += 1
+        if runner.customer:
+            calls = [event for event in s.events if isinstance(event, ModelEvent)]
+            customer = [call.output.usage for call in calls if call.role == "user"]
+            # The agent reports its tokens with each reply, so those of a turn it didn't finish are unknown.
+            replies = [call.output.usage for call in calls if call.model == log.eval.model and _is_reply(call)]
+            user_tokens = _added(user_tokens, customer)
+            agent_tokens = None if s.error else _added(agent_tokens, replies)
+        elif s.output.choices:
+            # A task whose grading failed still has the agent's answer, and that used tokens too.
+            agent_answers += 1
+            agent_tokens = _added(agent_tokens, [s.output.usage])
+    if not runner.customer:
+        agent_tokens = agent_tokens if agent_answers else None
     return Result(
         eval=e.id,
         agent=agent,
@@ -401,24 +597,41 @@ def _result(
         errors=errors + [NO_VERDICT] * grades[None],
         log=location,
         grader=grader,
-        grader_tokens=grader_tokens,
+        # Inspect counts only the models it calls itself, which for a question eval is only the grader.
+        grader_tokens=None if runner.customer else sum(u.total_tokens for u in log.stats.model_usage.values()),
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
         note=e.note,
         user_model=user_model,
         published_user_model=e.published_user_model,
-        user_tokens=user_tokens,
+        user_tokens=user_tokens if runner.customer else None,
     )
+
+
+def _added(total: int | None, used: list[ModelUsage | None]) -> int | None:
+    """None once any call's tokens are unknown, since a part would look like the whole."""
+    if total is None or not all(used):
+        return None
+    return total + sum(u.total_tokens for u in used if u)
+
+
+def _is_reply(call: ModelEvent) -> bool:
+    return bool(call.output.choices) and not call.output.choices[0].message.tool_calls
 
 
 def _customer_failed(sample: EvalSample) -> str | None:
     """Why the customer stopped talking, when it was because its model failed.
 
     The eval's loop carries on past a call that failed, and once its turns run out the agent is scored as if it had
-    answered wrong.
+    answered wrong. A failure along the way, after which the customer went on, is left as the eval treats it.
     """
     calls = [event for event in sample.events if isinstance(event, ModelEvent) and event.role == "user"]
-    if calls and calls[-1].error:
-        return f"The customer's model failed: {calls[-1].error}"
+    if not calls:
+        return None
+    last = calls[-1]
+    if last.error:
+        return f"The customer's model failed: {last.error}"
+    if last.output.error or not last.output.choices:
+        return f"The customer's model gave no answer: {last.output.error or 'it sent nothing back'}"
     return None

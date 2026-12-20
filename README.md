@@ -59,7 +59,7 @@ uv run gg-eval suggest research --repo path/to/your/repo
 
 A model reads the agent and says in a few lines what it takes the agent to be for, then names the evals from the catalog that would tell you something about it, with a reason for each. By default the model is your own Claude Code or Codex, through [gg-login](https://github.com/corridor/gg-login); `--model` names another. It is sent the agent's own file, the files of your repository that it imports, and the nearest README, up to about 60,000 characters, and gg-eval lists which. Nothing else leaves your machine. Files that are links are not read. If it has the agent wrong, say what the agent is for under `about` in `gg-eval.yaml`. The answer is kept in your own cache folder, not in the repository, until the agent changes or you pass `--again`.
 
-Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`:
+Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`. A first look picks its tasks with a fixed seed, so it runs the same tasks every time, and two agents are compared on the same tasks:
 
 ```sh
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
@@ -122,13 +122,13 @@ The customer needs a model of its own, one you have an API key for: pass `--user
 uv run gg-eval run tau2_retail --agent support --user-model openai/gpt-4.1-2025-04-14 --repo path/to/your/repo
 ```
 
-What differs from the published runs is said next to the score: each task runs once, where the leaderboard takes the average of four; the eval asks its model for a temperature of 0, and your agent keeps its own settings; and the customer is whichever model you pass. Banking searches its documents with the eval's grep tool, where the leaderboard set it up another way, so its scores can't be compared with the leaderboard's. An agent that fails or takes longer than 10 minutes to reply counts as a failed task, not a wrong answer.
+What differs from the published runs is said next to the score: each task runs once, where the leaderboard takes the average of four; the eval asks its model for a temperature of 0, and your agent keeps its own settings; and the customer is whichever model you pass. Banking searches its documents with the eval's grep tool, where the leaderboard set it up another way, so its scores can't be compared with the leaderboard's. An agent that fails, or takes longer than 10 minutes over a turn, from the customer's message to its reply, counts as a failed task, not a wrong answer. Each task's agent runs in a process of its own, which is ended with the task, along with anything it started.
 
 After a run, gg-eval shows the tokens it used and about how many the whole eval would take. `type: python` agents don't report theirs yet, and LangGraph agents do when their models report them.
 
 Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Inspect](https://inspect.aisi.org.uk/) logs, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them.
 
-`gg-eval results` lists the runs so far in a repository, the newest first, from the logs in its `.gg-eval` folder. Each score comes with the range that the score on the whole eval is likely in, going by the tasks that ran, so that 3 of 5 doesn't look the same as 60 of 100.
+`gg-eval results` lists the runs so far in a repository, the newest first. Each run's result is kept in `.gg-eval/results`, beside its log. Each score comes with the range that the score on the whole eval is likely in, going by the tasks that ran, so that 3 of 5 doesn't look the same as 60 of 100.
 
 `gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest`, `run` and `results` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
 

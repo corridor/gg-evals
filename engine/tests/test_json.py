@@ -207,6 +207,13 @@ def test_results_in_a_folder_with_an_odd_name(tmp_path, gg_login, monkeypatch, n
     assert printed("results", "--repo", str(repo)) == [run]
 
 
+def from_before_results_were_kept(repo) -> None:
+    """Leaves only the logs, as runs made before gg-eval kept each run's result beside its log."""
+    for file in (repo / ".gg-eval/results").iterdir():
+        if file.suffix == ".json":
+            file.unlink()
+
+
 def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_login, monkeypatch):
     from inspect_ai.log import read_eval_log, write_eval_log
 
@@ -219,6 +226,7 @@ def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_logi
     # As Inspect Evals names its own tasks.
     log.eval.task = "inspect_evals/simpleqa_verified"
     write_eval_log(log, run["log"])
+    from_before_results_were_kept(repo)
     assert printed("results", "--repo", str(repo)) == [run]
 
 
@@ -226,6 +234,7 @@ def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login,
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
     run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    from_before_results_were_kept(repo)
     monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1000)
     assert printed("results", "--repo", str(repo)) == []
     monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 10_000_000)
@@ -239,6 +248,7 @@ def test_a_log_that_understates_its_own_size_is_not_read(repo, gg_login, monkeyp
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
     run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
     log = Path(run["log"])
+    from_before_results_were_kept(repo)
     with zipfile.ZipFile(log, "a", zipfile.ZIP_DEFLATED) as parts:
         parts.writestr("samples/padding.json", b" " * 5_000_000)
     monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1_000_000)
@@ -263,7 +273,102 @@ def test_results_reads_a_log_kept_as_json(repo, gg_login, monkeypatch):
     as_json = Path(run["log"]).with_suffix(".json")
     write_eval_log(read_eval_log(run["log"]), str(as_json), format="json")
     Path(run["log"]).unlink()
+    from_before_results_were_kept(repo)
     assert printed("results", "--repo", str(repo)) == [run | {"log": str(as_json)}]
+
+
+def kept_result(repo, gg_login, monkeypatch) -> tuple[dict, Path]:
+    """A run, and the file its result is kept in."""
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    return run, repo / ".gg-eval/results" / f"{Path(run['log']).stem}.json"
+
+
+def test_a_run_keeps_its_result_beside_its_log(repo, gg_login, monkeypatch):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    assert json.loads(kept.read_text()) == {"format": 1, **run}
+    assert (repo / ".gg-eval/results/.gitignore").read_text() == "*\n"
+
+    def unread(file):
+        raise AssertionError("The log was read.")
+
+    monkeypatch.setattr(run_module, "_read", unread)
+    assert printed("results", "--repo", str(repo)) == [run]
+
+
+def changed(data: dict, path: str, value: Any) -> dict:
+    *parents, last = path.split(".")
+    inner = data
+    for key in parents:
+        inner = inner[key]
+    inner[last] = value
+    return data
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("scores.correct", -1),
+        ("scores.correct", 2),
+        ("scores.correct", "1"),
+        ("scores.correct", 1.0),
+        ("scores.not_attempted", None),
+        ("likely", [0.5, 2]),
+        ("likely", [0.5]),
+        ("agent_tokens", -5),
+        ("eval_tasks", 0),
+        ("when", "yesterday"),
+        ("eval", "no_such_eval"),
+        ("eval", "tau2_airline"),
+        ("format", 2),
+        ("extra", "field"),
+        ("agent", "a" * 2000),
+        ("errors", ["x" * 30_000]),
+        ("log", "relative.eval"),
+    ],
+)
+def test_results_leaves_out_a_kept_result_it_cant_trust(repo, gg_login, monkeypatch, path, value):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    kept.write_text(json.dumps(changed(json.loads(kept.read_text()), path, value)))
+    assert printed("results", "--repo", str(repo)) == []
+
+
+def test_a_kept_result_must_be_for_a_log_in_this_repositorys_logs(repo, gg_login, monkeypatch, tmp_path_factory):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / Path(run["log"]).name
+    elsewhere.write_bytes(Path(run["log"]).read_bytes())
+    kept.write_text(json.dumps({"format": 1, **run, "log": str(elsewhere)}))
+    assert printed("results", "--repo", str(repo)) == []
+    # Or another run's log.
+    kept.write_text(json.dumps({"format": 1, **run, "log": str(repo / ".gg-eval/logs/other.eval")}))
+    assert printed("results", "--repo", str(repo)) == []
+
+
+def test_a_kept_result_that_is_too_large_or_not_a_file_is_left_out(repo, gg_login, monkeypatch, tmp_path_factory):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    data = kept.read_text()
+    kept.write_text(data + " " * run_module.MOST_RESULT_BYTES)
+    assert printed("results", "--repo", str(repo)) == []
+    kept.write_text("{not json")
+    assert printed("results", "--repo", str(repo)) == []
+    kept.unlink()
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "result.json"
+    elsewhere.write_text(data)
+    try:
+        kept.symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("This system won't make links.")
+    assert printed("results", "--repo", str(repo)) == []
+
+
+def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    said = {"format": 1, **run, "agent": "bot\x1b[2J", "errors": ["line one\nline two\x07"]}
+    kept.write_text(json.dumps(said))
+    [listed] = printed("results", "--repo", str(repo))
+    # With an error, there is no estimate for the whole eval.
+    assert listed == run | {"agent": "bot?[2J", "errors": ["line one\nline two?"], "full_run_tokens": None}
 
 
 def test_the_likely_range_ends_exactly_at_none_and_all():

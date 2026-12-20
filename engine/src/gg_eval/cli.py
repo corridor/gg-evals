@@ -269,7 +269,7 @@ def run(
 
     if as_json:
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
-        return _print_json(_as_json(result))
+        return _print_json(result.as_json())
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
@@ -314,7 +314,7 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
 
     found = past_results(repo.resolve())
     if as_json:
-        return _print_json([_as_json(result) for result in found])
+        return _print_json([result.as_json() for result in found])
     if not found:
         typer.echo("No runs yet. `gg-eval run EVAL --agent NAME` makes the first.")
     rows = [(r.when[:16].replace("T", " "), r.eval, _shown(r.agent), _score(r)) for r in found]
@@ -333,32 +333,6 @@ def _score(result: "Result") -> str:
 def _shown(text: str) -> str:
     """A name from a log, which someone else may have written, as plain text."""
     return "".join(c if c.isprintable() else "?" for c in text)[:60]
-
-
-def _as_json(result: "Result") -> dict:
-    scores = {"correct": result.correct, "incorrect": result.incorrect}
-    if result.not_attempted is not None:
-        scores["not_attempted"] = result.not_attempted
-    return {
-        "eval": result.eval,
-        "agent": result.agent,
-        "when": result.when,
-        "scores": scores,
-        "graded": result.graded,
-        "likely": list(result.likely) if result.likely else None,
-        "errors": result.errors,
-        "grader": result.grader,
-        "published_grader": result.published_grader,
-        "user_model": result.user_model,
-        "published_user_model": result.published_user_model,
-        "note": result.note,
-        "agent_tokens": result.agent_tokens,
-        "grader_tokens": result.grader_tokens,
-        "user_tokens": result.user_tokens,
-        "full_run_tokens": result.full_run_tokens,
-        "eval_tasks": result.eval_tasks,
-        "log": result.log,
-    }
 
 
 def start() -> None:
