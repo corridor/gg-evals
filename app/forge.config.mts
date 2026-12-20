@@ -1,0 +1,59 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ForgeConfig } from '@electron-forge/shared-types';
+import { MakerDMG } from '@electron-forge/maker-dmg';
+import { MakerZIP } from '@electron-forge/maker-zip';
+import { FusesPlugin } from '@electron-forge/plugin-fuses';
+import { VitePlugin } from '@electron-forge/plugin-vite';
+import { FuseV1Options, FuseVersion } from '@electron/fuses';
+
+const engineSource = path.resolve(import.meta.dirname, '..', 'engine');
+const engineStaged = path.resolve(import.meta.dirname, '.engine-resource', 'engine');
+
+// Only what `uv run` needs, so a local .venv or caches in engine/ never end up in the app.
+function stageEngine(): void {
+  fs.rmSync(engineStaged, { recursive: true, force: true });
+  fs.mkdirSync(engineStaged, { recursive: true });
+  for (const file of ['pyproject.toml', 'uv.lock', 'README.md']) {
+    fs.copyFileSync(path.join(engineSource, file), path.join(engineStaged, file));
+  }
+  fs.cpSync(path.join(engineSource, 'src'), path.join(engineStaged, 'src'), {
+    recursive: true,
+    filter: (src) => path.basename(src) !== '__pycache__' && !src.endsWith('.pyc'),
+  });
+}
+
+const config: ForgeConfig = {
+  packagerConfig: {
+    name: 'gg-eval',
+    asar: true,
+    extraResource: [engineStaged],
+  },
+  hooks: {
+    prePackage: () => {
+      stageEngine();
+      return Promise.resolve();
+    },
+  },
+  makers: [new MakerZIP({}), new MakerDMG({ format: 'ULFO' })],
+  plugins: [
+    new VitePlugin({
+      build: [
+        { entry: 'src/main/index.ts', config: 'vite.main.config.mts', target: 'main' },
+        { entry: 'src/preload.ts', config: 'vite.preload.config.mts', target: 'preload' },
+      ],
+      renderer: [{ name: 'main_window', config: 'vite.renderer.config.mts' }],
+    }),
+    new FusesPlugin({
+      version: FuseVersion.V1,
+      [FuseV1Options.RunAsNode]: false,
+      [FuseV1Options.EnableCookieEncryption]: true,
+      [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+      [FuseV1Options.EnableNodeCliInspectArguments]: false,
+      [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+      [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    }),
+  ],
+};
+
+export default config;

@@ -1,0 +1,33 @@
+import { defineConfig, type Plugin } from 'vite';
+
+// No remote sources and no inline script. The dev server also needs inline styles and its websocket.
+function contentSecurityPolicy(dev: boolean): string {
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    dev ? "connect-src 'self' ws://localhost:*" : "connect-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; ');
+}
+
+const csp: Plugin = {
+  name: 'gg-eval-csp',
+  transformIndexHtml: (_html, ctx) => [
+    {
+      tag: 'meta',
+      attrs: { 'http-equiv': 'Content-Security-Policy', content: contentSecurityPolicy(ctx.server !== undefined) },
+      injectTo: 'head-prepend',
+    },
+  ],
+};
+
+export default defineConfig({
+  plugins: [csp],
+  // licenses.md lists the licenses of the libraries bundled into the page, to ship with the app.
+  build: { modulePreload: { polyfill: false }, license: { fileName: 'licenses.md' } },
+});

@@ -1,0 +1,198 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import { UV_INSTALL_URL, type Outcome } from '../shared/api';
+import type { EngineCommand } from './engine-command';
+import { ShapeError } from './parse';
+
+export interface EngineCall<T> {
+  done: Promise<Outcome<T>>;
+  /** Asks the engine to stop, then stops it and everything it started. Safe to call more than once. */
+  cancel: () => void;
+  /** Stops the engine and everything it started at once, for when the app quits. */
+  kill: () => void;
+}
+
+export interface CallOptions<T> {
+  cwd: string;
+  /** Checks the JSON document on stdout. Leave out for commands that only exit. */
+  parse?: (doc: unknown) => T;
+  /** How long to wait after asking the engine to stop before killing it. */
+  graceMs?: number;
+  /** How long to keep reading after the engine exits, while something it started holds its output open. */
+  drainMs?: number;
+}
+
+const MAX_STDOUT = 64 * 1024 * 1024;
+const MAX_STDERR = 256 * 1024;
+
+export const UV_MISSING =
+  `gg-eval runs its engine with uv, which wasn't found on this computer. ` +
+  `Install it from ${UV_INSTALL_URL}, then open gg-eval again.`;
+
+/*
+ * The engine leads its own process group (see `detached` below), so signalling the group reaches
+ * what it started: uv starts Python, which can start the agent's own interpreter. Windows has no
+ * groups to signal, so taskkill stops the whole tree at once.
+ */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  try {
+    if (process.platform === 'win32') {
+      const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+      spawn(taskkill, ['/pid', String(pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+    } else {
+      process.kill(-pid, signal);
+    }
+  } catch {
+    // The group is gone already (ESRCH).
+  }
+}
+
+export function callEngine<T>(
+  command: EngineCommand,
+  args: string[],
+  options: CallOptions<T>,
+): EngineCall<T> {
+  let settle!: (outcome: Outcome<T>) => void;
+  const done = new Promise<Outcome<T>>((resolve) => {
+    settle = resolve;
+  });
+  let settled = false;
+  const finish = (outcome: Outcome<T>) => {
+    if (!settled) {
+      settled = true;
+      settle(outcome);
+    }
+  };
+
+  let child: ChildProcess;
+  try {
+    child = spawn(command.file, [...command.args, ...args], {
+      cwd: options.cwd,
+      env: command.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
+  } catch (err) {
+    finish(startFailure(command, err));
+    return { done, cancel: () => undefined, kill: () => undefined };
+  }
+
+  const stdout: Buffer[] = [];
+  let stdoutSize = 0;
+  let stdoutOverflow = false;
+  let stderr = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdoutSize += chunk.length;
+    if (stdoutSize > MAX_STDOUT) stdoutOverflow = true;
+    else stdout.push(chunk);
+  });
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk: string) => {
+    stderr = (stderr + chunk).slice(-MAX_STDERR);
+  });
+
+  let cancelled = false;
+  let killTimer: NodeJS.Timeout | undefined;
+  let drainTimer: NodeJS.Timeout | undefined;
+  const stopped = () => {
+    clearTimeout(killTimer);
+    clearTimeout(drainTimer);
+    finish({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+  };
+  const answer = (code: number | null, signal: NodeJS.Signals | null) => {
+    clearTimeout(drainTimer);
+    if (stdoutOverflow) {
+      finish({ ok: false, reason: 'engine', error: "The engine's answer was too long to read." });
+      return;
+    }
+    finish(interpret(code, signal, Buffer.concat(stdout).toString('utf8'), stderr, options.parse));
+  };
+
+  child.on('error', (err) => {
+    clearTimeout(killTimer);
+    clearTimeout(drainTimer);
+    finish(startFailure(command, err));
+  });
+  // Something the engine started can outlive it and hold its output open, so 'close' may never come.
+  child.on('exit', (code, signal) => {
+    if (cancelled) {
+      // It may also ignore SIGTERM: the rest of the group goes with the engine.
+      signalGroup(child, 'SIGKILL');
+      stopped();
+      return;
+    }
+    drainTimer = setTimeout(() => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      answer(code, signal);
+    }, options.drainMs ?? 2000);
+  });
+  child.on('close', (code, signal) => {
+    if (cancelled) stopped();
+    else answer(code, signal);
+  });
+
+  const cancel = () => {
+    if (cancelled || settled) return;
+    cancelled = true;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      signalGroup(child, 'SIGKILL');
+      stopped();
+      return;
+    }
+    signalGroup(child, 'SIGTERM');
+    killTimer = setTimeout(() => {
+      signalGroup(child, 'SIGKILL');
+    }, options.graceMs ?? 5000);
+  };
+  const kill = () => {
+    if (settled) return;
+    cancelled = true;
+    signalGroup(child, 'SIGKILL');
+    if (child.exitCode !== null || child.signalCode !== null) stopped();
+  };
+  return { done, cancel, kill };
+}
+
+function startFailure<T>(command: EngineCommand, err: unknown): Outcome<T> {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT' && command.viaUv) return { ok: false, reason: 'uv-missing', error: UV_MISSING };
+  const detail = err instanceof Error ? err.message : String(err);
+  return { ok: false, reason: 'engine', error: `The engine couldn't start (${command.file}): ${detail}` };
+}
+
+export function interpret<T>(
+  code: number | null,
+  signal: NodeJS.Signals | null,
+  stdout: string,
+  stderr: string,
+  parse?: (doc: unknown) => T,
+): Outcome<T> {
+  const message = stderr.trim();
+  const stopped =
+    code === null
+      ? `The engine was stopped (${signal ?? 'unknown signal'}).`
+      : `The engine stopped with exit code ${String(code)}.`;
+
+  if (!parse) {
+    if (code === 0) return { ok: true, value: null as T };
+    return { ok: false, reason: 'engine', error: message || stopped };
+  }
+
+  let value: T;
+  try {
+    value = parse(JSON.parse(stdout) as unknown);
+  } catch (err) {
+    if (code !== 0) return { ok: false, reason: 'engine', error: message || stopped };
+    if (stdout.trim() === '') return { ok: false, reason: 'engine', error: 'The engine printed nothing.' };
+    const why = err instanceof ShapeError ? err.message : "it isn't JSON";
+    return { ok: false, reason: 'engine', error: `The engine's answer wasn't what gg-eval expected: ${why}.` };
+  }
+  // A full answer with a non-zero exit, such as a run where some tasks failed, is still shown, with the message.
+  if (code !== 0) return { ok: true, value, warning: message || stopped };
+  return { ok: true, value };
+}
