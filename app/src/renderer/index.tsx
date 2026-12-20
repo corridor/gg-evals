@@ -5,7 +5,7 @@ import { App } from './App';
 import './corridor-tokens.css';
 import './styles/theme.css';
 // The colour that is yours. Each file in styles/schemes is one; this line picks it.
-import './styles/schemes/gold.css';
+import './styles/schemes/corridor.css';
 import './styles/controls.css';
 import './styles/shell.css';
 import './styles/scores.css';
