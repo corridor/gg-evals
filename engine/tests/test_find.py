@@ -332,48 +332,67 @@ def test_a_graph_is_not_looked_for_outside_the_repository(tmp_path, entry):
 RELATIVE = (
     "from deepagents import create_deep_agent\nfrom {dots}models import model\nagent = create_deep_agent(model)\n"
 )
+NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
 
 
 @pytest.mark.parametrize(
     ("files", "graph", "python_path"),
     [
-        # A package is imported by its name, so that its relative imports work.
-        ({"pkg/__init__.py": "", "pkg/bots/__init__.py": "", "pkg/bots/bot.py": DEEP_AGENT}, "pkg.bots.bot:agent", []),
-        ({"pkg/__init__.py": DEEP_AGENT}, "pkg:agent", []),
-        # From the folder that holds it, when that isn't where the project starts.
-        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": DEEP_AGENT}, "pkg.bot:agent", ["src"]),
-        # A folder with no __init__.py is a package as far as the file's relative imports reach.
-        ({"loose/bot.py": RELATIVE.format(dots=".")}, "loose.bot:agent", []),
-        ({"a/loose/bots/bot.py": RELATIVE.format(dots="..")}, "loose.bots.bot:agent", ["a"]),
-        ({"a/loose/bot.py": DEEP_AGENT}, "a/loose/bot.py:agent", []),
-        # No name that Python would take.
-        ({"my-pkg/__init__.py": "", "my-pkg/bot.py": DEEP_AGENT}, "my-pkg/bot.py:agent", []),
-        ({"pkg/__init__.py": "", "pkg/class.py": DEEP_AGENT}, "pkg/class.py:agent", []),
-        # Nothing above it to be its package.
-        ({"bot.py": RELATIVE.format(dots=".")}, "bot.py:agent", []),
-        # A module of that name where the project starts would be taken for it.
-        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": DEEP_AGENT, "pkg.py": ""}, "src/pkg/bot.py:agent", []),
-        # It imports a file next to it by name, as a script can.
+        # A file that Python can load by itself is saved by its path, in a package or not.
+        (
+            {"pkg/__init__.py": "", "pkg/bots/__init__.py": "", "pkg/bots/bot.py": DEEP_AGENT},
+            "pkg/bots/bot.py:agent",
+            [],
+        ),
+        # One with relative imports is a module of its package, as far up as there is an __init__.py.
+        ({"pkg/__init__.py": "", "pkg/bots/__init__.py": "", "pkg/bots/bot.py": NEAR}, "pkg.bots.bot:agent", []),
+        ({"pkg/__init__.py": NEAR}, "pkg:agent", []),
+        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": NEAR}, "pkg.bot:agent", ["src"]),
+        # With no __init__.py, the package is taken to start where the project does, or below `src`.
+        ({"loose/bot.py": NEAR}, "loose.bot:agent", []),
+        ({"a/loose/bots/bot.py": FAR}, "a.loose.bots.bot:agent", []),
+        ({"src/org/bots/bot.py": NEAR}, "org.bots.bot:agent", ["src"]),
+        # Or where the file says it does, by importing its own package by name.
+        (
+            {"lib/my/team/__init__.py": "", "lib/my/team/bot.py": "import my.team.models\n" + NEAR},
+            "my.team.bot:agent",
+            ["lib"],
+        ),
+        # Another module would be found by that name first, so one folder more is part of the name.
+        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": NEAR, "pkg.py": ""}, "src.pkg.bot:agent", []),
+        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": NEAR, "pkg/data.txt": ""}, "pkg.bot:agent", ["src"]),
+        ({"a/json/__init__.py": "", "a/json/bot.py": NEAR}, "a.json.bot:agent", []),
+        # No name by which Python would import this file, so it's left as it was.
+        ({"json/__init__.py": "", "json/bot.py": NEAR}, "json/bot.py:agent", []),
+        ({"my-pkg/__init__.py": "", "my-pkg/bot.py": NEAR}, "my-pkg/bot.py:agent", []),
+        ({"pkg/__init__.py": "", "pkg/py.py": NEAR}, "pkg/py.py:agent", []),
+        ({"pkg/__init__.py": "", "pkg/bot.py": NEAR, "pkg/bot/__init__.py": ""}, "pkg/bot.py:agent", []),
+        ({"bot.py": NEAR}, "bot.py:agent", []),
+        # It imports its own package by name, or a file next to it as a script can.
+        (
+            {"src/pkg/__init__.py": "", "src/pkg/bot.py": "import pkg.models\n" + DEEP_AGENT},
+            "src/pkg/bot.py:agent",
+            ["src"],
+        ),
         (
             {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": ""},
             "scripts/bot.py:agent",
             ["scripts"],
         ),
         (
-            {
-                "src/pkg/__init__.py": "",
-                "src/pkg/bot.py": "from tools import t\n" + DEEP_AGENT,
-                "src/pkg/tools/x.py": "",
-            },
+            {"src/pkg/__init__.py": "", "src/pkg/bot.py": "import t\n" + NEAR, "src/pkg/t.py": ""},
             "pkg.bot:agent",
             ["src", "src/pkg"],
         ),
-        # That file is found from where the project starts as well.
+        # Python finds these from where the project starts, or has them itself.
         (
             {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": "", "tools.py": ""},
             "scripts/bot.py:agent",
             [],
         ),
+        ({"scripts/bot.py": "import json\n" + DEEP_AGENT, "scripts/json.py": ""}, "scripts/bot.py:agent", []),
+        # A name too long to look for.
+        ({"scripts/bot.py": f"if False:\n    import {'x' * 2048}\n" + DEEP_AGENT}, "scripts/bot.py:agent", []),
     ],
 )
 def test_an_agent_is_saved_in_the_way_python_can_import_it(tmp_path, files, graph, python_path):
@@ -387,10 +406,15 @@ def test_an_agent_is_saved_in_the_way_python_can_import_it(tmp_path, files, grap
 
 def test_a_package_starts_below_the_folder_with_the_project(tmp_path):
     files = {"apps/api/pyproject.toml": "", "apps/api/__init__.py": "", "apps/__init__.py": ""}
-    write(tmp_path, files | {"apps/api/pkg/__init__.py": "", "apps/api/pkg/bot.py": DEEP_AGENT})
+    write(tmp_path, files | {"apps/api/pkg/__init__.py": "", "apps/api/pkg/bot.py": NEAR})
     [agent] = find_agents(tmp_path).new
     assert isinstance(agent, LangGraphAgent)
     assert (agent.folder, agent.graph, agent.python_path) == ("apps/api", "pkg.bot:agent", [])
+    # Unless the file is right where the project starts, which is then its package.
+    write(tmp_path, {"apps/api/pkg/bot.py": "", "apps/api/bot.py": NEAR})
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent)
+    assert (agent.folder, agent.graph, agent.python_path) == ("apps/api", "api.bot:agent", [".."])
 
 
 def test_python_path_stays_inside_the_repository():
@@ -401,6 +425,15 @@ def test_python_path_stays_inside_the_repository():
     for outside in (["../../.."], ["/etc"], ["src", "../../../other"]):
         with pytest.raises(ValidationError, match="inside the repository"):
             agent("apps/api", outside)
+
+
+def test_python_path_does_not_follow_a_link_out_of_the_repository(tmp_path):
+    outside = write(tmp_path / "outside", {"bot.py": ""})
+    repo = write(tmp_path / "repo", {"apps/api/x.py": ""})
+    (repo / "apps/api/link").symlink_to(outside, target_is_directory=True)
+    agent = LangGraphAgent(name="a", type="langgraph", graph="bot:agent", folder="apps/api", python_path=["link"])
+    with pytest.raises(AgentError, match="leads outside the repository"):
+        agent.connect(repo)
 
 
 def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):

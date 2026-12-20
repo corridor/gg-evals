@@ -85,43 +85,113 @@ def test_found_graph_in_a_subfolder_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
-def test_found_python_agents_run(repo):
-    files = {
-        # In a package, with an import that only works as part of it.
-        "pkg/__init__.py": "",
-        "pkg/models.py": "from shout import Shout\n",
-        "pkg/bots/__init__.py": "",
-        "pkg/bots/deep.py": "from deepagents import create_deep_agent\nfrom ..models import Shout\n"
-        "agent = create_deep_agent(model=Shout())\n",
-        # In a package that isn't where the project starts, with an import that only runs when the agent is made.
-        "src/inner/__init__.py": "",
-        "src/inner/models.py": "from shout import Shout\n",
-        "src/inner/deep.py": "from deepagents import create_deep_agent\n"
-        "def late():\n    from .models import Shout\n    return create_deep_agent(model=Shout())\n",
-        # In a folder that is only a package by where it is.
-        "loose/models.py": "from shout import Shout\n",
-        "loose/deep.py": "from deepagents import create_deep_agent\nfrom .models import Shout\n"
-        "loose_agent = create_deep_agent(model=Shout())\n",
-        # Next to a file it imports, and made by a function.
-        "scripts/quiet.py": "from shout import Shout\n",
-        "scripts/bot.py": "from deepagents import create_deep_agent\nimport quiet\n"
-        "def make():\n    return create_deep_agent(model=quiet.Shout())\n",
-    }
+def test_found_python_agent_runs(repo):
+    [agent] = find_agents(repo).new
+    assert isinstance(agent, LangGraphAgent) and agent.graph == "app/agent.py:graph"
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, repo)).text == "HELLO"
+
+
+DEEP = "from deepagents import create_deep_agent\n{imports}\nagent = create_deep_agent(model=Shout())\n"
+NEAR, FAR = DEEP.format(imports="from .models import Shout"), DEEP.format(imports="from ..models import Shout")
+LATE = "from deepagents import create_deep_agent\ndef agent():\n    from .models import Shout\n"
+LATE += "    return create_deep_agent(model=Shout())\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "folder", "graph", "python_path"),
+    [
+        # In a package, reaching into the one above.
+        (
+            {"pkg/__init__.py": "", "pkg/models.py": MODEL, "pkg/bots/__init__.py": "", "pkg/bots/deep.py": FAR},
+            ".",
+            "pkg.bots.deep:agent",
+            [],
+        ),
+        # In a package that isn't where the project starts.
+        (
+            {"src/inner/__init__.py": "", "src/inner/models.py": MODEL, "src/inner/deep.py": NEAR},
+            ".",
+            "inner.deep:agent",
+            ["src"],
+        ),
+        # In a folder that is only a package by where it is, with an import that only runs when the agent is made.
+        ({"loose/models.py": MODEL, "loose/deep.py": LATE}, ".", "loose.deep:agent", []),
+        # Where the project starts is itself the package.
+        (
+            {"api/pyproject.toml": "", "api/__init__.py": "", "api/models.py": MODEL, "api/bot.py": NEAR},
+            "api",
+            "api.bot:agent",
+            [".."],
+        ),
+        # Another file of the package reaches further up than this one does.
+        (
+            {
+                "src/org/common.py": MODEL,
+                "src/org/bots/models.py": "from ..common import Shout\n",
+                "src/org/bots/bot.py": NEAR,
+            },
+            ".",
+            "org.bots.bot:agent",
+            ["src"],
+        ),
+        # The file imports its own package by name, above where the __init__.py files stop.
+        (
+            {
+                "src/my/team/__init__.py": "",
+                "src/my/team/models.py": MODEL,
+                "src/my/team/bot.py": "import my.team.models\n" + NEAR,
+            },
+            ".",
+            "my.team.bot:agent",
+            ["src"],
+        ),
+        # A module where the project starts has the package's name.
+        (
+            {"news.py": "", "src/news/__init__.py": "", "src/news/models.py": MODEL, "src/news/bot.py": NEAR},
+            ".",
+            "src.news.bot:agent",
+            [],
+        ),
+        # No relative imports, so it's loaded by its path, with its own package or the file next to it to import.
+        (
+            {
+                "src/legacy/__init__.py": "",
+                "src/legacy/models.py": MODEL,
+                "src/legacy/graph.py": DEEP.format(imports="from legacy.models import Shout"),
+            },
+            ".",
+            "src/legacy/graph.py:agent",
+            ["src"],
+        ),
+        (
+            {"scripts/quiet.py": MODEL, "scripts/bot.py": DEEP.format(imports="from quiet import Shout")},
+            ".",
+            "scripts/bot.py:agent",
+            ["scripts"],
+        ),
+        # Its package can't be imported, which doesn't matter to a file that is loaded by itself.
+        (
+            {
+                "pkg/__init__.py": "import a_package_that_nobody_has\n",
+                "shout.py": MODEL,
+                "pkg/bot.py": DEEP.format(imports="from shout import Shout"),
+            },
+            ".",
+            "pkg/bot.py:agent",
+            [],
+        ),
+    ],
+)
+def test_a_found_agent_runs_however_its_code_is_laid_out(tmp_path, files, folder, graph, python_path):
     for name, code in files.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(code)
-    found = {a.name: a for a in find_agents(repo).new}
-    assert list(found) == ["graph", "loose_agent", "agent", "make", "late"]
-    assert [a.graph for a in found.values() if isinstance(a, LangGraphAgent)] == [
-        "app/agent.py:graph",
-        "loose.deep:loose_agent",
-        "pkg.bots.deep:agent",
-        "scripts/bot.py:make",
-        "inner.deep:late",
-    ]
-    for agent in found.values():
-        agent = agent.model_copy(update={"python": sys.executable})
-        assert asyncio.run(once(agent, repo)).text == "HELLO"
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(code)
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent)
+    assert (agent.folder, agent.graph, agent.python_path) == (folder, graph, python_path)
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, tmp_path)).text == "HELLO"
 
 
 def test_deep_agent(repo):

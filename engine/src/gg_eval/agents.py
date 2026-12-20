@@ -130,6 +130,10 @@ def _ask_python(
     home = repo / agent.folder
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
+    for folder in agent.python_path:
+        # By where it leads, since a link inside the repository can point out of it.
+        if not (home / folder).resolve().is_relative_to(repo.resolve()):
+            raise AgentError(f"{agent.name} has {folder} in python_path, which leads outside the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
 
