@@ -184,66 +184,111 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
 def _entry(repo: Path, home: Path, path: Path, in_file: find_python.InFile) -> tuple[str, list[str]]:
     """How Python is to load a file from its project's folder: by what name, and which other folders to import from.
 
-    A file is loaded by its path unless it has relative imports, which only work in a module of a package.
+    A file is loaded by its path, as it always was, unless it has relative imports that only work in a module of a
+    package. A folder is only added when that changes nothing Python finds already.
     """
+    by_path = path.relative_to(home).as_posix()
     # The folders the file is in, nearest first, as far as the repository goes.
     above = [folder for folder in path.parents if repo in folder.parents]
-    source, start = path.relative_to(home).as_posix(), home
-    if in_file.packages and (packages := _packages(home, path, above, in_file)):
-        start = packages[-1].parent
-        names = [*(folder.name for folder in reversed(packages)), *([] if path.stem == "__init__" else [path.stem])]
-        source = ".".join(names)
-    folders = [] if start == home else [start]
-    # What the file imports by name may be in a folder of the project that it's in, as its own package is, or the file
-    # next to it that a script can import. Python has its own modules already.
-    for name in sorted(in_file.imports - sys.stdlib_module_names):
-        if not any(_has_module(folder, name) for folder in (home, *folders)):
-            folders += [folder for folder in above if home in folder.parents and _has_module(folder, name)][:1]
+    try:
+        source, start = by_path, home
+        if packages := _packages(repo, home, path, above, in_file):
+            source = ".".join([*(folder.name for folder in reversed(packages)), path.stem])
+            start = packages[-1].parent
+        folders = [] if start == home else [start]
+        # What the file imports by name may be in a folder of the project that it's in, as its own package is, or the
+        # file next to it that a script can import. Python has its own modules already.
+        for name in sorted(in_file.imports - sys.stdlib_module_names):
+            if not any(_has_module(repo, folder, name) for folder in (home, *folders)):
+                holds = (f for f in above if home in f.parents and _has_module(repo, f, name))
+                if (folder := next(holds, None)) and not _would_hide(repo, home, folder):
+                    folders.append(folder)
+    except OSError:
+        # A folder that can't be looked into.
+        return by_path, []
     return source, [Path(os.path.relpath(folder, home)).as_posix() for folder in folders]
 
 
-def _packages(home: Path, path: Path, above: list[Path], in_file: find_python.InFile) -> list[Path]:
+def _packages(repo: Path, home: Path, path: Path, above: list[Path], in_file: find_python.InFile) -> list[Path]:
     """The folders that make up the package of a file with relative imports, nearest first.
 
-    None of them when Python couldn't import the file by a name, or would import another file by it.
+    None of them when the file doesn't need one, or Python couldn't import the file by a name, or would import another
+    file by it.
     """
+    # Python makes a package of an __init__.py that it loads by its path, and takes a package of the file's own name
+    # before the file.
+    if not in_file.packages or path.stem == "__init__" or (path.with_suffix("") / "__init__.py").is_file():
+        return []
     in_project = [folder for folder in above if home in folder.parents]
     regular = next(
         (n for n, folder in enumerate(in_project) if not (folder / "__init__.py").is_file()), len(in_project)
     )
-    # A file that imports its own package by name says how far up the package goes.
-    named = max((n + 1 for n, folder in enumerate(above) if folder.name in in_file.imports), default=0)
-    count = max(in_file.packages, regular, named)
-    if not regular and not named:
-        # Nothing says where the package starts, so it's taken to start where the project does, or below `src`.
-        while count < len(in_project) and (name := in_project[count].name).isidentifier() and name != "src":
+    # A file that imports its own package by name says how far up the package goes. So does a `src` folder, which
+    # holds packages and isn't one.
+    named = next((n + 1 for n, folder in enumerate(above) if folder.name in in_file.imports), 0)
+    below_src = next((n for n, folder in enumerate(in_project) if folder.name == "src"), 0)
+    count = max(in_file.packages, regular, named, below_src)
+    if not (regular or named or below_src):
+        # Nothing says where the package starts, so it's taken to start where the project does.
+        while count < len(in_project) and in_project[count].name.isidentifier():
             count += 1
-    hidden = path.stem != "__init__" and (path.with_suffix("") / "__init__.py").is_file()
-    while count <= len(above) and not hidden:
+    while count <= len(above):
         packages = above[:count]
         top, start = packages[-1].name, packages[-1].parent
-        names = [*(folder.name for folder in packages), *([] if path.stem == "__init__" else [path.stem])]
-        if not all(name.isidentifier() for name in names) or names[-1] == "py":
+        if not all(name.isidentifier() for name in (*(folder.name for folder in packages), path.stem)):
+            break
+        if path.stem == "py":
             # `pkg.py` would be taken for a file.
             break
         # Python has a module of its own by that name, or finds another one first in the project's folder. A longer
         # name, from one folder further up, may be free.
-        if top not in sys.stdlib_module_names and (start == home or not _has_module(home, top)):
+        taken = top in sys.stdlib_module_names
+        if not taken and (start == home or not (_has_module(repo, home, top) or _would_hide(repo, home, start))):
             return packages
         count += 1
     return []
 
 
-def _has_module(folder: Path, name: str) -> bool:
+def _has_module(repo: Path, folder: Path, name: str) -> bool:
     """Whether Python would find a module by this name in a folder: a file, or a folder with Python code in it."""
     try:
         if (folder / f"{name}.py").is_file():
             return True
         package = folder / name
-        return package.is_dir() and any(p.suffix == ".py" or (p / "__init__.py").is_file() for p in package.iterdir())
-    except (OSError, ValueError):
-        # A name the system won't take, or a folder that can't be read.
+        if not package.is_dir():
+            return False
+        if not package.resolve().is_relative_to(repo.resolve()):
+            # A link out of the repository isn't looked into. Python would follow it, so it may well find one there.
+            return True
+        looked_in = 0
+        for _, subfolders, files in package.walk():
+            if any(file.endswith(".py") for file in files):
+                return True
+            subfolders[:] = [s for s in subfolders if not s.startswith(".") and s not in SKIPPED_FOLDERS]
+            looked_in += 1
+            if looked_in > 200:
+                break
         return False
+    except (OSError, RuntimeError, ValueError):
+        # A name the system won't take, a link that leads to itself, or a folder that can't be read.
+        return False
+
+
+def _would_hide(repo: Path, home: Path, folder: Path) -> bool:
+    """Whether importing from a folder as well would change what a name means that the project's folder has.
+
+    Python takes a file, or a package with an __init__.py, before a folder that is a package only by where it is,
+    wherever it finds each of them.
+    """
+    for entry in folder.iterdir():
+        name = entry.stem if entry.suffix == ".py" else entry.name
+        if entry.suffix != ".py" and not (entry / "__init__.py").is_file():
+            continue
+        if (home / f"{name}.py").is_file() or (home / name / "__init__.py").is_file():
+            continue
+        if home / name != entry and _has_module(repo, home, name):
+            return True
+    return False
 
 
 def _target(repo: Path, home: Path, entry: str, dependencies: list[str] | None = None) -> tuple[Path, str] | None:
@@ -259,24 +304,28 @@ def _target(repo: Path, home: Path, entry: str, dependencies: list[str] | None =
     try:
         if source.endswith(".py"):
             return (file, variable) if (file := own(home / source)) else None
-        # In the order that Python looks when the agent is run, then where a project that is installed keeps its code.
-        loose = None
         names = source.split(".")
         if not all(name.isidentifier() for name in names):
             # Not a module's name, and with a slash in it the path could lead anywhere.
             return None
-        for root in (home, *(home / d for d in dependencies or []), home / "src"):
-            if not own(root):
-                continue
-            module = root.joinpath(*names)
-            files = (f for f in (module / "__init__.py", module.parent / f"{module.name}.py") if f.is_file())
-            file = (found := next(files, None)) and own(found)
-            # Python looks no further than the first folder with a file or a real package of that name. A folder
-            # that is a package only by where it is gives way to those.
-            if (root / names[0] / "__init__.py").is_file() or (root / f"{names[0]}.py").is_file():
-                return (file, variable) if file else None
-            loose = loose or ((file, variable) if file else None)
-        return loose
+        # In the order that Python looks when the agent is run. Only if it's in none of those, where a project that
+        # is installed keeps its code.
+        for roots in ((home, *(home / d for d in dependencies or [])), (home / "src",)):
+            loose = None
+            for root in roots:
+                if not own(root):
+                    continue
+                module = root.joinpath(*names)
+                files = (f for f in (module / "__init__.py", module.parent / f"{module.name}.py") if f.is_file())
+                file = (found := next(files, None)) and own(found)
+                # Python looks no further than the first folder with a file or a real package of that name. A folder
+                # that is a package only by where it is gives way to those.
+                if (root / names[0] / "__init__.py").is_file() or (root / f"{names[0]}.py").is_file():
+                    return (file, variable) if file else None
+                loose = loose or ((file, variable) if file else None)
+            if loose:
+                return loose
+        return None
     except (OSError, RuntimeError, ValueError):
         # A link that leads to itself, or a path that the system won't take.
         return None

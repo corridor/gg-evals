@@ -132,8 +132,13 @@ def _ask_python(
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
     for folder in agent.python_path:
         # By where it leads, since a link inside the repository can point out of it.
-        if not (home / folder).resolve().is_relative_to(repo.resolve()):
-            raise AgentError(f"{agent.name} has {folder} in python_path, which leads outside the repository.")
+        try:
+            inside = (home / folder).resolve().is_relative_to(repo.resolve())
+        except (OSError, RuntimeError, ValueError):
+            # A link that leads to itself, or a path that the system won't take.
+            inside = False
+        if not inside:
+            raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
 

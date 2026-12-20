@@ -283,7 +283,12 @@ class _Reader:
         agents = [f for f in agents if not f.made.cant_run and not (f.made.empty and f.made.kind == BUILDER)]
         # What the file imports when it is imported itself or one of its functions is called.
         nodes = list(ast.walk(self.tree))
-        relative = [node.level for node in nodes if isinstance(node, ast.ImportFrom)]
+        # Not the ones that the file has another way around, as in `try: from .a import b` with an `except`. Those
+        # are left to work out as they did.
+        tried = {
+            id(n) for t in nodes if isinstance(t, ast.Try) and t.handlers for inner in t.body for n in ast.walk(inner)
+        }
+        relative = [node.level for node in nodes if isinstance(node, ast.ImportFrom) and id(node) not in tried]
         imports = {node.module for node in nodes if isinstance(node, ast.ImportFrom) and node.module and not node.level}
         imports |= {alias.name for node in nodes if isinstance(node, ast.Import) for alias in node.names}
         # One place is enough to say that the file has an agent.

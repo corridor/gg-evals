@@ -170,6 +170,64 @@ LATE += "    return create_deep_agent(model=Shout())\n"
             "scripts/bot.py:agent",
             ["scripts"],
         ),
+        # Everything below `src` is a package, and the other tree of the same name isn't this one.
+        (
+            {
+                "org/team/bot.py": "",
+                "src/org/team/__init__.py": "",
+                "src/org/team/models.py": "from ..common import Shout\n",
+                "src/org/common.py": MODEL,
+                "src/org/team/bot.py": NEAR,
+            },
+            ".",
+            "src.org.team.bot:agent",
+            [],
+        ),
+        # The project's folder has the same name as the package in it.
+        (
+            {
+                "apps/shop/pyproject.toml": "",
+                "apps/shop/src/shop/__init__.py": "",
+                "apps/shop/src/shop/models.py": MODEL,
+                "apps/shop/src/shop/bot.py": "import shop.models\n" + NEAR,
+            },
+            "apps/shop",
+            "shop.bot:agent",
+            ["src"],
+        ),
+        # An __init__.py is a package however it's loaded, and the package above it is never run.
+        (
+            {"pkg/__init__.py": "raise RuntimeError\n", "pkg/sub/__init__.py": NEAR, "pkg/sub/models.py": MODEL},
+            ".",
+            "pkg/sub/__init__.py:agent",
+            [],
+        ),
+        # The file has its own way around a relative import that fails.
+        (
+            {
+                "pkg/__init__.py": "raise RuntimeError\n",
+                "pkg/models.py": MODEL,
+                "pkg/bot.py": "try:\n    from . import models\nexcept ImportError:\n    import models\n"
+                + DEEP.format(imports="Shout = models.Shout"),
+            },
+            ".",
+            "pkg/bot.py:agent",
+            ["pkg"],
+        ),
+        # A folder that would change what `feature` means isn't added, for a file that never needs it.
+        (
+            {
+                "feature/engine.py": MODEL,
+                "scripts/feature/__init__.py": "",
+                "scripts/nearby.py": "",
+                "scripts/bot.py": DEEP.format(
+                    imports="from feature.engine import Shout\ndef debug():\n    import nearby"
+                ),
+            },
+            ".",
+            "scripts/bot.py:agent",
+            [],
+        ),
         # Its package can't be imported, which doesn't matter to a file that is loaded by itself.
         (
             {
