@@ -1,0 +1,239 @@
+import type { CSSProperties, ReactNode } from 'react';
+import type { CatalogEntry, RunResult } from '../shared/api';
+import { dateTime, likelyText, percent, scoreText, share, shortDate, tokensText } from './format';
+import { comparisonText, namesOf, noScoreShort, overlaps } from './history';
+import { Picker } from './Picker';
+import { at, band, bestFirst, publishedPercent } from './published';
+import { BackButton, formatCount } from './ui';
+
+interface Props {
+  a: RunResult;
+  b: RunResult;
+  /** Every run in the repository, to switch either side to another run of the same eval. */
+  runs: RunResult[];
+  entry: CatalogEntry | null;
+  onPick: (next: { a?: string; b?: string }) => void;
+  onBack: () => void;
+  backLabel: string;
+  onOpenRun: (log: string) => void;
+}
+
+/**
+ * Two runs of one eval side by side: their ranges on one line, what the overlap means in a sentence, and their facts in
+ * two columns. The engine's results have no per-task grades, so which tasks each got right isn't shown.
+ */
+export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOpenRun }: Props) {
+  const [na, nb] = namesOf(a, b, runs);
+  const sameAgent = a.agent === b.agent;
+  const choices = runs.filter((r) => r.evalId === a.evalId);
+  const title = entry?.title ?? a.evalId;
+  const pick = (side: 'a' | 'b', run: RunResult, other: RunResult) => (
+    <Picker
+      name={side === 'a' ? 'First run' : 'Second run'}
+      label={sameAgent ? shortDate(run.when) : run.agent}
+      className={`blank filled${side === 'b' ? ' other' : ''}`}
+      items={choices
+        .filter((r) => r.log !== other.log)
+        .map((r) => {
+          const s = share(r);
+          return {
+            value: r.log,
+            label: `${r.agent}, ${shortDate(r.when)}`,
+            hint: s === null ? noScoreShort(r) : `${percent(s)}, ${scoreText(r)}`,
+          };
+        })}
+      selected={run.log}
+      searchable={choices.length > 8}
+      onPick={(log) => {
+        onPick({ [side]: log });
+      }}
+    />
+  );
+
+  return (
+    <section className="view run-view compare-view">
+      <BackButton label={backLabel} onBack={onBack} />
+      <h1 className="question">
+        <span className="question-line">
+          {pick('a', a, b)} <span>against</span> {pick('b', b, a)}
+        </span>{' '}
+        <span className="question-line">
+          <span className="question-plain">
+            {sameAgent ? `${a.agent} on ${title}` : `on ${title}`}
+          </span>
+        </span>
+      </h1>
+
+      <article className="sheet compare-card">
+        <p className="compare-say">{comparisonText(a, b, runs)}</p>
+        <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
+
+        <dl className="compare-facts">
+          <Fact name="" a={<Who run={a} name={na} />} b={<Who run={b} name={nb} side="b" />} />
+          <Fact name="Score" a={scoreOf(a)} b={scoreOf(b)} />
+          <Fact
+            name="Likely on the whole eval"
+            a={a.likely ? likelyText(a.likely).replace('likely ', '') : '—'}
+            b={b.likely ? likelyText(b.likely).replace('likely ', '') : '—'}
+          />
+          <Fact name="Tasks graded" a={formatCount(a.graded)} b={formatCount(b.graded)} />
+          <Fact
+            name="Tasks failed"
+            a={formatCount(a.errors.length)}
+            b={formatCount(b.errors.length)}
+          />
+          <Fact name="Tokens" a={tokensText(a)} b={tokensText(b)} />
+          {(a.userModel || b.userModel) && (
+            <Fact
+              name="Customer model"
+              a={<code>{a.userModel ?? 'none'}</code>}
+              b={<code>{b.userModel ?? 'none'}</code>}
+            />
+          )}
+          <Fact
+            name="Grading"
+            a={a.grader ? <code>{a.grader}</code> : 'by the eval itself'}
+            b={b.grader ? <code>{b.grader}</code> : 'by the eval itself'}
+          />
+          <Fact name="Started" a={dateTime(a.when)} b={dateTime(b.when)} />
+        </dl>
+        {a.grader !== b.grader && (
+          <p className="compare-note">
+            The two were graded by different models, which can move a score by itself.
+          </p>
+        )}
+        {a.userModel !== b.userModel && (
+          <p className="compare-note">
+            Different models played the customer, which can move a score by itself.
+          </p>
+        )}
+
+        <footer className="sheet-foot">
+          <button
+            type="button"
+            className="pill"
+            onClick={() => {
+              onOpenRun(a.log);
+            }}
+          >
+            Open {na}
+          </button>
+          <button
+            type="button"
+            className="pill"
+            onClick={() => {
+              onOpenRun(b.log);
+            }}
+          >
+            Open {nb}
+          </button>
+        </footer>
+      </article>
+    </section>
+  );
+}
+
+const scoreOf = (r: RunResult): ReactNode => {
+  const s = share(r);
+  return s === null ? (
+    <span className="compare-none">no score, {noScoreShort(r)}</span>
+  ) : (
+    <>
+      <span className="compare-percent number">{percent(s)}</span> {scoreText(r)}
+    </>
+  );
+};
+
+function Who({ run, name, side = 'a' }: { run: RunResult; name: string; side?: 'a' | 'b' }) {
+  return (
+    <span className={`compare-who ${side}`}>
+      <span className="compare-swatch" aria-hidden="true" />
+      {name}
+      <span className="muted">{run.agent === name ? shortDate(run.when) : run.agent}</span>
+    </span>
+  );
+}
+
+function Fact({ name, a, b }: { name: string; a: ReactNode; b: ReactNode }) {
+  return (
+    <div className="compare-fact">
+      <dt>{name}</dt>
+      <dd>{a}</dd>
+      <dd>{b}</dd>
+    </div>
+  );
+}
+
+const MARKS = [0, 0.25, 0.5, 0.75, 1];
+
+/** Both ranges on the one line from 0 to 100%, a lane each, with where they overlap shaded through both. */
+function Lanes({
+  a,
+  b,
+  names,
+  entry,
+}: {
+  a: RunResult;
+  b: RunResult;
+  names: [string, string];
+  entry: CatalogEntry | null;
+}) {
+  const published = bestFirst(entry?.published ?? []);
+  const shared: [number, number] | null =
+    a.likely && b.likely && overlaps(a.likely, b.likely)
+      ? [Math.max(a.likely[0], b.likely[0]), Math.min(a.likely[1], b.likely[1])]
+      : null;
+  const lane = (r: RunResult, name: string, side: 'a' | 'b') => {
+    const s = share(r);
+    return (
+      <div className={`lane ${side}`}>
+        <span className="lane-name">{name}</span>
+        <span className="lane-plot">
+          {/* In each lane's own plot, so it lines up with the ranges at every width. */}
+          {shared && (
+            <span className="lane-overlap" style={band(shared)}>
+              {side === 'a' && <span className="lane-overlap-label">overlap</span>}
+            </span>
+          )}
+          {r.likely && <span className="lane-range" style={band(r.likely)} />}
+          {s !== null && <span className="lane-mark" style={{ left: at(s) }} />}
+          {s === null && <span className="lane-none">no score</span>}
+        </span>
+        <span className="lane-score">{s === null ? '' : percent(s)}</span>
+      </div>
+    );
+  };
+  return (
+    <div
+      className="lanes"
+      role="img"
+      aria-label={`${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`}
+    >
+      {lane(a, names[0], 'a')}
+      {lane(b, names[1], 'b')}
+      <div className="lane lane-axis">
+        <span />
+        <span className="lane-plot">
+          {published.map((p, i) => (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where names can repeat.
+              key={i}
+              className="lane-tick"
+              style={{ left: at(p.score) } satisfies CSSProperties}
+              title={`${p.who} ${publishedPercent(p.score)}`}
+            />
+          ))}
+          {MARKS.map((m) => (
+            <span key={m} className="lane-label" style={{ left: at(m) }}>
+              {percent(m)}
+            </span>
+          ))}
+        </span>
+        <span />
+      </div>
+      {published.length > 0 && (
+        <p className="lanes-caption">The ticks under the line are others&apos; published scores.</p>
+      )}
+    </div>
+  );
+}

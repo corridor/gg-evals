@@ -10,11 +10,17 @@ import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
 let RunCard: typeof import('../src/renderer/RunCard').RunCard;
 let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
+let CompareView: typeof import('../src/renderer/CompareView').CompareView;
+let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
+let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
+  ({ CompareView } = await import('../src/renderer/CompareView'));
+  ({ AgentsView } = await import('../src/renderer/AgentsView'));
+  ({ ResultsView } = await import('../src/renderer/ResultsView'));
 });
 
 const tau2: RunResult = {
@@ -76,7 +82,11 @@ const entry: CatalogEntry = {
   publishedNote: 'Scores move with the model that plays the customer.',
 };
 
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ');
 
 describe('RunDetails', () => {
   it('shows a run with no grader and a customer without printing null', () => {
@@ -179,6 +189,25 @@ describe('RunCard', () => {
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
   });
 
+  it('says there is no score, and why, when every task failed', () => {
+    const failed: RunResult = {
+      ...tau2,
+      scores: [
+        { name: 'correct', count: 0 },
+        { name: 'incorrect', count: 0 },
+      ],
+      graded: 0,
+      likely: null,
+      errors: ["AgentError('no answer')", "AgentError('no answer')"],
+    };
+    const shown = text(card(null, failed));
+    expect(shown).toContain('No score all 2 tasks failed');
+    expect(shown).toContain(
+      "All 2 tasks failed, so there is no score. The first failure said: AgentError('no answer')",
+    );
+    expect(shown).not.toContain('0 of 0');
+  });
+
   it('says how far a stopped run got, and gives no score', () => {
     const run = going(task(2, 1));
     run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
@@ -186,6 +215,97 @@ describe('RunCard', () => {
     expect(shown).toContain('3 of 8 done when it stopped');
     expect(shown).not.toMatch(/likely|Cancel/);
     expect(shown).toContain('Run again');
+  });
+});
+
+describe('CompareView', () => {
+  const compare = (a: RunResult, b: RunResult) =>
+    text(
+      renderToStaticMarkup(
+        createElement(CompareView, {
+          a,
+          b,
+          runs: [a, b],
+          entry,
+          onPick: () => {},
+          onBack: () => {},
+          backLabel: 'Every run',
+          onOpenRun: () => {},
+        }),
+      ),
+    );
+
+  it('names two agents and says when their ranges overlap', () => {
+    const shown = compare(tau2, { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' });
+    expect(shown).toContain('support against billing on τ²-bench retail');
+    expect(shown).toContain(
+      "The ranges overlap, so these runs can't tell support and billing apart.",
+    );
+    expect(shown).toMatch(/Tasks graded 5 5/);
+  });
+
+  it('names two runs of one agent by their dates', () => {
+    const older: RunResult = {
+      ...tau2,
+      when: '2026-12-10T10:00:00+00:00',
+      scores: [
+        { name: 'correct', count: 0 },
+        { name: 'incorrect', count: 40 },
+      ],
+      graded: 40,
+      likely: [0, 0.09],
+      log: '/repo/.gg-eval/logs/z.eval',
+    };
+    const shown = compare(tau2, older);
+    expect(shown).toContain('support on τ²-bench retail');
+    expect(shown).toContain(
+      'the difference is likely real: the Dec 20 run did better than the Dec 10 run.',
+    );
+  });
+});
+
+describe('AgentsView', () => {
+  it('puts the agents found but not saved first, with one action to save them all', () => {
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(AgentsView, {
+          repo: '/repo',
+          found: {
+            ok: true,
+            value: {
+              listed: [{ name: 'support', type: 'python', about: null }],
+              found: [
+                {
+                  name: 'research',
+                  type: 'langgraph',
+                  about: 'LangGraph, research in langgraph.json',
+                },
+                { name: 'claude-code', type: 'claude-code', about: null },
+              ],
+              outOfReach: [],
+              problems: [],
+            },
+          },
+          finding: false,
+          results: [tau2],
+          resultsFailed: null,
+          catalog: [entry],
+          open: null,
+          onOpen: () => {},
+          onFindAgain: () => {},
+          onAdd: async () => null,
+          onSuggest: () => {},
+          onRun: () => {},
+          onChoose: () => {},
+          onOpenPair: () => {},
+        }),
+      ),
+    );
+    expect(shown).toContain('1 saved in gg-eval.yaml, 2 more found');
+    expect(shown).toContain('Save all 2');
+    expect(shown.indexOf('research')).toBeLessThan(shown.indexOf('support'));
+    expect(shown).toContain('LangGraph, research in langgraph.json');
+    expect(shown).toMatch(/τ²-bench retail .*60%/);
   });
 });
 
@@ -215,6 +335,8 @@ describe('Sidebar', () => {
           shown: null,
           onOpenRun: () => {},
           titleOf: (id) => id,
+          partnerOf: () => null,
+          onCompare: () => {},
           status: null,
           checking: false,
           onCheck: () => {},
@@ -224,5 +346,153 @@ describe('Sidebar', () => {
     expect(shown).toContain('eval-11');
     expect(shown).not.toContain('eval-12');
     expect(shown).toContain('Show 1 more');
+  });
+});
+
+describe('findings from the review of the screens for results', () => {
+  // The text of each button, to tell a button from a sentence.
+  const pairButtons = (agents: string[]) =>
+    renderToStaticMarkup(
+      createElement(ResultsView, {
+        repo: '/repo',
+        results: { ok: true, value: [tau2] },
+        agents,
+        catalog: [entry],
+        place: { at: 'pair', agent: 'support', evalId: 'tau2_retail' },
+        onPlace: () => {},
+        onReload: () => {},
+        onChoose: () => {},
+        onSection: () => {},
+        onCompose: () => {},
+        onOpenRun: () => {},
+      }),
+    )
+      .split('<button')
+      .slice(1)
+      .map((part) => text(`<x${part.split('</button>')[0]}`).trim());
+
+  it('offers Run it again only for an agent that is still saved', () => {
+    expect(pairButtons(['support'])).toContain('Run it again');
+    expect(pairButtons(['research'])).not.toContain('Run it again');
+  });
+
+  it('draws the overlap in each lane, where the ranges are', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompareView, {
+        a: tau2,
+        b: { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' },
+        runs: [tau2],
+        entry,
+        onPick: () => {},
+        onBack: () => {},
+        backLabel: 'Every run',
+        onOpenRun: () => {},
+      }),
+    );
+    expect(html.match(/<span class="lane-plot"><span class="lane-overlap"/g)?.length).toBe(2);
+  });
+
+  it("says an agent's runs couldn't be read, not that it has none", () => {
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(AgentsView, {
+          repo: '/repo',
+          found: {
+            ok: true,
+            value: {
+              listed: [{ name: 'support', type: 'python', about: null }],
+              found: [],
+              outOfReach: [],
+              problems: [],
+            },
+          },
+          finding: false,
+          results: [],
+          resultsFailed: { ok: false, reason: 'engine', error: 'The logs could not be read.' },
+          catalog: [entry],
+          open: 'support',
+          onOpen: () => {},
+          onFindAgain: () => {},
+          onAdd: async () => null,
+          onSuggest: () => {},
+          onRun: () => {},
+          onChoose: () => {},
+          onOpenPair: () => {},
+        }),
+      ),
+    );
+    expect(shown).toContain('The logs could not be read.');
+    expect(shown).not.toContain('No runs yet');
+  });
+
+  it('hides the score on hover only where Compare takes its place', () => {
+    const recent = (log: string | null): RecentRun => ({
+      key: log ?? 'failed',
+      open: log ? { log } : { id: 1 },
+      evalId: 'tau2_retail',
+      agent: 'support',
+      when: Date.parse('2026-12-20T10:00:00Z'),
+      state: log ? 'done' : 'failed',
+      result: log ? { ...tau2, log } : null,
+      run: null,
+    });
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        section: 'run',
+        onSection: () => {},
+        repo: '/repo',
+        recent: ['/repo'],
+        onPick: () => {},
+        onChoose: () => {},
+        agentCount: 1,
+        runs: [recent('/paired'), recent('/alone'), recent(null)],
+        shown: null,
+        onOpenRun: () => {},
+        titleOf: (id) => id,
+        partnerOf: (log) => (log === '/paired' ? '/other' : null),
+        onCompare: () => {},
+        status: null,
+        checking: false,
+        onCheck: () => {},
+      }),
+    );
+    expect(html.match(/class="recent-item[^"]*"/g)).toEqual([
+      'class="recent-item has-compare"',
+      'class="recent-item"',
+      'class="recent-item"',
+    ]);
+  });
+
+  it('counts the tasks that failed and those not graded apart', () => {
+    const run: SessionRun = {
+      id: 9,
+      evalId: 'tau2_retail',
+      agent: 'support',
+      tasks: 3,
+      userModel: null,
+      repo: '/repo',
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+      outcome: null,
+      progress: { ...STARTING, tasks: 3, done: 3, errors: 1 },
+      tiles: [],
+    };
+    const failed: RunResult = { ...tau2, scores: [], graded: 0, likely: null, errors: ['timeout'] };
+    run.outcome = { ok: true, value: failed };
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(RunCard, {
+          run,
+          result: failed,
+          entry,
+          openRepo: '/repo',
+          onAgain: () => {},
+          onMore: () => {},
+          onOther: () => {},
+        }),
+      ),
+    );
+    expect(shown).toContain('No score 1 failed, 2 not graded');
+    expect(shown).not.toContain('its one task failed');
   });
 });

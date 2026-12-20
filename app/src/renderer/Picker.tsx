@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { CheckIcon, ChevronIcon } from './icons';
 import { Popover } from './Popover';
-import { matches, moveActive } from './popover-list';
+import { activeIndex, matches, moveActive } from './popover-list';
 
 export interface PickerItem {
   value: string;
@@ -89,12 +89,15 @@ function PickerList({
 }: Props & { close: () => void }) {
   const [query, setQuery] = useState('');
   const shown = items.filter((i) => matches(`${i.label} ${i.hint ?? ''}`, query));
-  const [active, setActive] = useState(() =>
-    Math.max(
-      0,
-      items.findIndex((i) => i.value === selected),
-    ),
+  // By value, so the same row stays active when the items change under it.
+  const [activeValue, setActiveValue] = useState<string | null>(selected);
+  const active = activeIndex(
+    shown.map((i) => i.value),
+    activeValue,
   );
+  const setActive = (i: number) => {
+    setActiveValue(shown[i]?.value ?? null);
+  };
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -131,7 +134,7 @@ function PickerList({
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
-          setActive(0);
+          setActiveValue(null);
         }}
         onKeyDown={(e) => {
           const to = moveActive(e.key, active, shown.length);

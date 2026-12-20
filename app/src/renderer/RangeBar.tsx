@@ -23,8 +23,6 @@ interface Props {
   before?: RunResult;
   /** Others' scores for the eval, best first, drawn as ticks under the track. */
   published?: PublishedScore[];
-  /** The published score pointed at in its list, marked here too. */
-  active?: number | null;
   /** A small one on a card or a row that is itself a button: the ticks show no scores when pointed at. */
   still?: boolean;
 }
@@ -35,7 +33,7 @@ interface Props {
  * given, is drawn faintly behind, so overlapping bands say the change may be chance. Published scores are ticks
  * underneath; ticks too close to point at one by one share a place that lists them all on hover.
  */
-export function RangeBar({ result, before, published = [], active = null, still = false }: Props) {
+export function RangeBar({ result, before, published = [], still = false }: Props) {
   const [hovered, setHovered] = useState<number | null>(null);
   const scored = result ? share(result) : null;
   const groups = groupMarks(published);
@@ -62,7 +60,7 @@ export function RangeBar({ result, before, published = [], active = null, still 
             <span
               // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed for the eval, and names can repeat.
               key={i}
-              className={`published-tick${active === i || shown?.members.includes(i) ? ' active' : ''}`}
+              className={`published-tick${shown?.members.includes(i) ? ' active' : ''}`}
               style={{ left: at(s.score) }}
             />
           ))}

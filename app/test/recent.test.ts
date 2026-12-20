@@ -7,6 +7,7 @@ import {
   recentRuns,
   type SessionRun,
   shownAfter,
+  shownFor,
 } from '../src/renderer/recent';
 import { type CatalogEntry, DEFAULT_TASKS, type RunResult } from '../src/shared/api';
 
@@ -124,5 +125,16 @@ describe('going to a section', () => {
     expect(shownAfter('run', null, going)).toEqual({ id: 2 });
     expect(shownAfter('run', { id: 2 }, going)).toBeNull();
     expect(shownAfter('evals', { id: 1 }, null)).toEqual({ id: 1 });
+  });
+});
+
+describe('opening a saved run', () => {
+  it('opens the run of this session it came from, which knows how many tasks ended', () => {
+    const here = session(3, '2026-12-20T10:00:00Z', {
+      ok: true,
+      value: result('/c.eval', '2026-12-20T10:00:00Z'),
+    });
+    expect(shownFor('/c.eval', [here])).toEqual({ id: 3 });
+    expect(shownFor('/d.eval', [here])).toEqual({ log: '/d.eval' });
   });
 });

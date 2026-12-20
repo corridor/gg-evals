@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { type Outcome, UV_INSTALL_URL } from '../shared/api';
+import { BackIcon } from './icons';
 
 export const api = window.ggEval;
 
@@ -71,5 +72,14 @@ export function Loading({ children }: { children: ReactNode }) {
       <p className="muted">{children}</p>
       <div className="indeterminate" aria-hidden="true" />
     </div>
+  );
+}
+
+export function BackButton({ label, onBack }: { label: string; onBack: () => void }) {
+  return (
+    <button type="button" className="pill quiet back" onClick={onBack}>
+      <BackIcon />
+      {label}
+    </button>
   );
 }

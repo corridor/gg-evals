@@ -824,7 +824,7 @@ button.blank:active {
 
 .likely > p,
 p.likely {
-  margin: 0;
+  margin: 0 0 24px;
   font-size: 21px;
   line-height: 1.4;
   letter-spacing: -0.01em;

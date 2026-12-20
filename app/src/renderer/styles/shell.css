@@ -172,6 +172,10 @@
   transition: background var(--quick) var(--ease);
 }
 
+.recent-item {
+  position: relative;
+}
+
 .recent-run:hover {
   background: color-mix(in oklab, var(--ink) 6%, transparent);
 }
@@ -246,6 +250,47 @@
   width: 2px;
   margin-left: -1px;
   background: var(--ink);
+}
+
+/* Comparing takes the place of the score while the run is pointed at, so the row keeps its size. */
+.recent-compare {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity var(--quick) var(--ease);
+}
+
+.recent-compare:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.recent-compare:focus-visible,
+.recent-item:hover .recent-compare {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Only where there is a Compare to take their place. */
+.recent-item.has-compare:hover .recent-score,
+.recent-item.has-compare:hover .recent-range,
+.recent-item:has(.recent-compare:focus-visible) .recent-score,
+.recent-item:has(.recent-compare:focus-visible) .recent-range {
+  opacity: 0;
 }
 
 .sidebar-foot {

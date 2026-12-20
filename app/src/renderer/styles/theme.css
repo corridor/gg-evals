@@ -135,7 +135,6 @@ button {
 }
 
 .title,
-.display,
 .number {
   font-family: var(--font-display);
   font-weight: var(--display-weight);
@@ -154,10 +153,6 @@ button {
 
 .muted {
   color: var(--ink-3);
-}
-
-.small-text {
-  font-size: 12.5px;
 }
 
 .name {

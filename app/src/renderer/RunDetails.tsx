@@ -1,6 +1,7 @@
 import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
 import { Field } from './Field';
 import { dateTime, likelyText, tokensText } from './format';
+import { noScoreText } from './history';
 import { ChevronIcon } from './icons';
 import { bestFirst, countWithin } from './published';
 import { api, CopyButton, formatCount, Message } from './ui';
@@ -14,11 +15,13 @@ interface Props {
   result: RunResult;
   /** Without it, only the facts of the run: for a list that shows the score itself. */
   hero?: boolean;
+  /** How many tasks ended, for a run watched here: it counts ones that ended without a grade. */
+  ran?: number;
   /** The eval's catalog entry, for its published scores. */
   entry?: CatalogEntry | null;
 }
 
-export function RunDetails({ result, hero = true, entry = null }: Props) {
+export function RunDetails({ result, hero = true, entry = null, ran = 0 }: Props) {
   const { note, errors } = result;
   if (!hero) {
     return (
@@ -31,7 +34,7 @@ export function RunDetails({ result, hero = true, entry = null }: Props) {
   }
   return (
     <div className="result-body">
-      <Likely result={result} entry={entry} />
+      <Likely result={result} entry={entry} ran={ran} />
       <Field
         published={bestFirst(entry?.published ?? [])}
         note={entry?.publishedNote ?? null}
@@ -59,8 +62,16 @@ export function RunDetails({ result, hero = true, entry = null }: Props) {
 }
 
 /** How far to trust the score, in a sentence, and which published scores it can't be told apart from. */
-function Likely({ result: r, entry }: { result: RunResult; entry: CatalogEntry | null }) {
-  if (!r.likely) return <p className="likely">No task was graded, so there is no score.</p>;
+function Likely({
+  result: r,
+  entry,
+  ran,
+}: {
+  result: RunResult;
+  entry: CatalogEntry | null;
+  ran: number;
+}) {
+  if (!r.likely) return <p className="likely">{noScoreText(r, ran)}</p>;
   const published = entry?.published ?? [];
   const within = countWithin(published, r.likely);
   return (

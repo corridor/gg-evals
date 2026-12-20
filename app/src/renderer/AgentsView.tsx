@@ -1,29 +1,58 @@
 import { useState } from 'react';
-import type { FindResult, FoundAgent, Outcome } from '../shared/api';
-import { Failure, Loading, Message } from './ui';
+import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '../shared/api';
+import { kindName } from './evals';
+import { folderName, percent, share } from './format';
+import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
+import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
+import { PairRow } from './PairRow';
+import { at, band, bestFirst } from './published';
+import { finished, NOT_SAVING, type Saving, started, toSend } from './saving';
+import { BackButton, Failure, Loading, Message } from './ui';
 
 interface Props {
   repo: string | null;
   found: Outcome<FindResult> | null;
   finding: boolean;
-  selected: string | null;
-  onSelect: (name: string) => void;
+  results: RunResult[];
+  /** The repository's runs couldn't be read: not the same as none. */
+  resultsFailed: Extract<Outcome<never>, { ok: false }> | null;
+  catalog: CatalogEntry[];
+  /** The agent whose page is open, or null for all of them. */
+  open: string | null;
+  onOpen: (name: string | null) => void;
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onSuggest: (name: string) => void;
   onRun: (name: string) => void;
   onChoose: () => void;
+  onOpenPair: (agent: string, evalId: string) => void;
 }
 
 export function AgentsView(props: Props) {
-  const { repo, found, finding } = props;
+  const { repo, found, finding, open } = props;
+  // Kept by name, so saves started one after another each stay saving until their own answer.
+  const [saving, setSaving] = useState<Saving>(NOT_SAVING);
+  const [addError, setAddError] = useState<Outcome<null> | null>(null);
+  const listedNames = found?.ok ? found.value.listed.map((a) => a.name) : [];
+  const add = async (names: string[]) => {
+    const send = toSend(names, saving, listedNames);
+    if (send.length === 0) return;
+    setSaving((s) => started(s, send));
+    setAddError(null);
+    const outcome = await props.onAdd(send);
+    setSaving((s) => finished(s, send, outcome?.ok === true));
+    if (outcome && !outcome.ok) setAddError(outcome);
+  };
+  const adding = saving.pending;
+
   if (!repo) {
     return (
       <section className="view">
-        <div className="view-header">
-          <h1 className="display">Agents</h1>
-        </div>
-        <div className="empty card">
+        <header className="page-head">
+          <h1 className="title">Agents</h1>
+        </header>
+        <div className="sheet empty">
+          <h2>Where is your agents&apos; code?</h2>
           <p>
             Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
             and only reads files.
@@ -36,184 +65,378 @@ export function AgentsView(props: Props) {
     );
   }
 
+  const result = found?.ok ? found.value : null;
+  const all = result ? [...result.found, ...result.listed] : [];
+  const pairs = pairsOf(props.results);
+  const opened = open ? all.find((a) => a.name === open) : undefined;
+  // One saved here counts as saved before the find that lists it has answered.
+  const isSaved = (a: FoundAgent) =>
+    (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
+  const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
+
+  if (opened) {
+    return (
+      <AgentPage
+        {...props}
+        agent={opened}
+        saved={isSaved(opened)}
+        pairs={pairs.filter((p) => p.agent === opened.name)}
+        adding={adding.includes(opened.name)}
+        onSave={() => void add([opened.name])}
+        addError={addError}
+      />
+    );
+  }
+
   return (
-    <section className="view">
-      <div className="view-header">
-        <h1 className="display">Agents</h1>
+    <section className="view agents-view">
+      <header className="page-head">
+        <div>
+          <h1 className="title">Agents</h1>
+          <p>
+            {folderName(repo)}
+            {result &&
+              `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${String(unsaved.length)} more found` : ''}`}
+          </p>
+        </div>
         <button type="button" className="pill" onClick={props.onFindAgain} disabled={finding}>
           Find again
         </button>
-      </div>
+      </header>
       {finding && <Loading>Looking through the repository…</Loading>}
       {!finding && found && !found.ok && <Failure outcome={found} />}
-      {!finding && found?.ok && <Found {...props} result={found.value} />}
+      {addError && !addError.ok && <Failure outcome={addError} />}
+
+      {!finding && result && (
+        <>
+          {unsaved.length > 0 && (
+            <section className="agent-group found" aria-label="Found, not saved">
+              <div className="agent-group-head">
+                <div>
+                  <h2>Found in {folderName(repo)}, not saved yet</h2>
+                  <p>Saving writes them to gg-eval.yaml, so evals can run them.</p>
+                </div>
+                <button
+                  type="button"
+                  className="go"
+                  disabled={unsaved.every((a) => adding.includes(a.name))}
+                  onClick={() => void add(unsaved.map((a) => a.name))}
+                >
+                  {unsaved.every((a) => adding.includes(a.name))
+                    ? 'Saving…'
+                    : unsaved.length === 1
+                      ? 'Save it'
+                      : `Save all ${String(unsaved.length)}`}
+                </button>
+              </div>
+              <ul className="agent-cards">
+                {unsaved.map((a) => (
+                  <AgentCard
+                    key={a.name}
+                    {...props}
+                    agent={a}
+                    saved={false}
+                    pairs={pairs.filter((p) => p.agent === a.name)}
+                    adding={adding.includes(a.name)}
+                    onSave={() => void add([a.name])}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {all.length > unsaved.length && (
+            <section className="agent-group" aria-label="Saved">
+              {unsaved.length > 0 && (
+                <div className="agent-group-head">
+                  <h2>Saved in gg-eval.yaml</h2>
+                </div>
+              )}
+              <ul className="agent-cards">
+                {[...result.listed, ...result.found.filter(isSaved)].map((a) => (
+                  <AgentCard
+                    key={a.name}
+                    {...props}
+                    agent={a}
+                    saved
+                    pairs={pairs.filter((p) => p.agent === a.name)}
+                    adding={false}
+                    onSave={() => {}}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {all.length === 0 && (
+            <div className="sheet empty">
+              <h2>No agents found that gg-eval can run</h2>
+              <p>
+                gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to
+                gg-eval.yaml yourself, then find again.
+              </p>
+            </div>
+          )}
+
+          <OutOfReach result={result} />
+        </>
+      )}
     </section>
   );
 }
 
-function Found({
-  result,
-  selected,
-  onSelect,
-  onAdd,
-  onSuggest,
-  onRun,
-}: Props & { result: FindResult }) {
-  const [adding, setAdding] = useState<string[]>([]);
-  const [addError, setAddError] = useState<Outcome<null> | null>(null);
+interface CardProps extends Props {
+  agent: FoundAgent;
+  saved: boolean;
+  pairs: Pair[];
+  adding: boolean;
+  onSave: () => void;
+}
 
-  const add = async (names: string[]) => {
-    setAdding(names);
-    setAddError(null);
-    const outcome = await onAdd(names);
-    setAdding([]);
-    if (outcome && !outcome.ok) setAddError(outcome);
-  };
+const MAX_SCORES = 4;
 
-  const nothing = result.listed.length === 0 && result.found.length === 0;
-
+/** One agent: how it is built and where, whether it is saved, what it can run, and its newest scores. */
+function AgentCard(props: CardProps) {
+  const { agent, saved, pairs, catalog, adding } = props;
+  const titleOf = (id: string) => catalog.find((e) => e.id === id)?.title ?? id;
   return (
-    <>
-      <h2 className="section-title">Saved in gg-eval.yaml</h2>
-      {result.listed.length === 0 ? (
-        <p className="muted">None yet. Add one that gg-eval found below.</p>
-      ) : (
-        <div className="rows" role="listbox" aria-label="Saved agents">
-          {result.listed.map((a) => (
-            <div
-              key={a.name}
-              role="option"
-              aria-selected={selected === a.name}
-              className={`row selectable${selected === a.name ? ' selected' : ''}`}
-              tabIndex={0}
+    <li className={`agent-card${saved ? '' : ' unsaved'}`}>
+      <div className="agent-card-top">
+        <span className="framework-tile" aria-hidden="true">
+          <FrameworkIcon type={agent.type} />
+        </span>
+        <div className="agent-card-name">
+          <h3>
+            {/* The whole card opens the agent's page: the button's ::after covers it, under the card's own buttons. */}
+            <button
+              type="button"
+              className="agent-card-open"
               onClick={() => {
-                onSelect(a.name);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelect(a.name);
-                }
+                props.onOpen(agent.name);
               }}
             >
-              <AgentText agent={a} />
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="pill"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSuggest(a.name);
-                  }}
-                >
-                  Suggest evals
-                </button>
-                <button
-                  type="button"
-                  className="pill"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRun(a.name);
-                  }}
-                >
-                  Run an eval
-                </button>
-              </div>
-            </div>
-          ))}
+              {agent.name}
+            </button>
+          </h3>
+          <p>{whereOf(agent, saved)}</p>
+        </div>
+        {saved ? (
+          <span className="saved-mark">
+            <CheckIcon />
+            Saved
+          </span>
+        ) : (
+          <button type="button" className="pill on-card" disabled={adding} onClick={props.onSave}>
+            {adding ? 'Saving…' : 'Save'}
+          </button>
+        )}
+      </div>
+
+      <Abilities list={canRun(agent, props.results, catalog)} />
+
+      <div className="agent-scores">
+        {props.resultsFailed ? (
+          <p className="muted">Its runs couldn&apos;t be read</p>
+        ) : pairs.length === 0 ? (
+          <p className="muted">No runs yet</p>
+        ) : (
+          <ul>
+            {pairs.slice(0, MAX_SCORES).map((p) => {
+              const [newest] = p.runs;
+              const s = newest ? share(newest) : null;
+              return (
+                <li key={p.evalId} title={newest && s === null ? noScoreShort(newest) : undefined}>
+                  <span className="agent-score-eval">{titleOf(p.evalId)}</span>
+                  <span className="agent-score-line" aria-hidden="true">
+                    {newest?.likely && (
+                      <span className="agent-score-band" style={band(newest.likely)} />
+                    )}
+                    {s !== null && <span className="agent-score-mark" style={{ left: at(s) }} />}
+                  </span>
+                  <span className="agent-score-value">{s === null ? 'no score' : percent(s)}</span>
+                </li>
+              );
+            })}
+            {pairs.length > MAX_SCORES && (
+              <li className="muted">and {pairs.length - MAX_SCORES} more</li>
+            )}
+          </ul>
+        )}
+      </div>
+
+      {saved && (
+        <div className="agent-card-foot">
+          <button
+            type="button"
+            className="run-it on-card"
+            onClick={() => {
+              props.onRun(agent.name);
+            }}
+          >
+            Run an eval
+            <ArrowIcon />
+          </button>
         </div>
       )}
+    </li>
+  );
+}
 
-      {result.found.length > 0 && (
-        <>
-          <div className="subheader">
-            <h2 className="section-title">Found</h2>
-            {result.found.length > 1 && (
-              <button
-                type="button"
-                className="pill"
-                disabled={adding.length > 0}
-                onClick={() => void add(result.found.map((a) => a.name))}
-              >
-                Add all
-              </button>
-            )}
-          </div>
-          {addError && !addError.ok && <Failure outcome={addError} />}
-          <ul className="rows">
-            {result.found.map((a) => (
-              <li key={a.name} className="row">
-                <AgentText agent={a} />
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="pill"
-                    disabled={adding.length > 0}
-                    onClick={() => void add([a.name])}
-                  >
-                    {adding.includes(a.name) ? 'Adding…' : 'Add'}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+const whereOf = (agent: FoundAgent, saved: boolean): string => {
+  if (agent.about) return agent.about;
+  return saved ? `${frameworkName(agent.type)}, saved in gg-eval.yaml` : frameworkName(agent.type);
+};
 
-      {nothing && (
-        <p className="muted">
-          No agents found that gg-eval can run. gg-eval finds LangGraph, Deep Agents and Claude Code
-          agents so far. Add others to gg-eval.yaml yourself.
-        </p>
-      )}
+const MARK: Record<CanRun['ability'], string> = { yes: 'can', no: "can't", maybe: 'maybe' };
 
-      {result.outOfReach.length > 0 && (
-        <>
-          <h2 className="section-title">
-            Code that builds an agent gg-eval can&apos;t run as it is
-          </h2>
-          <ul className="rows">
-            {result.outOfReach.map((o) => (
-              <li key={`${o.file}:${String(o.line)}`} className="row">
-                <div className="row-text">
-                  <code className="path">
-                    {o.file}:{o.line}
-                  </code>
-                  <p className="muted">{o.why}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className="muted small-text">
-            To run one, write a function that takes no arguments and returns the agent, then find
-            again.
+function Abilities({ list, long = false }: { list: CanRun[]; long?: boolean }) {
+  return (
+    <ul className={`abilities${long ? ' long' : ''}`} aria-label="What it can run">
+      {list.map((c) => (
+        <li key={c.kind} className={`ability ${c.ability}`} title={`${kindName(c.kind)}: ${c.why}`}>
+          <KindIcon kind={c.kind} />
+          <span className="ability-kind">{kindName(c.kind)}</span>
+          <span className="ability-mark">
+            {c.ability === 'yes' ? <CheckIcon /> : c.ability === 'no' ? <CloseIcon /> : '?'}
+            <span className="visually-hidden">{MARK[c.ability]}</span>
+          </span>
+          {long && <span className="ability-why">{c.why}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One agent's page: what it is, what it can run, and every eval it has run, each opening its history. */
+function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
+  const { agent, saved, pairs, catalog, adding } = props;
+  return (
+    <section className="view run-view agent-page">
+      <BackButton
+        label="All agents"
+        onBack={() => {
+          props.onOpen(null);
+        }}
+      />
+      <header className="agent-head">
+        <span className="framework-tile large" aria-hidden="true">
+          <FrameworkIcon type={agent.type} />
+        </span>
+        <div>
+          <h1 className="title">{agent.name}</h1>
+          <p>
+            <span className="chip">{frameworkName(agent.type)}</span>
+            {whereOf(agent, saved)}
           </p>
-        </>
-      )}
+        </div>
+      </header>
+      {props.addError && !props.addError.ok && <Failure outcome={props.addError} />}
 
+      <div className="agent-actions">
+        {saved ? (
+          <>
+            <button
+              type="button"
+              className="go"
+              onClick={() => {
+                props.onRun(agent.name);
+              }}
+            >
+              Run an eval
+              <ArrowIcon />
+            </button>
+            <button
+              type="button"
+              className="pill"
+              onClick={() => {
+                props.onSuggest(agent.name);
+              }}
+            >
+              Suggest evals
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="go" disabled={adding} onClick={props.onSave}>
+              {adding ? 'Saving…' : 'Save to gg-eval.yaml'}
+            </button>
+            <span className="muted">Save it to run evals on it.</span>
+          </>
+        )}
+      </div>
+
+      <h2 className="page-section">What it can run</h2>
+      <Abilities list={canRun(agent, props.results, catalog)} long />
+
+      <h2 className="page-section">Its results</h2>
+      {props.resultsFailed ? (
+        <Failure outcome={props.resultsFailed} />
+      ) : pairs.length === 0 ? (
+        <div className="sheet empty small">
+          <p>No runs yet.</p>
+        </div>
+      ) : (
+        <ul className="sheet pair-rows">
+          {pairs.map((p) => {
+            const entry = catalog.find((e) => e.id === p.evalId);
+            return (
+              <li key={p.evalId}>
+                <PairRow
+                  pair={p}
+                  name={entry?.title ?? p.evalId}
+                  published={bestFirst(entry?.published ?? [])}
+                  onOpen={() => {
+                    props.onOpenPair(agent.name, p.evalId);
+                  }}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function OutOfReach({ result }: { result: FindResult }) {
+  return (
+    <>
+      {result.outOfReach.length > 0 && (
+        <section className="agent-group" aria-label="Out of reach">
+          <div className="agent-group-head">
+            <div>
+              <h2>Code that builds an agent gg-eval can&apos;t run as it is</h2>
+              <p>
+                To run one, write a function that takes no arguments and returns the agent, then
+                find again.
+              </p>
+            </div>
+          </div>
+          <ul className="sheet reach-list">
+            {result.outOfReach.map((o) => (
+              <li key={`${o.file}:${String(o.line)}`}>
+                <code className="path">
+                  {o.file}:{o.line}
+                </code>
+                <span>{o.why}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {result.problems.length > 0 && (
-        <>
-          <h2 className="section-title">Problems</h2>
+        <section className="agent-group" aria-label="Problems">
+          <div className="agent-group-head">
+            <h2>Problems</h2>
+          </div>
           {result.problems.map((p, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and problems can repeat.
             <Message key={i} tone="warning">
               <pre className="plain">{p}</pre>
             </Message>
           ))}
-        </>
+        </section>
       )}
     </>
-  );
-}
-
-function AgentText({ agent }: { agent: FoundAgent }) {
-  return (
-    <div className="row-text">
-      <div className="row-title">
-        <span className="name display">{agent.name}</span>
-        <span className="chip">{agent.type}</span>
-      </div>
-      {agent.about && <p className="muted">{agent.about}</p>}
-    </div>
   );
 }
