@@ -1,10 +1,25 @@
-"""Asks a Python agent one question, inside the agent's own environment.
+"""Runs a Python agent inside the agent's own environment, for one question or one conversation.
 
 Started as a script by that environment's interpreter, so it may only use the standard library and what the agent itself
-needs, and must not import gg_eval. Reads the question from stdin and writes the answer to stdout, both as JSON.
+needs, and must not import gg_eval.
+
+For one question (kinds `langgraph` and `python`), it reads the question from stdin and writes the answer to stdout,
+both as JSON.
+
+For a conversation with an eval's tools (kinds `langgraph-tools` and `python-tools`), it stays running for one task and
+the two sides send each other JSON, one message to a line:
+
+    gg-eval to agent: {"type": "start", "system": str, "tools": [{"name", "description", "parameters"}]}
+                      {"type": "user", "text": str}
+                      {"type": "tool_result", "id": str, "content": str}
+                      {"type": "end"}
+    agent to gg-eval: {"type": "tool_call", "id": str, "name": str, "arguments": dict}
+                      {"type": "reply", "text": str, "usage": dict | None}
+                      {"type": "error", "message": str}
 """
 
 import asyncio
+import concurrent.futures
 import contextlib
 import importlib
 import importlib.util
@@ -12,19 +27,29 @@ import inspect
 import json
 import os
 import sys
+import threading
+import traceback
 import uuid
 
 NOBODY_THERE = "Nobody is there to continue it during an eval."
+MOST_ERROR_CHARS = 2000
 
 
 def main() -> None:
-    # Whatever the agent prints goes to stderr, so stdout holds only the answer.
-    answer_out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    # Whatever the agent prints goes to stderr, so stdout holds only what gg-eval reads.
+    out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
     kind, entry, *folders = sys.argv[1:]
     # Python put this file's folder first on the path, where gg_eval's modules would hide the agent's own.
     sys.path[0] = os.getcwd()
     sys.path += folders
+
+    if kind.endswith("-tools"):
+        # And whatever the agent reads from stdin, it doesn't take from what gg-eval sends.
+        engine_in = os.fdopen(os.dup(0), "rb")
+        os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+        talk(kind.removesuffix("-tools"), entry, Engine(out, engine_in))
+        return
 
     question = json.loads(sys.stdin.buffer.read())
     target = load(entry)
@@ -34,8 +59,8 @@ def main() -> None:
         text, usage = ask_function(target, question), None
     if not isinstance(text, str):
         raise TypeError(f"{entry} returned {type(text).__name__}, not text")
-    with answer_out:
-        json.dump({"text": text, "usage": usage}, answer_out)
+    with out:
+        out.write(json.dumps({"text": text, "usage": usage}).encode())
 
 
 def load(entry: str):
@@ -66,8 +91,57 @@ def ask_function(function, question: str):
 
 async def ask_graph(target, question: str):
     """`target` is a LangGraph graph, or a function that makes one."""
+    from langchain_core.messages import HumanMessage
+
+    usage = usage_counter()
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    async with contextlib.AsyncExitStack() as stack:
+        graph = target
+        if callable(graph):
+            graph = graph(config) if inspect.signature(graph).parameters else graph()
+        graph = await opened(stack, graph, remember=False)
+        state = await graph.ainvoke({"messages": [HumanMessage(question)]}, config={**config, "callbacks": [usage]})
+    return reply_of(state), total(usage.calls)
+
+
+async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool):
+    """The graph that a graph factory made, ready to invoke.
+
+    With `remember`, it keeps the conversation between invocations, in memory.
+    """
+    if inspect.isawaitable(graph):
+        graph = await graph
+    if hasattr(graph, "__aenter__"):
+        graph = await stack.enter_async_context(graph)
+    elif hasattr(graph, "__enter__"):
+        graph = stack.enter_context(graph)
+    if hasattr(graph, "compile"):
+        graph = graph.compile()
+    if "messages" not in graph.channels:
+        raise TypeError("This graph has no `messages` in its state. Use a Python agent that calls it instead.")
+    if graph.interrupt_before_nodes or graph.interrupt_after_nodes:
+        raise RuntimeError(f"The graph has breakpoints. {NOBODY_THERE}")
+    if graph.checkpointer or remember:
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        # Eval questions don't belong in the database where the agent keeps its real conversations.
+        graph.checkpointer = InMemorySaver()
+    return graph
+
+
+def reply_of(state) -> str:
+    from langchain_core.messages import convert_to_messages
+
+    if state.get("__interrupt__"):
+        raise RuntimeError(f"The graph stopped to wait for a person. {NOBODY_THERE}")
+    last = convert_to_messages(state["messages"][-1:])[0]
+    if last.type != "ai":
+        raise RuntimeError(f"The graph ended on a message of type {last.type}, not an answer.")
+    return message_text(last.content)
+
+
+def usage_counter():
     from langchain_core.callbacks import BaseCallbackHandler
-    from langchain_core.messages import HumanMessage, convert_to_messages
 
     class Usage(BaseCallbackHandler):
         def __init__(self):
@@ -77,36 +151,7 @@ async def ask_graph(target, question: str):
             message = getattr(response.generations[0][0], "message", None)
             self.calls.append(getattr(message, "usage_metadata", None))
 
-    usage = Usage()
-    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    async with contextlib.AsyncExitStack() as stack:
-        graph = target
-        if callable(graph):
-            graph = graph(config) if inspect.signature(graph).parameters else graph()
-            if inspect.isawaitable(graph):
-                graph = await graph
-        if hasattr(graph, "__aenter__"):
-            graph = await stack.enter_async_context(graph)
-        elif hasattr(graph, "__enter__"):
-            graph = stack.enter_context(graph)
-        if hasattr(graph, "compile"):
-            graph = graph.compile()
-        if "messages" not in graph.channels:
-            raise TypeError("This graph has no `messages` in its state. Use a Python agent that calls it instead.")
-        if graph.interrupt_before_nodes or graph.interrupt_after_nodes:
-            raise RuntimeError(f"The graph has breakpoints. {NOBODY_THERE}")
-        if graph.checkpointer:
-            from langgraph.checkpoint.memory import InMemorySaver
-
-            # Eval questions don't belong in the database where the agent keeps its real conversations.
-            graph.checkpointer = InMemorySaver()
-        state = await graph.ainvoke({"messages": [HumanMessage(question)]}, config={**config, "callbacks": [usage]})
-    if state.get("__interrupt__"):
-        raise RuntimeError(f"The graph stopped to wait for a person. {NOBODY_THERE}")
-    last = convert_to_messages(state["messages"][-1:])[0]
-    if last.type != "ai":
-        raise RuntimeError(f"The graph ended on a message of type {last.type}, not an answer.")
-    return message_text(last.content), total(usage.calls)
+    return Usage()
 
 
 def message_text(content) -> str:
@@ -126,6 +171,158 @@ def total(calls: list):
         "cache_read": sum(d.get("cache_read") or 0 for d in cached),
         "cache_write": sum(d.get("cache_creation") or 0 for d in cached),
     }
+
+
+class Engine:
+    """gg-eval, at the other end of stdin and stdout. It runs the eval's tools and plays the customer."""
+
+    def __init__(self, out, engine_in):
+        self.out = out
+        self.engine_in = engine_in
+        self.writing = threading.Lock()
+        self.waiting: dict[str, concurrent.futures.Future] = {}
+        self.loop: asyncio.AbstractEventLoop
+        self.inbox: asyncio.Queue
+
+    def send(self, message: dict) -> None:
+        # Tools may be called from several threads at once.
+        with self.writing:
+            self.out.write(json.dumps(message).encode() + b"\n")
+            self.out.flush()
+
+    def call(self, name: str, arguments: dict) -> concurrent.futures.Future:
+        """Asks gg-eval to run one of the eval's tools. The future holds what the tool returned."""
+        call_id = uuid.uuid4().hex
+        result = concurrent.futures.Future()
+        self.waiting[call_id] = result
+        self.send({"type": "tool_call", "id": call_id, "name": name, "arguments": arguments})
+        return result
+
+    def listen(self) -> None:
+        """Starts reading what gg-eval sends, in a thread of its own."""
+        self.loop = asyncio.get_running_loop()
+        self.inbox = asyncio.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.engine_in:
+            message = json.loads(line)
+            if message["type"] == "tool_result":
+                # A tool's result goes straight to whoever called it, which may be a thread that is waiting for it.
+                waiting = self.waiting.pop(message["id"], None)
+                if waiting is not None:
+                    waiting.set_result(message["content"])
+            else:
+                self.loop.call_soon_threadsafe(self.inbox.put_nowait, message)
+                if message["type"] == "end":
+                    return
+        # gg-eval is gone without saying goodbye. Nothing is left to do, even if the agent is still busy.
+        os._exit(1)
+
+
+def talk(kind: str, entry: str, engine: Engine) -> None:
+    asyncio.run(converse(kind, entry, engine))
+    # Without waiting for threads that an agent left running.
+    engine.out.flush()
+    os._exit(0)
+
+
+async def converse(kind: str, entry: str, engine: Engine) -> None:
+    engine.listen()
+    try:
+        start = await engine.inbox.get()
+        if start["type"] != "start":
+            return
+        make = load(entry)
+        async with contextlib.AsyncExitStack() as stack:
+            if kind == "langgraph":
+                turn = await graph_turns(stack, make, start, engine)
+            else:
+                turn = await function_turns(make, start, engine)
+            while (message := await engine.inbox.get())["type"] == "user":
+                text, usage = await turn(message["text"])
+                engine.send({"type": "reply", "text": text, "usage": usage})
+    except BaseException:
+        engine.send({"type": "error", "message": traceback.format_exc()[-MOST_ERROR_CHARS:]})
+
+
+async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engine: Engine):
+    """`make` takes LangChain tools and the system prompt, and returns a graph that uses them."""
+    from langchain_core.messages import HumanMessage
+    from langchain_core.tools import StructuredTool
+
+    def langchain_tool(spec: dict) -> StructuredTool:
+        def call(**arguments):
+            return engine.call(spec["name"], arguments).result()
+
+        async def call_async(**arguments):
+            return await asyncio.wrap_future(engine.call(spec["name"], arguments))
+
+        return StructuredTool.from_function(
+            func=call,
+            coroutine=call_async,
+            name=spec["name"],
+            description=spec["description"],
+            args_schema=spec["parameters"],
+        )
+
+    graph = make([langchain_tool(spec) for spec in start["tools"]], start["system"])
+    graph = await opened(stack, graph, remember=True)
+    # One conversation, so one thread, and each turn sends only the customer's new message.
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+
+    async def turn(text: str):
+        usage = usage_counter()
+        state = await graph.ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
+        return reply_of(state), total(usage.calls)
+
+    return turn
+
+
+class Tool:
+    """One of the eval's tools, for an agent written in plain Python.
+
+    Called with keyword arguments, it returns the tool's result as text. Called from async code, it returns something to
+    await for that text instead.
+    """
+
+    def __init__(self, engine: Engine, spec: dict):
+        self.name = spec["name"]
+        self.description = spec["description"]
+        self.parameters = spec["parameters"]
+        self._engine = engine
+
+    def __call__(self, **arguments):
+        result = self._engine.call(self.name, arguments)
+        try:
+            on_our_loop = asyncio.get_running_loop() is self._engine.loop
+        except RuntimeError:
+            on_our_loop = False
+        # Waiting here would stop the loop that async agents run on.
+        return asyncio.wrap_future(result) if on_our_loop else result.result()
+
+    def __repr__(self):
+        return f"Tool({self.name!r})"
+
+
+async def function_turns(make, start: dict, engine: Engine):
+    """`make` takes the tools and the system prompt, and returns a function that answers each of the customer's
+    messages."""
+    respond = make([Tool(engine, spec) for spec in start["tools"]], start["system"])
+    if inspect.isawaitable(respond):
+        respond = await respond
+
+    async def turn(text: str):
+        # In a thread of its own, so that the tools it calls can wait for their results. An async function only makes
+        # its coroutine there, which then runs here.
+        answer = await asyncio.to_thread(respond, text)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        if not isinstance(answer, str):
+            raise TypeError(f"The agent returned {type(answer).__name__}, not text")
+        return answer, None
+
+    return turn
 
 
 # Agents that start worker processes make Python load this file again in each one.

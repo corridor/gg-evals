@@ -72,9 +72,12 @@ def test_catalog():
         "licenses": ["MIT"],
         "cant_run": None,
         "published_grader": "openai/gpt-4.1-2025-04-14",
+        "published_user_model": None,
         "note": by_id["browse_comp"]["note"],
     }
-    assert by_id["tau2_retail"]["cant_run"] == "gg-eval can't run it yet"
+    assert by_id["tau2_retail"]["cant_run"] is None
+    assert by_id["tau2_retail"]["published_user_model"] == "openai/gpt-4.1-2025-04-14"
+    assert by_id["bfcl"]["cant_run"] == "gg-eval can't run it yet"
 
 
 def test_find(repo):
@@ -90,7 +93,7 @@ def test_find(repo):
 def test_suggest(repo, gg_login):
     said = {
         "profile": "Adds numbers.",
-        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("tau2_retail", "bfcl")],
+        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("bfcl", "tau2_retail")],
     }
     gg_login.answer = lambda spec: json.dumps(
         said | {"suggestions": [*said["suggestions"][:1], {"eval": "simpleqa_verified", "reason": "Fits."}]}
@@ -101,12 +104,7 @@ def test_suggest(repo, gg_login):
         "model": "gg-login/claude-sonnet-5-5",
         "read": ["bot.py"],
         "suggestions": [
-            {
-                "eval": "tau2_retail",
-                "title": "τ²-bench retail",
-                "reason": "Fits.",
-                "cant_run": "gg-eval can't run it yet",
-            },
+            {"eval": "bfcl", "title": "BFCL", "reason": "Fits.", "cant_run": "gg-eval can't run it yet"},
             {"eval": "simpleqa_verified", "title": "SimpleQA Verified", "reason": "Fits.", "cant_run": None},
         ],
     }
@@ -137,9 +135,12 @@ def test_run(repo, gg_login, monkeypatch):
         "errors": [],
         "grader": "gg-login/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
+        "user_model": None,
+        "published_user_model": None,
         "note": result["note"],
         "agent_tokens": None,
         "grader_tokens": 45,
+        "user_tokens": None,
         "full_run_tokens": 15000,
         "eval_tasks": 1000,
         "log": result["log"],

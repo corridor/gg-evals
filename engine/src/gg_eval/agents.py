@@ -6,6 +6,7 @@ import posixpath
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
@@ -22,6 +23,7 @@ AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
+NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
 # The parts of a Claude Code setup that shape its answers. Settings are left out because they can hold hooks, which
 # would run on every task.
@@ -45,6 +47,12 @@ class _RunsInPython(BaseModel):
         default=[], description="More folders to import from, after those that Python has already"
     )
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
+    with_tools: str | None = Field(
+        default=None,
+        pattern=r"^([\w.]+|[^:]+\.py):\w+$",
+        description="module:function or path/to/file.py:function that builds the agent with an eval's tools and system"
+        " prompt, for evals that hand the agent their own tools",
+    )
 
     @field_validator("folder")
     @classmethod
@@ -68,7 +76,13 @@ class PythonAgent(_RunsInPython):
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
     def connect(self, repo: Path) -> Ask:
-        return _ask_python(self, repo, "python", self.entry)
+        return _ask(self, _launch(self, repo, "python", self.entry))
+
+    def with_tools_launch(self, repo: Path) -> "Launch":
+        """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
+        if self.with_tools is None:
+            raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
+        return _launch(self, repo, "python-tools", self.with_tools)
 
 
 class LangGraphEntry(BaseModel):
@@ -99,8 +113,21 @@ class LangGraphAgent(_RunsInPython):
     graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
 
     def connect(self, repo: Path) -> Ask:
+        entry, folders, env = self._from_langgraph_file(repo)
+        return _ask(self, _launch(self, repo, "langgraph", entry, folders=folders, env=env))
+
+    def with_tools_launch(self, repo: Path) -> "Launch":
+        """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
+        if self.with_tools is None:
+            raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
+        # The graph's own folders and variables from langgraph.json, which the code that builds it needs too.
+        _, folders, env = self._from_langgraph_file(repo)
+        return _launch(self, repo, "langgraph-tools", self.with_tools, folders=folders, env=env)
+
+    def _from_langgraph_file(self, repo: Path) -> tuple[str, list[str], dict[str, str] | None]:
+        """Where the graph is, and the folders to import from and the variables it gets, as `langgraph dev` has them."""
         if ":" in self.graph:
-            return _ask_python(self, repo, "langgraph", self.graph)
+            return self.graph, [], None
         home = repo / self.folder
         path = home / LANGGRAPH_FILE
         if not path.is_file():
@@ -112,15 +139,24 @@ class LangGraphAgent(_RunsInPython):
         entry = config.entry(self.graph)
         if is_javascript(entry):
             raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
-        # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
         folders = [str(home / d) for d in config.dependencies if (home / d).is_dir()]
         env = config.env
         if isinstance(env, str):
             env = {k: v for k, v in dotenv_values(home / env).items() if v is not None}
-        return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
+        return entry, folders, env
 
 
-def _ask_python(
+@dataclass(frozen=True)
+class Launch:
+    """How to start python_runner.py for an agent: in its own interpreter and folder, with its own variables."""
+
+    command: list[str]
+    folder: Path
+    env: dict[str, str] | None
+    """Variables to add to gg-eval's own."""
+
+
+def _launch(
     agent: PythonAgent | LangGraphAgent,
     repo: Path,
     kind: str,
@@ -128,7 +164,7 @@ def _ask_python(
     *,
     folders: list[str] | None = None,
     env: dict[str, str] | None = None,
-) -> Ask:
+) -> Launch:
     home = repo / agent.folder
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
@@ -142,15 +178,19 @@ def _ask_python(
         if not inside:
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
-    command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
     _forget_own_environment()
+    return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
 
+
+def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
-        result = await subprocess(command, input=json.dumps(question), cwd=home, env=env, timeout=TASK_TIMEOUT_S)
+        result = await subprocess(
+            launch.command, input=json.dumps(question), cwd=launch.folder, env=launch.env, timeout=TASK_TIMEOUT_S
+        )
         if not result.success:
             raise AgentError(f"{agent.name} failed:\n{result.stderr.strip()[-2000:]}")
         answer = json.loads(result.stdout)
-        return Answer(answer["text"], _usage(answer["usage"]))
+        return Answer(answer["text"], reported_usage(answer["usage"]))
 
     return ask
 
@@ -185,7 +225,7 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
     raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
 
 
-def _usage(tokens: dict[str, int] | None) -> ModelUsage | None:
+def reported_usage(tokens: dict[str, int] | None) -> ModelUsage | None:
     if tokens is None:
         return None
     read, written = tokens["cache_read"], tokens["cache_write"]
@@ -217,6 +257,15 @@ class ClaudeCodeAgent(BaseModel):
 
 
 Agent = Annotated[PythonAgent | LangGraphAgent | ClaudeCodeAgent, Field(discriminator="type")]
+
+
+def cant_take_tools(agent: Agent) -> str | None:
+    """Why an agent can't be handed an eval's own tools, or None if it can."""
+    if isinstance(agent, ClaudeCodeAgent):
+        return "A Claude Code agent can't be given an eval's tools."
+    if agent.with_tools is None:
+        return NEEDS_WITH_TOOLS.format(name=agent.name)
+    return None
 
 
 class AgentsFile(BaseModel):

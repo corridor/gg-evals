@@ -9,17 +9,20 @@ from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
 from inspect_ai._util.error import PrerequisiteError
-from inspect_ai.log import EvalLog
+from inspect_ai.event import ModelEvent
+from inspect_ai.log import EvalLog, EvalSample
 from inspect_ai.model import ModelOutput
-from inspect_ai.scorer import CORRECT
+from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
 from gg_eval import gg_login, store
-from gg_eval.agents import Ask, ClaudeCodeAgent, load_agent
+from gg_eval.agent_model import UNREPORTED, agent_model
+from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
@@ -37,15 +40,18 @@ class RunError(Exception):
 class Runner:
     """How gg-eval runs one eval and reads its grades."""
 
-    task: Callable[[str], Task]
+    task: Callable[[str | None], Task]
     """Takes the grader's name, for an eval whose own task has to be given it."""
-    grade: Callable[[dict], str]
-    """Whether a score's value means correct, incorrect or not_attempted."""
+    grade: Callable[[Any], str | None]
+    """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
     """Whether not attempted is one of its grades."""
+    customer: bool = False
+    """Whether a model plays a customer, who talks with the agent while the agent uses the eval's own tools. Such an
+    eval checks the agent's work itself, without a grader."""
 
 
-def _simpleqa_verified(_grader: str) -> Task:
+def _simpleqa_verified(_grader: str | None) -> Task:
     from inspect_evals.simpleqa.dataset import SIMPLEQA_VERIFIED_FIELDS
     from inspect_evals.simpleqa.grader_templates import SIMPLEQA_VERIFIED_GRADER_TEMPLATE
     from inspect_evals.simpleqa.scorer import simpleqa_scorer
@@ -65,11 +71,14 @@ def _simpleqa_verified(_grader: str) -> Task:
     )
 
 
-def _simpleqa_grade(value: dict) -> str:
+def _simpleqa_grade(value: Any) -> str | None:
+    # A scorer that can't read its grader's reply gives NaN, not grades.
+    if not isinstance(value, dict):
+        return None
     return next(grade for grade, given in value.items() if given == 1)
 
 
-def _browse_comp(grader: str) -> Task:
+def _browse_comp(grader: str | None) -> Task:
     from inspect_evals.browse_comp.browse_comp import browse_comp
     from inspect_evals.browse_comp.prompts import QUERY_TEMPLATE
 
@@ -87,19 +96,41 @@ def _browse_comp(grader: str) -> Task:
     return task_with(browse_comp(scorer_model=grader), setup=answer_format())
 
 
-def _browse_comp_grade(value: dict) -> str:
+def _browse_comp_grade(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
     return "correct" if value["score"] == CORRECT else "incorrect"
+
+
+def _tau2(domain: str) -> Callable[[str | None], Task]:
+    def task(_grader: str | None) -> Task:
+        from inspect_evals.tau2 import tau2
+
+        # In the same order every time, which gg-eval then shuffles the same way every time, as for every eval.
+        return getattr(tau2, f"tau2_{domain}")(shuffle=False)
+
+    return task
+
+
+def _tau2_grade(value: Any) -> str | None:
+    return "correct" if value == CORRECT else "incorrect" if value == INCORRECT else None
 
 
 TASKS = {
     "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
     "browse_comp": Runner(_browse_comp, _browse_comp_grade),
+    **{f"tau2_{d}": Runner(_tau2(d), _tau2_grade, customer=True) for d in ("retail", "airline", "telecom", "banking")},
 }
 
 # The logs of a full run of the largest eval here are a few megabytes.
 MOST_LOG_BYTES = 200_000_000
 
 NO_VERDICT = "The grader's reply had no verdict."
+
+GG_LOGIN_CANT_BE_THE_CUSTOMER = (
+    "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer"
+    " needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
+)
 
 
 @dataclass
@@ -114,13 +145,18 @@ class Result:
     """None for an eval that has no such grade."""
     errors: list[str]
     log: str
-    grader: str
-    grader_tokens: int
+    grader: str | None
+    """None for an eval that checks the agent's work itself."""
+    grader_tokens: int | None
     agent_tokens: int | None
     """None when the agent doesn't report them."""
     eval_tasks: int
     published_grader: str | None
     note: str | None
+    user_model: str | None = None
+    """The model that played the customer, for an eval that has one."""
+    published_user_model: str | None = None
+    user_tokens: int | None = None
 
     @property
     def graded(self) -> int:
@@ -146,7 +182,8 @@ class Result:
         """What every task would take at this run's rate, or None when there is nothing to go by."""
         if self.errors or not 0 < self.graded < self.eval_tasks:
             return None
-        return round((self.grader_tokens + (self.agent_tokens or 0)) / self.graded * self.eval_tasks)
+        tokens = (self.grader_tokens or 0) + (self.agent_tokens or 0) + (self.user_tokens or 0)
+        return round(tokens / self.graded * self.eval_tasks)
 
 
 def find_eval(eval_id: str) -> Eval:
@@ -171,37 +208,75 @@ def _connected_grader(e: Eval) -> str:
     return GRADERS[connected[0]]
 
 
-def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit: int | None) -> Result:
+def run(
+    eval_id: str,
+    agent_name: str,
+    *,
+    repo: Path,
+    grader: str | None,
+    limit: int | None,
+    user_model: str | None = None,
+) -> Result:
     """With no grader named, whatever the user has connected does the grading."""
     e = find_eval(eval_id)
+    runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
-    if isinstance(agent, ClaudeCodeAgent):
-        gg_login.check("claude")
-    if grader is None:
-        grader = _connected_grader(e)
-    elif grader.startswith("gg-login/"):
-        gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
+    if runner.customer:
+        user_model = _check_customer(e, agent, grader, user_model)
+        assert not isinstance(agent, ClaudeCodeAgent)
+        model, api = agent_model(agent.name, agent.with_tools_launch(repo))
+        # Always bound: with no customer of its own, the eval would have the agent play its own customer.
+        roles, solver_, cleanup = {"user": user_model}, None, api.end
+    else:
+        if user_model is not None:
+            raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
+        if isinstance(agent, ClaudeCodeAgent):
+            gg_login.check("claude")
+        if grader is None:
+            grader = _connected_grader(e)
+        elif grader.startswith("gg-login/"):
+            gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
+        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(agent.connect(repo), agent.name), None
     try:
+        task = runner.task(grader)
         [log] = inspect_eval(
-            TASKS[e.id].task(grader),
-            model=None,
-            model_roles={"grader": grader},
-            solver=ask_agent(agent.connect(repo), agent.name),
+            task_with(task, cleanup=cleanup) if cleanup else task,
+            model=model,
+            model_roles=roles,
+            solver=solver_,
             limit=limit,
             sample_shuffle=SAMPLE_SEED,
             max_samples=4,
             fail_on_error=False,
             log_dir=str(store.folder(repo, "logs")),
             display="none",
-            metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader},
+            metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
         )
     except PrerequisiteError as err:
-        # A grader whose API key or package is missing.
+        # A grader or customer whose API key or package is missing.
+        if user_model is not None:
+            raise RunError(f"{user_model} can't play the customer: {_plain(str(err.message))}") from None
         raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
-    return _result(log, e, grader, agent.name, str(Path(log.location)))
+    return _result(log, e, grader, agent.name, str(Path(log.location)), user_model)
+
+
+def _check_customer(e: Eval, agent: Agent, grader: str | None, user_model: str | None) -> str:
+    """The model that plays the customer, once it's clear that the agent can take the eval's tools."""
+    if grader is not None:
+        raise RunError(f"{e.title} checks the agent's work itself, without a grader. Leave out --grader.")
+    if problem := cant_take_tools(agent):
+        raise RunError(f"{e.title} hands the agent its own tools. {problem} See the README for how.")
+    if user_model is None or user_model.startswith("gg-login/"):
+        published = e.published_user_model or "PROVIDER/MODEL"
+        raise RunError(
+            f"{e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL."
+            f" The published results used {published}. The customer's tokens are billed to your API key."
+            f"\n\n{GG_LOGIN_CANT_BE_THE_CUSTOMER}"
+        )
+    return user_model
 
 
 def results(repo: Path) -> list[Result]:
@@ -223,11 +298,17 @@ def results(repo: Path) -> list[Result]:
             said = log.eval.metadata or {}
             # Before the eval's id was recorded, there was the task's name, which Inspect Evals starts with its own.
             e = evals.get(str(said.get("eval") or log.eval.task.rpartition("/")[2]))
-            grader = said.get("grader") or getattr((log.eval.model_roles or {}).get("grader"), "model", None)
+            roles = log.eval.model_roles or {}
+            grader = said.get("grader") or getattr(roles.get("grader"), "model", None)
+            user_model = said.get("user_model") or getattr(roles.get("user"), "model", None)
             name = (said.get("agent") or {}).get("name")
-            if e and e.id in TASKS and log.status == "success" and isinstance(grader, str) and isinstance(name, str):
-                # A log's time is to the second, so runs within one second go by when their files were written.
-                found.append(((log.eval.created, file.stat().st_mtime_ns), _result(log, e, grader, name, str(file))))
+            if not (e and e.id in TASKS and log.status == "success" and isinstance(name, str)):
+                continue
+            if not (isinstance(user_model, str) if TASKS[e.id].customer else isinstance(grader, str)):
+                continue
+            result = _result(log, e, grader, name, str(file), user_model)
+            # A log's time is to the second, so runs within one second go by when their files were written.
+            found.append(((log.eval.created, file.stat().st_mtime_ns), result))
     return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 
@@ -281,15 +362,34 @@ def ask_agent(ask: Ask, name: str) -> Solver:
     return solve
 
 
-def _result(log: EvalLog, e: Eval, grader: str, agent: str, location: str) -> Result:
+def _result(
+    log: EvalLog, e: Eval, grader: str | None, agent: str, location: str, user_model: str | None = None
+) -> Result:
     samples = log.samples or []
     runner = TASKS[e.id]
-    values = [next(iter(s.scores.values())).value for s in samples if s.scores and not s.error]
-    # A scorer that can't read its grader's reply gives NaN, not grades, and the answer counts as not graded.
-    grades = Counter(runner.grade(v) for v in values if isinstance(v, dict))
-    ungraded = sum(not isinstance(v, dict) for v in values)
-    # A task whose grading failed still has the agent's answer, and that used tokens too.
-    agent_usage = [s.output.usage for s in samples if s.output.choices]
+    errors = [s.error.message for s in samples if s.error]
+    if runner.customer:
+        failed = {id(s): reason for s in samples if not s.error and (reason := _customer_failed(s))}
+        errors += failed.values()
+        samples_graded = [s for s in samples if not s.error and id(s) not in failed]
+    else:
+        samples_graded = [s for s in samples if not s.error]
+    grades = Counter(runner.grade(next(iter(s.scores.values())).value) for s in samples_graded if s.scores)
+    if runner.customer:
+        # The agent is Inspect's model here, and its tokens are counted as any model's are.
+        unreported = any(s.store.get(UNREPORTED) for s in samples)
+        used = [s.model_usage[log.eval.model].total_tokens for s in samples if log.eval.model in s.model_usage]
+        agent_tokens = None if unreported else sum(used)
+        grader_tokens = None
+        user_usage = log.stats.role_usage.get("user")
+        user_tokens = user_usage.total_tokens if user_usage else 0
+    else:
+        # A task whose grading failed still has the agent's answer, and that used tokens too.
+        agent_usage = [s.output.usage for s in samples if s.output.choices]
+        agent_tokens = sum(u.total_tokens for u in agent_usage if u) if agent_usage and all(agent_usage) else None
+        # Inspect counts only the models it calls itself, which here is the grader.
+        grader_tokens = sum(usage.total_tokens for usage in log.stats.model_usage.values())
+        user_tokens = None
     return Result(
         eval=e.id,
         agent=agent,
@@ -297,13 +397,28 @@ def _result(log: EvalLog, e: Eval, grader: str, agent: str, location: str) -> Re
         correct=grades["correct"],
         incorrect=grades["incorrect"],
         not_attempted=grades["not_attempted"] if runner.not_attempted else None,
-        errors=[s.error.message for s in samples if s.error] + [NO_VERDICT] * ungraded,
+        # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
+        errors=errors + [NO_VERDICT] * grades[None],
         log=location,
         grader=grader,
-        # Inspect counts only the models it calls itself, which here is the grader.
-        grader_tokens=sum(usage.total_tokens for usage in log.stats.model_usage.values()),
-        agent_tokens=sum(u.total_tokens for u in agent_usage if u) if agent_usage and all(agent_usage) else None,
+        grader_tokens=grader_tokens,
+        agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
         note=e.note,
+        user_model=user_model,
+        published_user_model=e.published_user_model,
+        user_tokens=user_tokens,
     )
+
+
+def _customer_failed(sample: EvalSample) -> str | None:
+    """Why the customer stopped talking, when it was because its model failed.
+
+    The eval's loop carries on past a call that failed, and once its turns run out the agent is scored as if it had
+    answered wrong.
+    """
+    calls = [event for event in sample.events if isinstance(event, ModelEvent) and event.role == "user"]
+    if calls and calls[-1].error:
+        return f"The customer's model failed: {calls[-1].error}"
+    return None

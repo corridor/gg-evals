@@ -1,0 +1,197 @@
+"""Offers a user's agent to Inspect as a model, for an eval that hands the agent its own tools and talks with it.
+
+The eval then runs as published: its solver plays the customer and runs the tools, and its scorer reads the tool calls
+where the model's would be. The agent runs in its own interpreter, one process for each task, and is sent what the model
+would be sent. See python_runner.py for how the two sides talk.
+"""
+
+import json
+import os
+import tempfile
+import uuid
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import IO, Any, NoReturn, cast
+
+import anyio
+from anyio.abc import Process
+from anyio.streams.buffered import BufferedByteReceiveStream
+from inspect_ai.log._samples import sample_active
+from inspect_ai.model import (
+    ChatMessage,
+    ChatMessageSystem,
+    ChatMessageTool,
+    ChatMessageUser,
+    GenerateConfig,
+    Model,
+    ModelAPI,
+    ModelOutput,
+    modelapi,
+)
+from inspect_ai.solver import TaskState
+from inspect_ai.tool import ToolChoice, ToolInfo
+from inspect_ai.util import store
+
+from gg_eval.agents import AgentError, Launch, reported_usage
+
+# How long the agent may take to answer the customer or call a tool.
+TURN_TIMEOUT_S = 600
+# How long the agent has to finish once its task has ended, before it is stopped.
+END_WAIT_S = 5
+MOST_LINE_BYTES = 50_000_000
+MOST_ERROR_CHARS = 2000
+
+# Kept in each task's store, which Inspect writes to the log.
+RUNNER = "gg-eval:runner"
+UNREPORTED = "gg-eval:tokens_unreported"
+"""Set when the agent didn't report the tokens of one of its turns."""
+
+
+@dataclass
+class _Runner:
+    """python_runner.py, talking with the agent for one task."""
+
+    process: Process
+    lines: BufferedByteReceiveStream
+    errors: IO[bytes]
+    """What the agent printed, which python_runner.py sends to stderr."""
+    seen: int = 1
+    """How many of the conversation's messages the agent has been sent, starting with the system prompt."""
+
+    async def send(self, message: dict) -> None:
+        assert self.process.stdin
+        await self.process.stdin.send(json.dumps(message).encode() + b"\n")
+
+    async def receive(self) -> dict:
+        return json.loads(await self.lines.receive_until(b"\n", MOST_LINE_BYTES))
+
+    def printed(self) -> str:
+        self.errors.seek(0)
+        return self.errors.read().decode("utf-8", "replace").strip()[-MOST_ERROR_CHARS:]
+
+    async def close(self) -> None:
+        with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
+            await self.send({"type": "end"})
+        with anyio.move_on_after(END_WAIT_S):
+            await self.process.wait()
+        if self.process.returncode is None:
+            self.process.kill()
+            await self.process.wait()
+        await self.process.aclose()
+        self.errors.close()
+
+
+class AgentModel(ModelAPI):
+    """The user's agent, in the place of the model that an eval would test."""
+
+    def __init__(self, model_name: str, launch: Launch) -> None:
+        super().__init__(model_name)
+        self.launch = launch
+        self.runners: dict[str, _Runner] = {}
+
+    async def generate(
+        self, input: list[ChatMessage], tools: list[ToolInfo], tool_choice: ToolChoice, config: GenerateConfig
+    ) -> ModelOutput:
+        # The eval's sampling settings, such as its temperature, are left to the agent, which has its own.
+        runner = await self._runner(input, tools)
+        new = input[runner.seen :]
+        if not new:
+            # Inspect retrying a call. The agent has already been sent this, and would take it as another turn.
+            self._fail(f"{self.model_name} was asked the same thing twice.")
+        try:
+            with anyio.fail_after(TURN_TIMEOUT_S):
+                said = []
+                for message in new:
+                    if isinstance(message, ChatMessageTool):
+                        # As tau2-bench gives a tool's error to the agent.
+                        content = f"Error: {message.error.message}" if message.error else message.text
+                        await runner.send({"type": "tool_result", "id": message.tool_call_id, "content": content})
+                    elif isinstance(message, ChatMessageUser):
+                        said.append(message.text)
+                    else:
+                        self._fail(f"The eval sent {self.model_name} a message from the {message.role}.")
+                if said:
+                    await runner.send({"type": "user", "text": "\n\n".join(said)})
+                event = await runner.receive()
+        except TimeoutError:
+            self._fail(f"{self.model_name} took longer than {TURN_TIMEOUT_S} seconds to answer.")
+        except (anyio.IncompleteRead, anyio.BrokenResourceError, anyio.DelimiterNotFound, ValueError):
+            self._fail(f"{self.model_name} stopped:\n{runner.printed()}")
+        # And the message that this call returns, which the agent sent.
+        runner.seen = len(input) + 1
+        match event.get("type"):
+            case "tool_call":
+                return ModelOutput.for_tool_call(
+                    self.model_name, event["name"], event["arguments"], tool_call_id=event["id"]
+                )
+            case "reply":
+                output = ModelOutput.from_content(model=self.model_name, content=event["text"])
+                output.usage = reported_usage(event["usage"])
+                if output.usage is None:
+                    store().set(UNREPORTED, True)
+                return output
+            case _:
+                self._fail(f"{self.model_name} failed:\n{event.get('message') or runner.printed()}")
+
+    async def _runner(self, input: list[ChatMessage], tools: list[ToolInfo]) -> _Runner:
+        """The agent's process for this task, started on the task's first call."""
+        key = store().get(RUNNER)
+        if key is not None:
+            if key not in self.runners:
+                self._fail(f"{self.model_name} was called after its task ended.")
+            return self.runners[key]
+        if not input or not isinstance(input[0], ChatMessageSystem):
+            self._fail(f"The eval didn't start with a system prompt for {self.model_name}.")
+        key = uuid.uuid4().hex
+        store().set(RUNNER, key)
+        errors = tempfile.TemporaryFile()
+        try:
+            process = await anyio.open_process(
+                self.launch.command,
+                cwd=self.launch.folder,
+                env={**os.environ, **(self.launch.env or {})},
+                stderr=errors,
+            )
+        except OSError as err:
+            errors.close()
+            self._fail(f"{self.model_name} couldn't start: {err}")
+        assert process.stdout
+        runner = self.runners[key] = _Runner(process, BufferedByteReceiveStream(process.stdout), errors)
+        specs = [
+            {"name": t.name, "description": t.description, "parameters": t.parameters.model_dump(exclude_none=True)}
+            for t in tools
+        ]
+        with suppress(anyio.BrokenResourceError):
+            # A runner that is already gone says why when it's read.
+            await runner.send({"type": "start", "system": input[0].text, "tools": specs})
+        return runner
+
+    def _fail(self, message: str) -> NoReturn:
+        error = AgentError(message)
+        # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
+        # that answered wrong. So this ends the task, with the error as its outcome.
+        active = sample_active()
+        if active is not None:
+            active.sentinel_failed(error)
+        raise error
+
+    async def end(self, state: TaskState) -> None:
+        """Stops the agent's process for a task, however the task ended."""
+        runner = self.runners.pop(state.store.get(RUNNER), None)
+        if runner is not None:
+            await runner.close()
+
+
+def agent_model(name: str, launch: Launch) -> tuple[Model, AgentModel]:
+    """The agent as Inspect's model, and its API, which ends each task's process.
+
+    Made here and not by name through Inspect, which would write the agent's variables, given to it in `launch`, to the
+    log.
+    """
+    api = cast(Any, _registered)(name, launch)
+    return Model(api, GenerateConfig()), api
+
+
+@modelapi(name="gg-agent")
+def _registered() -> type[ModelAPI]:
+    return AgentModel
