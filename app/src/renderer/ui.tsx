@@ -1,11 +1,17 @@
-import { useState, type ReactNode } from 'react';
-import { UV_INSTALL_URL, type Outcome } from '../shared/api';
+import { type ReactNode, useState } from 'react';
+import { type Outcome, UV_INSTALL_URL } from '../shared/api';
 
 export const api = window.ggEval;
 
 export const formatCount = (n: number): string => n.toLocaleString('en-US');
 
-export function Message({ tone = 'error', children }: { tone?: 'error' | 'warning' | 'info'; children: ReactNode }) {
+export function Message({
+  tone = 'error',
+  children,
+}: {
+  tone?: 'error' | 'warning' | 'info';
+  children: ReactNode;
+}) {
   return (
     <div className={`message message-${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
       {children}
@@ -60,14 +66,22 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 }
 
 export function Loading({ children }: { children: ReactNode }) {
-  return <p className="muted loading">{children}</p>;
+  return (
+    <div className="loading" role="status">
+      <p className="muted">{children}</p>
+      <div className="indeterminate" aria-hidden="true" />
+    </div>
+  );
 }
 
 /** Why Start and Suggest are off while gg-login isn't running. */
 export function LoginDown({ action, onCheck }: { action: string; onCheck: () => void }) {
   return (
     <p className="login-down">
-      <span>{action} needs gg-login, which isn&apos;t running. Start it as the sidebar shows.</span>
+      <span>
+        {action} needs gg-login, which isn&apos;t running. Its start command is under gg-login, at
+        the bottom of the sidebar.
+      </span>
       <button type="button" className="small" onClick={onCheck}>
         Check again
       </button>

@@ -50,8 +50,18 @@ describe('engineArgs', () => {
       '--',
       '--full',
     ]);
-    expect(engineArgs.add(repo, ['ok', '--repo=/etc']).slice(-3)).toEqual(['--', 'ok', '--repo=/etc']);
-    expect(engineArgs.suggest(repo, '--again', false)).toEqual(['suggest', `--repo=${repo}`, '--json', '--', '--again']);
+    expect(engineArgs.add(repo, ['ok', '--repo=/etc']).slice(-3)).toEqual([
+      '--',
+      'ok',
+      '--repo=/etc',
+    ]);
+    expect(engineArgs.suggest(repo, '--again', false)).toEqual([
+      'suggest',
+      `--repo=${repo}`,
+      '--json',
+      '--',
+      '--again',
+    ]);
   });
 
   it('refuses values of the wrong type', () => {
@@ -76,7 +86,16 @@ describe('plainName', () => {
     },
   );
 
-  it.each(['research', 'claude-code', 'simpleqa_verified', 'team/agent', 'a.b:c', 'my agent', '-x', ' padded '])('accepts %j', (value) => {
+  it.each([
+    'research',
+    'claude-code',
+    'simpleqa_verified',
+    'team/agent',
+    'a.b:c',
+    'my agent',
+    '-x',
+    ' padded ',
+  ])('accepts %j', (value) => {
     expect(plainName(value, 'agent')).toBe(value);
   });
 });
@@ -86,15 +105,24 @@ describe('taskCount', () => {
     expect(taskCount(value)).toBe(value);
   });
 
-  it.each([0, -1, 1.5, Number.NaN, Infinity, '5', 'ALL', null, 2_000_000])('refuses %j', (value) => {
-    expect(() => taskCount(value)).toThrow(InvalidArgument);
-  });
+  it.each([0, -1, 1.5, Number.NaN, Infinity, '5', 'ALL', null, 2_000_000])(
+    'refuses %j',
+    (value) => {
+      expect(() => taskCount(value)).toThrow(InvalidArgument);
+    },
+  );
 });
 
 describe('httpsUrl', () => {
   it('opens only https links', () => {
     expect(httpsUrl('https://docs.astral.sh/uv/')).toBe('https://docs.astral.sh/uv/');
-    for (const bad of ['http://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url', 7]) {
+    for (const bad of [
+      'http://example.com',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'not a url',
+      7,
+    ]) {
       expect(() => httpsUrl(bad)).toThrow(InvalidArgument);
     }
   });

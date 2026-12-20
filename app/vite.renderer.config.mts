@@ -20,7 +20,10 @@ const csp: Plugin = {
   transformIndexHtml: (_html, ctx) => [
     {
       tag: 'meta',
-      attrs: { 'http-equiv': 'Content-Security-Policy', content: contentSecurityPolicy(ctx.server !== undefined) },
+      attrs: {
+        'http-equiv': 'Content-Security-Policy',
+        content: contentSecurityPolicy(ctx.server !== undefined),
+      },
       injectTo: 'head-prepend',
     },
   ],

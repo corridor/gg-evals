@@ -28,12 +28,21 @@ GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 npm st
 
 The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
 
+## Look
+
+Colours, spacing and radii come from Corridor's design tokens, copied into `src/renderer/corridor-tokens.css` from `corridor/gg-skills` (Apache-2.0); its header names the commit. Light and dark follow the system setting.
+
+## Licenses
+
+The fonts are DM Sans and Instrument Serif, bundled from `@fontsource/dm-sans` and `@fontsource/instrument-serif` under the SIL Open Font License 1.1, so the page loads nothing from the network. A build writes `licenses.md` next to the page with the license of each library and font it bundles.
+
 ## Checks
 
 ```sh
-npm run lint
+npm run lint        # Biome
 npm run typecheck
 npm test
+npm run format      # lets Biome fix formatting and what it can of the lint
 ```
 
 With `GG_EVAL_ENGINE` set, `npm test` also checks a few names against that engine, offline. `test/percent-fixture.json` holds how Python shows percents; `test/make-percent-fixture.py` remakes it.

@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RepoStore } from '../src/main/repos';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
-import { RepoStore } from '../src/main/repos';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
@@ -31,7 +31,12 @@ let env: Record<string, string> = {};
 
 beforeAll(() => {
   registerIpc({
-    engine: () => ({ file: process.execPath, args: [fake], env: { ...process.env, ...env }, viaUv: false }),
+    engine: () => ({
+      file: process.execPath,
+      args: [fake],
+      env: { ...process.env, ...env },
+      viaUv: false,
+    }),
     repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
     trusted: () => true,
   });
@@ -76,7 +81,11 @@ describe('ipc', () => {
     expect(a.ok).toBe(true);
     expect(b).toBe(a);
     expect(c.ok).toBe(true);
-    expect(starts().map((argv) => argv[0]).sort()).toEqual(['status', 'suggest', 'suggest']);
+    expect(
+      starts()
+        .map((argv) => argv[0])
+        .sort(),
+    ).toEqual(['status', 'suggest', 'suggest']);
     // Once answered, the same question starts an engine again.
     await invoke(CHANNELS.status);
     expect(starts().filter((argv) => argv[0] === 'status')).toHaveLength(2);
@@ -91,7 +100,9 @@ describe('ipc', () => {
       reason: 'busy',
       error: expect.stringContaining('as many engines'),
     });
-    expect(await invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1)).toMatchObject({ reason: 'busy' });
+    expect(await invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1)).toMatchObject({
+      reason: 'busy',
+    });
     for (const outcome of await Promise.all(pending)) expect(outcome.ok).toBe(true);
     expect(starts()).toHaveLength(MAX_ENGINES);
     expect((await invoke(CHANNELS.status)).ok).toBe(true);

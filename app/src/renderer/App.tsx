@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CatalogEntry, FindResult, Outcome, RunResult, Status, SuggestResult, TaskCount } from '../shared/api';
+import type {
+  CatalogEntry,
+  FindResult,
+  Outcome,
+  RunResult,
+  Status,
+  SuggestResult,
+  TaskCount,
+} from '../shared/api';
 import { AgentsView } from './AgentsView';
 import { EvalsView } from './EvalsView';
-import { RepoBar } from './RepoBar';
-import { ResultsView } from './ResultsView';
+import { HomeView } from './HomeView';
 import { RunView } from './RunView';
-import { StatusLine } from './StatusLine';
+import { Sidebar } from './Sidebar';
 import { api, Loading } from './ui';
 
-export type Section = 'agents' | 'evals' | 'run' | 'results';
+export type Section = 'home' | 'agents' | 'evals' | 'run';
 
 export interface SessionRun {
   id: number;
@@ -26,13 +33,6 @@ export interface RunChoice {
   evalId: string | null;
 }
 
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: 'agents', label: 'Agents' },
-  { id: 'evals', label: 'Evals' },
-  { id: 'run', label: 'Run' },
-  { id: 'results', label: 'Results' },
-];
-
 let nextRunId = 1;
 
 /** Suggestions are kept for each agent of each repository. */
@@ -40,13 +40,23 @@ export const suggestKey = (repo: string, agent: string) => JSON.stringify([repo,
 
 const stopped = (outcome: Outcome<unknown>) => !outcome.ok && outcome.reason === 'cancelled';
 
-const failed = (err: unknown): Outcome<never> => ({ ok: false, reason: 'engine', error: String(err) });
+const failed = (err: unknown): Outcome<never> => ({
+  ok: false,
+  reason: 'engine',
+  error: String(err),
+});
 
 // Past this, the first call is taken to be uv installing the engine, and the window says so.
 const SETUP_HINT_MS = 2000;
 
 export function App() {
-  const [section, setSection] = useState<Section>('agents');
+  const [section, setSection] = useState<Section>('home');
+  const mainRef = useRef<HTMLElement>(null);
+  // Each section opens at its top.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section changes.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [section]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
   const [catalog, setCatalog] = useState<Outcome<CatalogEntry[]> | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -135,7 +145,8 @@ export function App() {
   };
 
   const listed = found?.ok ? found.value.listed : [];
-  const agent = choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
+  const agent =
+    choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
   const running = runs.find((r) => r.outcome === null) ?? null;
 
   const startRun = (evalId: string, agentName: string, tasks: TaskCount) => {
@@ -156,7 +167,9 @@ export function App() {
       .run(repo, evalId, agentName, tasks)
       .catch(failed)
       .then((outcome) => {
-        setRuns((list) => list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)));
+        setRuns((list) =>
+          list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
+        );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
       });
   };
@@ -174,7 +187,6 @@ export function App() {
         askingNow.current.delete(key);
         setAsking((all) => {
           const rest = { ...all };
-          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete rest[key];
           return rest;
         });
@@ -191,30 +203,20 @@ export function App() {
 
   return (
     <div className="app">
-      <aside className="sidebar">
-        <div className="brand">gg-eval</div>
-        <nav aria-label="Sections">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`nav-item${section === s.id ? ' active' : ''}`}
-              aria-current={section === s.id ? 'page' : undefined}
-              onClick={() => {
-                setSection(s.id);
-              }}
-            >
-              <span>{s.label}</span>
-              {s.id === 'agents' && listed.length > 0 && <span className="count">{listed.length}</span>}
-              {s.id === 'run' && running && <span className="count">running</span>}
-            </button>
-          ))}
-        </nav>
-        <StatusLine status={status} onCheck={checkStatus} />
-      </aside>
+      <Sidebar
+        section={section}
+        onSection={setSection}
+        repo={repo}
+        recent={recent}
+        onPick={openRepo}
+        onChoose={() => void chooseRepo()}
+        agentCount={listed.length}
+        running={running !== null}
+        status={status}
+        onCheck={checkStatus}
+      />
 
-      <main className="content">
-        <RepoBar repo={repo} recent={recent} onPick={openRepo} onChoose={() => void chooseRepo()} />
+      <main className="content" ref={mainRef}>
         {settingUp && <Loading>Setting up the engine. This happens once.</Loading>}
         {section === 'agents' && (
           <AgentsView
@@ -264,14 +266,19 @@ export function App() {
             hasRepo={repo !== null}
           />
         )}
-        {section === 'results' && (
-          <ResultsView
-            hasRepo={repo !== null}
+        {section === 'home' && (
+          <HomeView
+            repo={repo}
             results={results}
             agents={listed.map((a) => a.name)}
             catalog={catalog?.ok ? catalog.value : []}
             onReload={() => {
               if (repo) loadResults(repo);
+            }}
+            onChoose={() => void chooseRepo()}
+            onSection={setSection}
+            onRun={(name) => {
+              goRun({ agent: name });
             }}
           />
         )}

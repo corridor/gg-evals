@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
-import { UV_INSTALL_URL, type Outcome } from '../shared/api';
+import { type Outcome, UV_INSTALL_URL } from '../shared/api';
 import type { EngineCommand } from './engine-command';
 import { ShapeError } from './parse';
 
@@ -47,8 +47,16 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (pid === undefined) return;
   try {
     if (process.platform === 'win32') {
-      const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-      spawn(taskkill, ['/pid', String(pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+      const taskkill = path.win32.join(
+        process.env.SystemRoot ?? 'C:\\Windows',
+        'System32',
+        'taskkill.exe',
+      );
+      spawn(taskkill, ['/pid', String(pid), '/T', '/F'], {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
     } else {
       process.kill(-pid, signal);
     }
@@ -186,9 +194,14 @@ export function callEngine<T>(
 
 function startFailure<T>(command: EngineCommand, err: unknown): Outcome<T> {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
-  if (code === 'ENOENT' && command.viaUv) return { ok: false, reason: 'uv-missing', error: UV_MISSING };
+  if (code === 'ENOENT' && command.viaUv)
+    return { ok: false, reason: 'uv-missing', error: UV_MISSING };
   const detail = err instanceof Error ? err.message : String(err);
-  return { ok: false, reason: 'engine', error: `The engine couldn't start (${command.file}): ${detail}` };
+  return {
+    ok: false,
+    reason: 'engine',
+    error: `The engine couldn't start (${command.file}): ${detail}`,
+  };
 }
 
 export function interpret<T>(
@@ -214,9 +227,14 @@ export function interpret<T>(
     value = parse(JSON.parse(stdout) as unknown);
   } catch (err) {
     if (code !== 0) return { ok: false, reason: 'engine', error: message || stopped };
-    if (stdout.trim() === '') return { ok: false, reason: 'engine', error: 'The engine printed nothing.' };
+    if (stdout.trim() === '')
+      return { ok: false, reason: 'engine', error: 'The engine printed nothing.' };
     const why = err instanceof ShapeError ? err.message : "it isn't JSON";
-    return { ok: false, reason: 'engine', error: `The engine's answer wasn't what gg-eval expected: ${why}.` };
+    return {
+      ok: false,
+      reason: 'engine',
+      error: `The engine's answer wasn't what gg-eval expected: ${why}.`,
+    };
   }
   // A full answer with a non-zero exit, such as a run where some tasks failed, is still shown, with the message.
   if (code !== 0) return { ok: true, value, warning: message || stopped };

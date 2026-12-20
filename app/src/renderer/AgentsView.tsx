@@ -19,10 +19,15 @@ export function AgentsView(props: Props) {
   const { repo, found, finding } = props;
   if (!repo) {
     return (
-      <section className="view">
-        <h1>Agents</h1>
-        <div className="empty">
-          <p>Choose your repository&apos;s folder. gg-eval looks through it for agents it can run, and only reads files.</p>
+      <section className="view textured">
+        <div className="view-header">
+          <h1 className="display">Agents</h1>
+        </div>
+        <div className="empty card">
+          <p>
+            Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
+            and only reads files.
+          </p>
           <button type="button" className="primary" onClick={props.onChoose}>
             Choose folder…
           </button>
@@ -34,7 +39,7 @@ export function AgentsView(props: Props) {
   return (
     <section className="view">
       <div className="view-header">
-        <h1>Agents</h1>
+        <h1 className="display">Agents</h1>
         <button type="button" onClick={props.onFindAgain} disabled={finding}>
           Find again
         </button>
@@ -46,7 +51,14 @@ export function AgentsView(props: Props) {
   );
 }
 
-function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & { result: FindResult }) {
+function Found({
+  result,
+  selected,
+  onSelect,
+  onAdd,
+  onSuggest,
+  onRun,
+}: Props & { result: FindResult }) {
   const [adding, setAdding] = useState<string[]>([]);
   const [addError, setAddError] = useState<Outcome<null> | null>(null);
 
@@ -62,13 +74,13 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
 
   return (
     <>
-      <h2>Saved in gg-eval.yaml</h2>
+      <h2 className="section-title">Saved in gg-eval.yaml</h2>
       {result.listed.length === 0 ? (
         <p className="muted">None yet. Add one that gg-eval found below.</p>
       ) : (
-        <ul className="rows" role="listbox" aria-label="Saved agents">
+        <div className="rows" role="listbox" aria-label="Saved agents">
           {result.listed.map((a) => (
-            <li
+            <div
               key={a.name}
               role="option"
               aria-selected={selected === a.name}
@@ -107,15 +119,15 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
                   Run an eval
                 </button>
               </div>
-            </li>
+            </div>
           ))}
-        </ul>
+        </div>
       )}
 
       {result.found.length > 0 && (
         <>
           <div className="subheader">
-            <h2>Found</h2>
+            <h2 className="section-title">Found</h2>
             {result.found.length > 1 && (
               <button
                 type="button"
@@ -150,14 +162,16 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
 
       {nothing && (
         <p className="muted">
-          No agents found that gg-eval can run. gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add
-          others to gg-eval.yaml yourself.
+          No agents found that gg-eval can run. gg-eval finds LangGraph, Deep Agents and Claude Code
+          agents so far. Add others to gg-eval.yaml yourself.
         </p>
       )}
 
       {result.outOfReach.length > 0 && (
         <>
-          <h2>Code that builds an agent gg-eval can&apos;t run as it is</h2>
+          <h2 className="section-title">
+            Code that builds an agent gg-eval can&apos;t run as it is
+          </h2>
           <ul className="rows">
             {result.outOfReach.map((o) => (
               <li key={`${o.file}:${String(o.line)}`} className="row">
@@ -171,15 +185,17 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
             ))}
           </ul>
           <p className="muted small-text">
-            To run one, write a function that takes no arguments and returns the agent, then find again.
+            To run one, write a function that takes no arguments and returns the agent, then find
+            again.
           </p>
         </>
       )}
 
       {result.problems.length > 0 && (
         <>
-          <h2>Problems</h2>
+          <h2 className="section-title">Problems</h2>
           {result.problems.map((p, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and problems can repeat.
             <Message key={i} tone="warning">
               <pre className="plain">{p}</pre>
             </Message>
@@ -194,8 +210,8 @@ function AgentText({ agent }: { agent: FoundAgent }) {
   return (
     <div className="row-text">
       <div className="row-title">
-        <span className="name">{agent.name}</span>
-        <span className="tag">{agent.type}</span>
+        <span className="name display">{agent.name}</span>
+        <span className="chip">{agent.type}</span>
       </div>
       {agent.about && <p className="muted">{agent.about}</p>}
     </div>

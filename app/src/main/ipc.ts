@@ -1,11 +1,25 @@
 import os from 'node:os';
-import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import {
+  BrowserWindow,
+  clipboard,
+  dialog,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  shell,
+} from 'electron';
 import type { Outcome } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { engineArgs, httpsUrl, InvalidArgument } from './args';
-import { callEngine, UV_MISSING, type EngineCall } from './engine';
-import { UvMissing, type EngineCommand } from './engine-command';
-import { parseCatalog, parseFind, parseResults, parseRun, parseStatus, parseSuggest } from './parse';
+import { callEngine, type EngineCall, UV_MISSING } from './engine';
+import { type EngineCommand, UvMissing } from './engine-command';
+import {
+  parseCatalog,
+  parseFind,
+  parseResults,
+  parseRun,
+  parseStatus,
+  parseSuggest,
+} from './parse';
 import type { RepoStore } from './repos';
 
 export interface IpcContext {
@@ -33,8 +47,8 @@ const calls = new Map<EngineCall<unknown>, Tracked>();
 /** Calls that a repeat of the same question shares rather than starting another engine. */
 const slots = new Map<string, Promise<Outcome<unknown>>>();
 let currentRun: EngineCall<unknown> | null = null;
-/** Settles when the first engine call after launch does. Until then, short calls get the setup's time. */
-let setup: Promise<unknown> | null = null;
+/** Until the first engine call after launch settles, short calls get the setup's time. */
+let setupStarted = false;
 let setupDone = false;
 /** Log paths that `run` or `results` reported this session: the only ones the window may reveal. */
 const logs = new Set<string>();
@@ -53,7 +67,10 @@ function refuse(reason: 'invalid' | 'busy', error: string): Outcome<never> {
   return { ok: false, reason, error };
 }
 
-const BUSY = refuse('busy', 'gg-eval is already running as many engines as it will at once. Try again in a moment.');
+const BUSY = refuse(
+  'busy',
+  'gg-eval is already running as many engines as it will at once. Try again in a moment.',
+);
 
 interface Options<T> {
   parse?: (doc: unknown) => T;
@@ -70,7 +87,11 @@ function failure(err: unknown): Outcome<never> {
 }
 
 // The engine runs in a neutral folder, never the repository: `--repo` carries the repository's full path.
-function start<T>(ctx: IpcContext, argv: string[], options: Options<T>): EngineCall<T> | Outcome<never> {
+function start<T>(
+  ctx: IpcContext,
+  argv: string[],
+  options: Options<T>,
+): EngineCall<T> | Outcome<never> {
   if (calls.size >= MAX_ENGINES) return BUSY;
   let timeoutMs = options.timeoutMs;
   if (!setupDone && timeoutMs !== undefined) timeoutMs = Math.max(timeoutMs, SETUP);
@@ -80,9 +101,12 @@ function start<T>(ctx: IpcContext, argv: string[], options: Options<T>): EngineC
   } catch (err) {
     return failure(err);
   }
-  setup ??= c.done.finally(() => {
-    setupDone = true;
-  });
+  if (!setupStarted) {
+    setupStarted = true;
+    void c.done.finally(() => {
+      setupDone = true;
+    });
+  }
   return c;
 }
 
@@ -95,7 +119,11 @@ async function track<T>(c: EngineCall<T>, tracked: Tracked): Promise<Outcome<T>>
   }
 }
 
-function call<T>(ctx: IpcContext, args: () => string[], options: Options<T> = {}): Promise<Outcome<T>> {
+function call<T>(
+  ctx: IpcContext,
+  args: () => string[],
+  options: Options<T> = {},
+): Promise<Outcome<T>> {
   let argv: string[];
   try {
     argv = args();
@@ -121,7 +149,10 @@ function call<T>(ctx: IpcContext, args: () => string[], options: Options<T> = {}
 const sameQuestion = (argv: string[]) => {
   const names = argv.indexOf('--');
   const options = names === -1 ? argv : argv.slice(0, names);
-  return JSON.stringify([options.filter((a) => a !== '--again'), names === -1 ? [] : argv.slice(names)]);
+  return JSON.stringify([
+    options.filter((a) => a !== '--again'),
+    names === -1 ? [] : argv.slice(names),
+  ]);
 };
 
 export function registerIpc(ctx: IpcContext): void {
@@ -133,7 +164,9 @@ export function registerIpc(ctx: IpcContext): void {
   };
   const inRepo = <T>(repo: unknown, fn: (repo: string) => Promise<Outcome<T>>) => {
     const allowed = ctx.repos.allowed(repo);
-    return allowed ? fn(allowed) : Promise.resolve(refuse('invalid', 'Choose the repository folder again.'));
+    return allowed
+      ? fn(allowed)
+      : Promise.resolve(refuse('invalid', 'Choose the repository folder again.'));
   };
 
   handle(CHANNELS.status, () =>
@@ -147,7 +180,9 @@ export function registerIpc(ctx: IpcContext): void {
   handle(CHANNELS.chooseRepo, async () => {
     const options = { title: 'Choose your repository', properties: ['openDirectory' as const] };
     const window = BrowserWindow.getFocusedWindow();
-    const picked = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    const picked = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options);
     const folder = picked.filePaths[0];
     if (picked.canceled || folder === undefined) return null;
     return ctx.repos.remember(folder)[0] ?? null;
@@ -155,12 +190,19 @@ export function registerIpc(ctx: IpcContext): void {
 
   handle(CHANNELS.find, (repo) =>
     inRepo(repo, (r) =>
-      call(ctx, () => engineArgs.find(r), { parse: parseFind, timeoutMs: SHORT, leaves: r, slot: sameQuestion }),
+      call(ctx, () => engineArgs.find(r), {
+        parse: parseFind,
+        timeoutMs: SHORT,
+        leaves: r,
+        slot: sameQuestion,
+      }),
     ),
   );
 
   // Not stopped by leaving the repository, so gg-eval.yaml is never left half written.
-  handle(CHANNELS.add, (repo, names) => inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))));
+  handle(CHANNELS.add, (repo, names) =>
+    inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
+  );
 
   handle(CHANNELS.suggest, (repo, agent, again) =>
     inRepo(repo, (r) =>

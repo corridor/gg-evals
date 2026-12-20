@@ -96,7 +96,11 @@ function foundAgent(v: unknown, at: string): FoundAgent {
 
 function outOfReach(v: unknown, at: string): OutOfReach {
   const o = object(v, at);
-  return { file: text(o.file, `${at}.file`), line: count(o.line, `${at}.line`), why: text(o.why, `${at}.why`) };
+  return {
+    file: text(o.file, `${at}.file`),
+    line: count(o.line, `${at}.line`),
+    why: text(o.why, `${at}.why`),
+  };
 }
 
 export function parseFind(doc: unknown): FindResult {
@@ -130,7 +134,8 @@ export function parseSuggest(doc: unknown): SuggestResult {
 }
 
 function fraction(v: unknown, at: string): number {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) fail(at, 'a number from 0 to 1');
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1)
+    fail(at, 'a number from 0 to 1');
   return v;
 }
 
@@ -172,4 +177,5 @@ export function parseRun(doc: unknown, at = ''): RunResult {
   };
 }
 
-export const parseResults = (doc: unknown): RunResult[] => list((v, at) => parseRun(v, at))(doc, 'results');
+export const parseResults = (doc: unknown): RunResult[] =>
+  list((v, at) => parseRun(v, at))(doc, 'results');

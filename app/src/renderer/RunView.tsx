@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_TASKS, FIRST_LOOK, MAX_TASKS, type CatalogEntry, type TaskCount } from '../shared/api';
+import {
+  type CatalogEntry,
+  DEFAULT_TASKS,
+  FIRST_LOOK,
+  MAX_TASKS,
+  type TaskCount,
+} from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
 import { folderName, scoreText } from './format';
 import { RunDetails } from './RunDetails';
@@ -19,24 +25,32 @@ interface Props {
 }
 
 export function RunView(props: Props) {
-  const { repo, agents, catalog, choice, onChoice, runs, running, onStart, loginDown, onCheck } = props;
+  const { repo, agents, catalog, choice, onChoice, runs, running, onStart, loginDown, onCheck } =
+    props;
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(String(DEFAULT_TASKS));
 
   const runnable = catalog.filter((e) => !e.cantRun);
+  const titleOf = (id: string) => catalog.find((e) => e.id === id)?.title ?? id;
   const chosenEval = runnable.find((e) => e.id === choice.evalId) ?? null;
   const n = Number(limit);
   const limitOk = Number.isInteger(n) && n >= 1 && n <= MAX_TASKS;
-  const ready = repo !== null && choice.agent !== null && chosenEval !== null && (all || limitOk) && !running && !loginDown;
+  const ready =
+    repo !== null &&
+    choice.agent !== null &&
+    chosenEval !== null &&
+    (all || limitOk) &&
+    !running &&
+    !loginDown;
 
   return (
-    <section className="view">
+    <section className="view run-view">
       <div className="view-header">
-        <h1>Run</h1>
+        <h1 className="display">Run</h1>
       </div>
 
       <form
-        className="panel run-form"
+        className="card run-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (ready) onStart(chosenEval.id, choice.agent ?? '', all ? 'all' : n);
@@ -125,8 +139,8 @@ export function RunView(props: Props) {
         {!all && !limitOk && <p className="cant-run">Enter a whole number of 1 or more.</p>}
         {all && chosenEval && chosenEval.tasks > FIRST_LOOK && (
           <p className="muted small-text">
-            Every task can take hours and many tokens. A run of a few tasks shows about how many the whole eval would
-            take.
+            Every task can take hours and many tokens. A run of a few tasks shows about how many the
+            whole eval would take.
           </p>
         )}
         <div className="form-actions">
@@ -137,17 +151,17 @@ export function RunView(props: Props) {
         </div>
       </form>
 
-      {running && <Running run={running} open={repo} />}
+      {running && <Running run={running} open={repo} title={titleOf(running.evalId)} />}
 
-      {runs.some((r) => r.outcome !== null) && <h2>This session</h2>}
-      <ul className="results">
+      {runs.some((r) => r.outcome !== null) && <h2 className="section-title">This session</h2>}
+      <ul className="runs">
         {runs
           .filter((r) => r.outcome !== null)
           .map((r, i) => (
             <li key={r.id}>
-              <details className="result" open={i === 0}>
+              <details className="card run" open={i === 0}>
                 <summary>
-                  <RunHeading run={r} open={repo} />
+                  <RunHeading run={r} open={repo} title={titleOf(r.evalId)} />
                 </summary>
                 <RunBody run={r} />
               </details>
@@ -178,7 +192,7 @@ function elsewhere(run: SessionRun, open: string | null) {
   );
 }
 
-function Running({ run, open }: { run: SessionRun; open: string | null }) {
+function Running({ run, open, title }: { run: SessionRun; open: string | null; title: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
@@ -191,16 +205,18 @@ function Running({ run, open }: { run: SessionRun; open: string | null }) {
   }, []);
 
   return (
-    <div className="panel running" role="status">
-      <div>
-        <p className="row-title">
-          <span className="spinner" aria-hidden="true" />
-          Running <span className="name">{run.evalId}</span> on <span className="name">{run.agent}</span>
-          {elsewhere(run, open)}
+    <div className="card running" role="status">
+      <div className="running-text">
+        <p className="eyebrow">Running</p>
+        <h2 className="display">{title}</h2>
+        <p className="muted">
+          on <span className="name">{run.agent}</span>
+          {elsewhere(run, open)} ·{' '}
+          {run.tasks === 'all' ? 'every task' : `${String(run.tasks)} tasks`} ·{' '}
+          <span className="elapsed">{elapsed(now - run.startedAt)}</span>
         </p>
         <p className="muted small-text">
-          {run.tasks === 'all' ? 'Every task' : `${String(run.tasks)} tasks`} · {elapsed(now - run.startedAt)}. A run
-          can take many minutes.
+          The engine says nothing until the run ends, and a run can take many minutes.
         </p>
       </div>
       <button
@@ -213,13 +229,17 @@ function Running({ run, open }: { run: SessionRun; open: string | null }) {
       >
         {stopping ? 'Stopping…' : 'Cancel'}
       </button>
+      <div className="indeterminate" aria-hidden="true" />
     </div>
   );
 }
 
-function RunHeading({ run, open }: { run: SessionRun; open: string | null }) {
+function RunHeading({ run, open, title }: { run: SessionRun; open: string | null; title: string }) {
   const o = run.outcome;
-  const time = new Date(run.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(run.startedAt).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
   let summary = '';
   if (o?.ok) {
     summary = scoreText(o.value);
@@ -229,10 +249,11 @@ function RunHeading({ run, open }: { run: SessionRun; open: string | null }) {
   return (
     <span className="result-heading">
       <span>
-        <span className="name">{run.evalId}</span> on <span className="name">{run.agent}</span>
+        <span className="name">{title}</span> <span className="muted">on</span>{' '}
+        <span className="name">{run.agent}</span>
         {elsewhere(run, open)}
       </span>
-      <span className="muted">
+      <span className="muted small-text">
         {summary} · {time}
       </span>
     </span>

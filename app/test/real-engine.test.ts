@@ -18,7 +18,10 @@ describe.runIf(command)('the real engine', () => {
 
   beforeAll(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-real-'));
-    fs.writeFileSync(path.join(repo, 'gg-eval.yaml'), "agents:\n  - {name: research, type: claude-code, model: claude-sonnet-5-5}\n");
+    fs.writeFileSync(
+      path.join(repo, 'gg-eval.yaml'),
+      'agents:\n  - {name: research, type: claude-code, model: claude-sonnet-5-5}\n',
+    );
   });
 
   afterAll(() => {
@@ -26,17 +29,24 @@ describe.runIf(command)('the real engine', () => {
   });
 
   const error = async (argv: string[], parse?: (doc: unknown) => unknown) => {
-    const out = await callEngine(engine, argv, { cwd: os.homedir(), parse, timeoutMs: 120_000 }).done;
+    const out = await callEngine(engine, argv, { cwd: os.homedir(), parse, timeoutMs: 120_000 })
+      .done;
     return out.ok ? '' : out.error;
   };
 
   it('reads names that look like options as names', async () => {
-    expect(await error(engineArgs.run(repo, '--full', 'research', 1), parseRun)).toMatch(/No eval called --full\./);
-    expect(await error(engineArgs.run(repo, 'simpleqa_verified', '-x', 1), parseRun)).toMatch(/No agent called -x /);
+    expect(await error(engineArgs.run(repo, '--full', 'research', 1), parseRun)).toMatch(
+      /No eval called --full\./,
+    );
+    expect(await error(engineArgs.run(repo, 'simpleqa_verified', '-x', 1), parseRun)).toMatch(
+      /No agent called -x /,
+    );
     expect(await error(engineArgs.suggest(repo, '--again', false), parseSuggest)).toMatch(
       /No agent called --again /,
     );
-    expect(await error(engineArgs.add(repo, ['--repo=/etc']))).toMatch(/agent called --repo=\/etc\./);
+    expect(await error(engineArgs.add(repo, ['--repo=/etc']))).toMatch(
+      /agent called --repo=\/etc\./,
+    );
     expect(await error(engineArgs.add(repo, [' padded ']))).toMatch(/agent called {2}padded \./);
   }, 300_000);
 });

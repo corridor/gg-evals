@@ -11,6 +11,7 @@
 // FAKE_ENGINE_DELAY_MS: how long `run` and `suggest` take (default 0)
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN=off: report gg-login as not running
+// FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ const args = process.argv.slice(2);
 const env = process.env;
 const mode = env.FAKE_ENGINE_MODE ?? 'ok';
 if (env.FAKE_ENGINE_ARGV) fs.writeFileSync(env.FAKE_ENGINE_ARGV, JSON.stringify(args));
-if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify(args) + '\n');
+if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, `${JSON.stringify(args)}\n`);
 
 const dashdash = args.indexOf('--');
 const options = dashdash === -1 ? args : args.slice(0, dashdash);
@@ -30,7 +31,7 @@ const option = (name) => options.find((a) => a.startsWith(`--${name}=`))?.slice(
 const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const print = (doc) => process.stdout.write(JSON.stringify(doc, null, 2) + '\n');
+const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
 
 function state() {
   try {
@@ -56,83 +57,64 @@ const saidAbout = { research: 'Answers research questions from the web, with sou
 // Four entries as the real catalog has them.
 const catalog = [
   {
-    "id": "simpleqa_verified",
-    "title": "SimpleQA Verified",
-    "description": "Short factual questions. Does the agent answer correctly, or say it doesn't know?",
-    "tasks": 1000,
-    "kind": "question",
-    "needs": [],
-    "tags": [
-      "knowledge"
-    ],
-    "source": "https://huggingface.co/datasets/google/simpleqa-verified",
-    "published_grader": "openai/gpt-4.1-2025-04-14",
-    "note": "SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.",
-    "licenses": [
-      "MIT"
-    ],
-    "cant_run": null
+    id: 'simpleqa_verified',
+    title: 'SimpleQA Verified',
+    description:
+      "Short factual questions. Does the agent answer correctly, or say it doesn't know?",
+    tasks: 1000,
+    kind: 'question',
+    needs: [],
+    tags: ['knowledge'],
+    source: 'https://huggingface.co/datasets/google/simpleqa-verified',
+    published_grader: 'openai/gpt-4.1-2025-04-14',
+    note: 'SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.',
+    licenses: ['MIT'],
+    cant_run: null,
   },
   {
-    "id": "browse_comp",
-    "title": "BrowseComp",
-    "description": "Hard questions that take persistent web research to answer.",
-    "tasks": 1266,
-    "kind": "question",
-    "needs": [
-      "web"
-    ],
-    "tags": [
-      "research"
-    ],
-    "source": "https://github.com/openai/simple-evals",
-    "published_grader": "openai/gpt-4.1-2025-04-14",
-    "note": "BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.",
-    "licenses": [
-      "MIT"
-    ],
-    "cant_run": null
+    id: 'browse_comp',
+    title: 'BrowseComp',
+    description: 'Hard questions that take persistent web research to answer.',
+    tasks: 1266,
+    kind: 'question',
+    needs: ['web'],
+    tags: ['research'],
+    source: 'https://github.com/openai/simple-evals',
+    published_grader: 'openai/gpt-4.1-2025-04-14',
+    note: 'BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.',
+    licenses: ['MIT'],
+    cant_run: null,
   },
   {
-    "id": "tau2_retail",
-    "title": "\u03c4\u00b2-bench retail",
-    "description": "Customer service for a shop, following a written policy over many turns with a simulated customer.",
-    "tasks": 114,
-    "kind": "tools",
-    "needs": [],
-    "tags": [
-      "customer-service",
-      "tool-calling"
-    ],
-    "source": "https://github.com/sierra-research/tau2-bench",
-    "published_grader": null,
-    "note": null,
-    "licenses": [
-      "MIT"
-    ],
-    "cant_run": "gg-eval can't run it yet"
+    id: 'tau2_retail',
+    title: '\u03c4\u00b2-bench retail',
+    description:
+      'Customer service for a shop, following a written policy over many turns with a simulated customer.',
+    tasks: 114,
+    kind: 'tools',
+    needs: [],
+    tags: ['customer-service', 'tool-calling'],
+    source: 'https://github.com/sierra-research/tau2-bench',
+    published_grader: null,
+    note: null,
+    licenses: ['MIT'],
+    cant_run: "gg-eval can't run it yet",
   },
   {
-    "id": "terminal_bench_2_1",
-    "title": "Terminal-Bench 2.1",
-    "description": "Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.",
-    "tasks": 89,
-    "kind": "container",
-    "needs": [
-      "docker"
-    ],
-    "tags": [
-      "coding",
-      "terminal"
-    ],
-    "source": "https://github.com/harbor-framework/terminal-bench-2-1",
-    "published_grader": null,
-    "note": null,
-    "licenses": [
-      "Apache-2.0"
-    ],
-    "cant_run": "gg-eval can't run it yet"
-  }
+    id: 'terminal_bench_2_1',
+    title: 'Terminal-Bench 2.1',
+    description:
+      'Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.',
+    tasks: 89,
+    kind: 'container',
+    needs: ['docker'],
+    tags: ['coding', 'terminal'],
+    source: 'https://github.com/harbor-framework/terminal-bench-2-1',
+    published_grader: null,
+    note: null,
+    licenses: ['Apache-2.0'],
+    cant_run: "gg-eval can't run it yet",
+  },
 ];
 
 // The engine's own Wilson interval at 95%.
@@ -142,7 +124,10 @@ function likely(correct, graded) {
   const share = correct / graded;
   const middle = share + (z * z) / (2 * graded);
   const spread = z * Math.sqrt((share * (1 - share)) / graded + (z * z) / (4 * graded * graded));
-  return [Math.max(0, (middle - spread) / (1 + (z * z) / graded)), Math.min(1, (middle + spread) / (1 + (z * z) / graded))];
+  return [
+    Math.max(0, (middle - spread) / (1 + (z * z) / graded)),
+    Math.min(1, (middle + spread) / (1 + (z * z) / graded)),
+  ];
 }
 
 const tasksOf = (evalId) => catalog.find((e) => e.id === evalId)?.tasks ?? 1000;
@@ -162,7 +147,9 @@ function result({ evalId, agent, when, correct, incorrect, notAttempted = 0, err
     eval: evalId,
     agent,
     when,
-    scores: hasNotAttempted ? { correct, incorrect, not_attempted: notAttempted } : { correct, incorrect },
+    scores: hasNotAttempted
+      ? { correct, incorrect, not_attempted: notAttempted }
+      : { correct, incorrect },
     graded,
     likely: likely(correct, graded),
     errors,
@@ -177,19 +164,59 @@ function result({ evalId, agent, when, correct, incorrect, notAttempted = 0, err
         ? null
         : Math.round(((grader_tokens + (agent_tokens ?? 0)) / graded) * eval_tasks),
     eval_tasks,
-    log: path.join(repo, '.gg-eval', 'logs', `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`),
+    log: path.join(
+      repo,
+      '.gg-eval',
+      'logs',
+      `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`,
+    ),
   };
 }
 
-const failed = (agent, n) => `AgentError('${agent} failed: the model returned no answer for task ${String(n)}')`;
+const failed = (agent, n) =>
+  `AgentError('${agent} failed: the model returned no answer for task ${String(n)}')`;
 
 // Runs from before this session, newest first.
 const history = [
-  result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-18T15:20:00+00:00', correct: 12, incorrect: 6, notAttempted: 2 }),
-  result({ evalId: 'browse_comp', agent: 'research', when: '2026-12-17T10:05:00+00:00', correct: 1, incorrect: 3, errors: [failed('research', 3)] }),
-  result({ evalId: 'simpleqa_verified', agent: 'support', when: '2026-12-17T09:30:00+00:00', correct: 0, incorrect: 0, errors: [1, 2, 3].map((n) => failed('support', n)) }),
-  result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-16T09:00:00+00:00', correct: 2, incorrect: 2, notAttempted: 1 }),
-  result({ evalId: 'simpleqa_verified', agent: 'old-bot', when: '2026-11-30T12:00:00+00:00', correct: 3, incorrect: 2 }),
+  result({
+    evalId: 'simpleqa_verified',
+    agent: 'research',
+    when: '2026-12-18T15:20:00+00:00',
+    correct: 12,
+    incorrect: 6,
+    notAttempted: 2,
+  }),
+  result({
+    evalId: 'browse_comp',
+    agent: 'research',
+    when: '2026-12-17T10:05:00+00:00',
+    correct: 1,
+    incorrect: 3,
+    errors: [failed('research', 3)],
+  }),
+  result({
+    evalId: 'simpleqa_verified',
+    agent: 'support',
+    when: '2026-12-17T09:30:00+00:00',
+    correct: 0,
+    incorrect: 0,
+    errors: [1, 2, 3].map((n) => failed('support', n)),
+  }),
+  result({
+    evalId: 'simpleqa_verified',
+    agent: 'research',
+    when: '2026-12-16T09:00:00+00:00',
+    correct: 2,
+    incorrect: 2,
+    notAttempted: 1,
+  }),
+  result({
+    evalId: 'simpleqa_verified',
+    agent: 'old-bot',
+    when: '2026-11-30T12:00:00+00:00',
+    correct: 3,
+    incorrect: 2,
+  }),
 ];
 
 async function answer() {
@@ -200,7 +227,8 @@ async function answer() {
         gg_login: {
           running: env.FAKE_GG_LOGIN !== 'off',
           clis: env.FAKE_GG_LOGIN === 'off' ? [] : ['claude', 'codex'],
-          start: 'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -',
+          start:
+            'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -',
         },
       });
     case 'catalog':
@@ -209,12 +237,20 @@ async function answer() {
       const names = new Set(state().saved);
       return print({
         // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
-        listed: found.filter((a) => names.has(a.name)).map((a) => ({ ...a, about: saidAbout[a.name] ?? null })),
+        listed: found
+          .filter((a) => names.has(a.name))
+          .map((a) => ({ ...a, about: saidAbout[a.name] ?? null })),
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [
-          { file: 'apps/triage/graph.py', line: 42, why: 'Built inside a class, so it needs a function that returns it.' },
+          {
+            file: 'apps/triage/graph.py',
+            line: 42,
+            why: 'Built inside a class, so it needs a function that returns it.',
+          },
         ],
-        problems: ['langgraph.json names a graph "old", but apps/old/graph.py has no variable "graph".'],
+        problems: [
+          'langgraph.json names a graph "old", but apps/old/graph.py has no variable "graph".',
+        ],
       });
     }
     case 'add': {
@@ -223,7 +259,7 @@ async function answer() {
       return;
     }
     case 'results':
-      return print([...state().runs, ...history]);
+      return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
     case 'suggest':
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
@@ -231,7 +267,12 @@ async function answer() {
         model: 'gg-login/claude-sonnet-5-5',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
-          { eval: 'simpleqa_verified', title: 'SimpleQA Verified', reason: 'It answers factual questions.', cant_run: null },
+          {
+            eval: 'simpleqa_verified',
+            title: 'SimpleQA Verified',
+            reason: 'It answers factual questions.',
+            cant_run: null,
+          },
           {
             eval: 'tau2_retail',
             title: '\u03c4\u00b2-bench retail',
@@ -242,12 +283,17 @@ async function answer() {
       });
     case 'run': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
-      const tasks = options.includes('--full') ? tasksOf(positional[0]) : Number(option('limit') ?? 5);
+      const tasks = options.includes('--full')
+        ? tasksOf(positional[0])
+        : Number(option('limit') ?? 5);
       // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
       const errors = option('agent') === 'support' ? [failed('support', tasks)] : [];
       const graded = tasks - errors.length;
       const correct = Math.ceil(graded * 0.6);
-      const incorrect = positional[0] === 'simpleqa_verified' ? Math.floor((graded - correct) / 2) : graded - correct;
+      const incorrect =
+        positional[0] === 'simpleqa_verified'
+          ? Math.floor((graded - correct) / 2)
+          : graded - correct;
       const run = result({
         evalId: positional[0],
         agent: option('agent'),
@@ -282,8 +328,11 @@ switch (mode) {
     break;
   case 'orphan': {
     // Answers and exits, leaving a child that holds the output open.
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] });
-    if (env.FAKE_ENGINE_PIDS) fs.writeFileSync(env.FAKE_ENGINE_PIDS, JSON.stringify([process.pid, child.pid]));
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    if (env.FAKE_ENGINE_PIDS)
+      fs.writeFileSync(env.FAKE_ENGINE_PIDS, JSON.stringify([process.pid, child.pid]));
     child.unref();
     await answer();
     process.exit(0);
@@ -291,12 +340,14 @@ switch (mode) {
   }
   case 'hang': {
     if (env.FAKE_ENGINE_IGNORE_TERM === '1') process.on('SIGTERM', () => {});
-    const ignore = env.FAKE_ENGINE_CHILD_IGNORES_TERM === '1' ? "process.on('SIGTERM', () => {});" : '';
+    const ignore =
+      env.FAKE_ENGINE_CHILD_IGNORES_TERM === '1' ? "process.on('SIGTERM', () => {});" : '';
     // The ids are written once the child is ready, so a test's signal can't arrive before its handler.
     const script = `${ignore} process.stdout.write('ready'); setInterval(() => {}, 1000)`;
     const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'] });
     child.stdout.once('data', () => {
-      if (env.FAKE_ENGINE_PIDS) fs.writeFileSync(env.FAKE_ENGINE_PIDS, JSON.stringify([process.pid, child.pid]));
+      if (env.FAKE_ENGINE_PIDS)
+        fs.writeFileSync(env.FAKE_ENGINE_PIDS, JSON.stringify([process.pid, child.pid]));
     });
     setInterval(() => {}, 1000);
     break;
