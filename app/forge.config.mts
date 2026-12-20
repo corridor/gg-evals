@@ -44,6 +44,9 @@ const config: ForgeConfig = {
     name: 'gg-eval',
     icon,
     appCopyright: 'Copyright © 2026 Corridor',
+    // gg tools live under genguardx.ai (ggskills.genguardx.ai), so the app's id follows it. Changing it
+    // after a release would make macOS treat the app as a different one.
+    appBundleId: 'ai.genguardx.gg-eval',
     appCategoryType: 'public.app-category.developer-tools',
     asar: true,
     // icon.png is the window's icon on Linux, and the About panel's on Linux and Windows.
