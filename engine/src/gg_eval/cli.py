@@ -5,12 +5,15 @@ import sys
 from contextlib import nullcontext, redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import ValidationError
 
 from gg_eval.catalog import Eval, load_catalog
+
+if TYPE_CHECKING:
+    from gg_eval.run import Result
 
 DEFAULT_LIMIT = 5
 FIRST_LOOK = 20
@@ -251,31 +254,14 @@ def run(
         raise typer.Exit(1) from None
 
     if as_json:
-        scores = {"correct": result.correct, "incorrect": result.incorrect}
-        if result.not_attempted is not None:
-            scores["not_attempted"] = result.not_attempted
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
-        return _print_json(
-            {
-                "eval": eval_id,
-                "agent": agent,
-                "scores": scores,
-                "graded": result.graded,
-                "errors": result.errors,
-                "grader": result.grader,
-                "published_grader": result.published_grader,
-                "note": result.note,
-                "agent_tokens": result.agent_tokens,
-                "grader_tokens": result.grader_tokens,
-                "full_run_tokens": result.full_run_tokens,
-                "eval_tasks": result.eval_tasks,
-                "log": result.log,
-            }
-        )
+        return _print_json(_as_json(result))
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
     typer.echo(grades)
+    if result.likely:
+        typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
     if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
     typer.echo(f"Graded by {result.grader}.")
@@ -295,6 +281,57 @@ def run(
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
         raise typer.Exit(1)
+
+
+@app.command()
+def results(repo: Repo = Path("."), as_json: Json = False) -> None:
+    """List the runs so far in your repository, the newest first."""
+    from gg_eval.run import results as past_results
+
+    found = past_results(repo.resolve())
+    if as_json:
+        return _print_json([_as_json(result) for result in found])
+    if not found:
+        typer.echo("No runs yet. `gg-eval run EVAL --agent NAME` makes the first.")
+    rows = [(r.when[:16].replace("T", " "), r.eval, _shown(r.agent), _score(r)) for r in found]
+    widths = [max(len(row[n]) for row in rows) + 2 for n in range(3)] if rows else []
+    for row in rows:
+        typer.echo("".join(f"{cell:<{width}}" for cell, width in zip(row, widths, strict=False)) + row[3])
+
+
+def _score(result: "Result") -> str:
+    score = f"{result.correct} of {result.graded} correct"
+    if result.likely:
+        score += f", likely {result.likely[0]:.0%} to {result.likely[1]:.0%}"
+    return score + (f", {len(result.errors)} failed" if result.errors else "")
+
+
+def _shown(text: str) -> str:
+    """A name from a log, which someone else may have written, as plain text."""
+    return "".join(c if c.isprintable() else "?" for c in text)[:60]
+
+
+def _as_json(result: "Result") -> dict:
+    scores = {"correct": result.correct, "incorrect": result.incorrect}
+    if result.not_attempted is not None:
+        scores["not_attempted"] = result.not_attempted
+    return {
+        "eval": result.eval,
+        "agent": result.agent,
+        "when": result.when,
+        "scores": scores,
+        "graded": result.graded,
+        "likely": list(result.likely) if result.likely else None,
+        "errors": result.errors,
+        "grader": result.grader,
+        "published_grader": result.published_grader,
+        "note": result.note,
+        "agent_tokens": result.agent_tokens,
+        "grader_tokens": result.grader_tokens,
+        "full_run_tokens": result.full_run_tokens,
+        "eval_tasks": result.eval_tasks,
+        "log": result.log,
+    }
 
 
 def start() -> None:
