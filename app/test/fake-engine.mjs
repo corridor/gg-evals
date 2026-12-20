@@ -2,8 +2,9 @@
 // A stand-in for `gg-eval` that answers the app's commands with fixed JSON. Used by the tests, and
 // to try the app without the real engine: GG_EVAL_ENGINE="node test/fake-engine.mjs" npm start
 //
-// FAKE_ENGINE_MODE: ok (default), fail, garbage, empty, bad-shape, partial-run, hang, orphan
+// FAKE_ENGINE_MODE: ok (default), fail, garbage, empty, bad-shape, hang, orphan
 // FAKE_ENGINE_ARGV: a file to write the arguments it got to, as JSON
+// FAKE_ENGINE_LOG: a file to add a line to, with the arguments as JSON, each time it starts
 // FAKE_ENGINE_PIDS: with hang, a file to write its own and its child's process ids to
 // FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
@@ -19,6 +20,7 @@ const args = process.argv.slice(2);
 const env = process.env;
 const mode = env.FAKE_ENGINE_MODE ?? 'ok';
 if (env.FAKE_ENGINE_ARGV) fs.writeFileSync(env.FAKE_ENGINE_ARGV, JSON.stringify(args));
+if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify(args) + '\n');
 
 const dashdash = args.indexOf('--');
 const options = dashdash === -1 ? args : args.slice(0, dashdash);
@@ -48,6 +50,8 @@ const found = [
   { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
   { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
 ];
+
+const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
 // Four entries as the real catalog has them.
 const catalog = [
@@ -143,35 +147,50 @@ function likely(correct, graded) {
 
 const tasksOf = (evalId) => catalog.find((e) => e.id === evalId)?.tasks ?? 1000;
 
-function result({ evalId, agent, when, correct, incorrect, notAttempted, errors = [] }) {
-  const graded = correct + incorrect + notAttempted;
+// Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
+const agentTokens = { research: 2568, 'claude-code': 3104 };
+
+function result({ evalId, agent, when, correct, incorrect, notAttempted = 0, errors = [] }) {
+  // Only SimpleQA Verified lets an agent decline to answer.
+  const hasNotAttempted = evalId === 'simpleqa_verified';
+  const graded = correct + incorrect + (hasNotAttempted ? notAttempted : 0);
+  const perTask = agentTokens[agent];
+  const agent_tokens = perTask === undefined ? null : perTask * graded;
+  const grader_tokens = 26214 * graded;
+  const eval_tasks = tasksOf(evalId);
   return {
     eval: evalId,
     agent,
     when,
-    scores: { correct, incorrect, not_attempted: notAttempted },
+    scores: hasNotAttempted ? { correct, incorrect, not_attempted: notAttempted } : { correct, incorrect },
     graded,
     likely: likely(correct, graded),
     errors,
     grader: 'gg-login/claude-sonnet-5-5',
     published_grader: 'openai/gpt-4.1-2025-04-14',
-    note: 'Graded by another model than the published results, so the scores may differ a little.',
-    agent_tokens: 2568 * graded,
-    grader_tokens: 26214 * graded,
-    full_run_tokens: errors.length || graded >= tasksOf(evalId) ? null : 28_782 * tasksOf(evalId),
-    eval_tasks: tasksOf(evalId),
+    note: catalog.find((e) => e.id === evalId)?.note ?? null,
+    agent_tokens,
+    grader_tokens,
+    // As the engine works it out: nothing to go by when tasks failed, none were graded, or all of them were.
+    full_run_tokens:
+      errors.length || !(graded > 0 && graded < eval_tasks)
+        ? null
+        : Math.round(((grader_tokens + (agent_tokens ?? 0)) / graded) * eval_tasks),
+    eval_tasks,
     log: path.join(repo, '.gg-eval', 'logs', `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`),
   };
 }
 
+const failed = (agent, n) => `AgentError('${agent} failed: the model returned no answer for task ${String(n)}')`;
+
 // Runs from before this session, newest first.
 const history = [
   result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-18T15:20:00+00:00', correct: 12, incorrect: 6, notAttempted: 2 }),
-  result({ evalId: 'browse_comp', agent: 'research', when: '2026-12-17T10:05:00+00:00', correct: 1, incorrect: 4, notAttempted: 0, errors: ['Task 3: the agent timed out after 600 s.'] }),
+  result({ evalId: 'browse_comp', agent: 'research', when: '2026-12-17T10:05:00+00:00', correct: 1, incorrect: 3, errors: [failed('research', 3)] }),
+  result({ evalId: 'simpleqa_verified', agent: 'support', when: '2026-12-17T09:30:00+00:00', correct: 0, incorrect: 0, errors: [1, 2, 3].map((n) => failed('support', n)) }),
   result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-16T09:00:00+00:00', correct: 2, incorrect: 2, notAttempted: 1 }),
-  result({ evalId: 'simpleqa_verified', agent: 'old-bot', when: '2026-11-30T12:00:00+00:00', correct: 3, incorrect: 2, notAttempted: 0 }),
+  result({ evalId: 'simpleqa_verified', agent: 'old-bot', when: '2026-11-30T12:00:00+00:00', correct: 3, incorrect: 2 }),
 ];
-
 
 async function answer() {
   switch (command) {
@@ -189,8 +208,8 @@ async function answer() {
     case 'find': {
       const names = new Set(state().saved);
       return print({
-        // `about` of a saved agent is the person's own description, which they rarely write.
-        listed: found.filter((a) => names.has(a.name)).map((a) => ({ ...a, about: null })),
+        // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
+        listed: found.filter((a) => names.has(a.name)).map((a) => ({ ...a, about: saidAbout[a.name] ?? null })),
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [
           { file: 'apps/triage/graph.py', line: 42, why: 'Built inside a class, so it needs a function that returns it.' },
@@ -209,23 +228,26 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: 'claude-sonnet-5-5',
+        model: 'gg-login/claude-sonnet-5-5',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           { eval: 'simpleqa_verified', title: 'SimpleQA Verified', reason: 'It answers factual questions.', cant_run: null },
           {
-            eval: 'swe_bench_verified',
-            title: 'SWE-bench Verified',
-            reason: 'It edits code in one of its tools.',
-            cant_run: "Needs Docker containers, which gg-eval can't run yet.",
+            eval: 'tau2_retail',
+            title: '\u03c4\u00b2-bench retail',
+            reason: 'It follows a written policy when it uses its tools.',
+            cant_run: "gg-eval can't run it yet",
           },
         ],
       });
     case 'run': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
-      const graded = options.includes('--full') ? tasksOf(positional[0]) : Number(option('limit') ?? 5);
+      const tasks = options.includes('--full') ? tasksOf(positional[0]) : Number(option('limit') ?? 5);
+      // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
+      const errors = option('agent') === 'support' ? [failed('support', tasks)] : [];
+      const graded = tasks - errors.length;
       const correct = Math.ceil(graded * 0.6);
-      const incorrect = Math.floor((graded - correct) / 2);
+      const incorrect = positional[0] === 'simpleqa_verified' ? Math.floor((graded - correct) / 2) : graded - correct;
       const run = result({
         evalId: positional[0],
         agent: option('agent'),
@@ -233,6 +255,7 @@ async function answer() {
         correct,
         incorrect,
         notAttempted: graded - correct - incorrect,
+        errors,
       });
       const s = state();
       keep({ ...s, runs: [run, ...s.runs] });
@@ -256,11 +279,6 @@ switch (mode) {
     break;
   case 'bad-shape':
     print({ listed: 'research' });
-    break;
-  case 'partial-run':
-    await answer();
-    process.stderr.write('2 tasks failed and were not graded. The first: timeout\n');
-    process.exit(1);
     break;
   case 'orphan': {
     // Answers and exits, leaving a child that holds the output open.

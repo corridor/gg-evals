@@ -1,6 +1,18 @@
 import type { RunResult } from '../shared/api';
 
-export const percent = (share: number): string => `${String(Math.round(share * 100))}%`;
+/**
+ * A share as a whole percent, the same as the engine's Python `f"{share:.0%}"`: the share times 100, rounded half
+ * to even on that number's exact value, so 0.625 is 62%, not Math.round's 63%.
+ */
+function wholePercent(share: number): number {
+  const value = share * 100;
+  const below = Math.floor(value);
+  const rest = value - below;
+  if (rest !== 0.5) return rest < 0.5 ? below : below + 1;
+  return below % 2 === 0 ? below : below + 1;
+}
+
+export const percent = (share: number): string => `${String(wholePercent(share))}%`;
 
 export const likelyText = ([low, high]: [number, number]): string => `likely ${percent(low)} to ${percent(high)}`;
 
@@ -48,8 +60,14 @@ export function change(newer: RunResult, older: RunResult): string | null {
   const now = share(newer);
   const before = share(older);
   if (now === null || before === null) return null;
-  const points = Math.round((now - before) * 100);
+  // From the percents shown, so that 67% after 33% reads "up 34 points".
+  const points = wholePercent(now) - wholePercent(before);
   const then = `${percent(before)} on ${shortDate(older.when)}`;
   if (points === 0) return `the same as ${then}`;
   return `${points > 0 ? 'up' : 'down'} ${String(Math.abs(points))} ${Math.abs(points) === 1 ? 'point' : 'points'} from ${then}`;
+}
+
+/** The last part of a folder's path, as a short name for it. */
+export function folderName(p: string): string {
+  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }

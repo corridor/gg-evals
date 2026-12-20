@@ -104,14 +104,22 @@ describe('callEngine', () => {
     expect(out).toEqual({ ok: false, reason: 'engine', error: expect.stringContaining('listed should be a list') });
   });
 
-  it('keeps a full run result that exits non-zero, with its message', async () => {
-    const out = await callEngine(
-      engine({ FAKE_ENGINE_MODE: 'partial-run' }),
-      engineArgs.run('/repo', 'simpleqa_verified', 'research', 5),
-      { cwd: dir, parse: parseRun },
-    ).done;
-    expect(out.ok).toBe(true);
-    expect(out.ok && out.warning).toBe('2 tasks failed and were not graded. The first: timeout');
+  it('reads a run where tasks failed, which exits 0 with them in errors', async () => {
+    const out = await callEngine(engine(), engineArgs.run('/repo', 'browse_comp', 'support', 5), {
+      cwd: dir,
+      parse: parseRun,
+    }).done;
+    expect(out.ok && out.warning).toBeUndefined();
+    expect(out.ok && out.value).toMatchObject({
+      scores: [
+        { name: 'correct', count: 3 },
+        { name: 'incorrect', count: 1 },
+      ],
+      graded: 4,
+      errors: [expect.stringContaining('support failed')],
+      agentTokens: null,
+      fullRunTokens: null,
+    });
   });
 
   it('only needs the exit code for add', async () => {
@@ -203,7 +211,7 @@ describe('callEngine', () => {
     await until(() => !alive(enginePid) && !alive(child), 3000);
   });
 
-  it.skipIf(process.platform === 'win32')('answers when the engine exits but what it started holds the output', async () => {
+  it.skipIf(process.platform === 'win32')('answers, and stops what the engine started, when that holds the output after the engine exits', async () => {
     const pids = path.join(dir, 'pids.json');
     const c = callEngine(engine({ FAKE_ENGINE_MODE: 'orphan', FAKE_ENGINE_PIDS: pids }), engineArgs.status(), {
       cwd: dir,
@@ -213,7 +221,7 @@ describe('callEngine', () => {
     const out = await c.done;
     expect(out.ok && out.value.version).toBe('0.1.0');
     const [, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
-    process.kill(child, 'SIGKILL');
+    await until(() => !alive(child), 3000);
   });
 
   it.skipIf(process.platform === 'win32')('cancel still works after the engine exited', async () => {

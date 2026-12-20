@@ -6,7 +6,7 @@ import { RepoBar } from './RepoBar';
 import { ResultsView } from './ResultsView';
 import { RunView } from './RunView';
 import { StatusLine } from './StatusLine';
-import { api } from './ui';
+import { api, Loading } from './ui';
 
 export type Section = 'agents' | 'evals' | 'run' | 'results';
 
@@ -35,6 +35,16 @@ const SECTIONS: { id: Section; label: string }[] = [
 
 let nextRunId = 1;
 
+/** Suggestions are kept for each agent of each repository. */
+export const suggestKey = (repo: string, agent: string) => JSON.stringify([repo, agent]);
+
+const stopped = (outcome: Outcome<unknown>) => !outcome.ok && outcome.reason === 'cancelled';
+
+const failed = (err: unknown): Outcome<never> => ({ ok: false, reason: 'engine', error: String(err) });
+
+// Past this, the first call is taken to be uv installing the engine, and the window says so.
+const SETUP_HINT_MS = 2000;
+
 export function App() {
   const [section, setSection] = useState<Section>('agents');
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
@@ -45,6 +55,9 @@ export function App() {
   const [finding, setFinding] = useState(false);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
+  const [asking, setAsking] = useState<Record<string, true>>({});
+  const askingNow = useRef(new Set<string>());
+  const [settingUp, setSettingUp] = useState(false);
   const [runs, setRuns] = useState<SessionRun[]>([]);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   // Answers about a repository that is no longer open are dropped.
@@ -63,7 +76,8 @@ export function App() {
   const find = useCallback((folder: string) => {
     setFinding(true);
     void api.find(folder).then((outcome) => {
-      if (openFolder.current !== folder) return;
+      // A find that was stopped because the person left the repository says nothing about it.
+      if (openFolder.current !== folder || stopped(outcome)) return;
       setFound(outcome);
       setFinding(false);
     });
@@ -72,7 +86,7 @@ export function App() {
   const loadResults = useCallback((folder: string) => {
     setResults(null);
     void api.results(folder).then((outcome) => {
-      if (openFolder.current === folder) setResults(outcome);
+      if (openFolder.current === folder && !stopped(outcome)) setResults(outcome);
     });
   }, []);
 
@@ -83,7 +97,6 @@ export function App() {
       openFolder.current = folder;
       setRepo(folder);
       setFound(null);
-      setSuggestions({});
       setChoice({ agent: null, evalId: null });
       find(folder);
       loadResults(folder);
@@ -92,12 +105,25 @@ export function App() {
   );
 
   useEffect(() => {
-    void api.status().then(setStatus);
-    void api.catalog().then(setCatalog);
-    void api.recentRepos().then((list) => {
-      setRecent(list);
-      if (list[0] !== undefined) openRepo(list[0]);
+    let answered = false;
+    const hint = setTimeout(() => {
+      if (!answered) setSettingUp(true);
+    }, SETUP_HINT_MS);
+    // The first engine call may set the engine up, so the others wait for it rather than each waiting on uv.
+    void api.status().then((outcome) => {
+      answered = true;
+      clearTimeout(hint);
+      setSettingUp(false);
+      setStatus(outcome);
+      void api.catalog().then(setCatalog);
+      void api.recentRepos().then((list) => {
+        setRecent(list);
+        if (list[0] !== undefined) openRepo(list[0]);
+      });
     });
+    return () => {
+      clearTimeout(hint);
+    };
   }, [openRepo]);
 
   const chooseRepo = async () => {
@@ -128,7 +154,7 @@ export function App() {
     setRuns((list) => [entry, ...list]);
     void api
       .run(repo, evalId, agentName, tasks)
-      .catch((err: unknown): Outcome<RunResult> => ({ ok: false, reason: 'engine', error: String(err) }))
+      .catch(failed)
       .then((outcome) => {
         setRuns((list) => list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)));
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
@@ -136,12 +162,27 @@ export function App() {
   };
 
   const suggest = (agentName: string, again: boolean) => {
-    if (!repo) return Promise.resolve();
-    return api.suggest(repo, agentName, again).then((outcome) => {
-      if (openFolder.current !== repo) return;
-      setSuggestions((all) => ({ ...all, [agentName]: outcome }));
-    });
+    if (!repo) return;
+    const key = suggestKey(repo, agentName);
+    if (askingNow.current.has(key)) return;
+    askingNow.current.add(key);
+    setAsking((all) => ({ ...all, [key]: true }));
+    void api
+      .suggest(repo, agentName, again)
+      .catch(failed)
+      .then((outcome) => {
+        askingNow.current.delete(key);
+        setAsking((all) => {
+          const rest = { ...all };
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+          delete rest[key];
+          return rest;
+        });
+        if (!stopped(outcome)) setSuggestions((all) => ({ ...all, [key]: outcome }));
+      });
   };
+
+  const loginDown = status?.ok === true && !status.value.ggLogin.running;
 
   const goRun = (next: Partial<RunChoice>) => {
     setChoice((c) => ({ ...c, ...next }));
@@ -174,6 +215,7 @@ export function App() {
 
       <main className="content">
         <RepoBar repo={repo} recent={recent} onPick={openRepo} onChoose={() => void chooseRepo()} />
+        {settingUp && <Loading>Setting up the engine. This happens once.</Loading>}
         {section === 'agents' && (
           <AgentsView
             repo={repo}
@@ -211,8 +253,11 @@ export function App() {
             onAgent={(name) => {
               setChoice((c) => ({ ...c, agent: name }));
             }}
-            suggestions={agent ? (suggestions[agent] ?? null) : null}
+            suggestions={repo && agent ? (suggestions[suggestKey(repo, agent)] ?? null) : null}
+            asking={repo !== null && agent !== null && asking[suggestKey(repo, agent)] === true}
             onSuggest={suggest}
+            loginDown={loginDown}
+            onCheck={checkStatus}
             onRun={(evalId) => {
               goRun({ evalId });
             }}
@@ -242,6 +287,8 @@ export function App() {
             runs={runs}
             running={running}
             onStart={startRun}
+            loginDown={loginDown}
+            onCheck={checkStatus}
           />
         )}
       </main>

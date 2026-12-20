@@ -45,7 +45,7 @@ export function RunDetails({ result: r }: { result: RunResult }) {
           Agent {r.agentTokens === null ? 'not reported' : formatCount(r.agentTokens)}, grader{' '}
           {formatCount(r.graderTokens)}
         </dd>
-        {r.fullRunTokens !== null && (
+        {r.fullRunTokens !== null && r.fullRunTokens > 0 && (
           <>
             <dt>All {formatCount(r.evalTasks)} tasks</dt>
             <dd>

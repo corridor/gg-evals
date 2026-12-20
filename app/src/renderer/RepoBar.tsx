@@ -1,6 +1,4 @@
-function folderName(p: string): string {
-  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-}
+import { folderName } from './format';
 
 interface Props {
   repo: string | null;

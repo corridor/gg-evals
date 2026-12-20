@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
-import { Failure, formatCount, LinkButton, Loading } from './ui';
+import { Failure, formatCount, LinkButton, Loading, LoginDown } from './ui';
 
 interface Props {
   catalog: Outcome<CatalogEntry[]> | null;
@@ -9,7 +9,11 @@ interface Props {
   agent: string | null;
   onAgent: (name: string) => void;
   suggestions: Outcome<SuggestResult> | null;
-  onSuggest: (agent: string, again: boolean) => Promise<void>;
+  /** Whether this agent's suggestions are being asked for now. */
+  asking: boolean;
+  onSuggest: (agent: string, again: boolean) => void;
+  loginDown: boolean;
+  onCheck: () => void;
   onRun: (evalId: string) => void;
   hasRepo: boolean;
 }
@@ -113,14 +117,10 @@ export function EvalsView(props: Props) {
   );
 }
 
-function Suggest({ agents, agent, onAgent, suggestions, onSuggest, onRun, hasRepo }: Props) {
-  const [asking, setAsking] = useState(false);
-
-  const ask = async (again: boolean) => {
-    if (!agent) return;
-    setAsking(true);
-    await onSuggest(agent, again);
-    setAsking(false);
+function Suggest(props: Props) {
+  const { agents, agent, onAgent, suggestions, asking, onSuggest, onRun, hasRepo, loginDown, onCheck } = props;
+  const ask = (again: boolean) => {
+    if (agent) onSuggest(agent, again);
   };
 
   return (
@@ -147,16 +147,29 @@ function Suggest({ agents, agent, onAgent, suggestions, onSuggest, onRun, hasRep
               </option>
             ))}
           </select>
-          <button type="button" disabled={!agent || asking} onClick={() => void ask(false)}>
+          <button
+            type="button"
+            disabled={!agent || asking || loginDown}
+            onClick={() => {
+              ask(false);
+            }}
+          >
             Suggest
           </button>
           {suggestions?.ok && (
-            <button type="button" disabled={asking} onClick={() => void ask(true)}>
+            <button
+              type="button"
+              disabled={asking || loginDown}
+              onClick={() => {
+                ask(true);
+              }}
+            >
               Suggest again
             </button>
           )}
         </div>
       )}
+      {hasRepo && agents.length > 0 && loginDown && <LoginDown action="Suggest" onCheck={onCheck} />}
       {agent && !suggestions && !asking && (
         <p className="muted small-text">
           Suggest shows up to 8 of this agent&apos;s files, such as its code and README, to your Claude Code or Codex

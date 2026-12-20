@@ -26,7 +26,7 @@ GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 npm st
 
 `test/fake-engine.mjs` lists the other settings it reads. Its catalog and results have the real engine's shapes.
 
-The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. A run has no limit, and Cancel stops it.
+The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
 
 ## Checks
 
@@ -35,6 +35,8 @@ npm run lint
 npm run typecheck
 npm test
 ```
+
+With `GG_EVAL_ENGINE` set, `npm test` also checks a few names against that engine, offline. `test/percent-fixture.json` holds how Python shows percents; `test/make-percent-fixture.py` remakes it.
 
 ## Package it
 

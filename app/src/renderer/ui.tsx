@@ -62,3 +62,15 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 export function Loading({ children }: { children: ReactNode }) {
   return <p className="muted loading">{children}</p>;
 }
+
+/** Why Start and Suggest are off while gg-login isn't running. */
+export function LoginDown({ action, onCheck }: { action: string; onCheck: () => void }) {
+  return (
+    <p className="login-down">
+      <span>{action} needs gg-login, which isn&apos;t running. Start it as the sidebar shows.</span>
+      <button type="button" className="small" onClick={onCheck}>
+        Check again
+      </button>
+    </p>
+  );
+}

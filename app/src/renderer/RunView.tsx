@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_TASKS, FIRST_LOOK, MAX_TASKS, type CatalogEntry, type TaskCount } from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
-import { scoreText } from './format';
+import { folderName, scoreText } from './format';
 import { RunDetails } from './RunDetails';
-import { api, Failure, formatCount, Message } from './ui';
+import { api, Failure, formatCount, LoginDown, Message } from './ui';
 
 interface Props {
   repo: string | null;
@@ -14,9 +14,12 @@ interface Props {
   runs: SessionRun[];
   running: SessionRun | null;
   onStart: (evalId: string, agent: string, tasks: TaskCount) => void;
+  loginDown: boolean;
+  onCheck: () => void;
 }
 
-export function RunView({ repo, agents, catalog, choice, onChoice, runs, running, onStart }: Props) {
+export function RunView(props: Props) {
+  const { repo, agents, catalog, choice, onChoice, runs, running, onStart, loginDown, onCheck } = props;
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(String(DEFAULT_TASKS));
 
@@ -24,7 +27,7 @@ export function RunView({ repo, agents, catalog, choice, onChoice, runs, running
   const chosenEval = runnable.find((e) => e.id === choice.evalId) ?? null;
   const n = Number(limit);
   const limitOk = Number.isInteger(n) && n >= 1 && n <= MAX_TASKS;
-  const ready = repo !== null && choice.agent !== null && chosenEval !== null && (all || limitOk) && !running;
+  const ready = repo !== null && choice.agent !== null && chosenEval !== null && (all || limitOk) && !running && !loginDown;
 
   return (
     <section className="view">
@@ -130,10 +133,11 @@ export function RunView({ repo, agents, catalog, choice, onChoice, runs, running
           <button type="submit" className="primary" disabled={!ready}>
             Start
           </button>
+          {loginDown && <LoginDown action="Running an eval" onCheck={onCheck} />}
         </div>
       </form>
 
-      {running && <Running run={running} />}
+      {running && <Running run={running} open={repo} />}
 
       {runs.some((r) => r.outcome !== null) && <h2>This session</h2>}
       <ul className="results">
@@ -143,7 +147,7 @@ export function RunView({ repo, agents, catalog, choice, onChoice, runs, running
             <li key={r.id}>
               <details className="result" open={i === 0}>
                 <summary>
-                  <RunHeading run={r} />
+                  <RunHeading run={r} open={repo} />
                 </summary>
                 <RunBody run={r} />
               </details>
@@ -160,7 +164,21 @@ function elapsed(ms: number): string {
   return m > 0 ? `${String(m)} min ${String(s % 60)} s` : `${String(s)} s`;
 }
 
-function Running({ run }: { run: SessionRun }) {
+/** " in other-repo", for a run in a repository other than the open one. */
+function elsewhere(run: SessionRun, open: string | null) {
+  if (run.repo === open) return null;
+  return (
+    <>
+      {' '}
+      in{' '}
+      <span className="name" title={run.repo}>
+        {folderName(run.repo)}
+      </span>
+    </>
+  );
+}
+
+function Running({ run, open }: { run: SessionRun; open: string | null }) {
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
@@ -178,6 +196,7 @@ function Running({ run }: { run: SessionRun }) {
         <p className="row-title">
           <span className="spinner" aria-hidden="true" />
           Running <span className="name">{run.evalId}</span> on <span className="name">{run.agent}</span>
+          {elsewhere(run, open)}
         </p>
         <p className="muted small-text">
           {run.tasks === 'all' ? 'Every task' : `${String(run.tasks)} tasks`} · {elapsed(now - run.startedAt)}. A run
@@ -198,7 +217,7 @@ function Running({ run }: { run: SessionRun }) {
   );
 }
 
-function RunHeading({ run }: { run: SessionRun }) {
+function RunHeading({ run, open }: { run: SessionRun; open: string | null }) {
   const o = run.outcome;
   const time = new Date(run.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   let summary = '';
@@ -211,6 +230,7 @@ function RunHeading({ run }: { run: SessionRun }) {
     <span className="result-heading">
       <span>
         <span className="name">{run.evalId}</span> on <span className="name">{run.agent}</span>
+        {elsewhere(run, open)}
       </span>
       <span className="muted">
         {summary} · {time}

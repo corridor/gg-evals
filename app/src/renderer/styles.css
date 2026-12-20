@@ -386,6 +386,14 @@ input.limit {
   min-width: 0;
 }
 
+.login-down {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .cant-run {
   color: var(--danger);
 }
@@ -436,6 +444,9 @@ label.inline {
 
 .form-actions {
   margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
 .empty {

@@ -144,6 +144,8 @@ export function callEngine<T>(
       return;
     }
     drainTimer = setTimeout(() => {
+      // Whatever still holds the output was started by the engine and has no one left to answer to.
+      signalGroup(child, 'SIGKILL');
       child.stdout?.destroy();
       child.stderr?.destroy();
       answer(code, signal);

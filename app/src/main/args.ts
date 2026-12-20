@@ -7,16 +7,16 @@ const MAX_NAME = 200;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-/** An eval id or agent name: plain text that the engine can't read as an option. */
+/**
+ * An eval id or agent name. A name like "-x" is fine: every command puts names after `--` or in `--agent=`,
+ * where the engine can't read them as options.
+ */
 export function plainName(value: unknown, what: string): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new InvalidArgument(`The ${what} is missing.`);
   }
-  if (value.length > MAX_NAME || CONTROL.test(value) || value !== value.trim()) {
+  if (value.length > MAX_NAME || CONTROL.test(value)) {
     throw new InvalidArgument(`The ${what} isn't a plain name.`);
-  }
-  if (value.startsWith('-')) {
-    throw new InvalidArgument(`The ${what} can't start with "-".`);
   }
   return value;
 }
