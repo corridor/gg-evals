@@ -126,7 +126,7 @@ TASKS = {
 }
 
 # For the logs of runs made before results were kept beside them. The logs of a full run of the largest question eval
-# here are a few megabytes, but τ²-bench keeps its database in each task's log, about 18 MB a task.
+# here are a few megabytes, but tau2-bench keeps its database in each task's log, about 18 MB a task.
 MOST_LOG_BYTES = 200_000_000
 
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json.
@@ -287,7 +287,7 @@ def run(
             log_dir=str(store.folder(repo, "logs")),
             display="none",
             metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
-            # The tasks are read back one at a time below. A τ²-bench task's log is about 18 MB.
+            # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
             log_header_only=True,
         )
     except PrerequisiteError as err:

@@ -7,6 +7,7 @@ import sys
 import time
 import zipfile
 from dataclasses import replace
+from pathlib import Path
 
 import anyio
 import pytest
@@ -145,6 +146,12 @@ def fails_later(tools, system_prompt):
 
     outer = StateGraph(MessagesState).add_node("check", check).add_node("graph", graph)
     return outer.add_edge(START, "check").add_edge("check", "graph").compile()
+
+def says_tau(tools, system_prompt):
+    def agent(state):
+        raise RuntimeError("Not in \u03c4\u00b2-bench")
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
 def tells_its_key(tools, system_prompt):
     def agent(state):
@@ -299,7 +306,15 @@ def started(monkeypatch):
 
     monkeypatch.setattr(anyio, "open_process", recorded)
     yield processes
-    assert all(p.returncode is not None for p in processes)
+
+    def running():
+        return [p for p in processes if p.returncode is None and alive(p.pid)]
+
+    # On Windows, an ended process can take a moment to be gone.
+    began = time.monotonic()
+    while running() and time.monotonic() - began < 5:
+        time.sleep(0.05)
+    assert not running()
 
 
 @pytest.fixture
@@ -309,7 +324,7 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "deep.py").write_text(DEEP)
     (tmp_path / "plain.py").write_text(PLAIN)
     python = f"python: '{sys.executable}'"
-    graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key"]
+    graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau"]
     plain = [
         "make_chat",
         "make_async_chat",
@@ -694,7 +709,8 @@ def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
     result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
     assert "1 tasks failed and were not graded" in result.output
-    assert "make_chat couldn't start: embedded null byte" in result.output
+    # "byte" or "character", by the system.
+    assert "make_chat couldn't start: embedded null" in result.output
 
 
 @pytest.mark.parametrize(
@@ -725,3 +741,45 @@ def test_a_grader_that_cant_be_made_is_an_error_in_plain_words(repo, model, why)
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
     assert why in result.output
+
+
+@pytest.fixture
+def cp1252(monkeypatch):
+    """The system's encoding as it often is on Windows: cp1252, which has no τ.
+
+    Inspect writes each error's traceback to a file in the system's encoding, and the eval prints its model's errors.
+    """
+    import locale
+    from functools import partial
+
+    import inspect_ai._util.rich
+
+    monkeypatch.setattr(inspect_ai._util.rich, "open", partial(open, encoding="cp1252"), raising=False)
+    monkeypatch.setattr(locale, "getencoding", lambda: "cp1252")
+    return CliRunner(charset="cp1252")
+
+
+def test_an_agent_that_hangs_is_stopped_where_the_encoding_is_cp1252(repo, monkeypatch, cp1252):
+    monkeypatch.setattr(agent_model, "TURN_TIMEOUT_S", 1)
+    monkeypatch.setattr(agent_model, "END_WAIT_S", 0.1)
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", "make_hanging_chat"]
+    result = cp1252.invoke(app, [*args, "--user-model", "customer/one-turn", "--limit", "1"])
+    assert result.exit_code == 1
+    assert "make_hanging_chat took longer than 1 seconds to answer." in result.output
+
+
+def test_an_agents_error_is_kept_as_it_was_where_the_encoding_is_cp1252(repo, cp1252):
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", "says_tau", "--json"]
+    result = cp1252.invoke(app, [*args, "--user-model", "customer/one-turn", "--limit", "1"])
+    run = json.loads(result.stdout)
+    assert "RuntimeError: Not in \u03c4\u00b2-bench" in run["errors"][0]
+    kept = repo / ".gg-eval/results" / f"{Path(run['log']).stem}.json"
+    assert json.loads(kept.read_text(encoding="utf-8"))["errors"] == run["errors"]
+
+
+def test_code_that_shows_in_a_tasks_traceback_is_ascii():
+    """Inspect writes each task error's traceback, with lines of the code around each step, in the system's encoding."""
+    import gg_eval
+
+    for name in ("agent_model.py", "agents.py", "run.py"):
+        (Path(gg_eval.__file__).parent / name).read_text(encoding="utf-8").encode("ascii")

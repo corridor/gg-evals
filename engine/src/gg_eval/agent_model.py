@@ -8,6 +8,7 @@ would be sent. See python_runner.py for how the two sides talk.
 import asyncio
 import contextvars
 import json
+import locale
 import math
 import os
 import signal
@@ -99,8 +100,17 @@ class _Runner:
             with suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.process.pid, signal.SIGKILL)
         if self.process.returncode is None:
-            self.process.kill()
+            with suppress(ProcessLookupError):
+                self.process.kill()
+        with anyio.move_on_after(END_WAIT_S):
+            await self.process.wait()
         await self.process.aclose()
+        # anyio leaves the process's transport to the garbage collector, which on Windows then complains about its
+        # pipes, closed by then. Closed here, it is let go of on the next turn of the event loop.
+        transport = getattr(getattr(self.process, "_process", None), "_transport", None)
+        if transport is not None:
+            transport.close()
+            await anyio.lowlevel.checkpoint()
         self.errors.close()
 
 
@@ -199,7 +209,7 @@ class AgentModel(ModelAPI):
         return runner
 
     def _fail(self, message: str) -> NoReturn:
-        error = AgentError(message)
+        error = _Failed(message)
         # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
         # that answered wrong. So this ends the task, with the error as its outcome.
         active = sample_active()
@@ -214,11 +224,33 @@ class AgentModel(ModelAPI):
             await runner.close()
 
 
+class _Failed(AgentError):
+    """An error whose text can be written in the system's encoding, and whose `message`, which Inspect logs in place
+    of the error's repr, is the text as it was."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(_printable(text))
+        self.message = repr(AgentError(text))
+
+
+def _printable(text: str) -> str:
+    """The text, with what the system's own encodings can't write escaped, as \\u03c4.
+
+    The eval prints its model's errors, and Inspect writes each error's traceback to a file, both in the system's
+    encoding, which on Windows is often cp1252. A character that can't be written there ends the whole run.
+    """
+    own = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+    for encoding in {own, getattr(sys.stdout, "encoding", None) or own, getattr(sys.stderr, "encoding", None) or own}:
+        with suppress(LookupError):
+            text = text.encode(encoding, "backslashreplace").decode(encoding)
+    return text
+
+
 async def _apart[T](work: Coroutine[Any, Any, T]) -> T:
     """Does the work in a task that can't reach the task it's for.
 
     A deadline's timer stays in the event loop until its time, even once it is cancelled, and keeps what the task that
-    set it could reach, its store included. In τ²-bench that is two copies of the eval's database, about 60 MB, for
+    set it could reach, its store included. In tau2-bench that is two copies of the eval's database, about 60 MB, for
     each task that has ended, until gg-eval's 10-minute deadline for its last turn comes.
     """
     return await asyncio.get_running_loop().create_task(work, context=contextvars.Context())
