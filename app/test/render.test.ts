@@ -350,8 +350,8 @@ describe('Sidebar', () => {
 });
 
 describe('findings from the review of the screens for results', () => {
-  // Only the buttons' own tags are kept, to tell a button from a sentence.
-  const pairPage = (agents: string[]) =>
+  // The text of each button, to tell a button from a sentence.
+  const pairButtons = (agents: string[]) =>
     renderToStaticMarkup(
       createElement(ResultsView, {
         repo: '/repo',
@@ -366,11 +366,14 @@ describe('findings from the review of the screens for results', () => {
         onCompose: () => {},
         onOpenRun: () => {},
       }),
-    ).replace(/<(?!\/?button)[^>]+>/g, '');
+    )
+      .split('<button')
+      .slice(1)
+      .map((part) => text(`<x${part.split('</button>')[0]}`).trim());
 
   it('offers Run it again only for an agent that is still saved', () => {
-    expect(pairPage(['support'])).toMatch(/Run it again<\/button>/);
-    expect(pairPage(['research'])).not.toMatch(/Run it again<\/button>/);
+    expect(pairButtons(['support'])).toContain('Run it again');
+    expect(pairButtons(['research'])).not.toContain('Run it again');
   });
 
   it('draws the overlap in each lane, where the ranges are', () => {
