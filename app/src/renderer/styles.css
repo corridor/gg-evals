@@ -280,6 +280,7 @@ button.link:hover:not(:disabled) {
 }
 
 select,
+input[type="text"],
 input[type="search"],
 input[type="number"] {
   height: var(--c-control-height-md);
@@ -653,6 +654,19 @@ input.limit {
   color: var(--text-low);
 }
 
+.form-grid > label[for="run-customer"] {
+  align-self: start;
+  padding-top: 6px;
+}
+
+.customer input {
+  width: 100%;
+}
+
+.customer p {
+  margin: var(--c-space-2) 0 0;
+}
+
 .tasks {
   display: flex;
   gap: var(--c-space-7);
@@ -721,10 +735,187 @@ label.inline {
 
 .range {
   position: relative;
+  margin: var(--c-space-3) 0;
+}
+
+.range-track {
+  position: relative;
   height: 6px;
   border-radius: var(--c-radius-pill);
   background: var(--app-track);
-  margin: var(--c-space-3) 0;
+}
+
+/* Room under the track for the ticks of published scores. */
+.range-with-published {
+  padding-bottom: 11px;
+}
+
+.published-rug {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8px;
+}
+
+.published-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-low);
+  opacity: 0.75;
+  transition: background var(--quick) var(--ease);
+}
+
+.published-tick.active {
+  background: var(--text-high);
+  opacity: 1;
+}
+
+/* Where the pointer finds a tick, or a few too close to tell apart. Wider than the ticks, and invisible. */
+.published-hit {
+  position: absolute;
+  top: -5px;
+  bottom: -4px;
+}
+
+.published-card-place {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 10;
+}
+
+.published-card {
+  width: max-content;
+  max-width: 320px;
+  padding: var(--c-space-4) var(--c-space-5);
+  background: var(--app-card);
+  border: 1px solid var(--outline-medium);
+  border-radius: var(--c-radius-lg);
+  box-shadow: var(--shadow-card);
+  font-size: var(--font-size-12);
+  line-height: 1.45;
+  color: var(--text-medium);
+  text-align: left;
+  white-space: normal;
+  /* It lies over the rows below, which the pointer must still reach. */
+  pointer-events: none;
+}
+
+.published-card p {
+  margin: 0;
+}
+
+.published-card-entry + .published-card-entry {
+  margin-top: var(--c-space-3);
+  padding-top: var(--c-space-3);
+  border-top: 1px solid var(--app-line);
+}
+
+.published-card-who {
+  color: var(--text-high);
+}
+
+.published-card-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.published-card-read {
+  color: var(--text-low);
+}
+
+/* The list of published scores under a bar, best first. */
+
+.published {
+  margin-top: var(--c-space-6);
+  max-width: 680px;
+}
+
+.published-caption {
+  margin: 0 0 var(--c-space-3);
+  font-size: var(--font-size-12);
+  color: var(--text-low);
+}
+
+.published-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--app-line);
+}
+
+.published-list li {
+  position: relative;
+  border-bottom: 1px solid var(--app-line);
+}
+
+.published-row {
+  display: grid;
+  /* Fixed outer columns, so every row's setup starts at the same place. */
+  grid-template-columns: 52px minmax(96px, 1fr) minmax(0, 2fr) 120px;
+  align-items: baseline;
+  gap: var(--c-space-5);
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: var(--c-space-3) var(--c-space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.published-score {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.published-setup,
+.published-source {
+  font-size: var(--font-size-12);
+  color: var(--text-low);
+}
+
+.published-source {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* A card is narrow: the row opens its source all the same, and its hover card names it. */
+.eval-published .published-row {
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--c-space-4);
+}
+
+.eval-published .published-source {
+  display: none;
+}
+
+.published-row:hover:not(:disabled),
+.published-list li.active .published-row {
+  background: var(--surface-hover);
+}
+
+.published-list li.active .published-setup,
+.published-list li.active .published-source {
+  color: var(--text-medium);
+}
+
+.published-row-card {
+  position: absolute;
+  left: 70px;
+  top: calc(100% - 2px);
+  z-index: 10;
+}
+
+.published-note {
+  margin: var(--c-space-4) 0 0;
+  font-size: var(--font-size-12);
+  color: var(--text-low);
 }
 
 .range-band {
@@ -1092,6 +1283,24 @@ label.inline {
   margin-top: var(--c-space-1);
 }
 
+.eval-published {
+  align-self: stretch;
+  margin-top: var(--c-space-2);
+}
+
+.eval-published-summary {
+  font-size: var(--font-size-12);
+  color: var(--text-medium);
+}
+
+.eval-published .range {
+  margin-top: var(--c-space-5);
+}
+
+.eval-published .published {
+  margin-top: var(--c-space-4);
+}
+
 .eval-card-foot {
   margin-top: auto;
   padding-top: var(--c-space-4);
@@ -1211,6 +1420,9 @@ label.inline {
 
 .hero .range {
   max-width: 520px;
+}
+
+.hero .range-track {
   height: 8px;
 }
 
@@ -1270,6 +1482,7 @@ label.inline {
     animation: none;
   }
 
+  .published-tick,
   .progress-fill {
     transition: none;
   }

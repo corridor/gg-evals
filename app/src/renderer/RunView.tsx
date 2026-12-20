@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   type CatalogEntry,
+  customerModelProblem,
   DEFAULT_TASKS,
   FIRST_LOOK,
+  MAX_MODEL_NAME,
   MAX_TASKS,
   type TaskCount,
 } from '../shared/api';
@@ -20,7 +22,7 @@ interface Props {
   onChoice: (next: Partial<RunChoice>) => void;
   runs: SessionRun[];
   running: SessionRun | null;
-  onStart: (evalId: string, agent: string, tasks: TaskCount) => void;
+  onStart: (evalId: string, agent: string, tasks: TaskCount, userModel: string | null) => void;
   loginDown: boolean;
   onCheck: () => void;
 }
@@ -30,17 +32,26 @@ export function RunView(props: Props) {
     props;
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(String(DEFAULT_TASKS));
+  // What the person typed for each eval's customer; until then, the model the published results used.
+  const [customers, setCustomers] = useState<Record<string, string>>({});
 
   const runnable = catalog.filter((e) => !e.cantRun);
   const titleOf = (id: string) => catalog.find((e) => e.id === id)?.title ?? id;
   const chosenEval = runnable.find((e) => e.id === choice.evalId) ?? null;
   const n = Number(limit);
   const limitOk = Number.isInteger(n) && n >= 1 && n <= MAX_TASKS;
+  // An eval has a customer when the catalog names the model that played it in the published results.
+  const hasCustomer = chosenEval?.publishedUserModel != null;
+  const customer = chosenEval
+    ? (customers[chosenEval.id] ?? chosenEval.publishedUserModel ?? '')
+    : '';
+  const customerProblem = hasCustomer ? customerModelProblem(customer.trim()) : null;
   const ready =
     repo !== null &&
     choice.agent !== null &&
     chosenEval !== null &&
     (all || limitOk) &&
+    customerProblem === null &&
     !running &&
     !loginDown;
 
@@ -54,7 +65,13 @@ export function RunView(props: Props) {
         className="card run-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onStart(chosenEval.id, choice.agent ?? '', all ? 'all' : n);
+          if (ready)
+            onStart(
+              chosenEval.id,
+              choice.agent ?? '',
+              all ? 'all' : n,
+              hasCustomer ? customer.trim() : null,
+            );
         }}
       >
         <div className="form-grid">
@@ -95,6 +112,35 @@ export function RunView(props: Props) {
               </option>
             ))}
           </select>
+
+          {hasCustomer && chosenEval && (
+            <>
+              <label htmlFor="run-customer">Customer model</label>
+              <div className="customer">
+                <input
+                  id="run-customer"
+                  type="text"
+                  value={customer}
+                  maxLength={MAX_MODEL_NAME}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-describedby="run-customer-about"
+                  aria-invalid={customerProblem !== null}
+                  onChange={(e) => {
+                    setCustomers((all) => ({ ...all, [chosenEval.id]: e.target.value }));
+                  }}
+                />
+                <p
+                  id="run-customer-about"
+                  className={customerProblem ? 'cant-run small-text' : 'muted small-text'}
+                >
+                  {customerProblem ??
+                    'A model plays the customer your agent talks to, on your API key for it. The published results used ' +
+                      `${chosenEval.publishedUserModel ?? 'it'}.`}
+                </p>
+              </div>
+            </>
+          )}
 
           <span className="label">Tasks</span>
           <div className="tasks">
@@ -164,7 +210,7 @@ export function RunView(props: Props) {
                 <summary>
                   <RunHeading run={r} open={repo} title={titleOf(r.evalId)} />
                 </summary>
-                <RunBody run={r} />
+                <RunBody run={r} entry={catalog.find((e) => e.id === r.evalId) ?? null} />
               </details>
             </li>
           ))}
@@ -318,7 +364,7 @@ function RunHeading({ run, open, title }: { run: SessionRun; open: string | null
   );
 }
 
-function RunBody({ run }: { run: SessionRun }) {
+function RunBody({ run, entry }: { run: SessionRun; entry: CatalogEntry | null }) {
   const o = run.outcome;
   if (!o) return null;
   if (!o.ok) return <Failure outcome={o} />;
@@ -329,7 +375,7 @@ function RunBody({ run }: { run: SessionRun }) {
           <pre className="plain">{o.warning}</pre>
         </Message>
       )}
-      <RunDetails result={o.value} />
+      <RunDetails result={o.value} entry={entry} />
     </>
   );
 }

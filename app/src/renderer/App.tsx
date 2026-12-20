@@ -165,7 +165,12 @@ export function App() {
     choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
   const running = runs.find((r) => r.outcome === null) ?? null;
 
-  const startRun = (evalId: string, agentName: string, tasks: TaskCount) => {
+  const startRun = (
+    evalId: string,
+    agentName: string,
+    tasks: TaskCount,
+    userModel: string | null,
+  ) => {
     if (!repo || running) return;
     const id = nextRunId++;
     const entry: SessionRun = {
@@ -181,7 +186,7 @@ export function App() {
     };
     setRuns((list) => [entry, ...list]);
     void api
-      .run(repo, evalId, agentName, tasks, null)
+      .run(repo, evalId, agentName, tasks, userModel)
       .catch(failed)
       .then((outcome) => {
         setRuns((list) =>

@@ -1,12 +1,24 @@
-import { FIRST_LOOK, type RunResult } from '../shared/api';
-import { correctCount, dateTime, likelyText, shortScore } from './format';
+import { useState } from 'react';
+import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
+import { correctCount, dateTime, likelyText, shortScore, tokensText } from './format';
+import { PublishedList } from './PublishedScores';
+import { bestFirst } from './published';
 import { RangeBar } from './RangeBar';
 import { api, CopyButton, formatCount, Message } from './ui';
 
 const label = (name: string): string => name.replaceAll('_', ' ');
 
-export function RunDetails({ result: r, hero = true }: { result: RunResult; hero?: boolean }) {
+interface Props {
+  result: RunResult;
+  hero?: boolean;
+  /** The eval's catalog entry, for its published scores. */
+  entry?: CatalogEntry | null;
+}
+
+export function RunDetails({ result: r, hero = true, entry = null }: Props) {
   const correct = correctCount(r);
+  const [active, setActive] = useState<number | null>(null);
+  const published = bestFirst(entry?.published ?? []);
   return (
     <div className="result-body">
       {hero && (
@@ -17,13 +29,19 @@ export function RunDetails({ result: r, hero = true }: { result: RunResult; hero
             </span>
             <span className="muted">{correct === null ? 'graded' : 'correct'}</span>
           </p>
-          <RangeBar result={r} />
+          <RangeBar result={r} published={published} active={active} />
           <p className="hero-likely">
             {r.likely ? `On the whole eval, ${likelyText(r.likely)}.` : 'Nothing was graded.'}
             {r.graded < FIRST_LOOK && r.graded > 0 && (
               <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
             )}
           </p>
+          <PublishedList
+            scores={published}
+            note={entry?.publishedNote ?? null}
+            active={active}
+            onActive={setActive}
+          />
         </div>
       )}
       <p className="breakdown">
@@ -40,11 +58,20 @@ export function RunDetails({ result: r, hero = true }: { result: RunResult; hero
       <dl className="facts">
         <dt>Started</dt>
         <dd>{dateTime(r.when)}</dd>
-        <dt>Grader</dt>
-        <dd>
-          <code>{r.grader}</code>
-        </dd>
-        {r.publishedGrader && r.publishedGrader !== r.grader && (
+        {r.grader === null ? (
+          <>
+            <dt>Grading</dt>
+            <dd>Checked by the eval itself</dd>
+          </>
+        ) : (
+          <>
+            <dt>Grader</dt>
+            <dd>
+              <code>{r.grader}</code>
+            </dd>
+          </>
+        )}
+        {r.grader !== null && r.publishedGrader && r.publishedGrader !== r.grader && (
           <>
             <dt>Published grader</dt>
             <dd>
@@ -56,17 +83,34 @@ export function RunDetails({ result: r, hero = true }: { result: RunResult; hero
             </dd>
           </>
         )}
+        {r.userModel !== null && (
+          <>
+            <dt>Customer model</dt>
+            <dd>
+              <code>{r.userModel}</code>
+            </dd>
+          </>
+        )}
+        {r.publishedUserModel && r.publishedUserModel !== r.userModel && (
+          <>
+            <dt>Published customer</dt>
+            <dd>
+              <code>{r.publishedUserModel}</code>
+              <span className="muted">
+                {' '}
+                — to compare with the published results, run with it as the customer model.
+              </span>
+            </dd>
+          </>
+        )}
         <dt>Tokens</dt>
-        <dd>
-          Agent {r.agentTokens === null ? 'not reported' : formatCount(r.agentTokens)}, grader{' '}
-          {formatCount(r.graderTokens ?? 0)}
-        </dd>
+        <dd>{tokensText(r)}</dd>
         {r.fullRunTokens !== null && r.fullRunTokens > 0 && (
           <>
             <dt>All {formatCount(r.evalTasks)} tasks</dt>
             <dd>
               About {formatCount(r.fullRunTokens)} tokens
-              {r.agentTokens === null ? ' for grading' : ''}
+              {r.agentTokens === null ? (r.userModel ? ' for the customer' : ' for grading') : ''}
             </dd>
           </>
         )}

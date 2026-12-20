@@ -89,3 +89,17 @@ function said(r: RunResult): string {
 export function rangeLabel(r: RunResult, before?: RunResult): string {
   return before ? `${said(r)}; the run before, ${said(before)}` : said(r);
 }
+
+const count = (n: number): string => n.toLocaleString('en-US');
+
+/**
+ * "Agent 1,234, grader 5,678", or the customer's tokens in place of the grader's for an eval with a customer. Only
+ * what the engine reported: no grader and no customer leaves the agent alone.
+ */
+export function tokensText(r: RunResult): string {
+  const parts = [`Agent ${r.agentTokens === null ? 'not reported' : count(r.agentTokens)}`];
+  if (r.userTokens !== null) parts.push(`customer ${count(r.userTokens)}`);
+  else if (r.graderTokens !== null) parts.push(`grader ${count(r.graderTokens)}`);
+  else if (r.grader !== null) parts.push('grader 0');
+  return parts.join(', ');
+}
