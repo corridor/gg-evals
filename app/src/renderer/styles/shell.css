@@ -285,8 +285,9 @@
   pointer-events: auto;
 }
 
-.recent-item:hover .recent-score,
-.recent-item:hover .recent-range,
+/* Only where there is a Compare to take their place. */
+.recent-item.has-compare:hover .recent-score,
+.recent-item.has-compare:hover .recent-range,
 .recent-item:has(.recent-compare:focus-visible) .recent-score,
 .recent-item:has(.recent-compare:focus-visible) .recent-range {
   opacity: 0;

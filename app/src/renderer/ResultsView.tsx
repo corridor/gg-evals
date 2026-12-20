@@ -4,7 +4,16 @@ import type { Section } from './App';
 import { CompareView } from './CompareView';
 import { folderName, percent, scoreText, share, shortDate } from './format';
 import { HistoryChart } from './HistoryChart';
-import { changeText, noScoreShort, noScoreText, type Pair, pairKey, pairsOf } from './history';
+import {
+  changeText,
+  compareFrom,
+  noScoreShort,
+  noScoreText,
+  type Pair,
+  pairKey,
+  pairsOf,
+  stillThere,
+} from './history';
 import { CheckIcon, CompareIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
 import { Picker } from './Picker';
@@ -194,7 +203,9 @@ function PairHistory(
   },
 ) {
   const { pair, others, title, entry, onPlace } = props;
-  const [picked, setPicked] = useState<string[]>([]);
+  // By log, and only those still in the list after it is read again.
+  const [checked, setPicked] = useState<string[]>([]);
+  const picked = stillThere(checked, pair.runs);
   const published = bestFirst(entry?.published ?? []);
   const [newest] = pair.runs;
   if (!newest) return null;
@@ -204,9 +215,7 @@ function PairHistory(
     onPlace({ at: 'compare', a, b, back: here });
   };
   const toggle = (log: string) => {
-    setPicked((now) =>
-      now.includes(log) ? now.filter((l) => l !== log) : [...now, log].slice(-2),
-    );
+    setPicked(picked.includes(log) ? picked.filter((l) => l !== log) : [...picked, log].slice(-2));
   };
 
   return (
@@ -341,19 +350,22 @@ function PairHistory(
               })}
               selected={null}
               onPick={(log) => {
-                compare(newest.log, log);
+                compare(compareFrom(picked, newest.log), log);
               }}
             />
           )}
-          <button
-            type="button"
-            className="pill push-right"
-            onClick={() => {
-              props.onCompose(pair.agent, pair.evalId);
-            }}
-          >
-            Run it again
-          </button>
+          {/* Only an agent still saved can run: the composer would put another in its place. */}
+          {props.agents.includes(pair.agent) && (
+            <button
+              type="button"
+              className="pill push-right"
+              onClick={() => {
+                props.onCompose(pair.agent, pair.evalId);
+              }}
+            >
+              Run it again
+            </button>
+          )}
         </footer>
       </article>
     </section>

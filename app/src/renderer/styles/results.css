@@ -458,33 +458,27 @@ button.blank.filled.other[aria-expanded="true"] {
   min-height: 46px;
 }
 
-.lanes-plot-span {
+.lane-overlap {
   position: absolute;
-  top: 0;
-  right: calc(56px + 16px);
-  bottom: 34px;
-  left: calc(min(160px, 30%) + 16px);
+  top: -7px;
+  bottom: -7px;
+  z-index: 1;
+  border-radius: 6px;
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--ink-3) 30%, transparent) 0 3px,
+    transparent 3px 8px
+  );
   pointer-events: none;
 }
 
-.lanes-overlap {
+.lane-overlap-label {
   position: absolute;
-  top: -6px;
-  bottom: 0;
-  border-radius: 10px;
-  background: repeating-linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--ink-3) 16%, transparent) 0 4px,
-    transparent 4px 9px
-  );
-}
-
-.lanes-overlap span {
-  position: absolute;
-  top: -18px;
+  bottom: calc(100% + 2px);
   left: 50%;
   color: var(--ink-3);
   font-size: 11.5px;
+  white-space: nowrap;
   transform: translateX(-50%);
 }
 
@@ -521,6 +515,7 @@ button.blank.filled.other[aria-expanded="true"] {
 
 .lane-mark {
   position: absolute;
+  z-index: 2;
   top: -5px;
   bottom: -5px;
   width: 4px;

@@ -96,7 +96,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             <pre className="plain">{run.outcome.warning}</pre>
           </Message>
         )}
-        {result && <RunDetails result={result} entry={entry} />}
+        {result && <RunDetails result={result} entry={entry} ran={run?.progress.done} />}
 
         {!live && (
           <footer className="sheet-foot">
@@ -143,7 +143,7 @@ function Count({
     return (
       <p className="count">
         <span className="number none">No score</span>
-        <span className="count-of">{noScoreShort(result)}</span>
+        <span className="count-of">{noScoreShort(result, progress?.done)}</span>
       </p>
     );
   }
@@ -196,7 +196,7 @@ function Announcer({ run }: { run: SessionRun }) {
   if (o?.ok) {
     text =
       o.value.graded === 0
-        ? `Finished. ${noScoreText(o.value)}`
+        ? `Finished. ${noScoreText(o.value, run.progress.done)}`
         : `Finished: ${scoreText(o.value)}${o.value.likely ? `, ${likelyText(o.value.likely)}` : ''}.`;
   } else if (o) {
     text = o.reason === 'cancelled' ? 'The run was stopped.' : 'The run failed.';

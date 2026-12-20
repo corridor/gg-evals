@@ -128,3 +128,9 @@ export function shownAfter(
   if (section !== 'run') return shown;
   return running && shown === null ? { id: running.id } : null;
 }
+
+/** A saved run to show: by this session's run when it finished here, which knows more than its log, else by its log. */
+export function shownFor(log: string, runs: SessionRun[]): ShownRun {
+  const here = runs.find((r) => logOf(r) === log);
+  return here ? { id: here.id } : { log };
+}

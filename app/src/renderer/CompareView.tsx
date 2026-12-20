@@ -23,7 +23,7 @@ interface Props {
  * two columns. The engine's results have no per-task grades, so which tasks each got right isn't shown.
  */
 export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOpenRun }: Props) {
-  const [na, nb] = namesOf(a, b);
+  const [na, nb] = namesOf(a, b, runs);
   const sameAgent = a.agent === b.agent;
   const choices = runs.filter((r) => r.evalId === a.evalId);
   const title = entry?.title ?? a.evalId;
@@ -65,7 +65,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
       </h1>
 
       <article className="sheet compare-card">
-        <p className="compare-say">{comparisonText(a, b)}</p>
+        <p className="compare-say">{comparisonText(a, b, runs)}</p>
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
 
         <dl className="compare-facts">
@@ -189,6 +189,12 @@ function Lanes({
       <div className={`lane ${side}`}>
         <span className="lane-name">{name}</span>
         <span className="lane-plot">
+          {/* In each lane's own plot, so it lines up with the ranges at every width. */}
+          {shared && (
+            <span className="lane-overlap" style={band(shared)}>
+              {side === 'a' && <span className="lane-overlap-label">overlap</span>}
+            </span>
+          )}
           {r.likely && <span className="lane-range" style={band(r.likely)} />}
           {s !== null && <span className="lane-mark" style={{ left: at(s) }} />}
           {s === null && <span className="lane-none">no score</span>}
@@ -203,13 +209,6 @@ function Lanes({
       role="img"
       aria-label={`${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`}
     >
-      <div className="lanes-plot-span">
-        {shared && (
-          <span className="lanes-overlap" style={band(shared)}>
-            <span>overlap</span>
-          </span>
-        )}
-      </div>
       {lane(a, names[0], 'a')}
       {lane(b, names[1], 'b')}
       <div className="lane lane-axis">

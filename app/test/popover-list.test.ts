@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matches, moveActive, placePopover } from '../src/renderer/popover-list';
+import { activeIndex, matches, moveActive, placePopover } from '../src/renderer/popover-list';
 
 describe('moveActive', () => {
   it('moves through the rows and round the ends', () => {
@@ -59,5 +59,14 @@ describe('placePopover', () => {
   it('stays inside the sides of the window', () => {
     expect(placePopover(button(800, 100), { width: 340, height: 10 }, window).left).toBe(550);
     expect(placePopover(button(-20, 100), { width: 340, height: 10 }, window).left).toBe(10);
+  });
+});
+
+describe('activeIndex', () => {
+  it('keeps the same row active when a row is put before it', () => {
+    expect(activeIndex(['older', 'oldest'], 'older')).toBe(0);
+    expect(activeIndex(['newbie', 'older', 'oldest'], 'older')).toBe(1);
+    expect(activeIndex(['newbie'], 'gone')).toBe(0);
+    expect(activeIndex(['a', 'b'], null)).toBe(0);
   });
 });

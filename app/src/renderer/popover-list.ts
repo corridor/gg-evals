@@ -2,6 +2,10 @@
 // popover goes.
 
 /** The row a key moves to, or null for a key that doesn't move. -1 is no row. */
+/** The row a list marks as active: the one with that value, or the first when it is gone. */
+export const activeIndex = (values: string[], value: string | null): number =>
+  Math.max(0, value === null ? 0 : values.indexOf(value));
+
 export function moveActive(key: string, active: number, count: number): number | null {
   if (count === 0) return null;
   switch (key) {

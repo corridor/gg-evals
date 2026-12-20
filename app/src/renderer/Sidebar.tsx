@@ -93,7 +93,7 @@ export function Sidebar(props: Props) {
               const log = r.result?.log ?? null;
               const partner = log ? props.partnerOf(log) : null;
               return (
-                <li key={r.key} className="recent-item">
+                <li key={r.key} className={`recent-item${log && partner ? ' has-compare' : ''}`}>
                   <button
                     type="button"
                     className={`recent-run${current ? ' active' : ''}`}
@@ -166,7 +166,10 @@ function RecentScore({ run }: { run: RecentRun }) {
   if (run.state === 'failed') return <span className="recent-score quiet">failed</span>;
   const scored = run.result ? share(run.result) : null;
   return scored === null ? (
-    <span className="recent-score quiet" title={run.result ? noScoreText(run.result) : undefined}>
+    <span
+      className="recent-score quiet"
+      title={run.result ? noScoreText(run.result, run.run?.progress.done) : undefined}
+    >
       no score
     </span>
   ) : (

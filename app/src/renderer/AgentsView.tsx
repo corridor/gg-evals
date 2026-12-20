@@ -6,6 +6,7 @@ import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } 
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
 import { at, band, bestFirst } from './published';
+import { finished, NOT_SAVING, type Saving, started, toSend } from './saving';
 import { BackButton, Failure, Loading, Message } from './ui';
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   found: Outcome<FindResult> | null;
   finding: boolean;
   results: RunResult[];
+  /** The repository's runs couldn't be read: not the same as none. */
+  resultsFailed: Extract<Outcome<never>, { ok: false }> | null;
   catalog: CatalogEntry[];
   /** The agent whose page is open, or null for all of them. */
   open: string | null;
@@ -27,15 +30,20 @@ interface Props {
 
 export function AgentsView(props: Props) {
   const { repo, found, finding, open } = props;
-  const [adding, setAdding] = useState<string[]>([]);
+  // Kept by name, so saves started one after another each stay saving until their own answer.
+  const [saving, setSaving] = useState<Saving>(NOT_SAVING);
   const [addError, setAddError] = useState<Outcome<null> | null>(null);
+  const listedNames = found?.ok ? found.value.listed.map((a) => a.name) : [];
   const add = async (names: string[]) => {
-    setAdding(names);
+    const send = toSend(names, saving, listedNames);
+    if (send.length === 0) return;
+    setSaving((s) => started(s, send));
     setAddError(null);
-    const outcome = await props.onAdd(names);
-    setAdding([]);
+    const outcome = await props.onAdd(send);
+    setSaving((s) => finished(s, send, outcome?.ok === true));
     if (outcome && !outcome.ok) setAddError(outcome);
   };
+  const adding = saving.pending;
 
   if (!repo) {
     return (
@@ -61,7 +69,10 @@ export function AgentsView(props: Props) {
   const all = result ? [...result.found, ...result.listed] : [];
   const pairs = pairsOf(props.results);
   const opened = open ? all.find((a) => a.name === open) : undefined;
-  const isSaved = (a: FoundAgent) => result?.listed.some((l) => l.name === a.name) ?? false;
+  // One saved here counts as saved before the find that lists it has answered.
+  const isSaved = (a: FoundAgent) =>
+    (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
+  const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
 
   if (opened) {
     return (
@@ -85,7 +96,7 @@ export function AgentsView(props: Props) {
           <p>
             {folderName(repo)}
             {result &&
-              `, ${String(result.listed.length)} saved in gg-eval.yaml${result.found.length > 0 ? `, ${String(result.found.length)} more found` : ''}`}
+              `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${String(unsaved.length)} more found` : ''}`}
           </p>
         </div>
         <button type="button" className="pill" onClick={props.onFindAgain} disabled={finding}>
@@ -98,7 +109,7 @@ export function AgentsView(props: Props) {
 
       {!finding && result && (
         <>
-          {result.found.length > 0 && (
+          {unsaved.length > 0 && (
             <section className="agent-group found" aria-label="Found, not saved">
               <div className="agent-group-head">
                 <div>
@@ -108,18 +119,18 @@ export function AgentsView(props: Props) {
                 <button
                   type="button"
                   className="go"
-                  disabled={adding.length > 0}
-                  onClick={() => void add(result.found.map((a) => a.name))}
+                  disabled={unsaved.every((a) => adding.includes(a.name))}
+                  onClick={() => void add(unsaved.map((a) => a.name))}
                 >
-                  {adding.length > 1
+                  {unsaved.every((a) => adding.includes(a.name))
                     ? 'Saving…'
-                    : result.found.length === 1
+                    : unsaved.length === 1
                       ? 'Save it'
-                      : `Save all ${String(result.found.length)}`}
+                      : `Save all ${String(unsaved.length)}`}
                 </button>
               </div>
               <ul className="agent-cards">
-                {result.found.map((a) => (
+                {unsaved.map((a) => (
                   <AgentCard
                     key={a.name}
                     {...props}
@@ -134,15 +145,15 @@ export function AgentsView(props: Props) {
             </section>
           )}
 
-          {result.listed.length > 0 && (
+          {all.length > unsaved.length && (
             <section className="agent-group" aria-label="Saved">
-              {result.found.length > 0 && (
+              {unsaved.length > 0 && (
                 <div className="agent-group-head">
                   <h2>Saved in gg-eval.yaml</h2>
                 </div>
               )}
               <ul className="agent-cards">
-                {result.listed.map((a) => (
+                {[...result.listed, ...result.found.filter(isSaved)].map((a) => (
                   <AgentCard
                     key={a.name}
                     {...props}
@@ -224,7 +235,9 @@ function AgentCard(props: CardProps) {
       <Abilities list={canRun(agent, props.results, catalog)} />
 
       <div className="agent-scores">
-        {pairs.length === 0 ? (
+        {props.resultsFailed ? (
+          <p className="muted">Its runs couldn&apos;t be read</p>
+        ) : pairs.length === 0 ? (
           <p className="muted">No runs yet</p>
         ) : (
           <ul>
@@ -356,7 +369,9 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
       <Abilities list={canRun(agent, props.results, catalog)} long />
 
       <h2 className="page-section">Its results</h2>
-      {pairs.length === 0 ? (
+      {props.resultsFailed ? (
+        <Failure outcome={props.resultsFailed} />
+      ) : pairs.length === 0 ? (
         <div className="sheet empty small">
           <p>No runs yet.</p>
         </div>

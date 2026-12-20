@@ -1,0 +1,21 @@
+/** Agents being saved to gg-eval.yaml, and those saved here that the next find will list. */
+export interface Saving {
+  pending: string[];
+  done: string[];
+}
+
+export const NOT_SAVING: Saving = { pending: [], done: [] };
+
+/** Of the names to save, those to send: none already being saved, saved here, or listed. */
+export const toSend = (names: string[], s: Saving, listed: string[]): string[] =>
+  names.filter((n) => !s.pending.includes(n) && !s.done.includes(n) && !listed.includes(n));
+
+export const started = (s: Saving, names: string[]): Saving => ({
+  ...s,
+  pending: [...s.pending, ...names],
+});
+
+export const finished = (s: Saving, names: string[], ok: boolean): Saving => ({
+  pending: s.pending.filter((n) => !names.includes(n)),
+  done: ok ? [...s.done, ...names] : s.done,
+});

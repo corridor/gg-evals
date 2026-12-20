@@ -24,6 +24,7 @@ import {
   type SessionRun,
   type ShownRun,
   shownAfter,
+  shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
@@ -304,7 +305,7 @@ export function App() {
           }}
           onAdd={addAgents}
           onAgents={() => {
-            setSection('agents');
+            goTo('agents');
           }}
           agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type }))}
           catalog={catalog}
@@ -425,10 +426,13 @@ export function App() {
         )}
         {section === 'agents' && (
           <AgentsView
+            // What it holds is about one folder: saves under way, their errors.
+            key={repo ?? ''}
             repo={repo}
             found={found}
             finding={finding}
             results={saved}
+            resultsFailed={results && !results.ok ? results : null}
             catalog={entries}
             open={agentOpen}
             onOpen={setAgentOpen}
@@ -451,6 +455,7 @@ export function App() {
         )}
         {section === 'results' && (
           <ResultsView
+            key={repo ?? ''}
             repo={repo}
             results={results}
             agents={listed.map((a) => a.name)}
@@ -466,7 +471,7 @@ export function App() {
               compose({ agent: name, evalId });
             }}
             onOpenRun={(log) => {
-              setShown({ log });
+              setShown(shownFor(log, runs));
               setSection('run');
             }}
           />

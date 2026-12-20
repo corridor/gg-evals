@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canRun,
   changeText,
+  compareFrom,
   comparisonText,
   movement,
   noScoreShort,
@@ -9,6 +10,7 @@ import {
   overlaps,
   pairsOf,
   partnerOf,
+  stillThere,
 } from '../src/renderer/history';
 import type { CatalogEntry, FoundAgent, RunResult } from '../src/shared/api';
 
@@ -104,7 +106,7 @@ describe('a run with no score', () => {
   it('says that every task failed, and the first failure', () => {
     const r = run(0, 0, { errors: ['AgentError(no answer)\nTraceback …', 'second'] });
     expect(noScoreText(r)).toBe(
-      'All 2 tasks failed, so there is no score. The first said: AgentError(no answer)',
+      'All 2 tasks failed, so there is no score. The first failure said: AgentError(no answer)',
     );
     expect(noScoreShort(r)).toBe('all 2 tasks failed');
     expect(noScoreText(run(0, 0, { errors: ['x'] }))).toMatch(/^The one task failed/);
@@ -138,7 +140,7 @@ describe('comparisonText', () => {
 
   it('says when one has no score', () => {
     expect(comparisonText(run(3, 5), run(0, 0, { agent: 'support' }))).toBe(
-      'Support has no score, so there is nothing to compare yet.',
+      'There is no score for support, so there is nothing to compare yet.',
     );
     expect(comparisonText(run(0, 0), run(0, 0, { agent: 'support' }))).toMatch(/^Neither run/);
   });
@@ -189,5 +191,57 @@ describe('partnerOf', () => {
   it('has nothing for a run alone on its eval', () => {
     expect(partnerOf([newest, elsewhere], elsewhere.log)).toBeNull();
     expect(partnerOf([newest], '/missing')).toBeNull();
+  });
+});
+
+describe('findings from the review of the screens for results', () => {
+  it("keeps the engine's order for runs in the same second", () => {
+    const when = '2026-12-18T09:00:00+00:00';
+    const latest = run(5, 5, { when, log: '/latest' });
+    const previous = run(0, 5, { when, log: '/previous' });
+    const old = run(3, 5, { when: '2026-12-10T09:00:00+00:00', log: '/old' });
+    const all = [latest, previous, old];
+    expect(pairsOf(all)[0]?.runs.map((r) => r.log)).toEqual(['/latest', '/previous', '/old']);
+    expect(partnerOf(all, '/latest')).toBe('/previous');
+    expect(comparisonText(previous, latest, all)).toBe(
+      "The ranges don't overlap, so the difference is likely real: the newer run did better than the older run.",
+    );
+  });
+
+  it('counts failed tasks and tasks not graded apart', () => {
+    const r = run(0, 0, { errors: ['AgentError(timeout)'] });
+    expect(noScoreShort(r, 3)).toBe('1 failed, 2 not graded');
+    expect(noScoreText(r, 3)).toBe(
+      "1 task failed and 2 weren't graded, so there is no score. The first failure said: AgentError(timeout)",
+    );
+    expect(noScoreText(run(0, 0), 2)).toBe('None of the 2 tasks was graded, so there is no score.');
+  });
+
+  it('finds the first failure past a blank first line', () => {
+    expect(noScoreText(run(0, 0, { errors: ['\nAgent timed out', 'second'] }))).toBe(
+      'All 2 tasks failed, so there is no score. The first failure said: Agent timed out',
+    );
+  });
+
+  it("writes an agent's name as it is", () => {
+    expect(comparisonText(run(0, 0, { agent: 'support' }), run(3, 5, { agent: 'Support' }))).toBe(
+      'There is no score for support, so there is nothing to compare yet.',
+    );
+  });
+
+  it("says Claude Code can't take tools whatever ran under its name before", () => {
+    const retail = { id: 'retail', kind: 'tools', cantRun: null } as CatalogEntry;
+    const before = run(3, 5, { evalId: 'retail', agent: 'helper' });
+    const agent: FoundAgent = { name: 'helper', type: 'claude-code', about: null };
+    expect(canRun(agent, [before], [retail]).find((c) => c.kind === 'tools')?.ability).toBe('no');
+  });
+
+  it('sets the run checked against another agent, else the newest', () => {
+    expect(compareFrom(['/old'], '/new')).toBe('/old');
+    expect(compareFrom([], '/new')).toBe('/new');
+  });
+
+  it('forgets a checked run the list no longer has', () => {
+    expect(stillThere(['/a', '/gone'], [run(1, 5, { log: '/a' })])).toEqual(['/a']);
   });
 });
