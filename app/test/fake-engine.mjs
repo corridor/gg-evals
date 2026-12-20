@@ -433,6 +433,28 @@ function likely(correct, graded) {
 
 const tasksOf = (evalId) => evalOf(evalId)?.tasks ?? 1000;
 
+// Each eval's task ids in one fixed order, as the engine shuffles them once: a run of n tasks takes the first n.
+function taskIds(evalId) {
+  const n = tasksOf(evalId);
+  return Array.from({ length: n }, (_, i) => {
+    const k = (i * 389 + 17) % n;
+    if (evalId === 'browse_comp') return ((k * 2654435761) >>> 0).toString(16).padStart(8, '0');
+    return String(k);
+  });
+}
+
+// Each task's outcome, the graded ones in an order of their own for each run, then the failed ones.
+function taskList(evalId, agent, when, counts) {
+  const ends = outcomes(counts);
+  const graded = ends.length - counts.errors;
+  const seed = [...`${agent}${when}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const turn = graded ? seed % graded : 0;
+  const order = [...ends.slice(turn, graded), ...ends.slice(0, turn), ...ends.slice(graded)];
+  return taskIds(evalId)
+    .slice(0, order.length)
+    .map((id, i) => ({ id, outcome: order[i] }));
+}
+
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
 const agentTokens = { research: 2568, 'claude-code': 3104 };
 
@@ -445,6 +467,8 @@ function result({
   notAttempted = 0,
   errors = [],
   userModel = null,
+  // A result kept before the engine kept each task's outcome.
+  keptBefore = false,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -483,6 +507,14 @@ function result({
               eval_tasks,
           ),
     eval_tasks,
+    tasks: keptBefore
+      ? null
+      : taskList(evalId, agent, when, {
+          correct,
+          incorrect,
+          notAttempted: hasNotAttempted ? notAttempted : 0,
+          errors: errors.length,
+        }),
     log: path.join(
       repo,
       '.gg-eval',
@@ -543,6 +575,7 @@ const history = [
     when: '2026-11-30T12:00:00+00:00',
     correct: 3,
     incorrect: 2,
+    keptBefore: true,
   }),
 ];
 

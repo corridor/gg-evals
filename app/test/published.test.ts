@@ -149,6 +149,7 @@ describe('tokensText', () => {
     graderTokens: null,
     userTokens: null,
     fullRunTokens: null,
+    tasks: null,
     evalTasks: 114,
     log: '/l',
     ...more,

@@ -3,6 +3,7 @@ import {
   canRun,
   changeText,
   compareFrom,
+  compareTasks,
   comparisonText,
   movement,
   noScoreShort,
@@ -10,9 +11,10 @@ import {
   overlaps,
   pairsOf,
   partnerOf,
+  sharedText,
   stillThere,
 } from '../src/renderer/history';
-import type { CatalogEntry, FoundAgent, RunResult } from '../src/shared/api';
+import type { CatalogEntry, FoundAgent, RunResult, TaskOutcome } from '../src/shared/api';
 
 // The engine's Wilson interval at 95%.
 function wilson(k: number, n: number): [number, number] {
@@ -47,6 +49,7 @@ function run(correct: number, graded: number, over: Partial<RunResult> = {}): Ru
     graderTokens: null,
     userTokens: null,
     fullRunTokens: null,
+    tasks: null,
     evalTasks: 1000,
     log: `/${String(correct)}-${String(graded)}-${over.when ?? ''}-${over.agent ?? ''}`,
     ...over,
@@ -243,5 +246,104 @@ describe('findings from the review of the screens for results', () => {
 
   it('forgets a checked run the list no longer has', () => {
     expect(stillThere(['/a', '/gone'], [run(1, 5, { log: '/a' })])).toEqual(['/a']);
+  });
+});
+
+describe('two runs task by task', () => {
+  const t = (
+    id: string,
+    outcome: TaskOutcome['outcome'],
+    epoch: number | null = null,
+  ): TaskOutcome => ({
+    id,
+    outcome,
+    epoch,
+  });
+  const names: [string, string] = ['the Dec 18 run', 'the Dec 10 run'];
+
+  it('counts the tasks both ran by who got them right, and lists those that ended differently', () => {
+    const a = run(3, 5, {
+      tasks: [
+        t('7', 'correct'),
+        t('2', 'correct'),
+        t('9', 'incorrect'),
+        t('4', 'correct'),
+        t('1', 'error'),
+      ],
+    });
+    const b = run(2, 5, {
+      tasks: [
+        t('7', 'correct'),
+        t('2', 'incorrect'),
+        t('9', 'correct'),
+        t('4', 'correct'),
+        t('1', 'not_graded'),
+      ],
+    });
+    expect(compareTasks(a, b)).toEqual({
+      shared: 5,
+      bothRight: 2,
+      onlyA: 1,
+      onlyB: 1,
+      neither: 1,
+      differ: [
+        { id: '2', epoch: null, a: 'correct', b: 'incorrect' },
+        { id: '9', epoch: null, a: 'incorrect', b: 'correct' },
+        { id: '1', epoch: null, a: 'error', b: 'not_graded' },
+      ],
+    });
+    expect(sharedText(a, b, names)).toBe('Both ran the same 5 tasks.');
+  });
+
+  it('matches tasks by id and epoch', () => {
+    const a = run(1, 2, { tasks: [t('7', 'correct', 1), t('7', 'incorrect', 2)] });
+    const b = run(1, 1, { tasks: [t('7', 'correct', 2)] });
+    expect(compareTasks(a, b)).toMatchObject({ shared: 1, onlyB: 1 });
+  });
+
+  it('takes a task without an epoch as epoch 1', () => {
+    const a = run(1, 1, { tasks: [t('7', 'correct')] });
+    const b = run(1, 1, { tasks: [t('7', 'incorrect', 1)] });
+    expect(compareTasks(a, b)).toMatchObject({ shared: 1, onlyA: 1 });
+  });
+
+  it('says "is" of a single shared task', () => {
+    const one = run(1, 1, { tasks: [t('3', 'correct')] });
+    const five = run(1, 5, { tasks: ['3', '8', '1', '6', '2'].map((id) => t(id, 'correct')) });
+    expect(sharedText(one, five, names)).toMatch(/1 task of .+ is the first of the 5/);
+  });
+
+  it("sets a smaller run's tasks against the first of a larger one's", () => {
+    const five = ['3', '8', '1', '6', '2'].map((id) => t(id, 'correct'));
+    const twenty = [
+      ...five,
+      ...Array.from({ length: 15 }, (_, i) => t(`x${String(i)}`, 'incorrect')),
+    ];
+    const [small, large] = [run(5, 5, { tasks: five }), run(5, 20, { tasks: twenty })];
+    expect(compareTasks(large, small)?.shared).toBe(5);
+    expect(sharedText(large, small, names)).toBe(
+      'A run of fewer tasks takes the first of the same order, so the 5 tasks of the Dec 10 run are the first of the 20 of the Dec 18 run, and those are set side by side.',
+    );
+  });
+
+  it('says how many tasks they share, or that they share none', () => {
+    const a = run(1, 2, { tasks: [t('1', 'correct'), t('2', 'incorrect')] });
+    const b = run(1, 2, { tasks: [t('2', 'correct'), t('3', 'correct')] });
+    expect(sharedText(a, b, names)).toBe('They have 1 task in common, of 2 and 2.');
+    const c = run(1, 1, { tasks: [t('9', 'correct')] });
+    expect(compareTasks(a, c)?.shared).toBe(0);
+    expect(sharedText(a, c, names)).toBe(
+      'They have no task in common, so there is nothing to set side by side.',
+    );
+  });
+
+  it("says which run doesn't record its tasks", () => {
+    const known = run(1, 1, { tasks: [t('1', 'correct')] });
+    const old = run(1, 1, { tasks: null });
+    expect(compareTasks(known, old)).toBeNull();
+    expect(sharedText(known, old, names)).toBe(
+      "There are no tasks recorded for the Dec 10 run: gg-eval didn't keep them for runs that old, so the two can't be set side by side task by task.",
+    );
+    expect(sharedText(old, old, names)).toMatch(/^Neither run records its tasks/);
   });
 });

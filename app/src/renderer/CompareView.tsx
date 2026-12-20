@@ -1,7 +1,15 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { dateTime, likelyText, percent, scoreText, share, shortDate, tokensText } from './format';
-import { comparisonText, namesOf, noScoreShort, overlaps } from './history';
+import {
+  compareTasks,
+  comparisonText,
+  namesOf,
+  noScoreShort,
+  outcomeName,
+  overlaps,
+  sharedText,
+} from './history';
 import { Picker } from './Picker';
 import { at, band, bestFirst, publishedPercent } from './published';
 import { BackButton, formatCount } from './ui';
@@ -19,8 +27,8 @@ interface Props {
 }
 
 /**
- * Two runs of one eval side by side: their ranges on one line, what the overlap means in a sentence, and their facts in
- * two columns. The engine's results have no per-task grades, so which tasks each got right isn't shown.
+ * Two runs of one eval side by side: their ranges on one line, what the overlap means in a sentence, the tasks both ran
+ * set side by side, and their facts in two columns.
  */
 export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOpenRun }: Props) {
   const [na, nb] = namesOf(a, b, runs);
@@ -67,6 +75,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
       <article className="sheet compare-card">
         <p className="compare-say">{comparisonText(a, b, runs)}</p>
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
+        <TaskByTask key={`${a.log} ${b.log}`} a={a} b={b} names={[na, nb]} />
 
         <dl className="compare-facts">
           <Fact name="" a={<Who run={a} name={na} />} b={<Who run={b} name={nb} side="b" />} />
@@ -151,6 +160,97 @@ function Who({ run, name, side = 'a' }: { run: RunResult; name: string; side?: '
       {name}
       <span className="muted">{run.agent === name ? shortDate(run.when) : run.agent}</span>
     </span>
+  );
+}
+
+// Past this many, the rest wait for a click, so a full run's list doesn't stretch the page.
+const FIRST_DIFFERENCES = 40;
+
+/** The tasks both runs ran, matched by id: how many each got right, and each task where they ended differently. */
+function TaskByTask({ a, b, names }: { a: RunResult; b: RunResult; names: [string, string] }) {
+  const [all, setAll] = useState(false);
+  const c = compareTasks(a, b);
+  const [na, nb] = names;
+  const shown = c ? (all ? c.differ : c.differ.slice(0, FIRST_DIFFERENCES)) : [];
+  return (
+    <section className="task-compare" aria-labelledby="task-compare-title">
+      <h2 id="task-compare-title" className="compare-section">
+        Task by task
+      </h2>
+      <p className="compare-shared">{sharedText(a, b, names)}</p>
+      {c && c.shared > 0 && (
+        <>
+          <dl className="task-counts">
+            <div>
+              <dt>Both right</dt>
+              <dd className="number">{formatCount(c.bothRight)}</dd>
+            </div>
+            <div className="a">
+              <dt>Only {na} right</dt>
+              <dd className="number">{formatCount(c.onlyA)}</dd>
+            </div>
+            <div className="b">
+              <dt>Only {nb} right</dt>
+              <dd className="number">{formatCount(c.onlyB)}</dd>
+            </div>
+            <div>
+              <dt>Neither right</dt>
+              <dd className="number">{formatCount(c.neither)}</dd>
+            </div>
+          </dl>
+          {c.differ.length === 0 ? (
+            <p className="compare-shared">Every task they share ended the same way in both.</p>
+          ) : (
+            <>
+              <h3 className="task-diff-title">
+                Where they differ
+                <span className="muted">
+                  {formatCount(c.differ.length)} of {formatCount(c.shared)} tasks, by the
+                  eval&apos;s own ids
+                </span>
+              </h3>
+              <table className="task-diff">
+                <thead>
+                  <tr>
+                    <th scope="col">Task</th>
+                    <th scope="col">{na}</th>
+                    <th scope="col">{nb}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((d) => (
+                    <tr key={`${d.id} ${String(d.epoch)}`}>
+                      <th scope="row">
+                        <code>{d.id}</code>
+                        {d.epoch !== null && <span className="muted">, epoch {d.epoch}</span>}
+                      </th>
+                      <td>
+                        <span className={`outcome ${d.a}`}>{outcomeName(d.a)}</span>
+                      </td>
+                      <td>
+                        <span className={`outcome ${d.b}`}>{outcomeName(d.b)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {c.differ.length > FIRST_DIFFERENCES && (
+                <button
+                  type="button"
+                  className="text-button task-diff-more"
+                  aria-expanded={all}
+                  onClick={() => {
+                    setAll(!all);
+                  }}
+                >
+                  {all ? 'Show fewer' : `Show all ${formatCount(c.differ.length)}`}
+                </button>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

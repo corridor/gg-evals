@@ -1,14 +1,17 @@
-import type {
-  CatalogEntry,
-  FindResult,
-  FoundAgent,
-  OutOfReach,
-  PublishedScore,
-  RunResult,
-  Score,
-  Status,
-  Suggestion,
-  SuggestResult,
+import {
+  type CatalogEntry,
+  type FindResult,
+  type FoundAgent,
+  type OutOfReach,
+  type PublishedScore,
+  type RunResult,
+  type Score,
+  type Status,
+  type Suggestion,
+  type SuggestResult,
+  TASK_OUTCOMES,
+  type TaskOutcome,
+  type TaskOutcomeName,
 } from '../shared/api';
 
 // Checks the shape of the engine's JSON, so the window never gets a value of the wrong type.
@@ -208,6 +211,36 @@ function scores(v: unknown, at: string): Score[] {
   return [...all.filter((s) => s.name === 'correct'), ...all.filter((s) => s.name !== 'correct')];
 }
 
+// As the engine allows: an id is at most this long, and a run at most this many tasks.
+const MAX_TASK_ID = 1000;
+const MAX_TASKS = 1_000_000;
+
+function taskOutcome(v: unknown, at: string): TaskOutcome {
+  const o = object(v, at);
+  const id = text(o.id, `${at}.id`);
+  // Characters as Python counts them, not UTF-16 units.
+  if ([...id].length > MAX_TASK_ID) fail(`${at}.id`, `at most ${String(MAX_TASK_ID)} characters`);
+  const outcome = o.outcome;
+  if (typeof outcome !== 'string' || !(TASK_OUTCOMES as readonly string[]).includes(outcome))
+    fail(`${at}.outcome`, `one of ${TASK_OUTCOMES.join(', ')}`);
+  const epoch = optionalCount(o.epoch, `${at}.epoch`);
+  if (epoch === 0) fail(`${at}.epoch`, 'from 1');
+  return { id, outcome: outcome as TaskOutcomeName, epoch };
+}
+
+/** A run's tasks: null when they aren't known, for a result kept before the engine kept them. */
+function taskOutcomes(v: unknown, at: string): TaskOutcome[] | null {
+  if (v === null || v === undefined) return null;
+  if (Array.isArray(v) && v.length > MAX_TASKS) fail(at, `at most ${String(MAX_TASKS)} tasks`);
+  const tasks = list(taskOutcome)(v, at);
+  // Each task once, and epochs on all of them or none, so that two runs can be matched by them.
+  const keys = new Set(tasks.map((t) => `${t.id}\u0000${String(t.epoch)}`));
+  if (keys.size !== tasks.length) fail(at, 'each task once');
+  if (new Set(tasks.map((t) => t.epoch === null)).size > 1)
+    fail(at, 'an epoch on every task or none');
+  return tasks;
+}
+
 /** One run, from `run` or from the list `results` gives. `at` names it in errors. */
 export function parseRun(doc: unknown, at = ''): RunResult {
   const o = object(doc, at || 'run');
@@ -231,6 +264,7 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     fullRunTokens: optionalCount(o.full_run_tokens, f('full_run_tokens')),
     evalTasks: count(o.eval_tasks, f('eval_tasks')),
     log: text(o.log, f('log')),
+    tasks: taskOutcomes(o.tasks, f('tasks')),
   };
 }
 

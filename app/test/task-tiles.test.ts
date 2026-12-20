@@ -93,8 +93,29 @@ describe('resultCounts', () => {
     const counts = resultCounts(result, 5);
     expect(counts).toEqual({ correct: 4, wrong: 0, skipped: 0, failed: 0, ungraded: 1 });
     expect(moreTasks(total(counts), result.evalTasks)).toBe(20);
-    // A saved run has only the result to go by.
+    // A result kept before the engine kept its tasks has only its counts to go by.
     expect(total(resultCounts(result))).toBe(4);
+  });
+
+  it("counts a saved run's tasks that ended without a grade, from its tasks", () => {
+    const result = {
+      scores: [{ name: 'correct', count: 1 }],
+      errors: ['timeout'],
+      tasks: [
+        { id: '1', outcome: 'correct', epoch: null },
+        { id: '2', outcome: 'error', epoch: null },
+        { id: '3', outcome: 'not_graded', epoch: null },
+      ],
+    } as unknown as RunResult;
+    expect(resultCounts(result)).toEqual({
+      correct: 1,
+      wrong: 0,
+      skipped: 0,
+      failed: 1,
+      ungraded: 1,
+    });
+    // Watched here as well, it isn't counted twice.
+    expect(total(resultCounts(result, 3))).toBe(3);
   });
 });
 
