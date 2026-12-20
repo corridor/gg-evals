@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 from inspect_ai import Task, task_with
@@ -204,8 +205,6 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit:
 
 def results(repo: Path) -> list[Result]:
     """The runs whose logs are in the repository, the newest first."""
-    from inspect_ai.log import read_eval_log
-
     folder = repo / store.FOLDER / "logs"
     if folder.is_symlink() or (repo / store.FOLDER).is_symlink() or not folder.is_dir():
         return []
@@ -214,10 +213,12 @@ def results(repo: Path) -> list[Result]:
     for file in sorted(folder.iterdir()):
         # A log can be from another version of Inspect, cut short, or not a log at all.
         with suppress(Exception):
-            if file.suffix not in (".eval", ".json") or file.is_symlink() or not file.is_file() or _too_big(file):
+            if file.suffix not in (".eval", ".json") or file.is_symlink() or not file.is_file():
                 continue
-            # By its path, since Inspect's own listing gives an address that a `#` or `%` in a folder's name breaks.
-            log = read_eval_log(str(file))
+            # Inspect's own listing gives an address that a `#` or `%` in a folder's name breaks.
+            log = _read(file)
+            if log is None:
+                continue
             said = log.eval.metadata or {}
             # Before the eval's id was recorded, there was the task's name, which Inspect Evals starts with its own.
             e = evals.get(str(said.get("eval") or log.eval.task.rpartition("/")[2]))
@@ -229,19 +230,31 @@ def results(repo: Path) -> list[Result]:
     return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 
-def _too_big(file: Path) -> bool:
-    """Whether a log would take more memory to read than any real one does.
+def _read(file: Path) -> EvalLog | None:
+    """A log from the folder, or None for one that would take more memory to read than any real one does."""
+    from inspect_ai.log import read_eval_log
+
+    with file.open("rb") as f:
+        data = f.read(MOST_LOG_BYTES + 1)
+    packed = file.suffix == ".eval"
+    if len(data) > MOST_LOG_BYTES or (packed and _unpacks_too_big(data)):
+        return None
+    # From the bytes that were measured, which Inspect reads with the same zip reader as the measuring used. Given
+    # the path, it would use another reader, which could take a file made for the purpose to hold other parts.
+    return read_eval_log(BytesIO(data), format="eval" if packed else "json")
+
+
+def _unpacks_too_big(data: bytes) -> bool:
+    """Whether a log's parts come to more than any real log's do.
 
     A log is a zip file, and a small one can be made to unpack into gigabytes. The sizes that it gives for its parts
     can be made up too, so each part is unpacked here, up to the limit, to see what it really holds.
     """
-    if file.suffix != ".eval":
-        return file.stat().st_size > MOST_LOG_BYTES
     from inspect_ai._util.compression import DecompressedSizeError
     from inspect_ai._util.zipfile import read_zip_member_bounded
 
     left = MOST_LOG_BYTES
-    with zipfile.ZipFile(file) as parts:
+    with zipfile.ZipFile(BytesIO(data)) as parts:
         for name in set(parts.namelist()):
             try:
                 left -= len(read_zip_member_bounded(parts, name, left))

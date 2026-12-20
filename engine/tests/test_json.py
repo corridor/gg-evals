@@ -249,8 +249,20 @@ def test_a_log_that_understates_its_own_size_is_not_read(repo, gg_login, monkeyp
     data[entry + 24 : entry + 28] = (10).to_bytes(4, "little")
     log.write_bytes(data)
     assert sum(part.file_size for part in zipfile.ZipFile(log).infolist()) < 1_000_000
-    assert run_module._too_big(log)
+    assert run_module._unpacks_too_big(log.read_bytes())
     assert printed("results", "--repo", str(repo)) == []
+
+
+def test_results_reads_a_log_kept_as_json(repo, gg_login, monkeypatch):
+    from inspect_ai.log import read_eval_log, write_eval_log
+
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    as_json = Path(run["log"]).with_suffix(".json")
+    write_eval_log(read_eval_log(run["log"]), str(as_json), format="json")
+    Path(run["log"]).unlink()
+    assert printed("results", "--repo", str(repo)) == [run | {"log": str(as_json)}]
 
 
 def test_the_likely_range_ends_exactly_at_none_and_all():
