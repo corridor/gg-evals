@@ -13,6 +13,17 @@ export function savedTheme(): ThemeChoice {
 }
 
 let choice: ThemeChoice = savedTheme();
+const listeners = new Set<() => void>();
+
+export const currentTheme = (): ThemeChoice => choice;
+
+/** Calls `listener` when the theme is chosen, from the sidebar or the menu bar. Returns a function that stops it. */
+export function onThemeChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 // Both palettes are in CSS, under [data-theme].
 function apply(): void {
@@ -28,6 +39,7 @@ export function chooseTheme(next: ThemeChoice): void {
     // The choice still holds until the window closes.
   }
   apply();
+  for (const listener of listeners) listener();
 }
 
 export function startTheme(): void {

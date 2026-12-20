@@ -1,3 +1,5 @@
+import type { WindowCommand, WindowState } from './window';
+
 // What the engine returns, after the main process has checked its shape.
 
 export interface Status {
@@ -174,6 +176,10 @@ export interface GgEvalApi {
   copyText(text: string): Promise<void>;
   openLink(url: string): Promise<void>;
   showLog(path: string): Promise<void>;
+  /** Calls `listener` with each thing the menu bar asks of the window. Returns a function that stops it. */
+  onCommand(listener: (command: WindowCommand) => void): () => void;
+  /** Tells the main process what the menus should show. */
+  windowState(state: WindowState): Promise<void>;
 }
 
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';

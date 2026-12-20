@@ -51,6 +51,15 @@ describe('RepoStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('clears every folder but the open one', () => {
+    const store = new RepoStore(settings);
+    for (const f of folders.slice(0, 3)) store.remember(f);
+    expect(store.clear(at(1))).toEqual([at(1)]);
+    expect(store.allowed(at(2))).toBeNull();
+    expect(new RepoStore(settings).list()).toEqual([at(1)]);
+    expect(store.clear(null)).toEqual([]);
+  });
+
   it('starts empty when the saved file is damaged', () => {
     fs.mkdirSync(path.dirname(settings), { recursive: true });
     fs.writeFileSync(settings, '{not json');

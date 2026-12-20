@@ -29,6 +29,7 @@ import {
 import { Sidebar } from './Sidebar';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
+import { useWindowBridge } from './window-bridge';
 
 export type Section = 'results' | 'agents' | 'evals' | 'run';
 
@@ -190,6 +191,14 @@ export function App() {
     }
   };
 
+  // The composer's Start, while it can start, for the menu bar.
+  const startNow = useRef<(() => void) | null>(null);
+  const [canStart, setCanStart] = useState(false);
+  const onCanStart = useCallback((start: (() => void) | null) => {
+    startNow.current = start;
+    setCanStart(start !== null);
+  }, []);
+
   const listed = found?.ok ? found.value.listed : [];
   const chosen = listed.some((a) => a.name === choice.agent) ? choice.agent : null;
   // With one agent there is nothing to choose.
@@ -278,6 +287,26 @@ export function App() {
     setSection(next);
   };
 
+  useWindowBridge(
+    { canStart, canCancel: running !== null, section, folder: repo },
+    {
+      openFolder: () => void chooseRepo(),
+      // The main process's list is the one the menu showed.
+      openRecent: (folder) => {
+        void api.recentRepos().then((list) => {
+          setRecent(list);
+          if (list.includes(folder)) openRepo(folder);
+        });
+      },
+      recentChanged: () => {
+        void api.recentRepos().then(setRecent);
+      },
+      show: goTo,
+      start: () => startNow.current?.(),
+      cancel: () => void api.cancelRun(),
+    },
+  );
+
   const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
   const shownResult = shownRun
     ? shownRun.outcome?.ok
@@ -330,6 +359,7 @@ export function App() {
             if (running) setShown({ id: running.id });
           }}
           onStart={startRun}
+          onCanStart={onCanStart}
         />
       );
     }
@@ -379,6 +409,7 @@ export function App() {
 
   return (
     <div className="app">
+      <div className="titlebar-drag" aria-hidden="true" />
       <Sidebar
         section={section}
         onSection={(next) => {
