@@ -143,6 +143,18 @@ def test_add_leaves_a_file_it_cannot_extend_alone(tmp_path):
     assert (tmp_path / "gg-eval.yaml").read_text() == before
 
 
+def test_add_says_when_the_file_cannot_be_written(tmp_path):
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can write a read-only file")
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"CLAUDE.md": "Be brief.", "gg-eval.yaml": before})
+    (tmp_path / "gg-eval.yaml").chmod(0o444)
+    result = CliRunner().invoke(app, ["add", "claude-code", "--repo", str(tmp_path)])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "Can't write" in result.output and "- name: claude-code" in result.output
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+
+
 def test_add_refuses_names_it_did_not_find(tmp_path):
     write(tmp_path, {"CLAUDE.md": "x"})
     with pytest.raises(AgentError, match="Found: claude-code"):

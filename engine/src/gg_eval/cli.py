@@ -295,3 +295,12 @@ def run(
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
         raise typer.Exit(1)
+
+
+def start() -> None:
+    """Runs the command line with each argument as it was given.
+
+    On Windows, Click would otherwise fill in `%NAME%`, `$NAME`, `~` and `*` inside every argument, as a Unix shell
+    does before a program starts. An agent's name or a folder's path would then not be the one that was asked for.
+    """
+    app(windows_expand_args=False)

@@ -389,8 +389,12 @@ def add_agents(repo: Path, names: list[str]) -> None:
     if not fits:
         raise AgentError(f"Can't extend {AGENTS_FILE} as it's laid out. Add this to its agents yourself:\n\n{entries}")
     # Only ever appends, so a write that fails can't lose the agents already there.
-    with path.open("a", encoding="utf-8", newline="") as f:
-        f.write(addition)
+    try:
+        with path.open("a", encoding="utf-8", newline="") as f:
+            f.write(addition)
+    except OSError as err:
+        why = err.strerror or err
+        raise AgentError(f"Can't write {path}: {why}. Add this to its agents yourself:\n\n{entries}") from None
 
 
 def _files(repo: Path) -> Iterator[Path]:

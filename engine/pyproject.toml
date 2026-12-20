@@ -22,7 +22,7 @@ dependencies = [
 Repository = "https://github.com/corridor/gg-evals"
 
 [project.scripts]
-gg-eval = "gg_eval.cli:app"
+gg-eval = "gg_eval.cli:start"
 
 [build-system]
 requires = ["uv_build>=0.11.7,<0.14.0"]
