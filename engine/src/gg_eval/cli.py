@@ -76,6 +76,8 @@ def catalog(as_json: Json = False) -> None:
                 e.model_dump(mode="json", include={"id", "title", "description", "tasks", "kind", "needs", "tags"})
                 | {"source": str(e.source), "published_grader": e.published_grader}
                 | {"published_user_model": e.published_user_model, "note": e.note}
+                | {"published": [x.model_dump(mode="json") for x in e.published]}
+                | {"published_note": e.published_note}
                 | {"licenses": _licenses(e), "cant_run": cant_run(e)}
                 for e in load_catalog()
             ]

@@ -16,6 +16,8 @@ uv run gg-eval catalog
 
 It lists each eval with how an agent plugs into it and its licenses. A `question` eval asks a question and reads the answer, a `tools` eval hands the agent tools and a policy to follow, and a `container` eval has the agent work on files and a shell inside a container. The catalog also lists evals that gg-eval can't run yet.
 
+Some evals also carry published scores: what others reported for their models and agents on the same eval, as correct answers over tasks, the measure gg-eval reports. Each has its source and the date it was read, and `catalog --json` lists them. Setups differ between rows and from yours, so each eval says what to watch for. A small run's score is a rough number, so read its likely range against these, not the single figure.
+
 Find the agents in your own repository:
 
 ```sh

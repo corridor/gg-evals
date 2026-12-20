@@ -57,6 +57,22 @@ def test_status_without_gg_login(monkeypatch):
     assert "gg-login isn't running" in CliRunner().invoke(app, ["status"]).output
 
 
+def test_catalog_carries_published_scores():
+    by_id = {e["id"]: e for e in printed("catalog")}
+    first = by_id["simpleqa_verified"]["published"][0]
+    assert first == {
+        "who": "Gemini 2.5 Pro",
+        "score": 0.553,
+        "setup": "no tools, 1,000 questions",
+        "source": "https://arxiv.org/html/2509.07968v2",
+        "read_on": "2026-12-20",
+        "also": "F1 55.6, which the paper ranks by",
+    }
+    assert by_id["tau2_banking"]["published"] == [] and by_id["tau2_banking"]["published_note"] is None
+    assert by_id["bfcl"]["published"] == []
+    assert all(e["published_note"] for e in by_id.values() if e["published"])
+
+
 def test_catalog():
     evals = printed("catalog")
     assert isinstance(evals, list) and [e["id"] for e in evals] == [e.id for e in load_catalog()]
@@ -73,6 +89,8 @@ def test_catalog():
         "licenses": ["MIT"],
         "cant_run": None,
         "published_grader": "openai/gpt-4.1-2025-04-14",
+        "published": by_id["browse_comp"]["published"],
+        "published_note": by_id["browse_comp"]["published_note"],
         "published_user_model": None,
         "note": by_id["browse_comp"]["note"],
     }
