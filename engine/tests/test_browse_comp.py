@@ -99,6 +99,15 @@ def test_a_reply_with_no_verdict_is_not_graded(repo, gg_login):
     assert "1 tasks failed and were not graded. The first: The grader's reply had no verdict." in result.output
 
 
+def test_progress_counts_a_reply_with_no_verdict_as_failed(repo, gg_login):
+    import json
+
+    gg_login.answer = lambda spec: "They match." if "What is 2" in spec["prompt"] else verdict("yes")
+    *_, last, result = map(json.loads, gg_eval(repo, "--agent", "bot", "--json", "--progress").stdout.splitlines())
+    assert last == {"event": "task", "done": 3, "tasks": 3, "correct": 2, "incorrect": 0, "errors": 1}
+    assert result["scores"] == {"correct": 2, "incorrect": 0} and len(result["errors"]) == 1
+
+
 def test_another_grader_needs_no_gg_login(repo, monkeypatch):
     monkeypatch.setenv("GG_LOGIN_PORT", "1")
     result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")

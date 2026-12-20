@@ -2,10 +2,11 @@ import json
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import nullcontext, redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from pydantic import ValidationError
@@ -241,6 +242,7 @@ def run(
             help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
         ),
     ] = None,
+    progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
     as_json: Json = False,
 ) -> None:
     """Run an eval on one of your agents."""
@@ -254,6 +256,7 @@ def run(
     from gg_eval.run import run as run_eval
     from gg_eval.store import StoreError
 
+    tell = _says_progress(as_json) if progress else None
     try:
         # With --json, standard output is for the result alone. What a dataset's download prints goes with the errors.
         with redirect_stdout(sys.stderr) if as_json else nullcontext():
@@ -264,6 +267,7 @@ def run(
                 grader=grader,
                 limit=None if full else limit or DEFAULT_LIMIT,
                 user_model=user_model,
+                progress=tell,
             )
     except (AgentError, GgLoginError, RunError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
@@ -271,7 +275,7 @@ def run(
 
     if as_json:
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
-        return _print_json(result.as_json())
+        return _print_json({"event": "result", **result.as_json()} if progress else result.as_json())
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
@@ -307,6 +311,28 @@ def run(
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
         raise typer.Exit(1)
+
+
+def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
+    """What `run --progress` does with each event of a run.
+
+    With --json, a line of JSON on standard output. Without it, a line of plain words on standard error as each task
+    ends, so that standard output is what it is without --progress.
+    """
+    if as_json:
+        # Standard output as it is now. While the run goes on, `sys.stdout` is standard error.
+        out = sys.stdout
+        return lambda event: typer.echo(json.dumps(event), file=out)
+
+    def say(event: dict[str, Any]) -> None:
+        if event["event"] != "task":
+            return
+        line = f"{event['done']} of {event['tasks']} done: {event['correct']} correct, {event['incorrect']} wrong"
+        if "not_attempted" in event:
+            line += f", {event['not_attempted']} not attempted"
+        typer.echo(line + (f", {event['errors']} failed" if event["errors"] else ""), err=True)
+
+    return say
 
 
 @app.command()

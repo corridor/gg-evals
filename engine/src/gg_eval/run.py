@@ -5,10 +5,11 @@ import math
 import re
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterable
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,6 +18,7 @@ from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
 from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.event import ModelEvent
+from inspect_ai.hooks import Hooks, SampleEnd, SampleEvent, TaskStart, hooks
 from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
 from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT
@@ -255,8 +257,13 @@ def run(
     grader: str | None,
     limit: int | None,
     user_model: str | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> Result:
-    """With no grader named, whatever the user has connected does the grading."""
+    """With no grader named, whatever the user has connected does the grading.
+
+    `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
+    `run --json --progress` prints them.
+    """
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
@@ -278,23 +285,25 @@ def run(
             if grader.startswith("gg-login/"):
                 gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(agent.connect(repo), agent.name), None
+    watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         task = runner.task(grader)
-        [log] = inspect_eval(
-            task_with(task, cleanup=cleanup) if cleanup else task,
-            model=model,
-            model_roles=roles,
-            solver=solver_,
-            limit=limit,
-            sample_shuffle=SAMPLE_SEED,
-            max_samples=4,
-            fail_on_error=False,
-            log_dir=str(store.folder(repo, "logs")),
-            display="none",
-            metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
-            # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
-            log_header_only=True,
-        )
+        with _watching(watch):
+            [log] = inspect_eval(
+                task_with(task, cleanup=cleanup) if cleanup else task,
+                model=model,
+                model_roles=roles,
+                solver=solver_,
+                limit=limit,
+                sample_shuffle=SAMPLE_SEED,
+                max_samples=4,
+                fail_on_error=False,
+                log_dir=str(store.folder(repo, "logs")),
+                display="none",
+                metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
+                # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
+                log_header_only=True,
+            )
     except PrerequisiteError as err:
         # A grader or customer whose API key or package is missing.
         if user_model is not None:
@@ -578,29 +587,23 @@ def _result(
 ) -> Result:
     """The result of a run, from its log's header and its tasks, which are read one at a time."""
     runner = TASKS[e.id]
-    grades: Counter[str | None] = Counter()
-    errors: list[str] = []
+    tally = _Tally(runner)
     agent_tokens: int | None = 0
     user_tokens: int | None = 0
     agent_answers = 0
     for s in samples:
-        if s.error is not None:
-            errors.append(s.error.message or NO_MESSAGE)
-        elif runner.customer and (failed := _customer_failed(s)):
-            errors.append(failed)
-        elif s.scores:
-            grades[runner.grade(next(iter(s.scores.values())).value)] += 1
+        calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.customer else []
+        customer = [call for call in calls if call.role == "user"]
+        tally.add(s, customer[-1] if customer else None)
         if runner.customer and not s.events:
             # A log written before the tokens were read from each call, or written some other way.
             agent_usage = None if s.store.get(UNREPORTED) else s.model_usage.get(log.eval.model)
             user_tokens = _added(user_tokens, [s.role_usage.get("user")])
             agent_tokens = None if s.error else _added(agent_tokens, [agent_usage])
         elif runner.customer:
-            calls = [event for event in s.events if isinstance(event, ModelEvent)]
-            customer = [call.output.usage for call in calls if call.role == "user"]
             # The agent reports its tokens with each reply, so those of a turn it didn't finish are unknown.
             replies = [call.output.usage for call in calls if call.model == log.eval.model and _is_reply(call)]
-            user_tokens = _added(user_tokens, customer)
+            user_tokens = _added(user_tokens, [call.output.usage for call in customer])
             agent_tokens = None if s.error else _added(agent_tokens, replies)
         elif s.output.choices:
             # A task whose grading failed still has the agent's answer, and that used tokens too.
@@ -612,11 +615,10 @@ def _result(
         eval=e.id,
         agent=agent,
         when=log.eval.created,
-        correct=grades["correct"],
-        incorrect=grades["incorrect"],
-        not_attempted=grades["not_attempted"] if runner.not_attempted else None,
-        # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
-        errors=errors + [NO_VERDICT] * grades[None],
+        correct=tally.grades["correct"],
+        incorrect=tally.grades["incorrect"],
+        not_attempted=tally.grades["not_attempted"] if runner.not_attempted else None,
+        errors=tally.errors,
         log=location,
         grader=grader,
         # Inspect counts only the models it calls itself, which for a question eval is only the grader.
@@ -631,6 +633,134 @@ def _result(
     )
 
 
+@dataclass
+class _Tally:
+    """How a run's tasks ended. A run's result and its progress are both counted here, so the two agree."""
+
+    runner: Runner
+    grades: Counter[str | None] = field(default_factory=Counter)
+    failed: list[str] = field(default_factory=list)
+
+    def add(self, s: EvalSample, customer: ModelEvent | None) -> None:
+        """Counts a task that has ended. `customer` is the last call to the customer's model, in an eval with one."""
+        if s.error is not None:
+            failed = s.error.message or NO_MESSAGE
+        else:
+            failed = _customer_failed(customer) if self.runner.customer else None
+        if failed:
+            self.failed.append(failed)
+        elif s.scores:
+            self.grades[self.runner.grade(next(iter(s.scores.values())).value)] += 1
+
+    @property
+    def errors(self) -> list[str]:
+        # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
+        return self.failed + [NO_VERDICT] * self.grades[None]
+
+
+@dataclass
+class _Watch:
+    """A run whose caller is told as each of its tasks ends."""
+
+    tell: Callable[[dict[str, Any]], None]
+    eval: str
+    agent: str
+    tally: _Tally
+    running: str | None = None
+    """Inspect's id for this run of the eval, once it has started."""
+    tasks: int = 0
+    done: int = 0
+    customer: dict[str, ModelEvent] = field(default_factory=dict)
+    """The last call to the customer's model in each task that is going on, by Inspect's id for the task."""
+
+    def started(self, data: TaskStart) -> None:
+        ids = data.spec.dataset.sample_ids
+        if self.running is not None or ids is None:
+            return
+        self.running, self.tasks = data.eval_id, len(ids) * (data.spec.config.epochs or 1)
+        self.tell({"event": "start", "eval": self.eval, "agent": self.agent, "tasks": self.tasks})
+
+    def called(self, data: SampleEvent) -> None:
+        # Kept as the task goes, since at its end Inspect may no longer have its events in memory.
+        if data.eval_id == self.running and isinstance(data.event, ModelEvent) and data.event.role == "user":
+            self.customer[data.sample_id] = data.event
+
+    def ended(self, data: SampleEnd) -> None:
+        if data.eval_id != self.running:
+            return
+        # A task that was neither graded nor failed is done all the same, and adds to no other count.
+        self.tally.add(data.sample, self.customer.pop(data.sample_id, None))
+        self.done += 1
+        grades = self.tally.grades
+        counts = {"correct": grades["correct"], "incorrect": grades["incorrect"]}
+        if self.tally.runner.not_attempted:
+            counts["not_attempted"] = grades["not_attempted"]
+        self.tell({"event": "task", "done": self.done, "tasks": self.tasks, **counts, "errors": len(self.tally.errors)})
+
+
+# The run whose progress is being told. Inspect makes one hook, which stays for as long as Python does, so what is
+# known of a run is kept here and goes when the run ends.
+_watched: _Watch | None = None
+
+
+class _Progress(Hooks):
+    """How Inspect says that a task has ended."""
+
+    def enabled(self) -> bool:
+        return _watched is not None
+
+    def needs_full_sample(self) -> bool:
+        # Only a task's grade is read at its end. Its whole history would otherwise be read back into memory.
+        return False
+
+    async def on_task_start(self, data: TaskStart) -> None:
+        _tell(lambda watch: watch.started(data))
+
+    async def on_sample_event(self, data: SampleEvent) -> None:
+        _tell(lambda watch: watch.called(data))
+
+    async def on_sample_end(self, data: SampleEnd) -> None:
+        _tell(lambda watch: watch.ended(data))
+
+
+def _tell(act: Callable[[_Watch], None]) -> None:
+    global _watched
+    if _watched is None:
+        return
+    try:
+        act(_watched)
+    except Exception:
+        # Whatever goes wrong here, such as a reader that has closed its end, the run goes on, with no more said of
+        # its progress.
+        _watched = None
+
+
+@cache
+def _hear_from_inspect() -> None:
+    """Registers the hook, the first time a run's progress is asked for."""
+    # A private function of Inspect's. The first time Inspect starts, it prints a line about its hooks if any is
+    # registered by then, which would be in gg-eval's output. So it is started here, before the hook is registered.
+    with suppress(ImportError):
+        from inspect_ai.hooks._startup import init_hooks
+
+        init_hooks()
+    hooks(name="progress", description="Tells gg-eval as each task of its own run ends.")(_Progress)
+
+
+@contextmanager
+def _watching(watch: _Watch | None) -> Generator[None]:
+    global _watched
+    if watch is None:
+        yield
+        return
+    _hear_from_inspect()
+    _watched = watch
+    try:
+        yield
+    finally:
+        _watched = None
+
+
 def _added(total: int | None, used: list[ModelUsage | None]) -> int | None:
     """None once any call's tokens are unknown, since a part would look like the whole."""
     if total is None or not all(used):
@@ -642,16 +772,14 @@ def _is_reply(call: ModelEvent) -> bool:
     return bool(call.output.choices) and not call.output.choices[0].message.tool_calls
 
 
-def _customer_failed(sample: EvalSample) -> str | None:
-    """Why the customer stopped talking, when it was because its model failed.
+def _customer_failed(last: ModelEvent | None) -> str | None:
+    """Why the customer stopped talking, when it was because its model failed. `last` is the last call to its model.
 
     The eval's loop carries on past a call that failed, and once its turns run out the agent is scored as if it had
     answered wrong. A failure along the way, after which the customer went on, is left as the eval treats it.
     """
-    calls = [event for event in sample.events if isinstance(event, ModelEvent) and event.role == "user"]
-    if not calls:
+    if last is None:
         return None
-    last = calls[-1]
     if last.error:
         return f"The customer's model failed: {last.error}"
     if last.output.error or not last.output.choices:
