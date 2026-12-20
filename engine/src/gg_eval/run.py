@@ -200,7 +200,8 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit:
         raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
-    return _result(log, e, grader, agent.name, log.location)
+    # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
+    return _result(log, e, grader, agent.name, str(Path(log.location)))
 
 
 def results(repo: Path) -> list[Result]:
