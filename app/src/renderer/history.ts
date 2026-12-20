@@ -223,7 +223,8 @@ export interface TaskComparison {
   differ: TaskDifference[];
 }
 
-const taskKey = (t: TaskOutcome): string => JSON.stringify([t.id, t.epoch]);
+// A run of one epoch leaves it out, which is epoch 1.
+const taskKey = (t: TaskOutcome): string => JSON.stringify([t.id, t.epoch ?? 1]);
 
 /** Null when either run doesn't record its tasks. */
 export function compareTasks(a: RunResult, b: RunResult): TaskComparison | null {
@@ -272,7 +273,7 @@ export function sharedText(a: RunResult, b: RunResult, names: [string, string]):
   if (c.shared === na && c.shared === nb) return `Both ran the same ${tasks(c.shared)}.`;
   if (c.shared === Math.min(na, nb)) {
     const [smaller, larger] = na <= nb ? [names[0], names[1]] : [names[1], names[0]];
-    return `A run of fewer tasks takes the first of the same order, so the ${tasks(c.shared)} of ${smaller} are the first of the ${formatCount(Math.max(na, nb))} of ${larger}, and those are set side by side.`;
+    return `A run of fewer tasks takes the first of the same order, so the ${tasks(c.shared)} of ${smaller} ${c.shared === 1 ? 'is' : 'are'} the first of the ${formatCount(Math.max(na, nb))} of ${larger}, and those are set side by side.`;
   }
   return `They have ${tasks(c.shared)} in common, of ${formatCount(na)} and ${formatCount(nb)}.`;
 }

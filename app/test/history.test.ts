@@ -301,6 +301,18 @@ describe('two runs task by task', () => {
     expect(compareTasks(a, b)).toMatchObject({ shared: 1, onlyB: 1 });
   });
 
+  it('takes a task without an epoch as epoch 1', () => {
+    const a = run(1, 1, { tasks: [t('7', 'correct')] });
+    const b = run(1, 1, { tasks: [t('7', 'incorrect', 1)] });
+    expect(compareTasks(a, b)).toMatchObject({ shared: 1, onlyA: 1 });
+  });
+
+  it('says "is" of a single shared task', () => {
+    const one = run(1, 1, { tasks: [t('3', 'correct')] });
+    const five = run(1, 5, { tasks: ['3', '8', '1', '6', '2'].map((id) => t(id, 'correct')) });
+    expect(sharedText(one, five, names)).toMatch(/1 task of .+ is the first of the 5/);
+  });
+
   it("sets a smaller run's tasks against the first of a larger one's", () => {
     const five = ['3', '8', '1', '6', '2'].map((id) => t(id, 'correct'));
     const twenty = [

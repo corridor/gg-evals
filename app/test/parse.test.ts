@@ -155,6 +155,14 @@ describe("a run's tasks", () => {
   });
 
   it('names the result whose tasks are wrong in a list of them', () => {
+    // Python counts characters, not UTF-16 units: 600 emoji is 600 long, under the engine's 1000.
+    const emoji = '\u{1F600}'.repeat(600);
+    expect(parseRun({ ...run, tasks: [{ id: emoji, outcome: 'correct' }] }).tasks?.[0]?.id).toBe(
+      emoji,
+    );
+    expect(() =>
+      parseRun({ ...run, tasks: [{ id: 'x'.repeat(1001), outcome: 'correct' }] }),
+    ).toThrow(/at most 1000/);
     expect(() => parseResults([run, { ...run, tasks: [{ id: '1' }] }])).toThrow(
       /results\[1\]\.tasks\[0\]\.outcome/,
     );

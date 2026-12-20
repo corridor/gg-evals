@@ -218,7 +218,8 @@ const MAX_TASKS = 1_000_000;
 function taskOutcome(v: unknown, at: string): TaskOutcome {
   const o = object(v, at);
   const id = text(o.id, `${at}.id`);
-  if (id.length > MAX_TASK_ID) fail(`${at}.id`, `at most ${String(MAX_TASK_ID)} characters`);
+  // Characters as Python counts them, not UTF-16 units.
+  if ([...id].length > MAX_TASK_ID) fail(`${at}.id`, `at most ${String(MAX_TASK_ID)} characters`);
   const outcome = o.outcome;
   if (typeof outcome !== 'string' || !(TASK_OUTCOMES as readonly string[]).includes(outcome))
     fail(`${at}.outcome`, `one of ${TASK_OUTCOMES.join(', ')}`);
