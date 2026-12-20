@@ -8,6 +8,7 @@ import ast
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from itertools import takewhile
 
 GRAPH, BUILDER = "graph", "builder"
 
@@ -63,6 +64,10 @@ class InCode:
     made: Made
     also: list[str] = field(default_factory=list)
     """Other names in the file for the same graph."""
+    packages: int = 0
+    """How many of the folders above the file its relative imports reach into, as `from ..models` reaches two."""
+    imports: frozenset[str] = frozenset()
+    """The modules it imports by name, each by the first part of the name."""
 
 
 @dataclass(frozen=True)
@@ -277,6 +282,17 @@ class _Reader:
         cant_run = [OutOfReach(f.made.line, f"{f.name} {f.made.cant_run}", False) for f in agents if f.made.cant_run]
         # Nor can a StateGraph be run that nothing adds a node to, and one file is all that is read.
         agents = [f for f in agents if not f.made.cant_run and not (f.made.empty and f.made.kind == BUILDER)]
+        # Only the imports that are sure to run before gg-eval has the agent: the ones that the file makes outright, and
+        # the ones a function starts with when it is the agent. Without them the agent can't have loaded before. A file
+        # that sees to its own package or to where Python looks may have, so its imports aren't counted.
+        sees_to_itself = any(_sets_up_imports(node) for node in ast.walk(self.tree))
+        for agent in agents:
+            function = self._function(agent.name)
+            first = takewhile(
+                lambda node: isinstance(node, ast.Import | ast.ImportFrom | ast.Expr), function.body if function else []
+            )
+            packages, agent.imports = _imported([*self.tree.body, *first])
+            agent.packages = 0 if sees_to_itself else packages
         # One place is enough to say that the file has an agent.
         return InFile(agents, [] if agents else [*cant_run, *out_of_reach][:1])
 
@@ -428,6 +444,25 @@ def _out_of_reach(built: tuple[int, str], where: str) -> OutOfReach:
     line, cant_run = built
     # A function that returns it wouldn't make that one run.
     return OutOfReach(line, f"{where}, and it {cant_run}" if cant_run else where, not cant_run)
+
+
+def _sets_up_imports(node: ast.AST) -> bool:
+    """Whether this is a name that a file uses to say which package it's in, or where Python is to look."""
+    if isinstance(node, ast.Name):
+        return node.id in ("__package__", "__spec__", "__path__")
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr in ("path", "modules")
+    if isinstance(node, ast.ImportFrom):
+        return node.module == "sys" and any(alias.name in ("path", "modules", "*") for alias in node.names)
+    return False
+
+
+def _imported(statements: Iterable[ast.stmt]) -> tuple[int, frozenset[str]]:
+    """How far up the relative imports among these statements reach, and the modules imported by name."""
+    relative = [node.level for node in statements if isinstance(node, ast.ImportFrom)]
+    names = {node.module for node in statements if isinstance(node, ast.ImportFrom) and node.module and not node.level}
+    names |= {alias.name for node in statements if isinstance(node, ast.Import) for alias in node.names}
+    return max(relative, default=0), frozenset(name.partition(".")[0] for name in names)
 
 
 def _own(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:

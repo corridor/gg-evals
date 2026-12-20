@@ -92,6 +92,173 @@ def test_found_python_agent_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
+DEEP = "from deepagents import create_deep_agent\n{imports}\nagent = create_deep_agent(model=Shout())\n"
+NEAR, FAR = DEEP.format(imports="from .models import Shout"), DEEP.format(imports="from ..models import Shout")
+LATE = "from deepagents import create_deep_agent\ndef agent():\n    from .models import Shout\n"
+LATE += "    return create_deep_agent(model=Shout())\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "folder", "graph", "python_path"),
+    [
+        # In a package, reaching into the one above.
+        (
+            {"pkg/__init__.py": "", "pkg/models.py": MODEL, "pkg/bots/__init__.py": "", "pkg/bots/deep.py": FAR},
+            ".",
+            "pkg.bots.deep:agent",
+            [],
+        ),
+        # In a package that isn't where the project starts.
+        (
+            {"src/inner/__init__.py": "", "src/inner/models.py": MODEL, "src/inner/deep.py": NEAR},
+            ".",
+            "inner.deep:agent",
+            ["src"],
+        ),
+        # In a folder that is only a package by where it is, with an import that only runs when the agent is made.
+        ({"loose/models.py": MODEL, "loose/deep.py": LATE}, ".", "loose.deep:agent", []),
+        # Where the project starts is itself the package.
+        (
+            {"api/pyproject.toml": "", "api/__init__.py": "", "api/models.py": MODEL, "api/bot.py": NEAR},
+            "api",
+            "api.bot:agent",
+            [".."],
+        ),
+        # Another file of the package reaches further up than this one does.
+        (
+            {
+                "src/org/common.py": MODEL,
+                "src/org/bots/models.py": "from ..common import Shout\n",
+                "src/org/bots/bot.py": NEAR,
+            },
+            ".",
+            "org.bots.bot:agent",
+            ["src"],
+        ),
+        # The file imports its own package by name, above where the __init__.py files stop.
+        (
+            {
+                "src/my/team/__init__.py": "",
+                "src/my/team/models.py": MODEL,
+                "src/my/team/bot.py": "import my.team.models\n" + NEAR,
+            },
+            ".",
+            "my.team.bot:agent",
+            ["src"],
+        ),
+        # A module where the project starts has the package's name.
+        (
+            {"news.py": "", "src/news/__init__.py": "", "src/news/models.py": MODEL, "src/news/bot.py": NEAR},
+            ".",
+            "src.news.bot:agent",
+            [],
+        ),
+        # A file that says which package it's in loaded by its path before, and its package's parts need that name.
+        (
+            {
+                "app/shared.py": MODEL,
+                "app/bots/__init__.py": "",
+                "app/bots/models.py": "from ..shared import Shout\n",
+                "app/bots/bot.py": "if not __package__:\n    __package__ = 'app.bots'\n" + NEAR,
+            },
+            ".",
+            "app/bots/bot.py:agent",
+            [],
+        ),
+        # Everything below `src` is a package, and the other tree of the same name isn't this one.
+        (
+            {
+                "org/team/bot.py": "",
+                "src/org/team/__init__.py": "",
+                "src/org/team/models.py": "from ..common import Shout\n",
+                "src/org/common.py": MODEL,
+                "src/org/team/bot.py": NEAR,
+            },
+            ".",
+            "src.org.team.bot:agent",
+            [],
+        ),
+        # The project's folder has the same name as the package in it.
+        (
+            {
+                "apps/shop/pyproject.toml": "",
+                "apps/shop/src/shop/__init__.py": "",
+                "apps/shop/src/shop/models.py": MODEL,
+                "apps/shop/src/shop/bot.py": "import shop.models\n" + NEAR,
+            },
+            "apps/shop",
+            "shop.bot:agent",
+            ["src"],
+        ),
+        # An __init__.py is a package however it's loaded, and the package above it is never run.
+        (
+            {"pkg/__init__.py": "raise RuntimeError\n", "pkg/sub/__init__.py": NEAR, "pkg/sub/models.py": MODEL},
+            ".",
+            "pkg/sub/__init__.py:agent",
+            [],
+        ),
+        # A relative import that never runs, in a package that can't be imported: it loaded by its path before.
+        (
+            {
+                "pkg/__init__.py": "import a_package_that_nobody_has\n",
+                "shout.py": MODEL,
+                "pkg/bot.py": "if __package__:\n    from .models import Shout\nelse:\n    from shout import Shout\n"
+                + DEEP.format(imports="def helper():\n    from . import models"),
+            },
+            ".",
+            "pkg/bot.py:agent",
+            [],
+        ),
+        # A file next to it that it can do without, and that can't be imported here.
+        (
+            {
+                "shout.py": MODEL,
+                "scripts/settings.py": "import os\nURL = os.environ['A_VARIABLE_THAT_IS_NOT_SET']\n",
+                "scripts/bot.py": "try:\n    import settings\nexcept ImportError:\n    settings = None\n"
+                + DEEP.format(imports="from shout import Shout"),
+            },
+            ".",
+            "scripts/bot.py:agent",
+            [],
+        ),
+        # A folder that would change what `feature` means isn't added, for a file that never needs it.
+        (
+            {
+                "feature/engine.py": MODEL,
+                "scripts/feature/__init__.py": "",
+                "scripts/nearby.py": "",
+                "scripts/bot.py": DEEP.format(
+                    imports="from feature.engine import Shout\ndef debug():\n    import nearby"
+                ),
+            },
+            ".",
+            "scripts/bot.py:agent",
+            [],
+        ),
+        # Its package can't be imported, which doesn't matter to a file that is loaded by itself.
+        (
+            {
+                "pkg/__init__.py": "import a_package_that_nobody_has\n",
+                "shout.py": MODEL,
+                "pkg/bot.py": DEEP.format(imports="from shout import Shout"),
+            },
+            ".",
+            "pkg/bot.py:agent",
+            [],
+        ),
+    ],
+)
+def test_a_found_agent_runs_however_its_code_is_laid_out(tmp_path, files, folder, graph, python_path):
+    for name, code in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(code)
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent)
+    assert (agent.folder, agent.graph, agent.python_path) == (folder, graph, python_path)
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, tmp_path)).text == "HELLO"
+
+
 def test_deep_agent(repo):
     (repo / "deep.py").write_text(
         "from deepagents import create_deep_agent\nfrom shout import Shout\nagent = create_deep_agent(model=Shout())\n"
