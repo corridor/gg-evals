@@ -42,7 +42,7 @@ Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=
 @app.command()
 def find(repo: Repo = Path(".")) -> None:
     """Find the agents in your repository. This only reads files."""
-    from gg_eval.agents import AGENTS_FILE, AgentError, ClaudeCodeAgent, LangGraphAgent
+    from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import find_agents
 
     try:
@@ -52,24 +52,35 @@ def find(repo: Repo = Path(".")) -> None:
         raise typer.Exit(1) from None
 
     rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
-    for a in found.new:
-        if isinstance(a, LangGraphAgent):
-            rows.append((a.name, f"LangGraph, {a.graph} in {(Path(a.folder) / 'langgraph.json').as_posix()}"))
-        elif isinstance(a, ClaudeCodeAgent):
-            rows.append((a.name, f"Claude Code, on {a.model}"))
+    rows += [(a.name, found.about[a.name]) for a in found.new]
     width = max((len(name) for name, _ in rows), default=0) + 2
     for name, about in rows:
         typer.echo(f"{name:<{width}}{about}")
-    for problem in found.problems:
-        typer.echo(problem)
     if not rows:
-        typer.echo("No agents found.")
+        typer.echo("No agents found that gg-eval can run.")
+    if found.out_of_reach:
+        typer.echo("\nCode that builds an agent, but not one gg-eval can run as it is:")
+        places = [(f"{o.file}:{o.line}", o.why) for o in found.out_of_reach]
+        width = max(len(place) for place, _ in places) + 2
+        for place, why in places:
+            typer.echo(f"  {place:<{width}}{why}")
+
+    # The results are above. What follows is advice, kept apart so that the results can be piped somewhere.
+    for problem in found.problems:
+        typer.echo(problem, err=True)
+    same_repo = "" if repo == Path(".") else ", with the same --repo"
+    if any(o.needs_a_function for o in found.out_of_reach):
+        hint = (
+            "To run one that is built inside other code, write a function that takes no arguments and returns the"
+            f" agent, then run `gg-eval find` again{same_repo}. If it isn't listed then, add it to {AGENTS_FILE} as"
+            " `graph: path/to/file.py:function`."
+        )
+        typer.echo(f"\n{hint}", err=True)
     if found.new:
-        same_repo = "" if repo == Path(".") else ", with the same --repo"
-        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.")
-    typer.echo(
-        f"gg-eval only finds graphs in langgraph.json and Claude Code so far. Add others to {AGENTS_FILE} by hand."
-    )
+        typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.", err=True)
+    else:
+        so_far = "gg-eval finds LangGraph, Deep Agents and Claude Code agents so far."
+        typer.echo(f"\n{so_far} Add others to {AGENTS_FILE} yourself.", err=True)
 
 
 @app.command()
