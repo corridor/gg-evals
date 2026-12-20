@@ -27,6 +27,8 @@ uv run ty check
 uv run pytest
 ```
 
+For the desktop app, run `npm run lint`, `npm run typecheck` and `npm test` in `app/`. CI runs those too.
+
 ## Adding an eval
 
 Evals are listed in `engine/src/gg_eval/catalog.yaml`. Before adding one:

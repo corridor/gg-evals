@@ -80,6 +80,18 @@ Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Insp
 
 `gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest`, `run` and `results` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
 
+## The desktop app
+
+A first version of the app is in `app/`. It shows the same steps in a window: choose your repository, add the agents it finds, pick an eval from the catalog, run it and see the score, and compare each agent's past runs. It runs the command line above to do each one. To try it, with [Node](https://nodejs.org/) 22 and uv installed:
+
+```sh
+cd gg-evals/app
+npm install
+npm start
+```
+
+See [app/README.md](app/README.md) to package it or point it at another engine.
+
 ## Licenses of the evals
 
 gg-eval only runs an eval after a person has checked that both its code and its data have an open license. The catalog records each license and where it was found. Datasets are never copied into this repository. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).

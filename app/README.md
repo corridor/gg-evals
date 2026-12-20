@@ -1,0 +1,48 @@
+# gg-eval desktop app
+
+An Electron window over the command line in `../engine`. It runs `gg-eval` commands with `--json` and shows what they return. It doesn't talk to a model or to the network itself.
+
+## Run it in development
+
+You need Node 22 (see `.nvmrc`) and [uv](https://docs.astral.sh/uv/).
+
+```sh
+cd app
+npm install
+npm start
+```
+
+By default the app runs the engine in this repository with `uv run --project ../engine gg-eval`.
+
+## Point it at another engine
+
+In development, set `GG_EVAL_ENGINE` to the command to run instead. A packaged app ignores it. It's split on spaces, with quotes for parts that have spaces, and run without a shell. Use full paths: the engine doesn't run in the folder you start the app from.
+
+To try the app without the real engine, use the fake one the tests use:
+
+```sh
+GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 npm start
+```
+
+`test/fake-engine.mjs` lists the other settings it reads. Its catalog and results have the real engine's shapes.
+
+The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
+
+## Checks
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+```
+
+With `GG_EVAL_ENGINE` set, `npm test` also checks a few names against that engine, offline. `test/percent-fixture.json` holds how Python shows percents; `test/make-percent-fixture.py` remakes it.
+
+## Package it
+
+```sh
+npm run package   # out/gg-eval-<platform>-<arch>/
+npm run make      # a .zip, and a .dmg on macOS, in out/make/
+```
+
+The packaged app carries the engine's source and runs it with the `uv` it finds on the computer, keeping the engine's Python environment in the app's data folder. It doesn't include uv or Python, and says where to get uv if it can't find it. Builds aren't signed.
