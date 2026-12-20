@@ -29,7 +29,8 @@ MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
 SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
 # The password in an address such as postgres://user:password@host, whatever variable it came from.
-PASSWORD_IN_ADDRESS = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*:)[^\s/@]+@")
+# Up to the last @, since a password can hold / and @. An address with a port and an @ in its path loses that part too.
+PASSWORD_IN_ADDRESS = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*:)\S*@")
 SHORTEST_SECRET = 8
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 

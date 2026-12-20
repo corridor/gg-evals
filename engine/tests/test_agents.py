@@ -122,3 +122,6 @@ def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):
     assert redact("see https://example.com/a:b and key made-up-key-value", {"MY_API_KEY": "made-up-key-value"}) == (
         "see https://example.com/a:b and key [MY_API_KEY]"
     )
+    assert redact("redis://:p/ss@w0rd@cache:6379/0 then http://host:8080/path") == (
+        "redis://:[password]@cache:6379/0 then http://host:8080/path"
+    )
