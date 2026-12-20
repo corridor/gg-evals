@@ -801,7 +801,9 @@ def test_an_agent_ends_in_its_own_way_before_it_is_stopped(repo):
     assert (repo / "saved").read_text() == "committed"
 
 
-@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize(
+    "windows", [pytest.param(False, marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX only")), True]
+)
 def test_an_agent_ends_in_its_own_way_on_every_system(tmp_path, monkeypatch, windows):
     from gg_eval.agents import RUNNER
 
