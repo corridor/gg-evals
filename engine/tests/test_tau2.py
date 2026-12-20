@@ -596,6 +596,39 @@ def json_run(repo, agent, *args):
     return json.loads(result.stdout)
 
 
+def test_progress_counts_tasks_that_run_at_once(repo):
+    start, *tasks, result = map(json.loads, json_lines(repo, "make_waiting_chat", "--limit", "4", "--progress"))
+    assert start == {"event": "start", "eval": "tau2_airline", "agent": "make_waiting_chat", "tasks": 4}
+    assert tasks == [
+        {"event": "task", "done": n, "tasks": 4, "correct": n, "incorrect": 0, "errors": 0} for n in range(1, 5)
+    ]
+    assert result["event"] == "result" and result["scores"] == {"correct": 4, "incorrect": 0}
+
+
+@pytest.mark.parametrize(
+    ("agent", "customer", "counts"),
+    [
+        ("idle", "one-turn", {"correct": 0, "incorrect": 2, "errors": 0}),
+        ("broken", "one-turn", {"correct": 0, "incorrect": 0, "errors": 2}),
+        # The eval scores these, and gg-eval counts them as failed, by what the customer's model last did.
+        ("with_tools", "erring", {"correct": 0, "incorrect": 0, "errors": 2}),
+        ("with_tools", "broken", {"correct": 0, "incorrect": 0, "errors": 2}),
+    ],
+)
+def test_progress_and_the_result_agree(repo, agent, customer, counts):
+    *_, last, result = map(json.loads, json_lines(repo, agent, "--limit", "2", "--progress", customer=customer))
+    assert last == {"event": "task", "done": 2, "tasks": 2, **counts}
+    assert (result["scores"], len(result["errors"])) == (
+        {"correct": counts["correct"], "incorrect": counts["incorrect"]},
+        counts["errors"],
+    )
+
+
+def json_lines(repo, agent, *args, customer="one-turn") -> list[str]:
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", agent, "--json", *args]
+    return CliRunner().invoke(app, [*args, "--user-model", f"customer/{customer}"]).stdout.splitlines()
+
+
 def test_an_agent_that_never_reads_is_stopped(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
