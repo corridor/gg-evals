@@ -152,6 +152,7 @@ def test_run(repo, gg_login, monkeypatch):
         "graded": 3,
         "likely": [pytest.approx(0.061, abs=0.001), pytest.approx(0.792, abs=0.001)],
         "errors": [],
+        "tasks": result["tasks"],
         "grader": "gg-login/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
         "user_model": None,
@@ -165,6 +166,12 @@ def test_run(repo, gg_login, monkeypatch):
         "log": result["log"],
     }
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
+    # By the tasks' own ids, as text, and without an epoch, as the run has one.
+    assert sorted(result["tasks"], key=lambda task: task["id"]) == [
+        {"id": "1", "outcome": "incorrect"},
+        {"id": "2", "outcome": "correct"},
+        {"id": "3", "outcome": "incorrect"},
+    ]
 
 
 def test_tasks_that_failed_are_in_the_result(repo, gg_login, monkeypatch):
@@ -176,6 +183,7 @@ def test_tasks_that_failed_are_in_the_result(repo, gg_login, monkeypatch):
     (repo / "bot.py").write_text("def answer(q):\n    raise RuntimeError('no key')\n")
     result = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
     assert isinstance(result, dict) and result["graded"] == 0 and len(result["errors"]) == 3
+    assert sorted((task["id"], task["outcome"]) for task in result["tasks"]) == [(n, "error") for n in "123"]
 
 
 def test_an_error_is_plain_text_and_not_json(repo):
@@ -320,8 +328,8 @@ def logs_read(monkeypatch) -> list[str]:
 def test_a_run_keeps_its_result_beside_its_log(repo, gg_login, monkeypatch):
     run, kept = kept_result(repo, gg_login, monkeypatch)
     log = Path(run["log"]).stat()
-    assert json.loads(kept.read_text()) == {
-        "format": 1,
+    assert json.loads(kept.read_text(encoding="utf-8")) == {
+        "format": 2,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -337,7 +345,7 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
     *parents, last = path.split(".")
     inner = data
     for key in parents:
-        inner = inner[key]
+        inner = inner[int(key)] if isinstance(inner, list) else inner[key]
     inner[last] = value
     kept.write_text(json.dumps(data))
 
@@ -361,8 +369,17 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 2),
+        ("format", 3),
         ("format", True),
+        ("tasks", None),
+        ("tasks", []),
+        ("tasks.0.outcome", "incorrect"),
+        ("tasks.0.outcome", "not_graded"),
+        ("tasks.0.outcome", "unknown"),
+        ("tasks.0.epoch", 2),
+        ("tasks.0.id", 1),
+        ("tasks.0.epoch", 0),
+        ("tasks.0.question", "What is 1 plus 1?"),
         ("extra", "field"),
         ("agent", "a" * 2000),
         ("errors", ["x" * 30_000]),
@@ -379,6 +396,98 @@ def test_a_kept_result_that_cant_be_trusted_is_read_from_its_log(repo, gg_login,
     read = logs_read(monkeypatch)
     assert printed("results", "--repo", str(repo)) == [run]
     assert read == [Path(run["log"]).name]
+
+
+def test_a_task_kept_twice_is_read_from_the_log(repo, gg_login, monkeypatch):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    kept_as(kept, "tasks.1.id", run["tasks"][0]["id"])
+    read = logs_read(monkeypatch)
+    assert printed("results", "--repo", str(repo)) == [run]
+    assert read == [Path(run["log"]).name]
+
+
+def test_a_result_kept_before_tasks_were_says_they_arent_known(repo, gg_login, monkeypatch):
+    """Not read from its log again, which for a long run of tau2-bench is too large to read, and listed as it is."""
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    data = json.loads(kept.read_text(encoding="utf-8"))
+    del data["tasks"]
+    kept.write_text(json.dumps({**data, "format": 1}), encoding="utf-8")
+    read = logs_read(monkeypatch)
+    assert printed("results", "--repo", str(repo)) == [run | {"tasks": None}]
+    assert read == []
+    # Format 1 with tasks is from no version of gg-eval.
+    kept.write_text(json.dumps({**data, "format": 1, "tasks": run["tasks"]}), encoding="utf-8")
+    assert printed("results", "--repo", str(repo)) == [run]
+    assert read == [Path(run["log"]).name]
+
+
+def test_runs_of_different_sizes_give_the_same_task_the_same_id(repo, gg_login, monkeypatch):
+    """A run of a few tasks picks them in the same order every time, and a task's id goes with its question."""
+    from inspect_ai.log import read_eval_log
+
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    two = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), "--limit", "2")
+    three = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), "--limit", "3")
+
+    def questions(run: dict) -> dict[str, str]:
+        return {str(s.id): str(s.input) for s in read_eval_log(run["log"]).samples or []}
+
+    # The first two of three, in the order they were picked in.
+    assert [task["id"] for task in two["tasks"]] == [task["id"] for task in three["tasks"]][:2]
+    assert questions(two).items() < questions(three).items()
+
+
+def test_each_epoch_of_a_task_is_its_own(tmp_path):
+    def sample(epoch: int, correct: int) -> dict:
+        grades = {"correct": correct, "incorrect": 1 - correct, "not_attempted": 0}
+        return {"id": "q1", "epoch": epoch, "input": "q", "target": "a", "scores": {"s": {"value": grades}}}
+
+    metadata = {"agent": {"name": "bot"}, "grader": "test/g"}
+    written_log(tmp_path, "simpleqa_verified", "test/m", metadata, [sample(1, 1), sample(2, 0)], epochs=2)
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert listed["tasks"] == [
+        {"id": "q1", "outcome": "correct", "epoch": 1},
+        {"id": "q1", "outcome": "incorrect", "epoch": 2},
+    ]
+
+
+def test_a_task_with_neither_a_grade_nor_an_error_is_not_graded(tmp_path):
+    sample = {"id": 7, "epoch": 1, "input": "q", "target": "a"}
+    metadata = {"agent": {"name": "bot"}, "grader": "test/g"}
+    written_log(tmp_path, "simpleqa_verified", "test/m", metadata, [sample])
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert (listed["graded"], listed["errors"]) == (0, [])
+    assert listed["tasks"] == [{"id": "7", "outcome": "not_graded"}]
+
+
+def test_every_task_of_browse_comp_failing_still_fits_in_a_kept_result():
+    """The largest result there can be: every task of the largest eval here, each with the longest error kept."""
+    from gg_eval.agents import MOST_ERROR_CHARS
+
+    tasks = run_module.find_eval("browse_comp").tasks
+    result = run_module.Result(
+        eval="browse_comp",
+        agent="a" * 1000,
+        when="2026-01-01T12:00:00+00:00",
+        correct=0,
+        incorrect=0,
+        not_attempted=None,
+        errors=["x" * MOST_ERROR_CHARS] * tasks,
+        log="l" * 4096,
+        grader="g" * 1000,
+        grader_tokens=0,
+        agent_tokens=None,
+        eval_tasks=tasks,
+        published_grader=None,
+        note=None,
+        # As Inspect Evals makes BrowseComp's ids.
+        tasks=[run_module.TaskOutcome(f"browse_comp_{n:08x}", "error") for n in range(tasks)],
+    )
+    size = len(json.dumps({"format": run_module.RESULT_FORMAT, **result.as_json()}).encode("utf-8"))
+    assert size < 0.8 * run_module.MOST_RESULT_BYTES
+    # Of which the tasks are a small part.
+    assert len(json.dumps(result.as_json()["tasks"])) < 100_000
 
 
 def test_scores_past_the_evals_own_tasks_are_read_from_the_log(repo, gg_login, monkeypatch):
@@ -470,12 +579,22 @@ def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
     run, kept = kept_result(repo, gg_login, monkeypatch)
     kept_as(kept, "agent", "bot\x1b[2J")
     kept_as(kept, "errors", ["line one\nline two\x07"])
+    kept_as(kept, "tasks", [*run["tasks"], {"id": "4\x1b[2J", "outcome": "error"}])
+    read = logs_read(monkeypatch)
     [listed] = printed("results", "--repo", str(repo))
+    assert read == []
     # With an error, there is no estimate for the whole eval.
-    assert listed == run | {"agent": "bot?[2J", "errors": ["line one\nline two?"], "full_run_tokens": None}
+    assert listed == run | {
+        "agent": "bot?[2J",
+        "errors": ["line one\nline two?"],
+        "full_run_tokens": None,
+        "tasks": [*run["tasks"], {"id": "4?[2J", "outcome": "error"}],
+    }
 
 
-def written_log(repo: Path, task: str, model: str, metadata: dict, samples: list[dict], **more) -> None:
+def written_log(
+    repo: Path, task: str, model: str, metadata: dict, samples: list[dict], *, epochs: int = 1, **more
+) -> None:
     from inspect_ai.log import EvalLog, write_eval_log
 
     log = repo / ".gg-eval/logs/a.eval"
@@ -485,8 +604,8 @@ def written_log(repo: Path, task: str, model: str, metadata: dict, samples: list
         "task": task,
         "model": model,
         "metadata": metadata,
-        "config": {},
-        "dataset": {"sample_ids": [s["id"] for s in samples]},
+        "config": {"epochs": epochs},
+        "dataset": {"sample_ids": sorted({s["id"] for s in samples})},
     }
     write_eval_log(EvalLog(status="success", eval=spec, samples=samples, **more), str(log))
 

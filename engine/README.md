@@ -1,3 +1,11 @@
 # gg-eval engine
 
 The Python engine behind gg-eval, and its command line. See the [project README](https://github.com/corridor/gg-evals#readme).
+
+## A run's tasks in its JSON
+
+`run --json`, `results --json` and the results kept in `.gg-eval/results` give each task of a run under `tasks`: `{"id": "...", "outcome": "..."}`, with `"epoch"` as well only for a run of more than one epoch. The id is the task's id in the eval, as text, and nothing else of the task is there: its question, answer and the agent's reply stay in the log. `outcome` is `correct`, `incorrect`, `not_attempted`, `error` (which includes a grader's reply with no verdict) or `not_graded`, for a task that ended with neither a grade nor an error. The outcomes come to the counts in `scores` and `errors`, and a task that Inspect ran again is there once, as it last ended.
+
+`tasks` is `null` when the tasks aren't known, for a result kept before gg-eval kept them (format 1). An empty list is a run with no tasks.
+
+Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question, and τ²-bench's task ids. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.

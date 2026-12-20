@@ -540,6 +540,7 @@ def test_run_and_results_agree(repo):
         "graded": 2,
         "likely": [pytest.approx(0.342, abs=0.001), 1.0],
         "errors": [],
+        "tasks": run["tasks"],
         "grader": None,
         "published_grader": None,
         "user_model": "customer/one-turn",
@@ -552,6 +553,9 @@ def test_run_and_results_agree(repo):
         "eval_tasks": 50,
         "log": run["log"],
     }
+    # Two of the eval's own task ids, which the made-up tasks have.
+    assert [task["outcome"] for task in run["tasks"]] == ["correct", "correct"]
+    assert {task["id"] for task in run["tasks"]} < {"0", "1", "3", "4"}
     listed = CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"])
     assert json.loads(listed.stdout) == [run]
     lines = CliRunner().invoke(app, ["results", "--repo", str(repo)]).output.splitlines()

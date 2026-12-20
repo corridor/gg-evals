@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import cache
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
@@ -131,10 +131,13 @@ TASKS = {
 # here are a few megabytes, but tau2-bench keeps its database in each task's log, about 18 MB a task.
 MOST_LOG_BYTES = 200_000_000
 
-# A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json.
-RESULT_FORMAT = 1
+# A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
+# each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
+# run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list.
+RESULT_FORMAT = 2
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
-# characters, comes to about 2.9 MB. A larger result isn't kept, and its log is read instead.
+# characters, comes to about 2.6 MB, 66 KB of it the tasks' outcomes. A larger result isn't kept, and its log is read
+# instead.
 MOST_RESULT_BYTES = 4_000_000
 
 NO_VERDICT = "The grader's reply had no verdict."
@@ -146,6 +149,29 @@ GG_LOGIN_CANT_BE_THE_CUSTOMER = (
     "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer"
     " needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
 )
+
+
+Outcome = Literal["correct", "incorrect", "not_attempted", "error", "not_graded"]
+"""How a task ended: one of the grades, an error, which a reply with no verdict is too, or not_graded, for a task that
+ended with neither a grade nor an error."""
+
+
+@dataclass(frozen=True)
+class TaskOutcome:
+    """How one task of a run ended. Only its id: its question, its answer and the agent's reply stay in the log, as
+    some evals ship their questions encrypted and a result may be shared."""
+
+    id: str
+    """The task's id in the eval, the same in every run of it."""
+    outcome: Outcome
+    epoch: int | None = None
+    """Only for a run of more than one epoch."""
+
+    def as_json(self) -> dict:
+        said: dict[str, Any] = {"id": self.id, "outcome": self.outcome}
+        if self.epoch is not None:
+            said["epoch"] = self.epoch
+        return said
 
 
 @dataclass
@@ -172,6 +198,8 @@ class Result:
     """The model that played the customer, for an eval that has one."""
     published_user_model: str | None = None
     user_tokens: int | None = None
+    tasks: list[TaskOutcome] | None = None
+    """Each task that ran, which add up to the scores and errors. None when it isn't known, for a run kept before."""
 
     @property
     def graded(self) -> int:
@@ -213,6 +241,7 @@ class Result:
             "graded": self.graded,
             "likely": list(self.likely) if self.likely else None,
             "errors": self.errors,
+            "tasks": None if self.tasks is None else [task.as_json() for task in self.tasks],
             "grader": self.grader,
             "published_grader": self.published_grader,
             "user_model": self.user_model,
@@ -401,7 +430,7 @@ def _keep(repo: Path, result: Result, log: Path) -> None:
     with suppress(OSError, store.StoreError, ValidationError):
         written = log.stat()
         said = {**result.as_json(), "log_size": written.st_size, "log_mtime_ns": written.st_mtime_ns}
-        data = json.dumps({"format": RESULT_FORMAT, **said}).encode()
+        data = json.dumps({"format": RESULT_FORMAT, **said}).encode("utf-8")
         # Nothing that `results` would turn away.
         if len(data) > MOST_RESULT_BYTES:
             return
@@ -427,13 +456,21 @@ class _KeptScores(BaseModel):
     not_attempted: Count | None = None
 
 
+class _KeptTask(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: Name
+    outcome: Outcome
+    epoch: Annotated[int, Field(ge=1, le=100_000)] | None = None
+
+
 class _KeptResult(BaseModel):
     """A result kept beside its log. Someone else may have written it, as a repository can come from anyone."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    # Not Literal[1], which takes true too.
-    format: Annotated[int, Field(ge=RESULT_FORMAT, le=RESULT_FORMAT)]
+    # Not Literal[1, 2], which takes true too.
+    format: Annotated[int, Field(ge=1, le=RESULT_FORMAT)]
     eval: Name
     agent: Name
     when: Name
@@ -441,6 +478,7 @@ class _KeptResult(BaseModel):
     graded: Count
     likely: tuple[Share, Share] | None
     errors: list[Text] = Field(max_length=100_000)
+    tasks: list[_KeptTask] | None = Field(default=None, max_length=1_000_000)
     grader: Name | None
     published_grader: Name | None
     user_model: Name | None
@@ -499,6 +537,14 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
     # As for a log: a customer's model for an eval that has a customer, and a grader for one that is graded.
     if kept.user_model is None if TASKS[e.id].customer else kept.grader is None:
         return None
+    # Format 1 is from before the tasks were kept, and they aren't known. Since then, they always are.
+    if (kept.tasks is None) != (kept.format == 1):
+        return None
+    tasks = None
+    if kept.tasks is not None:
+        tasks = [TaskOutcome(_plain_text(t.id, lines=False), t.outcome, t.epoch) for t in kept.tasks]
+        if not _adds_up(tasks, kept, e):
+            return None
     return Result(
         eval=e.id,
         agent=_plain_text(kept.agent, lines=False),
@@ -518,6 +564,20 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         user_model=_plain_text(kept.user_model, lines=False) if kept.user_model else None,
         published_user_model=_plain_text(kept.published_user_model, lines=False) if kept.published_user_model else None,
         user_tokens=kept.user_tokens,
+        tasks=tasks,
+    )
+
+
+def _adds_up(tasks: list[TaskOutcome], kept: _KeptResult, e: Eval) -> bool:
+    """Whether a kept result's tasks are each there once and come to its scores and errors, as a run's do."""
+    outcomes = Counter(task.outcome for task in tasks)
+    scores = kept.scores
+    counts = (scores.correct, scores.incorrect, scores.not_attempted or 0, len(kept.errors))
+    return (
+        (outcomes["correct"], outcomes["incorrect"], outcomes["not_attempted"], outcomes["error"]) == counts
+        and len({(task.id, task.epoch) for task in tasks}) == len(tasks)
+        and len({task.epoch is None for task in tasks}) <= 1
+        and len({task.id for task in tasks}) <= e.tasks
     )
 
 
@@ -630,6 +690,7 @@ def _result(
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
+        tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
     )
 
 
@@ -640,6 +701,18 @@ class _Ending:
     failed: str | None = None
     graded: bool = False
     grade: str | None = None
+
+    @property
+    def outcome(self) -> Outcome:
+        """As the counts take it: a reply with no verdict is an error."""
+        if self.failed:
+            return "error"
+        if not self.graded:
+            return "not_graded"
+        if self.grade is None:
+            return "error"
+        # A grade that no count takes, which no eval here gives.
+        return self.grade if self.grade in ("correct", "incorrect", "not_attempted") else "not_graded"
 
 
 @dataclass
@@ -674,6 +747,23 @@ class _Tally:
         failed = [ending.failed for ending in self.ended.values() if ending.failed]
         # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
         return failed + [NO_VERDICT] * self.grades[None]
+
+    def outcomes(self, order: Iterable[int | str], *, epochs: bool) -> list[TaskOutcome]:
+        """Each task once, as it last ended. With `epochs`, for a run of more than one, each says which it was.
+
+        In the `order` that the run picked them in, as its log's header lists their ids, and not in the order of the
+        log's tasks, which rewriting a log changes.
+        """
+        place = {str(id_): n for n, id_ in enumerate(order)}
+
+        def key(item: tuple[tuple[int | str, int], _Ending]) -> tuple[int, int, str]:
+            (id_, epoch), _ = item
+            return epoch, place.get(str(id_), len(place)), str(id_)
+
+        return [
+            TaskOutcome(str(id_), ending.outcome, epoch if epochs else None)
+            for (id_, epoch), ending in sorted(self.ended.items(), key=key)
+        ]
 
 
 @dataclass

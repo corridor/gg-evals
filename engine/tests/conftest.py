@@ -78,3 +78,36 @@ def own_cache(monkeypatch, tmp_path_factory):
     folder = tmp_path_factory.mktemp("cache")
     monkeypatch.setenv("XDG_CACHE_HOME", str(folder))
     return folder
+
+
+def assert_tasks_add_up(result) -> None:
+    """A run's tasks are each there once, and their outcomes come to its scores and errors."""
+    from collections import Counter
+
+    assert result.tasks is not None
+    outcomes = Counter(task.outcome for task in result.tasks)
+    assert outcomes["correct"] == result.correct
+    assert outcomes["incorrect"] == result.incorrect
+    assert outcomes["not_attempted"] == (result.not_attempted or 0)
+    assert outcomes["error"] == len(result.errors)
+    assert set(outcomes) <= {"correct", "incorrect", "not_attempted", "error", "not_graded"}
+    assert len({(task.id, task.epoch) for task in result.tasks}) == len(result.tasks)
+    assert all(isinstance(task.id, str) for task in result.tasks)
+
+
+@pytest.fixture(autouse=True)
+def tasks_add_up(monkeypatch):
+    """Checks every result that a test's runs and logs make, whatever the test itself checks."""
+    from gg_eval import run as run_module
+
+    made = []
+    result = run_module._result
+
+    def kept(*args, **kwargs):
+        made.append(result(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(run_module, "_result", kept)
+    yield made
+    for each in made:
+        assert_tasks_add_up(each)

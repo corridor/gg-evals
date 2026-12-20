@@ -156,7 +156,8 @@ def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, gg_logi
 
     monkeypatch.setattr(run_module._Tally, "add", no_grade_for_one)
     told = []
-    run(repo, told.append)
+    result = run(repo, told.append)
+    assert [task.outcome for task in result.tasks or [] if task.id == "3"] == ["not_graded"]
     assert told[-1] == {
         "event": "task",
         "done": 5,
@@ -205,6 +206,8 @@ def test_a_task_that_inspect_runs_again_is_counted_once(repo, monkeypatch):
         "errors": 0
     }
     assert (last["scores"]["correct"], last["graded"], last["errors"]) == (5, 5, [])
+    # Once, as it last ended.
+    assert sorted((task["id"], task["outcome"]) for task in last["tasks"]) == [(str(n), "correct") for n in range(1, 6)]
 
 
 def test_one_runs_progress_says_nothing_of_another(repo, mixed):
