@@ -39,10 +39,11 @@ from inspect_ai.solver import TaskState
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
-from gg_eval.agents import MOST_ERROR_CHARS, AgentError, Launch, redact, reported_usage
+from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
+WINDOWS = sys.platform == "win32"
 # How long the agent has to finish once its task has ended, before it is stopped.
 END_WAIT_S = 5
 MOST_LINE_BYTES = 50_000_000
@@ -81,22 +82,30 @@ class _Runner:
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
-        return redact(text.strip(), self.env)[-MOST_ERROR_CHARS:]
+        return redact(text.strip()[-MOST_REDACTED_CHARS:], self.env)[-MOST_ERROR_CHARS:]
 
     async def close(self) -> None:
-        if sys.platform == "win32":
-            # Windows has no process group to end, and once the runner is gone nothing leads to what it started, so
-            # the runner and everything it started are ended at once, without its say.
+        # The agent's own ending first, such as the exit of a graph's context manager. A child that never reads could
+        # keep this waiting, as could one that doesn't end.
+        with anyio.move_on_after(END_WAIT_S):
+            with suppress(
+                anyio.BrokenResourceError,
+                anyio.ClosedResourceError,
+                anyio.IncompleteRead,
+                anyio.DelimiterNotFound,
+                OSError,
+                ValueError,
+            ):
+                await self.send({"type": "end"})
+                while await self.receive() != {"type": "ended"}:
+                    pass
+        # Then whatever it left running. The runner waits for this, since once it is gone, Windows can't tell what it
+        # started.
+        if WINDOWS:
             taskkill = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
             with anyio.move_on_after(END_WAIT_S), suppress(OSError):
                 await anyio.run_process([taskkill, "/pid", str(self.process.pid), "/T", "/F"], check=False)
         else:
-            # A child that never reads could keep this waiting, as could one that doesn't end.
-            with anyio.move_on_after(END_WAIT_S):
-                with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
-                    await self.send({"type": "end"})
-                await self.process.wait()
-            # And whatever the agent started, which is in the runner's process group.
             with suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.process.pid, signal.SIGKILL)
         if self.process.returncode is None:
@@ -198,7 +207,7 @@ class AgentModel(ModelAPI):
                 env={**os.environ, **(self.launch.env or {})},
                 stderr=errors,
                 # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
-                start_new_session=sys.platform != "win32",
+                start_new_session=not WINDOWS,
             )
         except Exception as err:
             errors.close()

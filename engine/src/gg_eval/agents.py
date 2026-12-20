@@ -28,9 +28,8 @@ TASK_TIMEOUT_S = 600
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
 SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
-# The password in an address such as postgres://user:password@host, whatever variable it came from.
-# Up to the last @, since a password can hold / and @. An address with a port and an @ in its path loses that part too.
-PASSWORD_IN_ADDRESS = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*:)\S*@")
+# The most of an agent's error text that is redacted, from its end. The rest is never shown.
+MOST_REDACTED_CHARS = 200_000
 SHORTEST_SECRET = 8
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
@@ -216,7 +215,22 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     # The longest first, in case one holds another.
     for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):
         text = text.replace(value, f"[{name}]")
-    return PASSWORD_IN_ADDRESS.sub(r"\1[password]@", text)
+    return re.sub(r"\S+", _without_password, text)
+
+
+def _without_password(word: re.Match) -> str:
+    """A word without the password of an address in it, such as postgres://user:password@host.
+
+    Up to the last @, since a password can hold / and @. An address with a port and an @ in its path loses that part
+    too. Found without a pattern that could go back over a long word many times.
+    """
+    text = word[0]
+    after = text.find("://") + 3
+    at = text.rfind("@")
+    colon = text.find(":", after, at) if 2 < after < at else -1
+    if colon < 0 or "/" in text[after:colon] or "@" in text[after:colon]:
+        return text
+    return f"{text[: colon + 1]}[password]{text[at:]}"
 
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
@@ -225,7 +239,8 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
             launch.command, input=json.dumps(question), cwd=launch.folder, env=launch.env, timeout=TASK_TIMEOUT_S
         )
         if not result.success:
-            raise AgentError(f"{agent.name} failed:\n{redact(result.stderr.strip(), launch.env)[-MOST_ERROR_CHARS:]}")
+            printed = result.stderr.strip()[-MOST_REDACTED_CHARS:]
+            raise AgentError(f"{agent.name} failed:\n{redact(printed, launch.env)[-MOST_ERROR_CHARS:]}")
         answer = json.loads(result.stdout)
         return Answer(answer["text"], reported_usage(answer["usage"]))
 

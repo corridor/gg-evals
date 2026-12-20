@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from dataclasses import replace
@@ -95,6 +96,9 @@ class Adder(BaseChatModel):
 # As the README has it.
 GRAPH = """
 import os
+import pathlib
+import time
+from contextlib import contextmanager
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from adder import Adder
@@ -146,6 +150,12 @@ def fails_later(tools, system_prompt):
 
     outer = StateGraph(MessagesState).add_node("check", check).add_node("graph", graph)
     return outer.add_edge(START, "check").add_edge("check", "graph").compile()
+
+@contextmanager
+def saving(tools, system_prompt):
+    yield with_tools(tools, system_prompt)
+    time.sleep(0.5)
+    pathlib.Path("saved").write_text("committed")
 
 def says_tau(tools, system_prompt):
     def agent(state):
@@ -324,7 +334,7 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "deep.py").write_text(DEEP, encoding="utf-8")
     (tmp_path / "plain.py").write_text(PLAIN, encoding="utf-8")
     python = f"python: '{sys.executable}'"
-    graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau"]
+    graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau", "saving"]
     plain = [
         "make_chat",
         "make_async_chat",
@@ -783,3 +793,46 @@ def test_code_that_shows_in_a_tasks_traceback_is_ascii():
 
     for name in ("agent_model.py", "agents.py", "run.py"):
         (Path(gg_eval.__file__).parent / name).read_text(encoding="utf-8").encode("ascii")
+
+
+def test_an_agent_ends_in_its_own_way_before_it_is_stopped(repo):
+    result = gg_eval(repo, "saving", "--user-model", "customer/one-turn", "--limit", "1")
+    assert result.exit_code == 0, result.output
+    assert (repo / "saved").read_text() == "committed"
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_an_agent_ends_in_its_own_way_on_every_system(tmp_path, monkeypatch, windows):
+    from gg_eval.agents import RUNNER
+
+    (tmp_path / "adder.py").write_text(ADDER, encoding="utf-8")
+    (tmp_path / "graph.py").write_text(GRAPH, encoding="utf-8")
+    ended = []
+
+    async def taskkill(command, **kwargs):
+        # Stands in for taskkill /T /F, which this system may not have.
+        assert command[-4:] == ["/pid", str(ended[0].pid), "/T", "/F"]
+        ended[0].kill()
+
+    monkeypatch.setattr(agent_model, "WINDOWS", windows)
+    monkeypatch.setattr(anyio, "run_process", taskkill)
+
+    async def talk():
+        process = await anyio.open_process(
+            [sys.executable, str(RUNNER), "langgraph-tools", "graph.py:saving"], cwd=tmp_path, start_new_session=True
+        )
+        ended.append(process)
+        assert process.stdout
+        runner = agent_model._Runner(
+            process, agent_model.BufferedByteReceiveStream(process.stdout), tempfile.TemporaryFile(), None
+        )
+        parameters = {"type": "object", "properties": {"expression": {"type": "string"}}}
+        calculate = {"name": "calculate", "description": "Adds up.", "parameters": parameters}
+        await runner.send({"type": "start", "system": "<policy>", "tools": [calculate]})
+        await runner.send({"type": "user", "text": "Hello."})
+        assert (await runner.receive())["type"] == "reply"
+        await runner.close()
+        assert process.returncode is not None
+
+    anyio.run(talk)
+    assert (tmp_path / "saved").read_text() == "committed"

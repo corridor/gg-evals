@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
@@ -131,9 +131,14 @@ MOST_LOG_BYTES = 200_000_000
 
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json.
 RESULT_FORMAT = 1
-MOST_RESULT_BYTES = 500_000
+# Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
+# characters, comes to about 2.9 MB. A larger result isn't kept, and its log is read instead.
+MOST_RESULT_BYTES = 4_000_000
 
 NO_VERDICT = "The grader's reply had no verdict."
+NO_MESSAGE = "A task failed without saying why."
+# Set in a task's store by gg-eval before it read each call's tokens, when the agent didn't report a turn's tokens.
+UNREPORTED = "gg-eval:tokens_unreported"
 
 GG_LOGIN_CANT_BE_THE_CUSTOMER = (
     "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer"
@@ -301,7 +306,7 @@ def run(
     location = str(Path(log.location))
     samples = read_eval_log_samples(location, exclude_fields={"store", "attachments"})
     result = _result(log, samples, e, grader, agent.name, location, user_model)
-    _keep(repo, result)
+    _keep(repo, result, Path(location))
     return result
 
 
@@ -343,23 +348,17 @@ def results(repo: Path) -> list[Result]:
     if folder.is_symlink() or (repo / store.FOLDER).is_symlink() or not folder.is_dir():
         return []
     evals = {e.id: e for e in load_catalog() if e.id in TASKS}
-    kept = _kept(repo, folder, evals)
+    kept = repo / store.FOLDER / "results"
     found = []
     for file in sorted(folder.iterdir()):
         # A log can be from another version of Inspect, cut short, or not a log at all.
         with suppress(Exception):
             if file.suffix not in (".eval", ".json") or file.is_symlink() or not file.is_file():
                 continue
-            if file.stem in kept:
-                # A run whose result can't be read isn't listed: its log could be too large to read instead.
-                result = kept[file.stem]
-                if result is None:
-                    continue
-            else:
-                # From before results were kept beside their logs.
-                result = _from_log(file, evals)
-                if result is None:
-                    continue
+            # The run's kept result only saves reading its log. Without one that can be trusted, the log is read.
+            result = _kept(kept, file, evals) or _from_log(file, evals)
+            if result is None:
+                continue
             # A log's time is to the second, so runs within one second go by when their files were written.
             found.append(((result.when, file.stat().st_mtime_ns), result))
     return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
@@ -384,14 +383,24 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     return _result(log, log.samples or [], e, grader, name, str(file), user_model)
 
 
-def _keep(repo: Path, result: Result) -> None:
-    """Keeps a run's result beside its log, for `results` to list without reading the log, which can be large."""
+def _keep(repo: Path, result: Result, log: Path) -> None:
+    """Keeps a run's result beside its log, for `results` to list without reading the log, which can be large.
+
+    With the log's size and time, so that a log that has changed since is read again.
+    """
     # It only saves reading the log again, so it doesn't matter if it can't be kept.
-    with suppress(OSError, store.StoreError):
-        file = store.folder(repo, "results") / f"{Path(result.log).stem}.json"
+    with suppress(OSError, store.StoreError, ValidationError):
+        written = log.stat()
+        said = {**result.as_json(), "log_size": written.st_size, "log_mtime_ns": written.st_mtime_ns}
+        data = json.dumps({"format": RESULT_FORMAT, **said}).encode()
+        # Nothing that `results` would turn away.
+        if len(data) > MOST_RESULT_BYTES:
+            return
+        _KeptResult.model_validate_json(data)
+        file = store.folder(repo, "results") / f"{log.stem}.json"
         # Never over a file or link that is there already.
-        with file.open("x", encoding="utf-8") as f:
-            json.dump({"format": RESULT_FORMAT, **result.as_json()}, f)
+        with file.open("xb") as f:
+            f.write(data)
 
 
 Count = Annotated[int, Field(ge=0, le=100_000_000)]
@@ -414,7 +423,8 @@ class _KeptResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    format: Literal[1]
+    # Not Literal[1], which takes true too.
+    format: Annotated[int, Field(ge=RESULT_FORMAT, le=RESULT_FORMAT)]
     eval: Name
     agent: Name
     when: Name
@@ -433,47 +443,52 @@ class _KeptResult(BaseModel):
     full_run_tokens: Tokens | None
     eval_tasks: Annotated[int, Field(ge=1, le=100_000_000)]
     log: Annotated[str, Field(max_length=4096)]
+    log_size: Annotated[int, Field(ge=0)]
+    log_mtime_ns: int
 
     @field_validator("when")
     @classmethod
     def _a_time(cls, when: str) -> str:
-        datetime.fromisoformat(when)
+        # As Inspect writes it. fromisoformat alone takes any character between the date and the time.
+        if datetime.fromisoformat(when).isoformat() != when:
+            raise ValueError("not a time as Inspect writes it")
         return when
 
 
-def _kept(repo: Path, logs: Path, evals: dict[str, Eval]) -> dict[str, Result | None]:
-    """The results kept beside the logs, by the name of their log. None for one that can't be read."""
-    folder = repo / store.FOLDER / "results"
-    if folder.is_symlink() or not folder.is_dir():
-        return {}
-    found: dict[str, Result | None] = {}
-    for file in folder.iterdir():
-        if file.suffix != ".json":
-            continue
-        found[file.stem] = None
-        with suppress(OSError, ValueError, ValidationError):
-            if file.is_symlink() or not file.is_file():
-                continue
-            with file.open("rb") as f:
-                data = f.read(MOST_RESULT_BYTES + 1)
-            if len(data) > MOST_RESULT_BYTES:
-                continue
-            found[file.stem] = _checked(_KeptResult.model_validate_json(data), file.stem, logs, evals)
-    return found
-
-
-def _checked(kept: _KeptResult, stem: str, logs: Path, evals: dict[str, Eval]) -> Result | None:
-    e = evals.get(kept.eval)
-    log = Path(kept.log)
-    # Its own log, which is a file in this repository's logs.
-    if e is None or not log.is_absolute() or log.stem != stem or log.is_symlink() or not log.is_file():
+def _kept(folder: Path, log: Path, evals: dict[str, Eval]) -> Result | None:
+    """The result kept for a log, or None if there is none that is for the log as it is now."""
+    file = folder / f"{log.stem}.json"
+    try:
+        if folder.is_symlink() or file.is_symlink() or not file.is_file():
+            return None
+        with file.open("rb") as f:
+            data = f.read(MOST_RESULT_BYTES + 1)
+        if len(data) > MOST_RESULT_BYTES:
+            return None
+        return _checked(_KeptResult.model_validate_json(data), log, evals)
+    except (OSError, ValueError, ValidationError):
         return None
-    if log.parent.resolve() != logs.resolve():
+
+
+def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | None:
+    e = evals.get(kept.eval)
+    # For this log, unchanged since: a log that was rescored or replaced is read again.
+    now = log.stat()
+    if (
+        e is None
+        or Path(kept.log).name != log.name
+        or (kept.log_size, kept.log_mtime_ns) != (now.st_size, now.st_mtime_ns)
+    ):
         return None
     scores = kept.scores
-    if (scores.not_attempted is not None) != TASKS[e.id].not_attempted:
+    if (scores.not_attempted is not None) != TASKS[e.id].not_attempted or kept.eval_tasks != e.tasks:
         return None
     if kept.graded != scores.correct + scores.incorrect + (scores.not_attempted or 0):
+        return None
+    if kept.graded + len(kept.errors) > e.tasks:
+        return None
+    # As for a log: a customer's model for an eval that has a customer, and a grader for one that is graded.
+    if kept.user_model is None if TASKS[e.id].customer else kept.grader is None:
         return None
     return Result(
         eval=e.id,
@@ -483,6 +498,7 @@ def _checked(kept: _KeptResult, stem: str, logs: Path, evals: dict[str, Eval]) -
         incorrect=scores.incorrect,
         not_attempted=scores.not_attempted,
         errors=[_plain_text(error) for error in kept.errors],
+        # Where the log is now, which is not where it was if the repository has moved.
         log=str(log),
         grader=_plain_text(kept.grader, lines=False) if kept.grader else None,
         grader_tokens=kept.grader_tokens,
@@ -568,12 +584,18 @@ def _result(
     user_tokens: int | None = 0
     agent_answers = 0
     for s in samples:
-        failed = s.error.message if s.error else _customer_failed(s) if runner.customer else None
-        if failed:
+        if s.error is not None:
+            errors.append(s.error.message or NO_MESSAGE)
+        elif runner.customer and (failed := _customer_failed(s)):
             errors.append(failed)
         elif s.scores:
             grades[runner.grade(next(iter(s.scores.values())).value)] += 1
-        if runner.customer:
+        if runner.customer and not s.events:
+            # A log written before the tokens were read from each call, or written some other way.
+            agent_usage = None if s.store.get(UNREPORTED) else s.model_usage.get(log.eval.model)
+            user_tokens = _added(user_tokens, [s.role_usage.get("user")])
+            agent_tokens = None if s.error else _added(agent_tokens, [agent_usage])
+        elif runner.customer:
             calls = [event for event in s.events if isinstance(event, ModelEvent)]
             customer = [call.output.usage for call in calls if call.role == "user"]
             # The agent reports its tokens with each reply, so those of a turn it didn't finish are unknown.

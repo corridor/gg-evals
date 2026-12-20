@@ -16,6 +16,9 @@ the two sides send each other JSON, one message to a line:
     agent to gg-eval: {"type": "tool_call", "id": str, "name": str, "arguments": dict}
                       {"type": "reply", "text": str, "usage": dict | None}
                       {"type": "error", "message": str}
+                      {"type": "ended"}
+
+Once the agent has ended, as after "end", it says "ended" and waits for gg-eval to stop it, with anything it started.
 """
 
 import asyncio
@@ -220,17 +223,16 @@ class Engine:
                         waiting.set_result(message["content"])
             else:
                 self.loop.call_soon_threadsafe(self.inbox.put_nowait, message)
-                if message["type"] == "end":
-                    return
-        # gg-eval is gone without saying goodbye. Nothing is left to do, even if the agent is still busy.
-        os._exit(1)
+        # gg-eval is gone. Nothing is left to do, even if the agent is still busy.
+        os._exit(0)
 
 
 def talk(kind: str, entry: str, engine: Engine) -> None:
     asyncio.run(converse(kind, entry, engine))
-    # Without waiting for threads that an agent left running.
-    engine.out.flush()
-    os._exit(0)
+    engine.send({"type": "ended"})
+    # Until gg-eval stops this, or is gone, which ends it from the thread that reads from gg-eval. On Windows, what
+    # the agent started can only be found while this is running. Threads that the agent left running aren't waited for.
+    threading.Event().wait()
 
 
 async def converse(kind: str, entry: str, engine: Engine) -> None:

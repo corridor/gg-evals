@@ -125,3 +125,23 @@ def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):
     assert redact("redis://:p/ss@w0rd@cache:6379/0 then http://host:8080/path") == (
         "redis://:[password]@cache:6379/0 then http://host:8080/path"
     )
+
+
+def test_a_long_run_of_text_is_redacted_quickly():
+    import time
+
+    began = time.monotonic()
+    assert redact("a-" * 500_000) == "a-" * 500_000
+    assert redact("x://" + "a-" * 500_000 + ":" + "@" * 10) == "x://" + "a-" * 500_000 + ":[password]@"
+    assert time.monotonic() - began < 0.5
+
+
+def test_only_the_end_of_a_long_error_is_redacted(tmp_path, monkeypatch):
+    from gg_eval import agents
+
+    seen = []
+    monkeypatch.setattr(agents, "redact", lambda text, env=None: seen.append(len(text)) or text)
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise RuntimeError('a' * 1_000_000)\n"})
+    with pytest.raises(AgentError, match="aaaa"):
+        ask(tmp_path, "bot:answer")
+    assert seen == [agents.MOST_REDACTED_CHARS]
