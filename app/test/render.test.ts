@@ -144,6 +144,7 @@ describe('RunCard', () => {
       agent: 'support',
       tasks: 8,
       userModel: null,
+      grader: null,
       repo: '/repo',
       startedAt: Date.now(),
       finishedAt: null,
@@ -480,6 +481,7 @@ describe('findings from the review of the screens for results', () => {
       agent: 'support',
       tasks: 3,
       userModel: null,
+      grader: null,
       repo: '/repo',
       startedAt: Date.now(),
       finishedAt: Date.now(),
@@ -696,5 +698,39 @@ describe("the Run card's Start and the menu bar's", () => {
         card({ evalId: 'simpleqa_verified', running: true, clis: ['claude'], agent: null }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('the grader on the run card', () => {
+  const card = (result: RunResult) =>
+    text(
+      renderToStaticMarkup(
+        createElement(RunCard, {
+          run: null,
+          result,
+          entry: null,
+          openRepo: '/repo',
+          onAgain: () => {},
+          onMore: () => {},
+          onOther: () => {},
+        }),
+      ),
+    );
+  const qa: RunResult = {
+    ...tau2,
+    evalId: 'simpleqa_verified',
+    grader: 'gg-login/claude-sonnet-5-5',
+    publishedGrader: 'openai/gpt-4.1-2025-04-14',
+    userModel: null,
+    publishedUserModel: null,
+  };
+
+  it("says in a line when the grader isn't the published one", () => {
+    expect(card(qa)).toContain("The grader isn't the one the published results used");
+  });
+
+  it('says nothing with the published grader, or for an eval that checks the work itself', () => {
+    expect(card({ ...qa, grader: 'openai/gpt-4.1-2025-04-14' })).not.toContain("The grader isn't");
+    expect(card(tau2)).not.toContain("The grader isn't");
   });
 });

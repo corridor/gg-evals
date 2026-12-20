@@ -77,7 +77,7 @@ export function App() {
   const [found, setFound] = useState<Outcome<FindResult> | null>(null);
   const [finding, setFinding] = useState(false);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
-  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {} });
+  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {}, graders: {} });
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
@@ -251,6 +251,7 @@ export function App() {
     agentName: string,
     tasks: TaskCount,
     userModel: string | null,
+    grader: string | null,
   ) => {
     if (!repo || running) return;
     const id = nextRunId++;
@@ -260,6 +261,7 @@ export function App() {
       agent: agentName,
       tasks,
       userModel,
+      grader,
       repo,
       startedAt: Date.now(),
       finishedAt: null,
@@ -271,7 +273,7 @@ export function App() {
     setShown({ id });
     setSection('run');
     void api
-      .run(repo, evalId, agentName, tasks, userModel)
+      .run(repo, evalId, agentName, tasks, userModel, grader)
       .catch(failed)
       .then((outcome) => {
         setRuns((list) =>
@@ -415,12 +417,14 @@ export function App() {
     const ran = shownResult ? total(resultCounts(shownResult, shownRun?.progress.done)) : 0;
     const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
+    const grader = shownRun ? shownRun.grader : (shownResult?.grader ?? null);
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
     const entry = entries.find((e) => e.id === evalId) ?? null;
     const canRun = canRunAgain({
       entry,
       userModel,
+      grader,
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
@@ -437,7 +441,7 @@ export function App() {
         onAgain={
           canRun
             ? () => {
-                startRun(evalId, agentName, tasks, userModel);
+                startRun(evalId, agentName, tasks, userModel, grader);
               }
             : null
         }
@@ -446,6 +450,7 @@ export function App() {
           setDraft((d) => ({
             tasks: more ?? d.tasks,
             customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
+            graders: { ...d.graders, [evalId]: grader ?? '' },
           }));
           compose({ agent: sameAgent, evalId });
         }}

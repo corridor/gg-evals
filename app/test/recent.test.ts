@@ -20,6 +20,7 @@ const session = (id: number, startedAt: string, outcome: SessionRun['outcome']):
   agent: 'research',
   tasks: 5,
   userModel: null,
+  grader: null,
   repo: '/repo',
   startedAt: Date.parse(startedAt),
   finishedAt: null,
@@ -85,6 +86,7 @@ describe('running a shown run again', () => {
     running: false,
     loginDown: false,
     tasks: 5,
+    grader: null,
   };
 
   it('can when nothing is in the way', () => {
@@ -100,16 +102,22 @@ describe('running a shown run again', () => {
     expect(canRunAgain({ ...ok, userModel: 'gg-login/claude' })).toBe(false);
     expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
   });
+
+  it("can't with a grader the engine would refuse", () => {
+    const qa = { ...ok, entry: { ...retail, publishedUserModel: null }, userModel: null };
+    expect(canRunAgain({ ...qa, grader: 'openai/gpt-4.1-2025-04-14' })).toBe(true);
+    expect(canRunAgain({ ...qa, grader: 'gg-agent/research' })).toBe(false);
+  });
 });
 
 describe('opening another folder', () => {
   const choice = { agent: 'support', evalId: 'retail' };
-  const draft = { tasks: 'all' as const, customers: { retail: 'anthropic/custom' } };
+  const draft = { tasks: 'all' as const, customers: { retail: 'anthropic/custom' }, graders: {} };
 
   it('starts the composer afresh', () => {
     expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
       choice: { agent: null, evalId: null },
-      draft: { tasks: DEFAULT_TASKS, customers: {} },
+      draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {} },
     });
   });
 

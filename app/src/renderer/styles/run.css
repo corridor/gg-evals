@@ -393,31 +393,36 @@ button.blank:active {
   background: var(--mark);
 }
 
-.popover.customer {
+.popover.model-pick {
   padding: 16px;
 }
 
-.popover.customer label {
+.popover.model-pick label {
   font-size: 16px;
   font-weight: 600;
 }
 
-.customer-about {
+.model-about {
   min-height: 3em;
   color: var(--ink-3);
 }
 
-.customer-about.field-problem {
+.model-about.field-problem {
   margin-bottom: 8px;
   color: var(--problem);
   font-size: inherit;
 }
 
-.popover.customer input {
+.popover.model-pick input {
   width: 100%;
 }
 
-.popover.customer input {
+.popover.model-pick input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.popover.model-pick input {
   margin: 2px 0 10px;
 }
 
@@ -441,6 +446,28 @@ button.blank:active {
 
 .published-model:hover {
   background: color-mix(in oklab, var(--ink) 6%, var(--raised));
+}
+
+.published-model[aria-pressed="true"] {
+  border-color: var(--mark-edge);
+  box-shadow: inset 0 0 0 1px var(--mark-edge);
+}
+
+.model-choices {
+  display: grid;
+  gap: 6px;
+}
+
+.model-choice-name {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.grader-note {
+  margin: 0;
+  padding: 0 28px 14px;
+  color: var(--ink-3);
+  font-size: 13px;
 }
 
 /* The chosen eval. */

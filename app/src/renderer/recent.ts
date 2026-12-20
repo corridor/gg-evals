@@ -2,6 +2,7 @@ import {
   type CatalogEntry,
   customerModelProblem,
   DEFAULT_TASKS,
+  graderModelProblem,
   type Outcome,
   type RunResult,
   type TaskCount,
@@ -17,6 +18,8 @@ export interface SessionRun {
   agent: string;
   tasks: TaskCount;
   userModel: string | null;
+  /** The grader chosen for it; null for the engine's own choice. */
+  grader: string | null;
   repo: string;
   startedAt: number;
   finishedAt: number | null;
@@ -94,6 +97,7 @@ export const isShown = (recent: RecentRun, shown: ShownRun | null): boolean => {
 export function canRunAgain(o: {
   entry: CatalogEntry | null;
   userModel: string | null;
+  grader: string | null;
   here: boolean;
   sameAgent: boolean;
   running: boolean;
@@ -102,6 +106,7 @@ export function canRunAgain(o: {
 }): boolean {
   if (!o.here || !o.sameAgent || o.running || o.loginDown || o.tasks === 0) return false;
   if (o.entry === null || o.entry.cantRun !== null) return false;
+  if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
   // The engine refuses a customer it can't use, so the run would only fail.
   if (o.entry.publishedUserModel !== null)
     return o.userModel !== null && customerModelProblem(o.userModel) === null;
@@ -116,7 +121,10 @@ export function choiceInFolder(
   draft: Draft,
 ): { choice: RunChoice; draft: Draft } {
   if (left === folder) return { choice, draft };
-  return { choice: { agent: null, evalId: null }, draft: { tasks: DEFAULT_TASKS, customers: {} } };
+  return {
+    choice: { agent: null, evalId: null },
+    draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {} },
+  };
 }
 
 /** The run shown after going to a section: on Run, the one still going if the composer was up, else the composer. */

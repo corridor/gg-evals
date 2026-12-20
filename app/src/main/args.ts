@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { customerModelProblem, MAX_TASKS, type TaskCount } from '../shared/api';
+import { customerModelProblem, graderModelProblem, MAX_TASKS, type TaskCount } from '../shared/api';
 
 export class InvalidArgument extends Error {}
 
@@ -52,6 +52,20 @@ export function customerModel(value: unknown): string | null {
   return value;
 }
 
+/**
+ * The model that grades, or null for the engine's own choice. An eval with a customer checks the work itself, and the
+ * engine refuses a grader for it.
+ */
+export function graderModel(value: unknown, customer: string | null): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new InvalidArgument('The grader is not a name.');
+  if (customer !== null)
+    throw new InvalidArgument('An eval with a customer checks the work itself, without a grader.');
+  const problem = graderModelProblem(value);
+  if (problem) throw new InvalidArgument(problem);
+  return value;
+}
+
 export function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new InvalidArgument('Expected true or false.');
   return value;
@@ -99,15 +113,18 @@ export const engineArgs = {
     agent: unknown,
     tasks: unknown,
     userModel: unknown = null,
+    grader: unknown = null,
   ): string[] => {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
+    const grading = graderModel(grader, customer);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
       `--repo=${absolutePath(repo)}`,
       count === 'all' ? '--full' : `--limit=${String(count)}`,
       ...(customer === null ? [] : [`--user-model=${customer}`]),
+      ...(grading === null ? [] : [`--grader=${grading}`]),
       '--json',
       '--progress',
       '--',

@@ -3,6 +3,7 @@ import {
   type CatalogEntry,
   customerModelProblem,
   type FindResult,
+  graderModelProblem,
   MAX_MODEL_NAME,
   MAX_TASKS,
   type Outcome,
@@ -16,6 +17,7 @@ import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
+import { graderLabel, graderNote } from './grader';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
 import { readyFrom } from './login-steps';
@@ -31,6 +33,8 @@ export interface Draft {
   tasks: TaskCount;
   /** What the person typed for each eval's customer; until then, the model the published results used. */
   customers: Record<string, string>;
+  /** What the person chose to grade each eval; empty, or until then, for the engine's own choice. */
+  graders: Record<string, string>;
 }
 
 export interface ComposerProps {
@@ -63,7 +67,13 @@ export interface ComposerProps {
   loginStopped: boolean;
   running: boolean;
   onShowRunning: () => void;
-  onStart: (evalId: string, agent: string, tasks: TaskCount, userModel: string | null) => void;
+  onStart: (
+    evalId: string,
+    agent: string,
+    tasks: TaskCount,
+    userModel: string | null,
+    grader: string | null,
+  ) => void;
   /** Hears the way to start the run while it can start, and null while it can't, for the menu bar. */
   onCanStart?: (start: (() => void) | null) => void;
 }
@@ -90,6 +100,9 @@ export function Composer(props: ComposerProps) {
   const published = entry?.publishedUserModel ?? null;
   const customer = entry ? (draft.customers[entry.id] ?? published ?? '').trim() : '';
   const customerProblem = published === null ? null : customerModelProblem(customer);
+  // An eval without a customer has a grader: the engine's own choice unless one is named.
+  const grader = entry && published === null ? (draft.graders[entry.id] ?? '').trim() : '';
+  const graderProblem = grader === '' ? null : graderModelProblem(grader);
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
   const ready = readyFrom(status);
@@ -102,12 +115,19 @@ export function Composer(props: ComposerProps) {
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (customerProblem) waiting = 'The customer model needs a look';
+  else if (graderProblem) waiting = 'The grader needs a look';
   else if (status?.ok && down) waiting = 'Waiting for gg-login';
   const canStart = waiting === null && !running;
 
   const start = () => {
     if (canStart && entry && choice.agent !== null)
-      props.onStart(entry.id, choice.agent, tasks, published === null ? null : customer);
+      props.onStart(
+        entry.id,
+        choice.agent,
+        tasks,
+        published === null ? null : customer,
+        grader === '' ? null : grader,
+      );
   };
   const latest = useRef(start);
   latest.current = start;
@@ -263,6 +283,12 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             )}
+            {entry && published === null && (
+              <GraderNote
+                grader={grader === '' ? null : grader}
+                published={entry.publishedGrader}
+              />
+            )}
             <footer className="sheet-foot" ref={foot}>
               <TasksPicker
                 entry={entry}
@@ -271,6 +297,17 @@ export function Composer(props: ComposerProps) {
                   onDraft({ tasks: next });
                 }}
               />
+              {entry && published === null && (
+                <GraderPill
+                  model={draft.graders[entry.id] ?? ''}
+                  published={entry.publishedGrader}
+                  status={status?.ok ? status.value : null}
+                  problem={graderProblem}
+                  onChange={(model) => {
+                    onDraft({ graders: { ...draft.graders, [entry.id]: model } });
+                  }}
+                />
+              )}
               {entry && published !== null && (
                 <CustomerPill
                   model={draft.customers[entry.id] ?? published}
@@ -472,6 +509,108 @@ function CustomTasks({
   );
 }
 
+function GraderNote({ grader, published }: { grader: string | null; published: string | null }) {
+  const note = graderNote(grader, published);
+  return note && <p className="grader-note">{note}</p>;
+}
+
+/** The model that grades the answers, for an eval without a customer: the engine's own choice, or one named. */
+function GraderPill({
+  model,
+  published,
+  status,
+  problem,
+  onChange,
+}: {
+  model: string;
+  published: string | null;
+  status: Status | null;
+  problem: string | null;
+  onChange: (model: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (open) field.current?.select();
+  }, [open]);
+  const name = model.trim();
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      className="model-pick"
+      trigger={({ ref, ...rest }) => (
+        <button
+          {...rest}
+          ref={ref}
+          type="button"
+          className={`pill${problem ? ' pill-problem' : ''}`}
+          aria-haspopup="dialog"
+        >
+          <span className="picker-label">{graderLabel(model, published, status)}</span>
+          <ChevronIcon />
+        </button>
+      )}
+    >
+      <label htmlFor="run-grader">Grader model</label>
+      <p
+        id="run-grader-about"
+        className={`model-about${problem ? ' field-problem' : ''}`}
+        role="status"
+      >
+        {problem ??
+          'A model grades each answer. Leave this empty for your Claude Code or Codex, through gg-login, or name one you have an API key for.'}
+      </p>
+      <input
+        ref={field}
+        id="run-grader"
+        type="text"
+        value={model}
+        placeholder="Your Claude Code or Codex"
+        maxLength={MAX_MODEL_NAME}
+        spellCheck={false}
+        autoComplete="off"
+        aria-describedby="run-grader-about"
+        aria-invalid={problem !== null}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.metaKey || e.ctrlKey) return;
+          e.preventDefault();
+          if (problem === null) setOpen(false);
+        }}
+      />
+      <div className="model-choices">
+        <button
+          type="button"
+          className="published-model"
+          aria-pressed={name === ''}
+          onClick={() => {
+            onChange('');
+          }}
+        >
+          <span className="model-choice-name">Your Claude Code or Codex</span>
+          <span>through gg-login, on your subscription</span>
+        </button>
+        {published !== null && (
+          <button
+            type="button"
+            className="published-model"
+            aria-pressed={name === published}
+            onClick={() => {
+              onChange(published);
+            }}
+          >
+            <code>{published}</code>
+            <span>the published results&apos; grader, on your API key for it</span>
+          </button>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
 /** The model that plays the customer, for an eval that has one. */
 function CustomerPill({
   model,
@@ -493,7 +632,7 @@ function CustomerPill({
     <Popover
       open={open}
       onOpenChange={setOpen}
-      className="customer"
+      className="model-pick"
       trigger={({ ref, ...rest }) => (
         <button
           {...rest}
@@ -512,7 +651,7 @@ function CustomerPill({
       <label htmlFor="run-customer">Customer model</label>
       <p
         id="run-customer-about"
-        className={`customer-about${problem ? ' field-problem' : ''}`}
+        className={`model-about${problem ? ' field-problem' : ''}`}
         role="status"
       >
         {problem ?? 'A model plays the customer your agent talks to, on your API key for it.'}

@@ -127,7 +127,7 @@ function Facts({ result: r }: { result: RunResult }) {
               <code>{r.publishedGrader}</code>
               <span className="muted">
                 {' '}
-                — to compare with the published results, grade with it from the command line.
+                — choose it as the grader on the Run screen to compare with the published results.
               </span>
             </dd>
           </>

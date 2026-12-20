@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { moreTasks } from './evals';
 import { correctCount, dateTime, folderName, likelyText, scoreText } from './format';
+import { graderNote } from './grader';
 import { noScoreShort, noScoreText } from './history';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
 import { Filled, Question } from './Question';
@@ -37,6 +38,9 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);
   const failure = run?.outcome && !run.outcome.ok ? run.outcome : null;
   const more = result ? moreTasks(total(counts), result.evalTasks) : null;
+  const note = result
+    ? result.grader !== null && graderNote(result.grader, result.publishedGrader)
+    : run && graderNote(run.grader, entry?.publishedGrader ?? null);
 
   return (
     <>
@@ -88,6 +92,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           />
         )}
 
+        {note && <p className="grader-note">{note}</p>}
         {run && live && <ProgressBar progress={run.progress} />}
         {run && <Announcer run={run} />}
         {failure && <Failure outcome={failure} />}
