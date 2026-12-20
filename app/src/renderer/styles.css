@@ -123,6 +123,19 @@ pre.command {
   color: var(--text-low);
 }
 
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .small-text {
   font-size: var(--font-size-12);
 }
@@ -1108,12 +1121,57 @@ label.inline {
 
 .running {
   position: relative;
+  margin-top: var(--c-space-6);
+  overflow: hidden;
+}
+
+.running-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--c-space-6);
+}
+
+.running-starting {
+  margin: var(--c-space-4) 0 0;
+}
+
+/* Progress while a run goes: the thin track of the range bar, filling as tasks end. */
+
+.progress {
   margin-top: var(--c-space-6);
+}
+
+.progress-done {
+  display: flex;
+  align-items: baseline;
+  gap: var(--c-space-4);
+  margin: 0 0 var(--c-space-4);
+}
+
+.progress-done .number {
+  font-size: 48px;
+}
+
+.progress-track {
+  position: relative;
+  height: 6px;
+  max-width: 520px;
+  border-radius: var(--c-radius-pill);
+  background: var(--app-track);
   overflow: hidden;
+}
+
+.progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--app-mark);
+  transition: width 320ms var(--ease);
+}
+
+.progress-counts {
+  margin: var(--c-space-4) 0 0;
 }
 
 .running h2 {
@@ -1210,6 +1268,10 @@ label.inline {
   .range-band,
   .range-mark {
     animation: none;
+  }
+
+  .progress-fill {
+    transition: none;
   }
 
   .indeterminate::after {

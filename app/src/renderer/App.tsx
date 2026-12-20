@@ -11,6 +11,7 @@ import type {
 import { AgentsView } from './AgentsView';
 import { EvalsView } from './EvalsView';
 import { HomeView } from './HomeView';
+import { advance, type Progress, STARTING } from './progress';
 import { RunView } from './RunView';
 import { Sidebar } from './Sidebar';
 import { api, Loading } from './ui';
@@ -26,6 +27,8 @@ export interface SessionRun {
   startedAt: number;
   finishedAt: number | null;
   outcome: Outcome<RunResult> | null;
+  /** How far it has got, while it runs. Each run starts from nothing. */
+  progress: Progress;
 }
 
 export interface RunChoice {
@@ -72,6 +75,19 @@ export function App() {
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   // Answers about a repository that is no longer open are dropped.
   const openFolder = useRef<string | null>(null);
+
+  // Progress is only ever for the run still going; there is one at a time.
+  useEffect(
+    () =>
+      api.onRunProgress((event) => {
+        setRuns((list) =>
+          list.map((r) =>
+            r.outcome === null ? { ...r, progress: advance(r.progress, event) } : r,
+          ),
+        );
+      }),
+    [],
+  );
 
   const checkStatus = () => {
     setStatus(null);
@@ -161,6 +177,7 @@ export function App() {
       startedAt: Date.now(),
       finishedAt: null,
       outcome: null,
+      progress: STARTING,
     };
     setRuns((list) => [entry, ...list]);
     void api

@@ -8,6 +8,7 @@ import {
 } from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
 import { folderName, scoreText } from './format';
+import { fractionDone, milestone, type Progress, progressText } from './progress';
 import { RunDetails } from './RunDetails';
 import { api, Failure, formatCount, LoginDown, Message } from './ui';
 
@@ -203,34 +204,91 @@ function Running({ run, open, title }: { run: SessionRun; open: string | null; t
       clearInterval(t);
     };
   }, []);
+  const p = run.progress;
 
   return (
-    <div className="card running" role="status">
-      <div className="running-text">
-        <p className="eyebrow">Running</p>
-        <h2 className="display">{title}</h2>
-        <p className="muted">
-          on <span className="name">{run.agent}</span>
-          {elsewhere(run, open)} ·{' '}
-          {run.tasks === 'all' ? 'every task' : `${String(run.tasks)} tasks`} ·{' '}
-          <span className="elapsed">{elapsed(now - run.startedAt)}</span>
-        </p>
-        <p className="muted small-text">
-          The engine says nothing until the run ends, and a run can take many minutes.
-        </p>
+    <div className="card running">
+      <div className="running-head">
+        <div className="running-text">
+          <p className="eyebrow">Running</p>
+          <h2 className="display">{title}</h2>
+          <p className="muted">
+            on <span className="name">{run.agent}</span>
+            {elsewhere(run, open)} ·{' '}
+            {run.tasks === 'all' ? 'every task' : `${String(run.tasks)} tasks`} ·{' '}
+            <span className="elapsed">{elapsed(now - run.startedAt)}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={stopping}
+          onClick={() => {
+            setStopping(true);
+            void api.cancelRun();
+          }}
+        >
+          {stopping ? 'Stopping…' : 'Cancel'}
+        </button>
       </div>
-      <button
-        type="button"
-        disabled={stopping}
-        onClick={() => {
-          setStopping(true);
-          void api.cancelRun();
-        }}
-      >
-        {stopping ? 'Stopping…' : 'Cancel'}
-      </button>
-      <div className="indeterminate" aria-hidden="true" />
+      <RunProgressView progress={p} />
+      <Announcer progress={p} />
+      {p.tasks === null && <div className="indeterminate" aria-hidden="true" />}
     </div>
+  );
+}
+
+function RunProgressView({ progress: p }: { progress: Progress }) {
+  const share = fractionDone(p);
+  if (p.tasks === null || share === null) {
+    return (
+      <p className="muted small-text running-starting">
+        Starting. The eval loads its tasks first, which can take a minute.
+      </p>
+    );
+  }
+  const counts = [
+    { name: 'correct', count: p.correct },
+    { name: 'wrong', count: p.incorrect },
+    ...(p.notAttempted === null ? [] : [{ name: 'not attempted', count: p.notAttempted }]),
+    { name: 'failed', count: p.errors },
+  ];
+  return (
+    <div className="progress">
+      <p className="progress-done">
+        <span className="number">{formatCount(p.done)}</span>
+        <span className="muted">of {formatCount(p.tasks)} tasks done</span>
+      </p>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label="Tasks done"
+        aria-valuemin={0}
+        aria-valuemax={p.tasks}
+        aria-valuenow={p.done}
+        aria-valuetext={`${formatCount(p.done)} of ${formatCount(p.tasks)} tasks done`}
+      >
+        <span className="progress-fill" style={{ width: `${String(share * 100)}%` }} />
+      </div>
+      <p className="breakdown progress-counts">
+        {counts.map((c) => (
+          <span key={c.name}>
+            <span className="breakdown-count">{formatCount(c.count)}</span> {c.name}
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
+/** Tells a screen reader how the run is going, politely and only at each milestone. */
+function Announcer({ progress }: { progress: Progress }) {
+  const step = milestone(progress);
+  const [said, setSaid] = useState({ step, text: progressText(progress) });
+  if (step !== said.step) setSaid({ step, text: progressText(progress) });
+  return (
+    <p className="visually-hidden" role="status" aria-live="polite">
+      {said.text}
+    </p>
   );
 }
 
