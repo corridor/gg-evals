@@ -134,9 +134,10 @@ def run(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
-    typer.echo(
-        f"{result.correct} of {result.graded} correct, {result.incorrect} wrong, {result.not_attempted} not attempted"
-    )
+    grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
+    if result.not_attempted is not None:
+        grades += f", {result.not_attempted} not attempted"
+    typer.echo(grades)
     if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
     typer.echo(f"Graded by {result.grader}.")

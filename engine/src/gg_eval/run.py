@@ -1,14 +1,18 @@
 """Runs one eval on one agent with Inspect."""
 
+import re
+from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from inspect_ai import Task
+from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
+from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.log import EvalLog
 from inspect_ai.model import ModelOutput
+from inspect_ai.scorer import CORRECT
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
 from gg_eval import gg_login
@@ -26,7 +30,19 @@ class RunError(Exception):
     pass
 
 
-def _simpleqa_verified() -> Task:
+@dataclass(frozen=True)
+class Runner:
+    """How gg-eval runs one eval and reads its grades."""
+
+    task: Callable[[str], Task]
+    """Takes the grader's name, for an eval whose own task has to be given it."""
+    grade: Callable[[dict], str]
+    """Whether a score's value means correct, incorrect or not_attempted."""
+    not_attempted: bool = False
+    """Whether not attempted is one of its grades."""
+
+
+def _simpleqa_verified(_grader: str) -> Task:
     from inspect_evals.simpleqa.dataset import SIMPLEQA_VERIFIED_FIELDS
     from inspect_evals.simpleqa.grader_templates import SIMPLEQA_VERIFIED_GRADER_TEMPLATE
     from inspect_evals.simpleqa.scorer import simpleqa_scorer
@@ -46,14 +62,46 @@ def _simpleqa_verified() -> Task:
     )
 
 
-TASKS: dict[str, Callable[[], Task]] = {"simpleqa_verified": _simpleqa_verified}
+def _simpleqa_grade(value: dict) -> str:
+    return next(grade for grade, given in value.items() if given == 1)
+
+
+def _browse_comp(grader: str) -> Task:
+    from inspect_evals.browse_comp.browse_comp import browse_comp
+    from inspect_evals.browse_comp.prompts import QUERY_TEMPLATE
+
+    @solver
+    def answer_format() -> Solver:
+        async def solve(state: TaskState, generate: Generate) -> TaskState:
+            state.user_prompt.text = QUERY_TEMPLATE.format(Question=state.input_text)
+            return state
+
+        return solve
+
+    # Inspect Evals' own task, with two differences. It is given its grader here: it doesn't look for the grader
+    # role, and left alone would grade with the model it is testing. And its solver, which puts each question in the
+    # eval's template before asking the model, is replaced by the agent, so the template is applied in setup.
+    return task_with(browse_comp(scorer_model=grader), setup=answer_format())
+
+
+def _browse_comp_grade(value: dict) -> str:
+    return "correct" if value["score"] == CORRECT else "incorrect"
+
+
+TASKS = {
+    "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
+    "browse_comp": Runner(_browse_comp, _browse_comp_grade),
+}
+
+NO_VERDICT = "The grader's reply had no verdict."
 
 
 @dataclass
 class Result:
     correct: int
     incorrect: int
-    not_attempted: int
+    not_attempted: int | None
+    """None for an eval that has no such grade."""
     errors: list[str]
     log: str
     grader: str
@@ -66,7 +114,7 @@ class Result:
 
     @property
     def graded(self) -> int:
-        return self.correct + self.incorrect + self.not_attempted
+        return self.correct + self.incorrect + (self.not_attempted or 0)
 
     @property
     def full_run_tokens(self) -> int | None:
@@ -108,26 +156,35 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit:
         grader = _connected_grader(e)
     elif grader.startswith("gg-login/"):
         gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
-    [log] = inspect_eval(
-        TASKS[e.id](),
-        model=None,
-        model_roles={"grader": grader},
-        solver=ask_agent(agent.connect(repo), agent.name),
-        limit=limit,
-        sample_shuffle=SAMPLE_SEED,
-        max_samples=4,
-        fail_on_error=False,
-        log_dir=str(_log_dir(repo)),
-        display="none",
-        metadata={"agent": agent.model_dump()},
-    )
+    try:
+        [log] = inspect_eval(
+            TASKS[e.id].task(grader),
+            model=None,
+            model_roles={"grader": grader},
+            solver=ask_agent(agent.connect(repo), agent.name),
+            limit=limit,
+            sample_shuffle=SAMPLE_SEED,
+            max_samples=4,
+            fail_on_error=False,
+            log_dir=str(_log_dir(repo)),
+            display="none",
+            metadata={"agent": agent.model_dump()},
+        )
+    except PrerequisiteError as err:
+        # A grader whose API key or package is missing.
+        raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
     return _result(log, e, grader)
+
+
+def _plain(message: str) -> str:
+    """Inspect's message without its markup, such as [bold]."""
+    return re.sub(r"\[/?[a-z ]+\]", "", message).removeprefix("ERROR: ").strip()
 
 
 @solver
 def ask_agent(ask: Ask, name: str) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        answer = await ask(state.input_text)
+        answer = await ask(state.user_prompt.text)
         state.output = ModelOutput.from_content(model=name, content=answer.text)
         state.output.usage = answer.usage
         state.messages.append(state.output.message)
@@ -149,14 +206,18 @@ def _result(log: EvalLog, e: Eval, grader: str) -> Result:
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     samples = log.samples or []
-    grades = [next(iter(s.scores.values())).as_dict() for s in samples if s.scores and not s.error]
+    runner = TASKS[e.id]
+    values = [next(iter(s.scores.values())).value for s in samples if s.scores and not s.error]
+    # A scorer that can't read its grader's reply gives NaN, not grades, and the answer counts as not graded.
+    grades = Counter(runner.grade(v) for v in values if isinstance(v, dict))
+    ungraded = sum(not isinstance(v, dict) for v in values)
     # A task whose grading failed still has the agent's answer, and that used tokens too.
     agent_usage = [s.output.usage for s in samples if s.output.choices]
     return Result(
-        correct=sum(g["correct"] == 1 for g in grades),
-        incorrect=sum(g["incorrect"] == 1 for g in grades),
-        not_attempted=sum(g["not_attempted"] == 1 for g in grades),
-        errors=[s.error.message for s in samples if s.error],
+        correct=grades["correct"],
+        incorrect=grades["incorrect"],
+        not_attempted=grades["not_attempted"] if runner.not_attempted else None,
+        errors=[s.error.message for s in samples if s.error] + [NO_VERDICT] * ungraded,
         log=log.location,
         grader=grader,
         # Inspect counts only the models it calls itself, which here is the grader.
