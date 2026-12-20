@@ -30,7 +30,7 @@ The app stops `status`, `catalog`, `find` and `results` if they take more than a
 
 ## Look
 
-Colours, spacing and radii come from Corridor's design tokens, copied into `src/renderer/corridor-tokens.css` from `corridor/gg-skills` (Apache-2.0); its header names the commit. Light and dark follow the system setting.
+Greys and status colours come from Corridor's design tokens, copied into `src/renderer/corridor-tokens.css` from `corridor/gg-skills` (Apache-2.0); its header names the commit. The app's own colours are over them in `src/renderer/styles/theme.css`, and its type is chosen in `src/renderer/fonts.ts` and `fonts.css`. Light and dark follow the system setting unless one is picked in the sidebar.
 
 ## Licenses
 

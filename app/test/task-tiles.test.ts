@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import type { Progress } from '../src/renderer/progress';
+import {
+  countsOf,
+  nextTiles,
+  resultCounts,
+  type Tile,
+  tileColumns,
+  total,
+} from '../src/renderer/task-tiles';
+import type { RunResult } from '../src/shared/api';
+
+const at = (done: number, counts: Partial<Progress> = {}): Progress => ({
+  tasks: 8,
+  done,
+  correct: 0,
+  incorrect: 0,
+  notAttempted: null,
+  errors: 0,
+  ...counts,
+});
+
+const play = (...steps: Progress[]): Tile[] =>
+  steps.reduce<Tile[]>((tiles, p) => nextTiles(tiles, countsOf(p)), []);
+
+describe('nextTiles', () => {
+  it('puts each task that ends after the last tile, in the order they end', () => {
+    expect(
+      play(
+        at(1, { correct: 1 }),
+        at(2, { correct: 1, incorrect: 1 }),
+        at(3, { correct: 2, incorrect: 1 }),
+        at(4, { correct: 2, incorrect: 1, notAttempted: 1 }),
+        at(5, { correct: 2, incorrect: 1, notAttempted: 1, errors: 1 }),
+      ),
+    ).toEqual(['correct', 'wrong', 'correct', 'skipped', 'failed']);
+  });
+
+  it('changes a failed tile where it is when its task, run again, gets a grade', () => {
+    const failed = [
+      at(1, { correct: 1 }),
+      at(2, { correct: 1, errors: 1 }),
+      at(3, { correct: 2, errors: 1 }),
+    ];
+    expect(play(...failed)).toEqual(['correct', 'failed', 'correct']);
+    expect(play(...failed, at(3, { correct: 3 }))).toEqual(['correct', 'correct', 'correct']);
+    expect(play(...failed, at(3, { correct: 2, incorrect: 1 }))).toEqual([
+      'correct',
+      'wrong',
+      'correct',
+    ]);
+  });
+
+  it('turns the last task correct at the same done, after all of them ended', () => {
+    const all = at(8, { correct: 7, errors: 1 });
+    expect(play(all).at(-1)).toBe('failed');
+    expect(play(all, at(8, { correct: 8 }))).toEqual(Array(8).fill('correct'));
+  });
+
+  it('catches up when events were missed, and shows a task with neither grade nor failure', () => {
+    const tiles = play(at(1, { errors: 1 }), at(5, { correct: 2, incorrect: 1 }));
+    expect(tiles).toHaveLength(5);
+    expect([...tiles].sort()).toEqual(['correct', 'correct', 'ungraded', 'ungraded', 'wrong']);
+  });
+
+  it('changes nothing when the totals are the same', () => {
+    const tiles = play(at(2, { correct: 1, errors: 1 }));
+    expect(nextTiles(tiles, countsOf(at(2, { correct: 1, errors: 1 })))).toEqual(tiles);
+  });
+});
+
+describe('resultCounts', () => {
+  it('counts every task of a finished run, the failed ones too', () => {
+    const counts = resultCounts({
+      scores: [
+        { name: 'correct', count: 3 },
+        { name: 'incorrect', count: 1 },
+        { name: 'not_attempted', count: 2 },
+      ],
+      errors: ['no answer'],
+    } as RunResult);
+    expect(counts).toEqual({ correct: 3, wrong: 1, skipped: 2, failed: 1, ungraded: 0 });
+    expect(total(counts)).toBe(7);
+  });
+});
+
+describe('tileColumns', () => {
+  it('gives one row to a small run and even rows to a larger one', () => {
+    expect(tileColumns(5)).toBe(5);
+    expect(tileColumns(20)).toBe(20);
+    expect(tileColumns(50)).toBe(25);
+    expect(tileColumns(100)).toBe(25);
+    expect(tileColumns(150)).toBe(30);
+  });
+});

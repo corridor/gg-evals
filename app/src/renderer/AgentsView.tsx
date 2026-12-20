@@ -19,7 +19,7 @@ export function AgentsView(props: Props) {
   const { repo, found, finding } = props;
   if (!repo) {
     return (
-      <section className="view textured">
+      <section className="view">
         <div className="view-header">
           <h1 className="display">Agents</h1>
         </div>
@@ -28,7 +28,7 @@ export function AgentsView(props: Props) {
             Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
             and only reads files.
           </p>
-          <button type="button" className="primary" onClick={props.onChoose}>
+          <button type="button" className="go" onClick={props.onChoose}>
             Choose folder…
           </button>
         </div>
@@ -40,7 +40,7 @@ export function AgentsView(props: Props) {
     <section className="view">
       <div className="view-header">
         <h1 className="display">Agents</h1>
-        <button type="button" onClick={props.onFindAgain} disabled={finding}>
+        <button type="button" className="pill" onClick={props.onFindAgain} disabled={finding}>
           Find again
         </button>
       </div>
@@ -100,7 +100,7 @@ function Found({
               <div className="row-actions">
                 <button
                   type="button"
-                  className="small"
+                  className="pill"
                   onClick={(e) => {
                     e.stopPropagation();
                     onSuggest(a.name);
@@ -110,7 +110,7 @@ function Found({
                 </button>
                 <button
                   type="button"
-                  className="small"
+                  className="pill"
                   onClick={(e) => {
                     e.stopPropagation();
                     onRun(a.name);
@@ -131,7 +131,7 @@ function Found({
             {result.found.length > 1 && (
               <button
                 type="button"
-                className="small"
+                className="pill"
                 disabled={adding.length > 0}
                 onClick={() => void add(result.found.map((a) => a.name))}
               >
@@ -147,7 +147,7 @@ function Found({
                 <div className="row-actions">
                   <button
                     type="button"
-                    className="small"
+                    className="pill"
                     disabled={adding.length > 0}
                     onClick={() => void add([a.name])}
                   >

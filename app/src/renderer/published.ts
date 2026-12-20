@@ -81,3 +81,21 @@ export function sourceHost(url: string): string {
     return url;
   }
 }
+
+/** A place on a line from 0 to 100%. */
+export const at = (fraction: number): string => `${String(clamp(fraction) * 100)}%`;
+
+export const band = ([low, high]: [number, number]): { left: string; width: string } => ({
+  left: at(low),
+  width: at(high - low),
+});
+
+/** Where a score goes in a best-first list: before the first that isn't above it. */
+export function placeAmong(sorted: PublishedScore[], score: number): number {
+  const below = sorted.findIndex((s) => s.score <= score);
+  return below === -1 ? sorted.length : below;
+}
+
+/** How many of the scores are inside a range. */
+export const countWithin = (scores: PublishedScore[], [low, high]: [number, number]): number =>
+  scores.filter((s) => s.score >= low && s.score <= high).length;

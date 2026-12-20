@@ -3,15 +3,16 @@ import { createRoot } from 'react-dom/client';
 import './fonts';
 import { App } from './App';
 import './corridor-tokens.css';
-import './styles.css';
+import './styles/theme.css';
+import './styles/controls.css';
+import './styles/shell.css';
+import './styles/scores.css';
+import './styles/run.css';
+import './styles/evals.css';
+import './styles/overview.css';
+import { startTheme } from './theme';
 
-// The tokens' dark theme is under [data-theme="dark"]; follow the system's setting.
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-const followSystem = () => {
-  document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
-};
-followSystem();
-dark.addEventListener('change', followSystem);
+startTheme();
 
 const root = document.getElementById('root');
 if (root) {

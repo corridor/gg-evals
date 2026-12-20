@@ -49,7 +49,7 @@ export function HomeView(props: Props) {
 
   if (!repo) {
     return (
-      <section className="view textured">
+      <section className="view">
         <Steps {...props} />
       </section>
     );
@@ -63,7 +63,7 @@ export function HomeView(props: Props) {
           {folderName(repo)}
         </p>
       </div>
-      <button type="button" onClick={onReload} disabled={results === null}>
+      <button type="button" className="pill" onClick={onReload} disabled={results === null}>
         Refresh
       </button>
     </div>
@@ -87,7 +87,7 @@ export function HomeView(props: Props) {
   }
   if (results.value.length === 0) {
     return (
-      <section className="view textured">
+      <section className="view">
         <Steps {...props} />
       </section>
     );
@@ -112,7 +112,7 @@ export function HomeView(props: Props) {
   const published = bestFirst(entry?.published ?? []);
 
   return (
-    <section className="view textured">
+    <section className="view">
       {header}
       <p className="muted small-text lede">
         The newest run of each eval on each agent. The bar is the whole eval: the band is where the
@@ -132,7 +132,7 @@ export function HomeView(props: Props) {
                   <p className="muted">No runs yet.</p>
                   <button
                     type="button"
-                    className="small"
+                    className="pill"
                     onClick={() => {
                       props.onRun(agent);
                     }}
@@ -293,7 +293,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
             <p className="muted">{s.text}</p>
             <button
               type="button"
-              className={i === next ? 'primary' : ''}
+              className={i === next ? 'go' : 'pill'}
               disabled={i > 0 && !repo}
               onClick={s.go}
             >

@@ -1,35 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  CatalogEntry,
-  FindResult,
-  Outcome,
-  RunResult,
-  Status,
-  SuggestResult,
-  TaskCount,
+import {
+  type CatalogEntry,
+  DEFAULT_TASKS,
+  type FindResult,
+  type Outcome,
+  type RunResult,
+  type Status,
+  type SuggestResult,
+  type TaskCount,
 } from '../shared/api';
 import { AgentsView } from './AgentsView';
+import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
+import { moreTasks } from './evals';
 import { HomeView } from './HomeView';
-import { advance, type Progress, STARTING } from './progress';
-import { RunView } from './RunView';
+import { advance, STARTING } from './progress';
+import { RunCard } from './RunCard';
+import { recentRuns, type SessionRun, type ShownRun } from './recent';
 import { Sidebar } from './Sidebar';
+import { countsOf, MAX_TILES, nextTiles } from './task-tiles';
 import { api, Loading } from './ui';
 
 export type Section = 'home' | 'agents' | 'evals' | 'run';
-
-export interface SessionRun {
-  id: number;
-  evalId: string;
-  agent: string;
-  tasks: TaskCount;
-  repo: string;
-  startedAt: number;
-  finishedAt: number | null;
-  outcome: Outcome<RunResult> | null;
-  /** How far it has got, while it runs. Each run starts from nothing. */
-  progress: Progress;
-}
 
 export interface RunChoice {
   agent: string | null;
@@ -53,20 +45,25 @@ const failed = (err: unknown): Outcome<never> => ({
 const SETUP_HINT_MS = 2000;
 
 export function App() {
-  const [section, setSection] = useState<Section>('home');
+  const [section, setSection] = useState<Section>('run');
+  // The run on the Run screen, or null for the composer.
+  const [shown, setShown] = useState<ShownRun | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Each section opens at its top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or the run shown changes.
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
-  }, [section]);
+  }, [section, shown]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
+  const [checking, setChecking] = useState(false);
   const [catalog, setCatalog] = useState<Outcome<CatalogEntry[]> | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
+  const [starting, setStarting] = useState(true);
   const [repo, setRepo] = useState<string | null>(null);
   const [found, setFound] = useState<Outcome<FindResult> | null>(null);
   const [finding, setFinding] = useState(false);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
+  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {} });
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
@@ -81,17 +78,28 @@ export function App() {
     () =>
       api.onRunProgress((event) => {
         setRuns((list) =>
-          list.map((r) =>
-            r.outcome === null ? { ...r, progress: advance(r.progress, event) } : r,
-          ),
+          list.map((r) => {
+            if (r.outcome !== null) return r;
+            const progress = advance(r.progress, event);
+            const few = progress.tasks !== null && progress.tasks <= MAX_TILES;
+            return { ...r, progress, tiles: few ? nextTiles(r.tiles, countsOf(progress)) : [] };
+          }),
         );
       }),
     [],
   );
 
   const checkStatus = () => {
-    setStatus(null);
-    void api.status().then(setStatus);
+    setChecking(true);
+    void api
+      .status()
+      .catch(failed)
+      .then((outcome) => {
+        setStatus(outcome);
+        setChecking(false);
+        // An engine that answers again has a catalog to read again.
+        if (outcome.ok && catalog && !catalog.ok) loadCatalog();
+      });
   };
 
   const loadCatalog = () => {
@@ -109,8 +117,8 @@ export function App() {
     });
   }, []);
 
+  // The last answer stays up while the runs are read again, so the sidebar doesn't empty and fill.
   const loadResults = useCallback((folder: string) => {
-    setResults(null);
     void api.results(folder).then((outcome) => {
       if (openFolder.current === folder && !stopped(outcome)) setResults(outcome);
     });
@@ -123,7 +131,9 @@ export function App() {
       openFolder.current = folder;
       setRepo(folder);
       setFound(null);
-      setChoice({ agent: null, evalId: null });
+      setResults(null);
+      setShown(null);
+      setChoice((c) => ({ ...c, agent: null }));
       find(folder);
       loadResults(folder);
     },
@@ -144,6 +154,7 @@ export function App() {
       void api.catalog().then(setCatalog);
       void api.recentRepos().then((list) => {
         setRecent(list);
+        setStarting(false);
         if (list[0] !== undefined) openRepo(list[0]);
       });
     });
@@ -161,8 +172,9 @@ export function App() {
   };
 
   const listed = found?.ok ? found.value.listed : [];
-  const agent =
-    choice.agent !== null && listed.some((a) => a.name === choice.agent) ? choice.agent : null;
+  const chosen = listed.some((a) => a.name === choice.agent) ? choice.agent : null;
+  // With one agent there is nothing to choose.
+  const agent = chosen ?? (listed.length === 1 ? (listed[0]?.name ?? null) : null);
   const running = runs.find((r) => r.outcome === null) ?? null;
 
   const startRun = (
@@ -178,13 +190,17 @@ export function App() {
       evalId,
       agent: agentName,
       tasks,
+      userModel,
       repo,
       startedAt: Date.now(),
       finishedAt: null,
       outcome: null,
       progress: STARTING,
+      tiles: [],
     };
     setRuns((list) => [entry, ...list]);
+    setShown({ id });
+    setSection('run');
     void api
       .run(repo, evalId, agentName, tasks, userModel)
       .catch(failed)
@@ -194,6 +210,13 @@ export function App() {
         );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
       });
+  };
+
+  const addAgents = async (names: string[]) => {
+    if (!repo) return null;
+    const outcome = await api.add(repo, names);
+    if (outcome.ok && openFolder.current === repo) find(repo);
+    return outcome;
   };
 
   const suggest = (agentName: string, again: boolean) => {
@@ -217,29 +240,150 @@ export function App() {
   };
 
   const loginDown = status?.ok === true && !status.value.ggLogin.running;
+  const entries = catalog?.ok ? catalog.value : [];
+  const saved = results?.ok ? results.value : [];
+  const recentList = recentRuns(runs, saved);
 
-  const goRun = (next: Partial<RunChoice>) => {
+  /** To the composer, with what is already decided filled in. */
+  const compose = (next: Partial<RunChoice>) => {
     setChoice((c) => ({ ...c, ...next }));
+    setShown(null);
     setSection('run');
+  };
+
+  const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
+  const shownResult = shownRun
+    ? shownRun.outcome?.ok
+      ? shownRun.outcome.value
+      : null
+    : shown && 'log' in shown
+      ? (saved.find((r) => r.log === shown.log) ?? null)
+      : null;
+
+  const runScreen = () => {
+    const evalId = shownRun?.evalId ?? shownResult?.evalId;
+    const agentName = shownRun?.agent ?? shownResult?.agent;
+    if (evalId === undefined || agentName === undefined) {
+      return (
+        <Composer
+          starting={starting}
+          repo={repo}
+          recent={recent}
+          onOpenRepo={openRepo}
+          onChooseRepo={() => void chooseRepo()}
+          found={found}
+          finding={finding}
+          onFindAgain={() => {
+            if (repo) find(repo);
+          }}
+          onAdd={addAgents}
+          onAgents={() => {
+            setSection('agents');
+          }}
+          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type }))}
+          catalog={catalog}
+          onReloadCatalog={loadCatalog}
+          choice={{ agent, evalId: choice.evalId }}
+          onChoice={(next) => {
+            setChoice((c) => ({ ...c, ...next }));
+          }}
+          draft={draft}
+          onDraft={(next) => {
+            setDraft((d) => ({ ...d, ...next }));
+          }}
+          results={saved}
+          suggestions={repo && agent ? (suggestions[suggestKey(repo, agent)] ?? null) : null}
+          asking={repo !== null && agent !== null && asking[suggestKey(repo, agent)] === true}
+          onSuggest={suggest}
+          status={status}
+          checking={checking}
+          onCheck={checkStatus}
+          running={running !== null}
+          onShowRunning={() => {
+            if (running) setShown({ id: running.id });
+          }}
+          onStart={startRun}
+        />
+      );
+    }
+    const ran = shownResult ? shownResult.graded + shownResult.errors.length : 0;
+    const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
+    const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
+    const here = shownRun === null || shownRun.repo === repo;
+    const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
+    const canRun = here && sameAgent === agentName && !running && !loginDown && tasks !== 0;
+    return (
+      <RunCard
+        key={shownRun ? shownRun.id : shownResult?.log}
+        run={shownRun}
+        result={shownResult}
+        entry={entries.find((e) => e.id === evalId) ?? null}
+        openRepo={repo}
+        onAgain={
+          canRun
+            ? () => {
+                startRun(evalId, agentName, tasks, userModel);
+              }
+            : null
+        }
+        onMore={() => {
+          const more = shownResult ? moreTasks(ran, shownResult.evalTasks) : null;
+          setDraft((d) => ({
+            tasks: more ?? d.tasks,
+            customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
+          }));
+          compose({ agent: sameAgent, evalId });
+        }}
+        onOther={() => {
+          compose({ agent: sameAgent, evalId: null });
+        }}
+      />
+    );
   };
 
   return (
     <div className="app">
       <Sidebar
         section={section}
-        onSection={setSection}
+        onSection={(next) => {
+          if (next === 'run') setShown(running && shown === null ? { id: running.id } : null);
+          setSection(next);
+        }}
         repo={repo}
         recent={recent}
         onPick={openRepo}
         onChoose={() => void chooseRepo()}
         agentCount={listed.length}
-        running={running !== null}
+        runs={recentList}
+        shown={shown}
+        onOpenRun={(run) => {
+          setShown(run);
+          setSection('run');
+        }}
+        titleOf={(id) => entries.find((e) => e.id === id)?.title ?? id}
         status={status}
+        checking={checking}
         onCheck={checkStatus}
       />
 
       <main className="content" ref={mainRef}>
-        {settingUp && <Loading>Setting up the engine. This happens once.</Loading>}
+        {settingUp && (
+          <div className="setting-up">
+            <Loading>Setting up the engine. This happens once.</Loading>
+          </div>
+        )}
+        {section === 'run' && <section className="view run-view">{runScreen()}</section>}
+        {section === 'evals' && (
+          <EvalsView
+            catalog={catalog}
+            onReload={loadCatalog}
+            onRun={(evalId) => {
+              compose({ evalId });
+            }}
+            results={saved}
+            agent={agent}
+          />
+        )}
         {section === 'agents' && (
           <AgentsView
             repo={repo}
@@ -252,40 +396,14 @@ export function App() {
             onFindAgain={() => {
               if (repo) find(repo);
             }}
-            onAdd={async (names) => {
-              if (!repo) return null;
-              const outcome = await api.add(repo, names);
-              if (outcome.ok && openFolder.current === repo) find(repo);
-              return outcome;
-            }}
+            onAdd={addAgents}
             onSuggest={(name) => {
-              setChoice((c) => ({ ...c, agent: name }));
-              setSection('evals');
+              compose({ agent: name, evalId: null });
             }}
             onRun={(name) => {
-              goRun({ agent: name });
+              compose({ agent: name });
             }}
             onChoose={() => void chooseRepo()}
-          />
-        )}
-        {section === 'evals' && (
-          <EvalsView
-            catalog={catalog}
-            onReload={loadCatalog}
-            agents={listed.map((a) => a.name)}
-            agent={agent}
-            onAgent={(name) => {
-              setChoice((c) => ({ ...c, agent: name }));
-            }}
-            suggestions={repo && agent ? (suggestions[suggestKey(repo, agent)] ?? null) : null}
-            asking={repo !== null && agent !== null && asking[suggestKey(repo, agent)] === true}
-            onSuggest={suggest}
-            loginDown={loginDown}
-            onCheck={checkStatus}
-            onRun={(evalId) => {
-              goRun({ evalId });
-            }}
-            hasRepo={repo !== null}
           />
         )}
         {section === 'home' && (
@@ -293,31 +411,15 @@ export function App() {
             repo={repo}
             results={results}
             agents={listed.map((a) => a.name)}
-            catalog={catalog?.ok ? catalog.value : []}
+            catalog={entries}
             onReload={() => {
               if (repo) loadResults(repo);
             }}
             onChoose={() => void chooseRepo()}
             onSection={setSection}
             onRun={(name) => {
-              goRun({ agent: name });
+              compose({ agent: name });
             }}
-          />
-        )}
-        {section === 'run' && (
-          <RunView
-            repo={repo}
-            agents={listed.map((a) => a.name)}
-            catalog={catalog?.ok ? catalog.value : []}
-            choice={{ agent, evalId: choice.evalId }}
-            onChoice={(next) => {
-              setChoice((c) => ({ ...c, ...next }));
-            }}
-            runs={runs}
-            running={running}
-            onStart={startRun}
-            loginDown={loginDown}
-            onCheck={checkStatus}
           />
         )}
       </main>

@@ -1,13 +1,18 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { CatalogEntry, RunResult } from '../src/shared/api';
+import { advance, STARTING } from '../src/renderer/progress';
+import type { SessionRun } from '../src/renderer/recent';
+import { countsOf, nextTiles } from '../src/renderer/task-tiles';
+import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
+let RunCard: typeof import('../src/renderer/RunCard').RunCard;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
+  ({ RunCard } = await import('../src/renderer/RunCard'));
 });
 
 const tau2: RunResult = {
@@ -98,5 +103,86 @@ describe('RunDetails', () => {
     );
     expect(html).not.toContain('published-list');
     expect(html).not.toContain('Scores move with the model');
+  });
+});
+
+describe('RunCard', () => {
+  const card = (run: SessionRun | null, result: RunResult | null) =>
+    renderToStaticMarkup(
+      createElement(RunCard, {
+        run,
+        result,
+        entry,
+        openRepo: '/repo',
+        onAgain: () => {},
+        onMore: () => {},
+        onOther: () => {},
+      }),
+    );
+  const going = (...events: RunProgress[]): SessionRun => {
+    const run: SessionRun = {
+      id: 1,
+      evalId: 'tau2_retail',
+      agent: 'support',
+      tasks: 8,
+      userModel: null,
+      repo: '/repo',
+      startedAt: Date.now(),
+      finishedAt: null,
+      outcome: null,
+      progress: STARTING,
+      tiles: [],
+    };
+    for (const event of events) {
+      run.progress = advance(run.progress, event);
+      run.tiles = nextTiles(run.tiles, countsOf(run.progress));
+    }
+    return run;
+  };
+  const tiles = (html: string, kind: string) =>
+    (html.match(/class="tiles.*?<\/div>/s)?.[0] ?? '').split(`tile-${kind}`).length - 1;
+  const task = (correct: number, errors: number): RunProgress => ({
+    event: 'task',
+    done: 3,
+    tasks: 8,
+    correct,
+    incorrect: 0,
+    notAttempted: null,
+    errors,
+  });
+
+  it('holds a place for every task before the first ends, and says no range while it runs', () => {
+    const html = card(going(), null);
+    expect(tiles(html, 'waiting')).toBe(8);
+    expect(text(html)).toContain('0 of 8 done');
+    expect(text(html)).not.toContain('likely');
+    expect(text(html)).toContain('Cancel');
+  });
+
+  it('turns a failed tile correct when its task is run again', () => {
+    const before = card(going(task(2, 1)), null);
+    expect([tiles(before, 'correct'), tiles(before, 'failed')]).toEqual([2, 1]);
+    const after = card(going(task(2, 1), task(3, 0)), null);
+    expect([tiles(after, 'correct'), tiles(after, 'failed')]).toEqual([3, 0]);
+  });
+
+  it('shows a saved run with its score, its place and what to do next', () => {
+    const html = card(null, tau2);
+    const shown = text(html);
+    expect(shown).toContain('3 of 5 correct');
+    expect(shown).toContain('likely 23% to 88%. 2 of 2 published scores are inside that range.');
+    // 60% goes after both published scores.
+    expect(shown.indexOf('GPT-5 ')).toBeLessThan(shown.indexOf('support 3 of 5 correct'));
+    expect(shown).toContain('Run 20 tasks');
+    expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
+  });
+
+  it('says how far a stopped run got, and gives no score', () => {
+    const run = going(task(2, 1));
+    run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
+    const shown = text(card(run, null));
+    expect(shown).toContain('3 of 8 done when it stopped');
+    expect(shown).not.toMatch(/likely|Cancel/);
+    expect(shown).toContain('Run again');
   });
 });

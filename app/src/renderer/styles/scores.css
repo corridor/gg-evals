@@ -1,0 +1,403 @@
+/* A score on the line from 0 to 100%. The gold band is where the whole eval's likely is, the upright what was scored. */
+
+.range {
+  position: relative;
+  margin: 6px 0;
+}
+
+.range-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--track);
+}
+
+.range-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--mark);
+  transform-origin: left;
+  animation: stretch var(--slow) var(--ease) both;
+}
+
+.range-before {
+  top: -3px;
+  bottom: -3px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  animation: none;
+}
+
+.range-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+@keyframes stretch {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.range-with-published {
+  padding-bottom: 14px;
+}
+
+.published-rug {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 10px;
+}
+
+.published-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink-3);
+  transition:
+    background var(--quick) var(--ease),
+    transform var(--quick) var(--ease);
+}
+
+.published-tick.active {
+  background: var(--ink);
+  transform: scaleY(1.4);
+}
+
+/* Where the pointer finds a tick, or a few too close to tell apart. Wider than the ticks, and invisible. */
+.published-hit {
+  position: absolute;
+  top: -14px;
+  bottom: -6px;
+}
+
+.published-card-place {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 10;
+}
+
+.published-card {
+  width: max-content;
+  max-width: 320px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: var(--float);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  /* It lies over the rows below, which the pointer must still reach. */
+  pointer-events: none;
+}
+
+.published-card p {
+  margin: 0;
+}
+
+.published-card-entry + .published-card-entry {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.published-card-who {
+  color: var(--ink);
+}
+
+.published-card-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.published-card-read {
+  color: var(--ink-3);
+}
+
+.published-caption {
+  margin: 0 0 10px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.published-note {
+  margin: 14px 0 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.published-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.disclosure {
+  margin-top: 18px;
+}
+
+.disclosure + .disclosure {
+  margin-top: 8px;
+}
+
+.run-note {
+  max-width: 680px;
+  margin: 20px 0 0;
+  color: var(--ink-2);
+}
+
+.disclosure > summary {
+  list-style: none;
+}
+
+.disclosure > summary .icon {
+  transition: transform var(--quick) var(--ease);
+}
+
+.disclosure[open] > summary .icon {
+  transform: rotate(180deg);
+}
+
+/* The run in its place among the published scores: a row each on one line from 0 to 100%. */
+
+.field {
+  --who: minmax(0, 5fr);
+  --plot: minmax(0, 6fr);
+  --score: 56px;
+}
+
+.field-rows li {
+  position: relative;
+}
+
+.field-row,
+.field-own,
+.field-axis {
+  display: grid;
+  grid-template-columns: var(--who) var(--plot) var(--score);
+  gap: 16px;
+  align-items: stretch;
+  width: 100%;
+}
+
+.field-row {
+  min-height: 46px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  transition: background var(--quick) var(--ease);
+}
+
+.field-row:hover,
+.field-rows li.active .field-row {
+  background: var(--hover);
+}
+
+.field-who {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 5px 0;
+  line-height: 1.35;
+}
+
+.field-name {
+  font-weight: 500;
+}
+
+.field-name svg {
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--quick) var(--ease);
+}
+
+.field-row:hover .field-name svg,
+.field-row:focus-visible .field-name svg {
+  opacity: 1;
+}
+
+.field-setup {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.field-plot {
+  position: relative;
+}
+
+.field-plot::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.field-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--mark-soft);
+}
+
+.field-dot {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--sheet);
+  border-radius: 50%;
+  background: var(--ink-3);
+  transform: translate(-50%, -50%);
+  transition: transform var(--quick) var(--ease);
+}
+
+.field-row.within .field-dot {
+  background: var(--ink);
+}
+
+.field-row:hover .field-dot {
+  transform: translate(-50%, -50%) scale(1.35);
+}
+
+.field-score {
+  align-self: center;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.field-own {
+  min-height: 58px;
+  padding: 0 12px;
+}
+
+.field-own .field-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.field-own .field-score {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.field-range {
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  border-radius: 10px;
+  background: var(--mark);
+  transform-origin: left;
+  animation: stretch var(--slow) var(--ease) both;
+}
+
+.field-mark {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+[data-theme="dark"] .field-mark,
+[data-theme="dark"] .range-band + .range-mark,
+[data-theme="dark"] .recent-mark {
+  box-shadow: 0 0 0 2px var(--sheet);
+}
+
+.field-axis {
+  padding: 4px 12px 0;
+}
+
+.field-axis .field-plot {
+  grid-column: 2;
+  height: 18px;
+}
+
+.field-axis .field-plot::before {
+  display: none;
+}
+
+.field-axis .field-plot span {
+  position: absolute;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+
+.field-axis .field-plot span:first-child {
+  transform: none;
+}
+
+.field-axis .field-plot span:last-child {
+  transform: translateX(-100%);
+}
+
+.field-card {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 12px;
+  z-index: 10;
+}
+
+/* Every fact of a run, under "Details" or in the overview's history. */
+
+.breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  color: var(--ink-3);
+}
+
+.breakdown-count {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.run-facts {
+  margin-top: 18px;
+}

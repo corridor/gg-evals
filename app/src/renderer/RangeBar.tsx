@@ -2,13 +2,7 @@ import { type CSSProperties, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { rangeLabel, share } from './format';
 import { PublishedCard } from './PublishedScores';
-import { clamp, groupMarks, type MarkGroup, publishedPercent, reach } from './published';
-
-const at = (fraction: number) => `${String(clamp(fraction) * 100)}%`;
-
-function band([low, high]: [number, number]): CSSProperties {
-  return { left: at(low), width: at(high - low) };
-}
+import { at, band, groupMarks, type MarkGroup, publishedPercent, reach } from './published';
 
 /** Where a hover card for marks at `low` to `high` sits: it opens away from the nearer end, so it isn't cut off. */
 function cardPlace(low: number, high: number): CSSProperties {
@@ -31,6 +25,8 @@ interface Props {
   published?: PublishedScore[];
   /** The published score pointed at in its list, marked here too. */
   active?: number | null;
+  /** A small one on a card or a row that is itself a button: the ticks show no scores when pointed at. */
+  still?: boolean;
 }
 
 /**
@@ -39,7 +35,7 @@ interface Props {
  * given, is drawn faintly behind, so overlapping bands say the change may be chance. Published scores are ticks
  * underneath; ticks too close to point at one by one share a place that lists them all on hover.
  */
-export function RangeBar({ result, before, published = [], active = null }: Props) {
+export function RangeBar({ result, before, published = [], active = null, still = false }: Props) {
   const [hovered, setHovered] = useState<number | null>(null);
   const scored = result ? share(result) : null;
   const groups = groupMarks(published);
@@ -70,7 +66,7 @@ export function RangeBar({ result, before, published = [], active = null }: Prop
               style={{ left: at(s.score) }}
             />
           ))}
-          {groups.map((g, gi) => (
+          {(still ? [] : groups).map((g, gi) => (
             // biome-ignore lint/a11y/noStaticElementInteractions: a pointer's shortcut; the list with the bar gives the same to keys and screen readers.
             <span
               key={g.members.join(' ')}
