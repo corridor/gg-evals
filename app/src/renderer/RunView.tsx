@@ -10,7 +10,7 @@ import {
 } from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
 import { folderName, scoreText } from './format';
-import { fractionDone, milestone, type Progress, progressText } from './progress';
+import { announcement, fractionDone, type Progress, progressText } from './progress';
 import { RunDetails } from './RunDetails';
 import { api, Failure, formatCount, LoginDown, Message } from './ui';
 
@@ -328,7 +328,7 @@ function RunProgressView({ progress: p }: { progress: Progress }) {
 
 /** Tells a screen reader how the run is going, politely and only at each milestone. */
 function Announcer({ progress }: { progress: Progress }) {
-  const step = milestone(progress);
+  const step = announcement(progress);
   const [said, setSaid] = useState({ step, text: progressText(progress) });
   if (step !== said.step) setSaid({ step, text: progressText(progress) });
   return (

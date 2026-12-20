@@ -2,7 +2,7 @@ import { type CSSProperties, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { rangeLabel, share } from './format';
 import { PublishedCard } from './PublishedScores';
-import { clamp, groupMarks, publishedPercent } from './published';
+import { clamp, groupMarks, type MarkGroup, publishedPercent, reach } from './published';
 
 const at = (fraction: number) => `${String(clamp(fraction) * 100)}%`;
 
@@ -13,6 +13,14 @@ function band([low, high]: [number, number]): CSSProperties {
 /** Where a hover card for marks at `low` to `high` sits: it opens away from the nearer end, so it isn't cut off. */
 function cardPlace(low: number, high: number): CSSProperties {
   return (low + high) / 2 <= 0.5 ? { left: at(low) } : { right: at(1 - high) };
+}
+
+/** A little wider than the ticks, so they are easy to point at, but never into the next group's place. */
+function hitPlace(group: MarkGroup, { from, to }: { from: number; to: number }): CSSProperties {
+  return {
+    left: `max(${at(group.low)} - 5px, ${from === 0 ? '-5px' : at(from)})`,
+    right: `max(${at(1 - group.high)} - 5px, ${to === 1 ? '-5px' : at(1 - to)})`,
+  };
 }
 
 interface Props {
@@ -67,10 +75,7 @@ export function RangeBar({ result, before, published = [], active = null }: Prop
             <span
               key={g.members.join(' ')}
               className="published-hit"
-              style={{
-                left: `calc(${at(g.low)} - 5px)`,
-                width: `calc(${at(g.high - g.low)} + 10px)`,
-              }}
+              style={hitPlace(g, reach(groups, gi))}
               onMouseEnter={() => {
                 setHovered(gi);
               }}

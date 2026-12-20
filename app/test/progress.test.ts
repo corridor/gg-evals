@@ -157,3 +157,14 @@ describe('ProgressReader', () => {
     expect(parseRun(JSON.parse(r.answer())).graded).toBe(1);
   });
 });
+
+describe('a long result', () => {
+  it('is read up to the size any other answer may have', () => {
+    const { r } = reader();
+    const text = JSON.stringify({ event: 'result', errors: ['x'.repeat(20 * 1024 * 1024)] });
+    r.push(Buffer.from(`${text}\n`));
+    r.end();
+    expect(r.tooLong).toBe(false);
+    expect(r.answer().length).toBe(text.length);
+  });
+});

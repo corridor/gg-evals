@@ -56,6 +56,15 @@ export function milestone(p: Progress): number {
   return share === null ? -1 : Math.floor(share * 4);
 }
 
+/**
+ * Changes when a screen reader should be told again: at each milestone, and after the last task whenever a count
+ * does, since a failed task that is run again can still succeed.
+ */
+export function announcement(p: Progress): string {
+  const step = milestone(p);
+  return step === 4 ? progressText(p) : String(step);
+}
+
 const plural = (n: number, one: string, many: string) =>
   `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 

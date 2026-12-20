@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   advance,
+  announcement,
   countsText,
   fractionDone,
   milestone,
@@ -94,5 +95,16 @@ describe('text', () => {
     expect(progressText(played(task(1200, 1266)))).toBe(
       '1,200 of 1,266 tasks done: 1,200 correct, 0 wrong, 0 failed.',
     );
+  });
+});
+
+describe('announcement', () => {
+  it('stays the same between milestones', () => {
+    expect(announcement(played(task(3)))).toBe(announcement(played(task(2))));
+  });
+
+  it('changes when the last task, run again, ends another way', () => {
+    const failed = played(task(8, 8, { correct: 7, errors: 1 }));
+    expect(announcement(advance(failed, task(8)))).not.toBe(announcement(failed));
   });
 });

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { tokensText } from '../src/renderer/format';
-import { bestFirst, groupMarks, publishedPercent, readOnText } from '../src/renderer/published';
+import {
+  bestFirst,
+  groupMarks,
+  publishedPercent,
+  reach,
+  readOnText,
+} from '../src/renderer/published';
 import { customerModelProblem, type PublishedScore, type RunResult } from '../src/shared/api';
 
 const at = (who: string, score: number, also: string | null = null): PublishedScore => ({
@@ -159,5 +165,21 @@ describe('tokensText', () => {
 
   it('never says null when there is neither grader nor customer', () => {
     expect(tokensText(run({}))).toBe('Agent not reported');
+  });
+});
+
+describe('reach', () => {
+  it('stops halfway to the groups beside it, so no two places to point at overlap', () => {
+    // τ² retail, whose groups are closer than the ticks' own margin on a short bar.
+    const groups = groupMarks(
+      [0.862, 0.8443, 0.8158, 0.7961, 0.75, 0.614].map((score) => at('A', score)),
+    );
+    const places = groups.map((_, i) => reach(groups, i));
+    expect(places[0]?.to).toBe(1);
+    expect(places.at(-1)?.from).toBe(0);
+    for (let i = 1; i < places.length; i++) {
+      expect(places[i]?.to).toBe(places[i - 1]?.from);
+      expect(places[i]?.to).toBeGreaterThan(groups[i]?.high ?? 1);
+    }
   });
 });

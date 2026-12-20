@@ -38,6 +38,20 @@ export function groupMarks(sorted: PublishedScore[], gap = 0.03): MarkGroup[] {
   return groups.reverse();
 }
 
+/**
+ * Where a group's place to point at may reach, from 0 to 1: halfway to the groups beside it, so that on a short bar
+ * no two overlap. `groups` is highest first, as `groupMarks` gives it.
+ */
+export function reach(groups: MarkGroup[], index: number): { from: number; to: number } {
+  const group = groups[index];
+  const below = groups[index + 1];
+  const above = groups[index - 1];
+  return {
+    from: group && below ? (below.high + group.low) / 2 : 0,
+    to: group && above ? (group.high + above.low) / 2 : 1,
+  };
+}
+
 export const clamp = (n: number): number => Math.min(1, Math.max(0, n));
 
 /** A published score as a percent, to a tenth where it has one: 0.6%, 55.3%, 75%. */

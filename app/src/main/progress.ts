@@ -5,7 +5,7 @@ import type { StdoutReader } from './engine';
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
 const MAX_COUNT = 10_000_000;
 /** A progress line is short; the result line holds every failed task's message, so it can be long. */
-export const MAX_LINE = 16 * 1024 * 1024;
+export const MAX_LINE = 64 * 1024 * 1024;
 
 type Fields = Record<string, unknown>;
 
