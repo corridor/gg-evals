@@ -8,6 +8,7 @@ import textwrap
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import chain, count
+from keyword import iskeyword
 from pathlib import Path
 
 import yaml
@@ -70,7 +71,7 @@ def find_agents(repo: Path) -> Found:
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
     # The file and variable of each graph in gg-eval.yaml, so that it isn't found again.
     saved = [a for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph]
-    known = {target for a in saved if (target := _target(repo, repo / a.folder, a.graph))}
+    known = {target for a in saved if (target := _target(repo, repo / a.folder, a.graph, a.python_path))}
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
@@ -159,6 +160,7 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
         folder for folder in path.parents if folder == repo or any((folder / f).is_file() for f in PROJECT_FILES)
     )
     found.out_of_reach += [OutOfReach(shown, o.line, o.why, o.needs_a_function) for o in in_file.out_of_reach]
+    source, python_path = _entry(home, path, in_file)
     for in_code in in_file.agents:
         variable, made = in_code.name, in_code.made
         if any((path.resolve(), same) in known for same in (variable, *in_code.also)):
@@ -172,11 +174,43 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
             LangGraphAgent(
                 name=name,
                 type="langgraph",
-                graph=f"{path.relative_to(home).as_posix()}:{variable}",
+                graph=f"{source}:{variable}",
                 folder=home.relative_to(repo).as_posix(),
+                python_path=python_path,
             )
         )
         found.about[name] = f"{made.label}, {variable} in {shown}"
+
+
+def _entry(home: Path, path: Path, in_file: find_python.InFile) -> tuple[str, list[str]]:
+    """How Python is to load a file from its project's folder: by what name, and which other folders to import from."""
+    # The folders that make up the file's package: each one with an __init__.py, and as many as its relative imports
+    # reach into.
+    packages: list[Path] = []
+    for folder in path.parents:
+        if folder == home or not (len(packages) < in_file.packages or (folder / "__init__.py").is_file()):
+            break
+        packages.append(folder)
+    names = [*(folder.name for folder in reversed(packages)), *([] if path.stem == "__init__" else [path.stem])]
+    start = packages[-1].parent if packages else home
+    as_a_module = (
+        len(packages) >= max(in_file.packages, 1)
+        and all(name.isidentifier() and not iskeyword(name) for name in names)
+        # Python looks in the project's folder first, where a module of the same name would be taken for this one.
+        and (start == home or not _has_module(home, names[0]))
+    )
+    folders = [start] if as_a_module and start != home else []
+    # A file can also import the ones next to it when it is started as a script, so some are written that way.
+    if path.parent != home and any(
+        _has_module(path.parent, name) and not _has_module(home, name) for name in in_file.imports
+    ):
+        folders.append(path.parent)
+    source = ".".join(names) if as_a_module else path.relative_to(home).as_posix()
+    return source, [folder.relative_to(home).as_posix() for folder in folders]
+
+
+def _has_module(folder: Path, name: str) -> bool:
+    return (folder / f"{name}.py").is_file() or (folder / name).is_dir()
 
 
 def _target(repo: Path, home: Path, entry: str, dependencies: list[str] | None = None) -> tuple[Path, str] | None:

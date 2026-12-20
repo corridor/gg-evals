@@ -6,13 +6,13 @@ import posixpath
 import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePath
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 import yaml
 from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
 from inspect_ai.util import subprocess
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from gg_eval import gg_login
 from gg_eval.gg_login import Answer
@@ -40,6 +40,9 @@ class _RunsInPython(BaseModel):
     name: str
     folder: str = Field(default=".", description="Where in the repository the agent runs. Other paths start there")
     python: str | None = Field(default=None, description="The interpreter to use. Defaults to the nearest .venv")
+    python_path: list[str] = Field(
+        default=[], description="More folders to import from, after those that Python has already"
+    )
 
     @field_validator("folder")
     @classmethod
@@ -48,6 +51,14 @@ class _RunsInPython(BaseModel):
         if folder.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
             raise ValueError("must be a folder inside the repository")
         return folder
+
+    @model_validator(mode="after")
+    def _imports_from_inside_the_repository(self) -> Self:
+        for folder in self.python_path:
+            reached = posixpath.normpath(posixpath.join(self.folder, PurePath(folder).as_posix()))
+            if reached.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
+                raise ValueError("python_path must be folders inside the repository")
+        return self
 
 
 class PythonAgent(_RunsInPython):
@@ -119,7 +130,8 @@ def _ask_python(
     home = repo / agent.folder
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
-    command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *(folders or [])]
+    folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
+    command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
 
     async def ask(question: str) -> Answer:
         result = await subprocess(command, input=json.dumps(question), cwd=home, env=env, timeout=TASK_TIMEOUT_S)

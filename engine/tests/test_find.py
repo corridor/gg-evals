@@ -329,6 +329,80 @@ def test_a_graph_is_not_looked_for_outside_the_repository(tmp_path, entry):
     assert _target(tmp_path, repo, "app/../../outside/bot.py:agent") == ((outside / "bot.py").resolve(), "agent")
 
 
+RELATIVE = (
+    "from deepagents import create_deep_agent\nfrom {dots}models import model\nagent = create_deep_agent(model)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("files", "graph", "python_path"),
+    [
+        # A package is imported by its name, so that its relative imports work.
+        ({"pkg/__init__.py": "", "pkg/bots/__init__.py": "", "pkg/bots/bot.py": DEEP_AGENT}, "pkg.bots.bot:agent", []),
+        ({"pkg/__init__.py": DEEP_AGENT}, "pkg:agent", []),
+        # From the folder that holds it, when that isn't where the project starts.
+        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": DEEP_AGENT}, "pkg.bot:agent", ["src"]),
+        # A folder with no __init__.py is a package as far as the file's relative imports reach.
+        ({"loose/bot.py": RELATIVE.format(dots=".")}, "loose.bot:agent", []),
+        ({"a/loose/bots/bot.py": RELATIVE.format(dots="..")}, "loose.bots.bot:agent", ["a"]),
+        ({"a/loose/bot.py": DEEP_AGENT}, "a/loose/bot.py:agent", []),
+        # No name that Python would take.
+        ({"my-pkg/__init__.py": "", "my-pkg/bot.py": DEEP_AGENT}, "my-pkg/bot.py:agent", []),
+        ({"pkg/__init__.py": "", "pkg/class.py": DEEP_AGENT}, "pkg/class.py:agent", []),
+        # Nothing above it to be its package.
+        ({"bot.py": RELATIVE.format(dots=".")}, "bot.py:agent", []),
+        # A module of that name where the project starts would be taken for it.
+        ({"src/pkg/__init__.py": "", "src/pkg/bot.py": DEEP_AGENT, "pkg.py": ""}, "src/pkg/bot.py:agent", []),
+        # It imports a file next to it by name, as a script can.
+        (
+            {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": ""},
+            "scripts/bot.py:agent",
+            ["scripts"],
+        ),
+        (
+            {
+                "src/pkg/__init__.py": "",
+                "src/pkg/bot.py": "from tools import t\n" + DEEP_AGENT,
+                "src/pkg/tools/x.py": "",
+            },
+            "pkg.bot:agent",
+            ["src", "src/pkg"],
+        ),
+        # That file is found from where the project starts as well.
+        (
+            {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": "", "tools.py": ""},
+            "scripts/bot.py:agent",
+            [],
+        ),
+    ],
+)
+def test_an_agent_is_saved_in_the_way_python_can_import_it(tmp_path, files, graph, python_path):
+    write(tmp_path, files)
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent) and (agent.graph, agent.python_path) == (graph, python_path)
+    # Once it's saved, it isn't found again.
+    add_agents(tmp_path, [agent.name])
+    assert find_agents(tmp_path).new == []
+
+
+def test_a_package_starts_below_the_folder_with_the_project(tmp_path):
+    files = {"apps/api/pyproject.toml": "", "apps/api/__init__.py": "", "apps/__init__.py": ""}
+    write(tmp_path, files | {"apps/api/pkg/__init__.py": "", "apps/api/pkg/bot.py": DEEP_AGENT})
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, LangGraphAgent)
+    assert (agent.folder, agent.graph, agent.python_path) == ("apps/api", "pkg.bot:agent", [])
+
+
+def test_python_path_stays_inside_the_repository():
+    def agent(folder: str, python_path: list[str]) -> LangGraphAgent:
+        return LangGraphAgent(name="a", type="langgraph", graph="g", folder=folder, python_path=python_path)
+
+    assert agent("apps/api", ["src", "../shared"]).python_path == ["src", "../shared"]
+    for outside in (["../../.."], ["/etc"], ["src", "../../../other"]):
+        with pytest.raises(ValidationError, match="inside the repository"):
+            agent("apps/api", outside)
+
+
 def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):
     # Python stops at the first `pkg`, which has no `agent`, so the graph by that name can't be this file's.
     listed = {"graphs": {"prod": "pkg.agent:agent"}, "dependencies": ["lib"]}

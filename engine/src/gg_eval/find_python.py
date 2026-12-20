@@ -78,6 +78,10 @@ class InFile:
     agents: list[InCode] = field(default_factory=list)
     out_of_reach: list[OutOfReach] = field(default_factory=list)
     """Where the file makes a graph, when it has none that gg-eval could run."""
+    packages: int = 0
+    """How many of the folders above the file its relative imports reach into, as `from ..models` reaches two."""
+    imports: frozenset[str] = frozenset()
+    """The modules it imports by name, each by the first part of the name."""
 
 
 def may_make_a_graph(source: bytes) -> bool:
@@ -277,8 +281,18 @@ class _Reader:
         cant_run = [OutOfReach(f.made.line, f"{f.name} {f.made.cant_run}", False) for f in agents if f.made.cant_run]
         # Nor can a StateGraph be run that nothing adds a node to, and one file is all that is read.
         agents = [f for f in agents if not f.made.cant_run and not (f.made.empty and f.made.kind == BUILDER)]
+        # What the file imports when it is imported itself or one of its functions is called.
+        nodes = list(ast.walk(self.tree))
+        relative = [node.level for node in nodes if isinstance(node, ast.ImportFrom)]
+        imports = {node.module for node in nodes if isinstance(node, ast.ImportFrom) and node.module and not node.level}
+        imports |= {alias.name for node in nodes if isinstance(node, ast.Import) for alias in node.names}
         # One place is enough to say that the file has an agent.
-        return InFile(agents, [] if agents else [*cant_run, *out_of_reach][:1])
+        return InFile(
+            agents,
+            [] if agents else [*cant_run, *out_of_reach][:1],
+            packages=max(relative, default=0),
+            imports=frozenset(name.partition(".")[0] for name in imports),
+        )
 
     def _maker(self, function: ast.expr, names: _Names) -> tuple[str, str, str] | None:
         attributes = []

@@ -85,11 +85,43 @@ def test_found_graph_in_a_subfolder_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
-def test_found_python_agent_runs(repo):
-    [agent] = find_agents(repo).new
-    assert isinstance(agent, LangGraphAgent) and agent.graph == "app/agent.py:graph"
-    agent = agent.model_copy(update={"python": sys.executable})
-    assert asyncio.run(once(agent, repo)).text == "HELLO"
+def test_found_python_agents_run(repo):
+    files = {
+        # In a package, with an import that only works as part of it.
+        "pkg/__init__.py": "",
+        "pkg/models.py": "from shout import Shout\n",
+        "pkg/bots/__init__.py": "",
+        "pkg/bots/deep.py": "from deepagents import create_deep_agent\nfrom ..models import Shout\n"
+        "agent = create_deep_agent(model=Shout())\n",
+        # In a package that isn't where the project starts, with an import that only runs when the agent is made.
+        "src/inner/__init__.py": "",
+        "src/inner/models.py": "from shout import Shout\n",
+        "src/inner/deep.py": "from deepagents import create_deep_agent\n"
+        "def late():\n    from .models import Shout\n    return create_deep_agent(model=Shout())\n",
+        # In a folder that is only a package by where it is.
+        "loose/models.py": "from shout import Shout\n",
+        "loose/deep.py": "from deepagents import create_deep_agent\nfrom .models import Shout\n"
+        "loose_agent = create_deep_agent(model=Shout())\n",
+        # Next to a file it imports, and made by a function.
+        "scripts/quiet.py": "from shout import Shout\n",
+        "scripts/bot.py": "from deepagents import create_deep_agent\nimport quiet\n"
+        "def make():\n    return create_deep_agent(model=quiet.Shout())\n",
+    }
+    for name, code in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(code)
+    found = {a.name: a for a in find_agents(repo).new}
+    assert list(found) == ["graph", "loose_agent", "agent", "make", "late"]
+    assert [a.graph for a in found.values() if isinstance(a, LangGraphAgent)] == [
+        "app/agent.py:graph",
+        "loose.deep:loose_agent",
+        "pkg.bots.deep:agent",
+        "scripts/bot.py:make",
+        "inner.deep:late",
+    ]
+    for agent in found.values():
+        agent = agent.model_copy(update={"python": sys.executable})
+        assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
 def test_deep_agent(repo):
