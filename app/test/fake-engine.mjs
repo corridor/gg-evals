@@ -15,7 +15,8 @@
 // FAKE_ENGINE_RETRY=1: with run --progress, the first task fails, then is run again and gets its grade
 // FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
-// FAKE_GG_LOGIN=off: report gg-login as not running
+// FAKE_GG_LOGIN: off (not running), none (running, but with neither CLI), claude, codex, or both (default)
+// FAKE_GG_LOGIN_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -710,14 +711,23 @@ async function run() {
   else print(result_);
 }
 
+function ggLogin() {
+  const file = env.FAKE_GG_LOGIN_FILE;
+  if (file && fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
+  return env.FAKE_GG_LOGIN ?? 'both';
+}
+
 async function answer() {
   switch (command) {
     case 'status':
       return print({
         version: '0.1.0',
         gg_login: {
-          running: env.FAKE_GG_LOGIN !== 'off',
-          clis: env.FAKE_GG_LOGIN === 'off' ? [] : ['claude', 'codex'],
+          running: ggLogin() !== 'off',
+          clis: { off: [], none: [], claude: ['claude'], codex: ['codex'] }[ggLogin()] ?? [
+            'claude',
+            'codex',
+          ],
           start:
             'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -',
         },

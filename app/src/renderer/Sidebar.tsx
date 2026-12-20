@@ -14,6 +14,7 @@ import {
   RunIcon,
 } from './icons';
 import { LoginGuide } from './LoginGuide';
+import { cliNames, loginReady } from './login-steps';
 import { Picker } from './Picker';
 import { Popover } from './Popover';
 import { at, band } from './published';
@@ -47,6 +48,8 @@ interface Props {
   status: Outcome<Status> | null;
   checking: boolean;
   onCheck: () => void;
+  onPoll: () => Promise<void>;
+  loginStopped: boolean;
 }
 
 export function Sidebar(props: Props) {
@@ -229,18 +232,12 @@ function RepoPicker({ repo, recent, onPick, onChoose }: Props) {
   );
 }
 
-const CLI_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };
-
-function found(clis: string[]): string {
-  const names = clis.map((c) => CLI_NAMES[c] ?? c);
-  if (names.length === 0) return 'Found neither Claude Code nor Codex.';
-  return `Found ${names.join(' and ')}.`;
-}
-
 function loginText(status: Outcome<Status>): string {
   if (!status.ok)
     return status.reason === 'uv-missing' ? 'uv is not installed' : "The engine didn't answer";
-  return status.value.ggLogin.running ? 'gg-login is running' : "gg-login isn't running";
+  const login = status.value.ggLogin;
+  if (!login.running) return "gg-login isn't running";
+  return loginReady(login) ? 'gg-login is running' : 'gg-login needs setting up';
 }
 
 /** gg-login's state in a line; its details, and the command that starts it, open from it. */
@@ -248,11 +245,13 @@ function LoginState({
   status,
   checking,
   onCheck,
+  onPoll,
+  loginStopped,
 }: Props & {
   status: Outcome<Status>;
 }) {
   const [open, setOpen] = useState(false);
-  const on = status.ok && status.value.ggLogin.running;
+  const on = status.ok && loginReady(status.value.ggLogin);
   return (
     <Popover
       open={open}
@@ -271,7 +270,7 @@ function LoginState({
       {on ? (
         <div className="guide">
           <p>
-            <strong>gg-login is running.</strong> {found(status.value.ggLogin.clis)}
+            <strong>gg-login is running.</strong> Found {cliNames(status.value.ggLogin.clis)}.
           </p>
           <div className="guide-actions">
             <button type="button" className="pill" disabled={checking} onClick={onCheck}>
@@ -280,7 +279,13 @@ function LoginState({
           </div>
         </div>
       ) : (
-        <LoginGuide status={status} checking={checking} onCheck={onCheck} />
+        <LoginGuide
+          status={status}
+          checking={checking}
+          onCheck={onCheck}
+          onPoll={onPoll}
+          stopped={loginStopped}
+        />
       )}
       {status.ok && <p className="engine-version">Engine {status.value.version}</p>}
     </Popover>

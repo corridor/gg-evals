@@ -349,7 +349,7 @@ button.blank:active {
 }
 
 .composer .guide {
-  margin: 0 12px 12px;
+  margin: 12px;
   padding: 16px 18px;
   border-radius: 16px;
   background: var(--sunken);

@@ -15,6 +15,7 @@ import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
 import { partnerOf } from './history';
+import { readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
 import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
@@ -108,18 +109,52 @@ export function App() {
     [],
   );
 
-  const checkStatus = () => {
-    setChecking(true);
-    void api
+  // One look at the status at a time: a second ask while one is out waits for that one.
+  const statusCheck = useRef<Promise<void> | null>(null);
+  const catalogNow = useRef(catalog);
+  catalogNow.current = catalog;
+  /** A quiet check doesn't say it is checking, for the looks the app takes by itself. */
+  const checkStatus = (quiet = false): Promise<void> => {
+    if (!quiet) setChecking(true);
+    statusCheck.current ??= api
       .status()
       .catch(failed)
       .then((outcome) => {
+        statusCheck.current = null;
         setStatus(outcome);
-        setChecking(false);
         // An engine that answers again has a catalog to read again.
-        if (outcome.ok && catalog && !catalog.ok) loadCatalog();
+        const known = catalogNow.current;
+        if (outcome.ok && known && !known.ok) loadCatalog();
       });
+    return statusCheck.current.finally(() => {
+      if (!quiet) setChecking(false);
+    });
   };
+  const checkQuietly = () => checkStatus(true);
+  const ready = readyFrom(status);
+
+  // gg-login stopping after it was ready is said where the person is, until it is ready again.
+  const [loginStopped, setLoginStopped] = useState(false);
+  const wasReady = useRef(false);
+  useEffect(() => {
+    if (ready === null) return;
+    if (ready) setLoginStopped(false);
+    else if (wasReady.current) setLoginStopped(true);
+    wasReady.current = ready;
+  }, [ready]);
+  // Coming back to the window, from a terminal perhaps, is when gg-login may have been stopped.
+  const readyNow = useRef(ready);
+  readyNow.current = ready;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
+  useEffect(() => {
+    const back = () => {
+      if (readyNow.current) void checkStatus(true);
+    };
+    window.addEventListener('focus', back);
+    return () => {
+      window.removeEventListener('focus', back);
+    };
+  }, []);
 
   const loadCatalog = () => {
     setCatalog(null);
@@ -240,6 +275,8 @@ export function App() {
           list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
         );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
+        // A run that failed may have failed for gg-login.
+        if (!outcome.ok) void checkStatus(true);
       });
   };
 
@@ -267,10 +304,11 @@ export function App() {
           return rest;
         });
         if (!stopped(outcome)) setSuggestions((all) => ({ ...all, [key]: outcome }));
+        if (!outcome.ok && !stopped(outcome)) void checkStatus(true);
       });
   };
 
-  const loginDown = status?.ok === true && !status.value.ggLogin.running;
+  const loginDown = status?.ok === true && !ready;
   const entries = catalog?.ok ? catalog.value : [];
   const saved = results?.ok ? results.value : [];
   const recentList = recentRuns(runs, saved);
@@ -359,7 +397,9 @@ export function App() {
           onSuggest={suggest}
           status={status}
           checking={checking}
-          onCheck={checkStatus}
+          onCheck={() => void checkStatus()}
+          onPoll={checkQuietly}
+          loginStopped={loginStopped}
           running={running !== null}
           onShowRunning={() => {
             if (running) setShown({ id: running.id });
@@ -440,7 +480,9 @@ export function App() {
         titleOf={(id) => entries.find((e) => e.id === id)?.title ?? id}
         status={status}
         checking={checking}
-        onCheck={checkStatus}
+        onCheck={() => void checkStatus()}
+        onPoll={checkQuietly}
+        loginStopped={loginStopped}
       />
 
       <main className="content" ref={mainRef}>
@@ -464,6 +506,23 @@ export function App() {
         {settingUp && (
           <div className="setting-up">
             <Loading>Setting up the engine. This happens once.</Loading>
+          </div>
+        )}
+        {loginStopped && !(section === 'run' && shown === null) && (
+          <div className="login-stopped" role="status">
+            <p>
+              <strong>gg-login stopped,</strong> so evals can&apos;t run or be suggested. What
+              you&apos;ve chosen is kept.
+            </p>
+            <button
+              type="button"
+              className="pill"
+              onClick={() => {
+                compose({});
+              }}
+            >
+              How to start it
+            </button>
           </div>
         )}
         {section === 'run' && <section className="view run-view">{runScreen()}</section>}
