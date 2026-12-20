@@ -5,6 +5,8 @@
   description: Short factual questions. Does the agent answer correctly, or say it doesn't know?
   source: https://huggingface.co/datasets/google/simpleqa-verified
   tasks: 1000
+  kind: question
+  tags: [knowledge]
   published_grader: openai/gpt-4.1-2025-04-14
   note: SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.
   code_license:
@@ -21,6 +23,9 @@
   description: Hard questions that take persistent web research to answer.
   source: https://github.com/openai/simple-evals
   tasks: 1266
+  kind: question
+  needs: [web]
+  tags: [research]
   published_grader: openai/gpt-4.1-2025-04-14
   note: BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.
   code_license:
@@ -37,6 +42,8 @@
   description: Customer service for a shop, following a written policy over many turns with a simulated customer.
   source: https://github.com/sierra-research/tau2-bench
   tasks: 114
+  kind: tools
+  tags: [customer-service, tool-calling]
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
@@ -45,3 +52,102 @@
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
     checked: 2026-12-16
+
+- id: tau2_airline
+  title: τ²-bench airline
+  description: Customer service for an airline, following a written policy over many turns with a simulated customer.
+  source: https://github.com/sierra-research/tau2-bench
+  tasks: 50
+  kind: tools
+  tags: [customer-service, tool-calling]
+  code_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+
+- id: tau2_telecom
+  title: τ²-bench telecom
+  description: Technical support for a phone company, where the simulated customer has tools too and the agent has to guide them.
+  source: https://github.com/sierra-research/tau2-bench
+  tasks: 114
+  kind: tools
+  tags: [customer-service, tool-calling]
+  code_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+
+- id: tau2_banking
+  title: τ-Knowledge banking
+  description: Customer service for a bank, where the policy is spread over many documents that the agent has to search.
+  source: https://github.com/sierra-research/tau2-bench
+  tasks: 97
+  kind: tools
+  tags: [customer-service, tool-calling, retrieval]
+  note: Scores made with tau2-bench before version 1.0.1 were graded differently and can't be compared with later ones.
+  code_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: MIT
+    url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
+    checked: 2026-12-20
+
+- id: bfcl
+  title: BFCL
+  description: Function calling. Does the agent call the right tool with the right arguments, in one step and over several turns?
+  source: https://github.com/ShishirPatil/gorilla/tree/main/berkeley-function-call-leaderboard
+  tasks: 4981
+  kind: tools
+  tags: [tool-calling]
+  code_license:
+    spdx: Apache-2.0
+    url: https://github.com/ShishirPatil/gorilla/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: Apache-2.0
+    url: https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard
+    checked: 2026-12-20
+
+- id: terminal_bench_2
+  title: Terminal-Bench 2.0
+  description: Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.
+  source: https://github.com/harbor-framework/terminal-bench-2
+  tasks: 89
+  kind: container
+  needs: [docker]
+  tags: [coding, terminal]
+  code_license:
+    spdx: Apache-2.0
+    url: https://github.com/harbor-framework/harbor/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: Apache-2.0
+    url: https://github.com/harbor-framework/terminal-bench-2/blob/main/LICENSE
+    checked: 2026-12-20
+
+- id: agent_bench_os
+  title: AgentBench OS
+  description: Questions and small jobs in a Linux shell, such as counting the users in a group or adding a new command.
+  source: https://github.com/THUDM/AgentBench
+  tasks: 119
+  kind: container
+  needs: [docker]
+  tags: [terminal]
+  code_license:
+    spdx: Apache-2.0
+    url: https://github.com/THUDM/AgentBench/blob/main/LICENSE
+    checked: 2026-12-20
+  data_license:
+    spdx: Apache-2.0
+    url: https://github.com/THUDM/AgentBench/blob/main/LICENSE
+    checked: 2026-12-20

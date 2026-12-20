@@ -30,10 +30,11 @@ def main(
 
 @app.command()
 def catalog() -> None:
-    """List the evals and their licenses."""
+    """List the evals, how an agent plugs into each, and their licenses."""
     for e in load_catalog():
+        plugs_in = e.kind + (f", needs {', '.join(e.needs)}" if e.needs else "")
         licenses = dict.fromkeys(x.spdx for x in (e.code_license, e.data_license) if x)
-        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {e.blocked or ' and '.join(licenses)}")
+        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(licenses)}")
 
 
 Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=False, exists=True)]
