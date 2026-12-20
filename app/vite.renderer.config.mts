@@ -31,6 +31,11 @@ const csp: Plugin = {
 
 export default defineConfig({
   plugins: [csp],
+  // Nothing is inlined: the policy above refuses a font that is a data: URL, as Vite makes of a small one.
   // licenses.md lists the licenses of the libraries bundled into the page, to ship with the app.
-  build: { modulePreload: { polyfill: false }, license: { fileName: 'licenses.md' } },
+  build: {
+    assetsInlineLimit: 0,
+    modulePreload: { polyfill: false },
+    license: { fileName: 'licenses.md' },
+  },
 });

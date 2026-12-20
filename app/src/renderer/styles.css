@@ -6,7 +6,6 @@
 :root {
   color-scheme: light;
   accent-color: var(--primary-high);
-  --font-display: "Instrument Serif", Georgia, serif;
 
   --app-page: var(--surface-low);
   --app-panel: var(--surface-low);
@@ -58,7 +57,7 @@ body,
 }
 
 body {
-  font-family: var(--font-family-primary);
+  font-family: var(--font-text);
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-high);

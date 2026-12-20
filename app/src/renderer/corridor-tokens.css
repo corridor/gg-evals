@@ -1,8 +1,8 @@
 /*
  * Corridor's design tokens, copied whole from corridor/gg-skills (Apache-2.0),
  * web/src/styles/corridor-tokens.css at commit 938e04008f8ae74f5500f4bf63a141dca89fa053.
- * Kept unchanged so it can be compared with that file. Nothing here loads a font: DM Sans comes
- * from @fontsource/dm-sans (see index.tsx), and the app doesn't use Inter.
+ * Kept unchanged so it can be compared with that file. Nothing here loads a font, and the app uses neither of the
+ * families named here: see fonts.ts.
  */
 
 /* ==========================================================================

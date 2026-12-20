@@ -1,0 +1,7 @@
+:root {
+  /* τ isn't in Bricolage Grotesque, so the next families are what draws the one in τ²-bench. */
+  --font-display: "Bricolage Grotesque Variable", "Helvetica Neue", "Arial Nova", sans-serif;
+  --font-text: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --display-weight: 700;
+  --display-tracking: -0.035em;
+}
