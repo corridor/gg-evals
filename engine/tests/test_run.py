@@ -1,5 +1,6 @@
 import base64
 import importlib
+import os
 import sys
 from dataclasses import replace
 
@@ -198,3 +199,36 @@ def test_an_eval_that_cannot_run_yet(repo):
     result = CliRunner().invoke(app, ["run", "tau2_retail", "--repo", str(repo), "--agent", "bot"])
     assert result.exit_code == 1
     assert "bench retail yet" in result.output
+
+
+@pytest.mark.parametrize("linked", [".gg-eval", ".gg-eval/logs"])
+def test_logs_are_not_written_through_a_link(repo, gg_login, tmp_path_factory, linked):
+    if sys.platform == "win32":
+        pytest.skip("links need a permission on Windows")
+    outside = tmp_path_factory.mktemp("outside")
+    (repo / linked).parent.mkdir(exist_ok=True)
+    (repo / linked).symlink_to(outside, target_is_directory=True)
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 1 and f"{linked} isn't a folder" in result.output
+    assert list(outside.iterdir()) == []
+
+
+def test_logs_are_left_out_of_git_even_with_the_users_own_gitignore(repo, gg_login):
+    (repo / ".gg-eval").mkdir()
+    (repo / ".gg-eval/.gitignore").write_text("*.tmp\n")
+    assert gg_eval(repo, "--agent", "bot").exit_code == 0
+    assert (repo / ".gg-eval/.gitignore").read_text() == "*.tmp\n"
+    assert (repo / ".gg-eval/logs/.gitignore").read_text() == "*\n"
+
+
+def test_a_log_folder_that_cannot_be_written_to_is_an_error_in_plain_words(repo, gg_login):
+    if sys.platform == "win32" or os.geteuid() == 0:
+        pytest.skip("the folder can be written to all the same")
+    (repo / ".gg-eval/logs").mkdir(parents=True)
+    (repo / ".gg-eval/logs").chmod(0o555)
+    try:
+        result = gg_eval(repo, "--agent", "bot")
+    finally:
+        (repo / ".gg-eval/logs").chmod(0o755)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "gg-eval can't write to .gg-eval/logs" in result.output

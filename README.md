@@ -56,7 +56,7 @@ Ask which evals fit one of them:
 uv run gg-eval suggest research --repo path/to/your/repo
 ```
 
-A model reads the agent and says in a few lines what it takes the agent to be for, then names the evals from the catalog that would tell you something about it, with a reason for each. By default the model is your own Claude Code or Codex, through [gg-login](https://github.com/corridor/gg-login); `--model` names another. It is sent the agent's own file, the files of your repository that it imports, and the nearest README, up to about 60,000 characters, and gg-eval lists which. Nothing else leaves your machine. If it has the agent wrong, say what the agent is for under `about` in `gg-eval.yaml`. The answer is kept in `.gg-eval`, which git ignores, until the agent changes or you pass `--again`.
+A model reads the agent and says in a few lines what it takes the agent to be for, then names the evals from the catalog that would tell you something about it, with a reason for each. By default the model is your own Claude Code or Codex, through [gg-login](https://github.com/corridor/gg-login); `--model` names another. It is sent the agent's own file, the files of your repository that it imports, and the nearest README, up to about 60,000 characters, and gg-eval lists which. Nothing else leaves your machine. Files that are links are not read. If it has the agent wrong, say what the agent is for under `about` in `gg-eval.yaml`. The answer is kept in your own cache folder, not in the repository, until the agent changes or you pass `--again`.
 
 Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`:
 

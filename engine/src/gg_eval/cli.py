@@ -1,3 +1,6 @@
+import shlex
+import subprocess
+import sys
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -118,22 +121,22 @@ def suggest(
     """Suggest evals for one of your agents. A model reads the agent's files to do it."""
     from gg_eval.agents import AGENTS_FILE, AgentError, load_agent
     from gg_eval.gg_login import GgLoginError
-    from gg_eval.store import StoreError
     from gg_eval.suggest import SuggestError
     from gg_eval.suggest import suggest as suggest_evals
 
     try:
         found = suggest_evals(repo.resolve(), load_agent(repo.resolve(), agent), model=model, again=again)
-    except (AgentError, GgLoginError, StoreError, SuggestError, ValidationError) as err:
+    except (AgentError, GgLoginError, SuggestError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
     typer.echo(f"{found.profile}\n")
-    same_repo = "" if repo == Path(".") else f" --repo {repo}"
     can_run = [s for s in found.suggestions if not s.cant_run]
     for s in can_run:
         typer.echo(f"{s.eval.title}: {s.reason}")
-        typer.echo(f"  gg-eval run {s.eval.id} --agent {agent}{same_repo}\n")
+        command = ["gg-eval", "run", s.eval.id, "--agent", agent, *([] if repo == Path(".") else ["--repo", str(repo)])]
+        # Quoted, so that a name with a space in it can be pasted as it is.
+        typer.echo(f"  {subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)}\n")
     if not can_run:
         typer.echo("None of the evals that gg-eval can run fits this agent.\n")
     if cant_run := [s for s in found.suggestions if s.cant_run]:

@@ -5,14 +5,15 @@ import hashlib
 import json
 import os
 import re
+import sys
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from gg_eval import gg_login, store
-from gg_eval.agents import LANGGRAPH_FILE, Agent, ClaudeCodeAgent, LangGraphAgent, LangGraphFile, claude_files
+from gg_eval import gg_login
+from gg_eval.agents import LANGGRAPH_FILE, Agent, ClaudeCodeAgent, LangGraphAgent, LangGraphFile, claude_paths
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.find import _target
 
@@ -101,30 +102,31 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         model = _connected_model()
     elif model.startswith("gg-login/"):
         gg_login.check(gg_login.cli_for(model.removeprefix("gg-login/")))
-    # The same agent and catalog get the same answer, so it is only asked for once.
-    # Named by a hash, since an agent's name can be anything.
-    saved = store.folder(repo, "suggestions") / f"{hashlib.sha256(agent.name.encode()).hexdigest()[:32]}.json"
-    key = hashlib.sha256(f"{model}\n{prompt}".encode()).hexdigest()
+    # The same agent and catalog get the same answer, so it is only asked for once. It's kept on the user's own
+    # machine and not in the repository, where someone else could have put an answer of their own.
+    key = hashlib.sha256(f"{model}\n{repo.resolve()}\n{prompt}".encode()).hexdigest()
+    kept = _kept() / f"{key}.json"
     answer = None
     if not again:
-        with suppress(OSError, ValueError, KeyError, TypeError, SuggestError):
-            kept = json.loads(saved.read_text(encoding="utf-8")) if not saved.is_symlink() else {}
-            answer = _parse(kept["answer"]) if kept["key"] == key else None
+        with suppress(Exception):
+            answer = _parse(kept.read_text(encoding="utf-8")) if kept.is_file() else None
     if answer is None:
         text = _ask(model, prompt)
         answer = _parse(text)
-        # Written beside it and moved into place, which replaces a link where writing would follow it.
-        beside = saved.with_suffix(f".{os.getpid()}.tmp")
-        beside.unlink(missing_ok=True)
-        with beside.open("x", encoding="utf-8") as f:
-            f.write(json.dumps({"key": key, "answer": text}))
-        os.replace(beside, saved)
+        # Keeping it only saves asking again, so it doesn't matter if it can't be kept.
+        with suppress(OSError):
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(text, encoding="utf-8")
 
     by_id = {e.id: e for e in catalog}
-    chosen = {choice.eval: choice for choice in reversed(answer.suggestions) if choice.eval in by_id}
+    # In the model's order, with the first reason for an eval that it named twice.
+    chosen: dict[str, _Choice] = {}
+    for choice in answer.suggestions:
+        if choice.eval in by_id:
+            chosen.setdefault(choice.eval, choice)
     suggestions = [
         Suggestion(by_id[choice.eval], _plain(choice.reason, 300), _cant_run(by_id[choice.eval]))
-        for choice in reversed(chosen.values())
+        for choice in chosen.values()
     ]
     return Suggested(
         _plain(answer.profile, 600), suggestions[:MOST_SUGGESTIONS], model, [_plain(path, 200) for path in files]
@@ -133,20 +135,27 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
 
 def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
     """The files that say what an agent does, by their path in the repository, with the agent's own first."""
-    if isinstance(agent, ClaudeCodeAgent):
-        files = {path: data.decode("utf-8", "replace") for path, data in claude_files(repo).items()}
-    else:
-        home = repo / agent.folder
-        entry, folders = (agent.graph if isinstance(agent, LangGraphAgent) else agent.entry), agent.python_path
-        if ":" not in entry:
-            # A name in langgraph.json, which says where the graph is.
-            with suppress(OSError, ValidationError, KeyError):
-                config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
-                entry, folders = config.entry(entry), config.dependencies
-        target = _target(repo, home, entry, folders, True) if ":" in entry else None
-        code = _with_what_it_imports(repo, target[0]) if target else {}
-        # The agent's own file, then what the repository says about it, then the files with its prompts and tools.
-        files = dict(list(code.items())[:1]) | _readme(repo, target[0].parent if target else home) | code
+    try:
+        if isinstance(agent, ClaudeCodeAgent):
+            found = ((path.relative_to(repo).as_posix(), _text(repo, path)) for path in claude_paths(repo))
+            files = {path: text for path, text in found if text is not None}
+        else:
+            home = repo / agent.folder
+            entry = agent.graph if isinstance(agent, LangGraphAgent) else agent.entry
+            folders = list(agent.python_path)
+            if ":" not in entry:
+                # A name in langgraph.json, which says where the graph is.
+                with suppress(OSError, ValidationError, KeyError):
+                    config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
+                    entry, folders = config.entry(entry), [*config.dependencies, *folders]
+            target = _target(repo, home, entry, folders, True) if ":" in entry else None
+            roots = [home, *(home / folder for folder in folders)]
+            code = _with_what_it_imports(repo, target[0], roots) if target else {}
+            # The agent's own file, then what the repository says about it, then the files with its prompts and tools.
+            files = dict(list(code.items())[:1]) | _readme(repo, target[0].parent if target else home) | code
+    except (OSError, RuntimeError):
+        # A folder that can't be read, or a link that leads to itself.
+        return {}
     cut = {path: text[:MOST_PER_FILE] for path, text in list(files.items())[:MOST_FILES]}
     shown: dict[str, str] = {}
     for path, text in cut.items():
@@ -156,7 +165,7 @@ def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
     return shown
 
 
-def _with_what_it_imports(repo: Path, file: Path) -> dict[str, str]:
+def _with_what_it_imports(repo: Path, file: Path, roots: list[Path]) -> dict[str, str]:
     """An agent's file, and the repository's own files that it imports, where its prompts and tools often are."""
     source = _text(repo, file)
     if source is None:
@@ -165,48 +174,61 @@ def _with_what_it_imports(repo: Path, file: Path) -> dict[str, str]:
     files = {file.relative_to(root).as_posix(): source}
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return files
+    # Where Python looks for a module imported by name, then the folders above the file, as its own package is found
+    # from one of them when the project is installed.
+    by_name = [*roots, *(above for above in file.parents if above.is_relative_to(root))]
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            # `from .tools import search` may mean tools.py, or search.py in a folder called tools.
             if node.level > len(file.parents):
                 continue
-            start = file.parents[node.level - 1] if node.level else None
+            # `from .tools import search` may mean tools.py, or search.py in a folder called tools.
+            starts = [file.parents[node.level - 1]] if node.level else by_name
             names = [node.module] if node.module else []
             names += [f"{node.module}.{alias.name}" if node.module else alias.name for alias in node.names]
         elif isinstance(node, ast.Import):
-            start, names = None, [alias.name for alias in node.names]
+            starts, names = by_name, [alias.name for alias in node.names]
         else:
             continue
-        # A module imported by name may be in any folder above the file, as its own package is when it's below `src`.
-        starts = [start] if start else [above for above in file.parents if above.is_relative_to(root)]
         for name in names:
-            for module in (start.joinpath(*name.split(".")) for start in starts):
-                for found in (module.with_suffix(".py"), module / "__init__.py"):
-                    if (text := _text(repo, found)) is not None:
-                        files.setdefault(found.resolve().relative_to(root).as_posix(), text)
+            modules = (start.joinpath(*name.split(".")) for start in starts)
+            places = (found for module in modules for found in (module.with_suffix(".py"), module / "__init__.py"))
+            # The first is the one that Python would take.
+            read = ((place, _text(repo, place)) for place in places)
+            if found := next(((place, text) for place, text in read if text is not None), None):
+                files.setdefault(found[0].resolve().relative_to(root).as_posix(), found[1])
     return files
 
 
 def _readme(repo: Path, folder: Path) -> dict[str, str]:
     """The nearest README above an agent's file, which often says what the agent is for."""
+    root = repo.resolve()
     for above in (folder, *folder.parents):
-        if not above.resolve().is_relative_to(repo.resolve()):
+        if not above.resolve().is_relative_to(root):
             break
         for name in ("README.md", "README.rst", "README.txt", "README"):
             if (text := _text(repo, above / name)) is not None:
-                return {(above / name).resolve().relative_to(repo.resolve()).as_posix(): text[:MOST_OF_A_README]}
+                return {(above / name).resolve().relative_to(root).as_posix(): text[:MOST_OF_A_README]}
     return {}
 
 
 def _text(repo: Path, path: Path) -> str | None:
-    """A file's text, if it's an ordinary file of the repository's own."""
+    """A file's text, if it's an ordinary text file of the repository's own.
+
+    Nothing is read through a link, even one that stays inside the repository: it could be named like the agent's
+    prompts and lead to a file of keys.
+    """
     try:
-        if not path.is_file() or not path.resolve().is_relative_to(repo.resolve()):
+        root, real = repo.resolve(), path.resolve()
+        # Where the path leads without following links, to compare with where it really leads.
+        written = Path(os.path.normpath(root / os.path.relpath(os.path.abspath(path), os.path.abspath(repo))))
+        if real != written or not real.is_file() or not real.is_relative_to(root):
             return None
-        with path.open("rb") as f:
-            return f.read(MOST_PER_FILE * 4).decode("utf-8", "replace")
+        with real.open("rb") as f:
+            data = f.read(MOST_PER_FILE * 4)
+        # A picture or the like.
+        return None if b"\0" in data else data.decode("utf-8", "replace")
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -261,6 +283,19 @@ def _parse(text: str) -> _Answer:
         raise SuggestError(
             "The model's answer wasn't in the shape that was asked for. Try again with --again."
         ) from None
+
+
+def _kept() -> Path:
+    """The user's own folder for what can be made again, as each system has one."""
+    if given := os.environ.get("XDG_CACHE_HOME"):
+        base = Path(given)
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches"
+    else:
+        base = Path.home() / ".cache"
+    return base / "gg-eval" / "suggestions"
 
 
 def _plain(text: str, most: int) -> str:

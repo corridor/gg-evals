@@ -22,8 +22,11 @@ def folder(repo: Path, name: str) -> Path:
             raise StoreError(
                 f"{part.relative_to(repo).as_posix()} isn't a folder, so gg-eval can't keep anything there."
             )
-        part.mkdir(exist_ok=True)
-        # In each of them, since the user may have written the first one's .gitignore themselves.
-        with suppress(FileExistsError), (part / ".gitignore").open("x", encoding="utf-8") as f:
-            f.write("*\n")
+        try:
+            part.mkdir(exist_ok=True)
+            # In each of them, since the user may have written the first one's .gitignore themselves.
+            with suppress(FileExistsError), (part / ".gitignore").open("x", encoding="utf-8") as f:
+                f.write("*\n")
+        except OSError as err:
+            raise StoreError(f"gg-eval can't write to {part.relative_to(repo).as_posix()}: {err.strerror}.") from None
     return top / name
