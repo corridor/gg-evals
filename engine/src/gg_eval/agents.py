@@ -28,6 +28,8 @@ TASK_TIMEOUT_S = 600
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
 SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
+# Stops at the next /, : or @, so a long word is gone over once.
+USER_OF_ADDRESS = re.compile(r"://[^\s/:@]*:")
 # The most of an agent's error text that is redacted, from its end. The rest is never shown.
 MOST_REDACTED_CHARS = 200_000
 SHORTEST_SECRET = 8
@@ -222,15 +224,14 @@ def _without_password(word: re.Match) -> str:
     """A word without the password of an address in it, such as postgres://user:password@host.
 
     Up to the last @, since a password can hold / and @. An address with a port and an @ in its path loses that part
-    too. Found without a pattern that could go back over a long word many times.
+    too. Each address in the word is looked at, as compact JSON is one word.
     """
     text = word[0]
-    after = text.find("://") + 3
     at = text.rfind("@")
-    colon = text.find(":", after, at) if 2 < after < at else -1
-    if colon < 0 or "/" in text[after:colon] or "@" in text[after:colon]:
-        return text
-    return f"{text[: colon + 1]}[password]{text[at:]}"
+    for user in USER_OF_ADDRESS.finditer(text):
+        if user.end() <= at:
+            return f"{text[: user.end()]}[password]{text[at:]}"
+    return text
 
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:

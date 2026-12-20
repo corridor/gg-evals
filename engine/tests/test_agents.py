@@ -125,6 +125,9 @@ def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):
     assert redact("redis://:p/ss@w0rd@cache:6379/0 then http://host:8080/path") == (
         "redis://:[password]@cache:6379/0 then http://host:8080/path"
     )
+    assert redact('{"docs":"https://example.com/a","db":"postgres://bot:hunter2222@db.example/x"}') == (
+        '{"docs":"https://example.com/a","db":"postgres://bot:[password]@db.example/x"}'
+    )
 
 
 def test_a_long_run_of_text_is_redacted_quickly():
