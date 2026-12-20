@@ -194,8 +194,11 @@ def _target(repo: Path, home: Path, entry: str, dependencies: list[str] | None =
             return (file, variable) if (file := own(home / source)) else None
         # In the order that Python looks when the agent is run, then where a project that is installed keeps its code.
         loose = None
-        names = source.split(".") if source else []
-        for root in (home, *(home / d for d in dependencies or []), home / "src") if names else ():
+        names = source.split(".")
+        if not all(name.isidentifier() for name in names):
+            # Not a module's name, and with a slash in it the path could lead anywhere.
+            return None
+        for root in (home, *(home / d for d in dependencies or []), home / "src"):
             if not own(root):
                 continue
             module = root.joinpath(*names)

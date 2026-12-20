@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
-from gg_eval.find import OutOfReach, add_agents, find_agents
+from gg_eval.find import OutOfReach, _target, add_agents, find_agents
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -318,6 +318,15 @@ def test_a_graph_that_its_file_does_not_have_is_said_and_does_not_hide_the_rest(
         ("agent", "agent.py:agent"),
     ]
     assert found.problems == ["prod in langgraph.json points to agent.py:stale, but agent.py has no `stale`."]
+
+
+@pytest.mark.parametrize("entry", ["../outside/bot:agent", "{outside}/bot:agent", "app/../../outside/bot.py:agent"])
+def test_a_graph_is_not_looked_for_outside_the_repository(tmp_path, entry):
+    outside = write(tmp_path / "outside", {"bot.py": DEEP_AGENT})
+    repo = write(tmp_path / "repo", {"app/x.py": ""})
+    assert _target(repo, repo, entry.format(outside=outside.as_posix())) is None
+    # The file is found from a repository that it's inside of, so it was where it is that ruled it out.
+    assert _target(tmp_path, repo, "app/../../outside/bot.py:agent") == ((outside / "bot.py").resolve(), "agent")
 
 
 def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):
