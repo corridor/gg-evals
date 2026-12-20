@@ -4,6 +4,7 @@ import json
 import os
 import posixpath
 import shutil
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
@@ -142,6 +143,7 @@ def _ask_python(
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
+    _forget_own_environment()
 
     async def ask(question: str) -> Answer:
         result = await subprocess(command, input=json.dumps(question), cwd=home, env=env, timeout=TASK_TIMEOUT_S)
@@ -151,6 +153,21 @@ def _ask_python(
         return Answer(answer["text"], _usage(answer["usage"]))
 
     return ask
+
+
+def _forget_own_environment() -> None:
+    """Stops telling what gg-eval starts that gg-eval's own Python environment is the one to use.
+
+    uv says so when it runs gg-eval, and the desktop app does when it starts the engine. An agent that then ran uv or
+    pip would install into gg-eval's environment and not its own.
+    """
+    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"):
+        try:
+            ours = name in os.environ and Path(os.environ[name]).resolve() == Path(sys.prefix).resolve()
+        except (OSError, RuntimeError, ValueError):
+            ours = False
+        if ours:
+            del os.environ[name]
 
 
 def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:

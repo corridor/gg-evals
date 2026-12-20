@@ -52,6 +52,19 @@ def answer(q):
     assert ask(tmp_path, "bot:answer") == "HÉLLO"
 
 
+def test_an_agent_is_not_told_to_use_gg_evals_own_environment(tmp_path, monkeypatch):
+    code = "import os\ndef answer(q):\n    return ' '.join(f'{n}={os.environ.get(n)}' for n in q.split())\n"
+    write(tmp_path, {"bot.py": code})
+    names = "VIRTUAL_ENV UV_PROJECT_ENVIRONMENT"
+    for name in names.split():
+        monkeypatch.setenv(name, sys.prefix)
+    assert ask(tmp_path, "bot:answer", names) == "VIRTUAL_ENV=None UV_PROJECT_ENVIRONMENT=None"
+    # The user's own environment is theirs to pass on.
+    for name in names.split():
+        monkeypatch.setenv(name, str(tmp_path))
+    assert ask(tmp_path, "bot:answer", names) == f"VIRTUAL_ENV={tmp_path} UV_PROJECT_ENVIRONMENT={tmp_path}"
+
+
 def test_python_agent_that_raises(tmp_path):
     write(tmp_path, {"bot.py": "def answer(q):\n    raise RuntimeError('no key')\n"})
     with pytest.raises(AgentError, match="no key"):
