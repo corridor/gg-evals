@@ -1,9 +1,10 @@
 import json
+import os
 import shlex
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stdout, suppress
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -320,7 +321,8 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
     ends, so that standard output is what it is without --progress.
     """
     if as_json:
-        # Standard output as it is now. While the run goes on, `sys.stdout` is standard error.
+        # Standard output as it is now. While the run goes on, `sys.stdout` is standard error. If its reader goes, the
+        # result can't be written either, and the command fails then, as it does without --progress.
         out = sys.stdout
         return lambda event: typer.echo(json.dumps(event), file=out)
 
@@ -330,7 +332,16 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
         line = f"{event['done']} of {event['tasks']} done: {event['correct']} correct, {event['incorrect']} wrong"
         if "not_attempted" in event:
             line += f", {event['not_attempted']} not attempted"
-        typer.echo(line + (f", {event['errors']} failed" if event["errors"] else ""), err=True)
+        try:
+            typer.echo(line + (f", {event['errors']} failed" if event["errors"] else ""), err=True)
+        except OSError:
+            # The reader has gone. As Python ends it writes what is left for standard error again, and when that fails
+            # too it ends with status 120, whatever the run's own was. So standard error is pointed at nothing.
+            with suppress(OSError, ValueError):
+                nowhere = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(nowhere, sys.stderr.fileno())
+                os.close(nowhere)
+            raise
 
     return say
 

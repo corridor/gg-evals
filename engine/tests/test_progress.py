@@ -1,8 +1,10 @@
 """What `run --progress` says while a run goes on."""
 
+import asyncio
 import json
 import subprocess
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -150,8 +152,7 @@ def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, gg_logi
     add = run_module._Tally.add
 
     def no_grade_for_one(self, s, customer):
-        if s.id != 3:
-            add(self, s, customer)
+        add(self, s.model_copy(update={"scores": None}) if s.id == 3 else s, customer)
 
     monkeypatch.setattr(run_module._Tally, "add", no_grade_for_one)
     told = []
@@ -165,6 +166,45 @@ def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, gg_logi
         "not_attempted": 0,
         "errors": 0,
     }
+
+
+def test_a_task_that_inspect_runs_again_is_counted_once(repo, monkeypatch):
+    """Inspect can put a task that failed back in its queue, and the log then keeps only the last time it ran."""
+    # Inspect's own, and private: the first is what `inspect ctl sample requeue` calls.
+    from inspect_ai._control.requeue import requeue_sample
+    from inspect_ai.log._samples import sample_active
+    from inspect_ai.model import Model, ModelOutput
+
+    failed_once = False
+
+    async def grade(self, *args, **kwargs) -> ModelOutput:
+        nonlocal failed_once
+        active = sample_active()
+        assert active and active.eval_id
+        if active.sample.id == 1 and not failed_once:
+            failed_once = True
+            raise RuntimeError("made up")
+        if active.sample.id == 2:
+            # Kept going until the first task has failed and is to run again, since a run with nothing left ends.
+            for _ in range(200):
+                again = await requeue_sample(active.eval_id, "1", 1)
+                if again and again.get("changed"):
+                    break
+                await asyncio.sleep(0.05)
+        return ModelOutput.from_content("made-up", "A")
+
+    monkeypatch.setattr(Model, "generate", grade)
+    result = gg_eval(repo, "--grader", "mockllm/model", "--json", "--progress")
+    assert result.exit_code == 0, result.output
+    _, *tasks, last = events(result.stdout)
+    # Six endings for five tasks: the one that failed is in the counts until it ends again.
+    done = [task["done"] for task in tasks]
+    assert len(done) == 6 and done == sorted(done) and set(done) == {1, 2, 3, 4, 5}
+    assert any(task["errors"] == 1 for task in tasks)
+    assert tasks[-1] == {"event": "task", "done": 5, "tasks": 5, "correct": 5, "incorrect": 0, "not_attempted": 0} | {
+        "errors": 0
+    }
+    assert (last["scores"]["correct"], last["graded"], last["errors"]) == (5, 5, [])
 
 
 def test_one_runs_progress_says_nothing_of_another(repo, mixed):
@@ -224,6 +264,29 @@ def test_inspect_says_nothing_of_its_own_in_a_python_that_has_just_started(repo,
     assert with_progress == alone and alone[0] == "5 of 5 correct, 0 wrong, 0 not attempted"
     assert nothing == []
     assert said == [f"{n} of 5 done: {n} correct, 0 wrong, 0 not attempted" for n in range(1, 6)]
+
+
+def test_a_closed_standard_error_doesnt_change_how_the_run_ends(repo, gg_login):
+    if sys.platform == "win32":
+        pytest.skip("a closed pipe is another error on Windows")
+    first, rest = threading.Lock(), threading.Event()
+
+    def grade(spec: dict) -> str:
+        # One answer is graded at once, and the others when the reader has gone.
+        assert first.acquire(blocking=False) or rest.wait(60)
+        return "A"
+
+    gg_login.answer = grade
+    command = fresh(repo, "--progress")
+    with subprocess.Popen(command, cwd=Path(__file__).parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as going:
+        assert going.stdout and going.stderr
+        assert going.stderr.readline() == b"1 of 5 done: 1 correct, 0 wrong, 0 not attempted\n"
+        going.stderr.close()
+        rest.set()
+        printed, _ = going.communicate(timeout=300)
+    assert printed.startswith(b"5 of 5 correct, 0 wrong, 0 not attempted")
+    # Python ends with 120 when it can't write what is left for standard error.
+    assert going.returncode == 0
 
 
 def test_a_closed_standard_output_doesnt_change_the_run(repo, gg_login):

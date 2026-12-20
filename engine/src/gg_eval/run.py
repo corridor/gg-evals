@@ -633,13 +633,22 @@ def _result(
     )
 
 
+@dataclass(frozen=True)
+class _Ending:
+    """How a task ended: it failed, or it was graded, or neither. A grade of None is a reply with no verdict."""
+
+    failed: str | None = None
+    graded: bool = False
+    grade: str | None = None
+
+
 @dataclass
 class _Tally:
     """How a run's tasks ended. A run's result and its progress are both counted here, so the two agree."""
 
     runner: Runner
-    grades: Counter[str | None] = field(default_factory=Counter)
-    failed: list[str] = field(default_factory=list)
+    ended: dict[tuple[int | str, int], _Ending] = field(default_factory=dict)
+    """By the task's id and epoch in the eval, which stay the same when Inspect runs a task again."""
 
     def add(self, s: EvalSample, customer: ModelEvent | None) -> None:
         """Counts a task that has ended. `customer` is the last call to the customer's model, in an eval with one."""
@@ -648,14 +657,23 @@ class _Tally:
         else:
             failed = _customer_failed(customer) if self.runner.customer else None
         if failed:
-            self.failed.append(failed)
+            ending = _Ending(failed=failed)
         elif s.scores:
-            self.grades[self.runner.grade(next(iter(s.scores.values())).value)] += 1
+            ending = _Ending(graded=True, grade=self.runner.grade(next(iter(s.scores.values())).value))
+        else:
+            ending = _Ending()
+        # Inspect can run a task again after it has ended, and the log then keeps only the last time, as this does.
+        self.ended[s.id, s.epoch] = ending
+
+    @property
+    def grades(self) -> Counter[str | None]:
+        return Counter(ending.grade for ending in self.ended.values() if ending.graded)
 
     @property
     def errors(self) -> list[str]:
+        failed = [ending.failed for ending in self.ended.values() if ending.failed]
         # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
-        return self.failed + [NO_VERDICT] * self.grades[None]
+        return failed + [NO_VERDICT] * self.grades[None]
 
 
 @dataclass
@@ -669,9 +687,8 @@ class _Watch:
     running: str | None = None
     """Inspect's id for this run of the eval, once it has started."""
     tasks: int = 0
-    done: int = 0
     customer: dict[str, ModelEvent] = field(default_factory=dict)
-    """The last call to the customer's model in each task that is going on, by Inspect's id for the task."""
+    """The last call to the customer's model in each task that is going on, by Inspect's id for this time it runs."""
 
     def started(self, data: TaskStart) -> None:
         ids = data.spec.dataset.sample_ids
@@ -690,16 +707,15 @@ class _Watch:
             return
         # A task that was neither graded nor failed is done all the same, and adds to no other count.
         self.tally.add(data.sample, self.customer.pop(data.sample_id, None))
-        self.done += 1
-        grades = self.tally.grades
+        grades, done = self.tally.grades, len(self.tally.ended)
         counts = {"correct": grades["correct"], "incorrect": grades["incorrect"]}
         if self.tally.runner.not_attempted:
             counts["not_attempted"] = grades["not_attempted"]
-        self.tell({"event": "task", "done": self.done, "tasks": self.tasks, **counts, "errors": len(self.tally.errors)})
+        self.tell({"event": "task", "done": done, "tasks": self.tasks, **counts, "errors": len(self.tally.errors)})
 
 
 # The run whose progress is being told. Inspect makes one hook, which stays for as long as Python does, so what is
-# known of a run is kept here and goes when the run ends.
+# known of a run is kept here and goes when the run ends. One run at a time, as Inspect refuses two evals at once.
 _watched: _Watch | None = None
 
 
