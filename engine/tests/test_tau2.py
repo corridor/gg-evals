@@ -319,10 +319,10 @@ def started(monkeypatch):
 
 @pytest.fixture
 def repo(tmp_path, tasks_file, started):
-    (tmp_path / "adder.py").write_text(ADDER)
-    (tmp_path / "graph.py").write_text(GRAPH)
-    (tmp_path / "deep.py").write_text(DEEP)
-    (tmp_path / "plain.py").write_text(PLAIN)
+    (tmp_path / "adder.py").write_text(ADDER, encoding="utf-8")
+    (tmp_path / "graph.py").write_text(GRAPH, encoding="utf-8")
+    (tmp_path / "deep.py").write_text(DEEP, encoding="utf-8")
+    (tmp_path / "plain.py").write_text(PLAIN, encoding="utf-8")
     python = f"python: '{sys.executable}'"
     graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau"]
     plain = [
