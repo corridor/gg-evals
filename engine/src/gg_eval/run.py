@@ -1,5 +1,6 @@
 """Runs one eval on one agent with Inspect."""
 
+import re
 from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
+from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.log import EvalLog
 from inspect_ai.model import ModelOutput
 from inspect_ai.scorer import CORRECT
@@ -154,20 +156,29 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit:
         grader = _connected_grader(e)
     elif grader.startswith("gg-login/"):
         gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
-    [log] = inspect_eval(
-        TASKS[e.id].task(grader),
-        model=None,
-        model_roles={"grader": grader},
-        solver=ask_agent(agent.connect(repo), agent.name),
-        limit=limit,
-        sample_shuffle=SAMPLE_SEED,
-        max_samples=4,
-        fail_on_error=False,
-        log_dir=str(_log_dir(repo)),
-        display="none",
-        metadata={"agent": agent.model_dump()},
-    )
+    try:
+        [log] = inspect_eval(
+            TASKS[e.id].task(grader),
+            model=None,
+            model_roles={"grader": grader},
+            solver=ask_agent(agent.connect(repo), agent.name),
+            limit=limit,
+            sample_shuffle=SAMPLE_SEED,
+            max_samples=4,
+            fail_on_error=False,
+            log_dir=str(_log_dir(repo)),
+            display="none",
+            metadata={"agent": agent.model_dump()},
+        )
+    except PrerequisiteError as err:
+        # A grader whose API key or package is missing.
+        raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
     return _result(log, e, grader)
+
+
+def _plain(message: str) -> str:
+    """Inspect's message without its markup, such as [bold]."""
+    return re.sub(r"\[/?[a-z ]+\]", "", message).removeprefix("ERROR: ").strip()
 
 
 @solver

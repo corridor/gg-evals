@@ -1,4 +1,5 @@
 import base64
+import importlib
 import sys
 from dataclasses import replace
 
@@ -170,6 +171,17 @@ def test_another_grader_needs_no_gg_login(repo, monkeypatch):
     result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")
     assert result.exit_code == 0, result.output
     assert "0 of 3 correct, 0 wrong, 3 not attempted" in result.output
+
+
+@pytest.mark.parametrize("eval_id", ["simpleqa_verified", "browse_comp"])
+def test_a_grader_with_no_api_key_is_an_error_in_plain_words(repo, monkeypatch, eval_id):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    # The package has a function of the same name, which hides the module from an ordinary import.
+    monkeypatch.setattr(importlib.import_module("inspect_evals.browse_comp.browse_comp"), "download", lambda *a: None)
+    args = ["run", eval_id, "--repo", str(repo), "--agent", "bot", "--grader", "openai/gpt-4.1-2025-04-14"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "openai/gpt-4.1-2025-04-14 can't grade: " in result.output and "OPENAI_API_KEY" in result.output
 
 
 def test_recommends_the_published_grader_only_when_another_was_used(repo, monkeypatch, gg_login):
