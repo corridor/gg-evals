@@ -15,4 +15,6 @@ export const CHANNELS = {
   copyText: 'gg-eval:copy-text',
   openLink: 'gg-eval:open-link',
   showLog: 'gg-eval:show-log',
+  // The one channel the other way: the main process sends on it, the window only listens.
+  onRunProgress: 'gg-eval:run-progress',
 } as const satisfies Record<keyof GgEvalApi, string>;

@@ -28,6 +28,33 @@ const run = {
 };
 
 describe('parseRun', () => {
+  it('reads a run with no grader and a customer, as τ²-bench gives it', () => {
+    const r = parseRun({
+      ...run,
+      grader: null,
+      grader_tokens: null,
+      user_model: 'openai/gpt-4.1-2025-04-14',
+      published_user_model: 'openai/gpt-4.1-2025-04-14',
+      user_tokens: 12345,
+    });
+    expect(r.grader).toBeNull();
+    expect(r.graderTokens).toBeNull();
+    expect(r.userModel).toBe('openai/gpt-4.1-2025-04-14');
+    expect(r.userTokens).toBe(12345);
+  });
+
+  it('reads a run from an engine before τ²-bench as having no customer', () => {
+    const r = parseRun(run);
+    expect(r.userModel).toBeNull();
+    expect(r.publishedUserModel).toBeNull();
+    expect(r.userTokens).toBeNull();
+  });
+
+  it('refuses a grader that is not text or null', () => {
+    expect(() => parseRun({ ...run, grader: 5 })).toThrow(/grader/);
+    expect(() => parseRun({ ...run, user_tokens: -1 })).toThrow(/user_tokens/);
+  });
+
   it('reads a run and puts correct first, keeping the order of the rest', () => {
     const r = parseRun(run);
     expect(r.scores.map((s) => s.name)).toEqual(['correct', 'incorrect', 'not_attempted']);
@@ -114,6 +141,77 @@ describe('parseCatalog', () => {
   it('reads entries', () => {
     expect(parseCatalog([entry])[0]?.cantRun).toBeNull();
     expect(parseCatalog([{ ...entry, cant_run: 'Needs Docker' }])[0]?.cantRun).toBe('Needs Docker');
+  });
+
+  const score = {
+    who: 'GPT-5',
+    score: 0.509,
+    setup: 'no tools, 1,000 questions',
+    source: 'https://arxiv.org/html/2509.07968v2',
+    read_on: '2026-12-20',
+    also: 'F1 52.3, which the paper ranks by',
+  };
+
+  it('reads published scores and their note', () => {
+    const [e] = parseCatalog([
+      { ...entry, published: [score, { ...score, also: null }], published_note: 'Careful.' },
+    ]);
+    expect(e?.published).toEqual([
+      {
+        who: 'GPT-5',
+        score: 0.509,
+        setup: 'no tools, 1,000 questions',
+        source: 'https://arxiv.org/html/2509.07968v2',
+        readOn: '2026-12-20',
+        also: 'F1 52.3, which the paper ranks by',
+      },
+      expect.objectContaining({ also: null }),
+    ]);
+    expect(e?.publishedNote).toBe('Careful.');
+  });
+
+  it('takes an engine without published scores as having none', () => {
+    const [e] = parseCatalog([entry]);
+    expect(e?.published).toEqual([]);
+    expect(e?.publishedNote).toBeNull();
+    expect(e?.publishedUserModel).toBeNull();
+  });
+
+  it('reads the customer model the published results used', () => {
+    const [e] = parseCatalog([{ ...entry, published_user_model: 'openai/gpt-4.1-2025-04-14' }]);
+    expect(e?.publishedUserModel).toBe('openai/gpt-4.1-2025-04-14');
+  });
+
+  it.each([
+    ['a score over 1', { score: 1.2 }],
+    ['a negative score', { score: -0.1 }],
+    ['a score as text', { score: '51%' }],
+    ['an http source', { source: 'http://arxiv.org/x' }],
+    ['a javascript source', { source: 'javascript:alert(1)' }],
+    ['a file source', { source: 'file:///etc/passwd' }],
+    ['a source with a password', { source: 'https://user:pw@example.com/' }],
+    ['a source past 2048 characters', { source: `https://example.com/${'a'.repeat(2048)}` }],
+    ['who past 80 characters', { who: 'x'.repeat(81) }],
+    ['an empty who', { who: '' }],
+    ['setup past 80 characters', { setup: 'x'.repeat(81) }],
+    ['also past 60 characters', { also: 'x'.repeat(61) }],
+    ['a read_on that is not a date', { read_on: 'yesterday' }],
+    ['a read_on that is no real day', { read_on: '2026-02-30' }],
+    ['a missing who', { who: undefined }],
+  ])('refuses a published score with %s', (_why, change) => {
+    expect(() => parseCatalog([{ ...entry, published: [{ ...score, ...change }] }])).toThrow(
+      /catalog\[0\]\.published\[0\]/,
+    );
+  });
+
+  it('refuses a published note past 300 characters, and more than 100 scores', () => {
+    expect(() => parseCatalog([{ ...entry, published_note: 'x'.repeat(301) }])).toThrow(
+      /published_note/,
+    );
+    expect(() =>
+      parseCatalog([{ ...entry, published: Array.from({ length: 101 }, () => score) }]),
+    ).toThrow(/published/);
+    expect(() => parseCatalog([{ ...entry, published: 'many' }])).toThrow(/published/);
   });
 
   it('refuses a catalog that is not a list', () => {

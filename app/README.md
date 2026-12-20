@@ -21,7 +21,7 @@ In development, set `GG_EVAL_ENGINE` to the command to run instead. A packaged a
 To try the app without the real engine, use the fake one the tests use:
 
 ```sh
-GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 npm start
+GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 FAKE_ENGINE_TASK_MS=800 npm start
 ```
 
 `test/fake-engine.mjs` lists the other settings it reads. Its catalog and results have the real engine's shapes.

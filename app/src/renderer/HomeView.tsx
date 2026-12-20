@@ -11,6 +11,8 @@ import {
   share,
   shortDate,
 } from './format';
+import { PublishedList } from './PublishedScores';
+import { bestFirst } from './published';
 import { RangeBar } from './RangeBar';
 import { RunDetails } from './RunDetails';
 import { Failure, Loading } from './ui';
@@ -37,6 +39,7 @@ const key = (agent: string, evalId: string): string => JSON.stringify([agent, ev
 export function HomeView(props: Props) {
   const { repo, results, agents, catalog, onReload } = props;
   const [picked, setPicked] = useState<Pick | null>(null);
+  const [active, setActive] = useState<number | null>(null);
   const historyRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!picked) return;
@@ -105,6 +108,8 @@ export function HomeView(props: Props) {
   ];
   const titleOf = (id: string) => evals.find((e) => e.id === id)?.title ?? id;
   const history = picked ? (byPair.get(key(picked.agent, picked.evalId)) ?? []) : [];
+  const entry = picked ? (catalog.find((e) => e.id === picked.evalId) ?? null) : null;
+  const published = bestFirst(entry?.published ?? []);
 
   return (
     <section className="view textured">
@@ -149,6 +154,7 @@ export function HomeView(props: Props) {
                           aria-pressed={isPicked}
                           onClick={() => {
                             setPicked(isPicked ? null : { agent, evalId: e.id });
+                            setActive(null);
                           }}
                         >
                           <ScoreLine title={e.title} result={newest} before={before} />
@@ -178,7 +184,7 @@ export function HomeView(props: Props) {
                     <summary>
                       <span className="run-summary">
                         <span className="run-score">{scoreText(r)}</span>
-                        <RangeBar result={r} before={older} />
+                        <RangeBar result={r} before={older} published={published} active={active} />
                         <span className="muted small-text run-when">{dateTime(r.when)}</span>
                       </span>
                       <span className="muted small-text run-change">
@@ -187,12 +193,18 @@ export function HomeView(props: Props) {
                         {r.graded < FIRST_LOOK && ' · first look'}
                       </span>
                     </summary>
-                    <RunDetails result={r} hero={false} />
+                    <RunDetails result={r} hero={false} entry={entry} />
                   </details>
                 </li>
               );
             })}
           </ol>
+          <PublishedList
+            scores={published}
+            note={entry?.publishedNote ?? null}
+            active={active}
+            onActive={setActive}
+          />
         </section>
       )}
     </section>

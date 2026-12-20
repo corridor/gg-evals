@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
+import { PublishedList } from './PublishedScores';
+import { bestFirst } from './published';
+import { RangeBar } from './RangeBar';
 import { Failure, formatCount, LinkButton, Loading, LoginDown } from './ui';
 
 interface Props {
@@ -92,7 +95,14 @@ export function EvalsView(props: Props) {
                 Published results graded by <code className="nowrap">{e.publishedGrader}</code>
               </p>
             )}
+            {e.publishedUserModel && (
+              <p className="muted small-text">
+                Published results with <code className="nowrap">{e.publishedUserModel}</code> as the
+                customer
+              </p>
+            )}
             {e.note && <p className="muted small-text eval-note">{e.note}</p>}
+            {e.published.length > 0 && <EvalPublished entry={e} />}
             <div className="eval-card-foot">
               {e.cantRun ? (
                 <p className="cant-run">Can&apos;t run: {e.cantRun}</p>
@@ -113,6 +123,26 @@ export function EvalsView(props: Props) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** How many published scores an eval has, opening to the scores on a bar and in a list. */
+function EvalPublished({ entry }: { entry: CatalogEntry }) {
+  const [active, setActive] = useState<number | null>(null);
+  const scores = bestFirst(entry.published);
+  return (
+    <details className="eval-published">
+      <summary className="eval-published-summary">
+        {scores.length} published {scores.length === 1 ? 'score' : 'scores'}
+      </summary>
+      <RangeBar published={scores} active={active} />
+      <PublishedList
+        scores={scores}
+        note={entry.publishedNote}
+        active={active}
+        onActive={setActive}
+      />
+    </details>
   );
 }
 

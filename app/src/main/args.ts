@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { MAX_TASKS, type TaskCount } from '../shared/api';
+import { customerModelProblem, MAX_TASKS, type TaskCount } from '../shared/api';
 
 export class InvalidArgument extends Error {}
 
@@ -43,6 +43,15 @@ export function taskCount(value: unknown): TaskCount {
   return value;
 }
 
+/** The model that plays the customer, or null for an eval without one. */
+export function customerModel(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new InvalidArgument('The customer model is not a name.');
+  const problem = customerModelProblem(value);
+  if (problem) throw new InvalidArgument(problem);
+  return value;
+}
+
 export function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new InvalidArgument('Expected true or false.');
   return value;
@@ -83,14 +92,24 @@ export const engineArgs = {
     '--',
     plainName(agent, 'agent'),
   ],
-  run: (repo: string, evalId: unknown, agent: unknown, tasks: unknown): string[] => {
+  // With --progress, stdout is a line of JSON for each event and last the result.
+  run: (
+    repo: string,
+    evalId: unknown,
+    agent: unknown,
+    tasks: unknown,
+    userModel: unknown = null,
+  ): string[] => {
     const count = taskCount(tasks);
+    const customer = customerModel(userModel);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
       `--repo=${absolutePath(repo)}`,
       count === 'all' ? '--full' : `--limit=${String(count)}`,
+      ...(customer === null ? [] : [`--user-model=${customer}`]),
       '--json',
+      '--progress',
       '--',
       plainName(evalId, 'eval'),
     ];

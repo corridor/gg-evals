@@ -21,7 +21,7 @@ vi.mock('electron', () => ({
   shell: {},
 }));
 
-const { killAll, MAX_ENGINES, registerIpc } = await import('../src/main/ipc');
+const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc } = await import('../src/main/ipc');
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -59,6 +59,21 @@ function invoke(channel: string, ...args: unknown[]): Promise<Outcome<unknown>> 
   const handler = handlers.get(channel);
   if (!handler) throw new Error(`no handler for ${channel}`);
   return handler({}, ...args);
+}
+
+/** A window that keeps what the main process sends it. */
+function window() {
+  const sent: [string, unknown][] = [];
+  const sender = {
+    send: (channel: string, payload: unknown) => sent.push([channel, payload]),
+    isDestroyed: () => false,
+  };
+  const run = (...args: unknown[]) => {
+    const handler = handlers.get(CHANNELS.run);
+    if (!handler) throw new Error('no run handler');
+    return handler({ sender }, ...args);
+  };
+  return { sent, run };
 }
 
 function starts(): string[][] {
@@ -106,6 +121,69 @@ describe('ipc', () => {
     for (const outcome of await Promise.all(pending)) expect(outcome.ok).toBe(true);
     expect(starts()).toHaveLength(MAX_ENGINES);
     expect((await invoke(CHANNELS.status)).ok).toBe(true);
+  });
+
+  it('sends checked progress on its one channel, then returns the result', async () => {
+    env = { FAKE_ENGINE_NOISE: '1' };
+    const w = window();
+    const outcome = await w.run(repo, 'simpleqa_verified', 'research', 3, null);
+    expect(outcome.ok).toBe(true);
+    expect(new Set(w.sent.map(([channel]) => channel))).toEqual(new Set([CHANNELS.onRunProgress]));
+    expect(w.sent.map(([, p]) => p)).toEqual([
+      { event: 'start', tasks: 3 },
+      expect.objectContaining({ event: 'task', done: 1, tasks: 3 }),
+      expect.objectContaining({ event: 'task', done: 2, tasks: 3 }),
+      expect.objectContaining({ event: 'task', done: 3, tasks: 3, notAttempted: 1 }),
+    ]);
+  });
+
+  it('passes on a task that failed and was run again, which is counted once', async () => {
+    env = { FAKE_ENGINE_RETRY: '1' };
+    const w = window();
+    expect((await w.run(repo, 'browse_comp', 'research', 2, null)).ok).toBe(true);
+    expect(w.sent.map(([, p]) => p)).toEqual([
+      { event: 'start', tasks: 2 },
+      expect.objectContaining({ done: 1, correct: 0, errors: 1 }),
+      expect.objectContaining({ done: 1, correct: 1, errors: 0 }),
+      expect.objectContaining({ done: 2, errors: 0 }),
+    ]);
+  });
+
+  it('sends nothing more once a run is cancelled', async () => {
+    env = { FAKE_ENGINE_TASK_MS: '100' };
+    const w = window();
+    const running = w.run(repo, 'browse_comp', 'research', 50, null);
+    await new Promise((r) => setTimeout(r, 450));
+    await invoke(CHANNELS.cancelRun);
+    expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
+    const count = w.sent.length;
+    expect(count).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w.sent).toHaveLength(count);
+  });
+
+  it('says the engine is too old when it does not know --progress', async () => {
+    env = { FAKE_ENGINE_OLD: '1', FAKE_ENGINE_LOG: log };
+    const w = window();
+    expect(await w.run(repo, 'simpleqa_verified', 'research', 3, null)).toEqual({
+      ok: false,
+      reason: 'engine',
+      error: ENGINE_TOO_OLD,
+    });
+    // Not started again without the flag.
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('refuses a customer model it would not put on the command line, without starting the engine', async () => {
+    const w = window();
+    expect(await w.run(repo, 'tau2_retail', 'support', 3, 'openai/gpt-4.1 --full')).toMatchObject({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(starts()).toEqual([]);
+    const ok = await w.run(repo, 'tau2_retail', 'support', 2, 'openai/gpt-4.1-2025-04-14');
+    expect(ok).toMatchObject({ ok: true, value: { grader: null } });
+    expect(starts()[0]).toContain('--user-model=openai/gpt-4.1-2025-04-14');
   });
 
   it('starts afresh after leaving a repository, not sharing the call being stopped', async () => {

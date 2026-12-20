@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
   type CatalogEntry,
+  customerModelProblem,
   DEFAULT_TASKS,
   FIRST_LOOK,
+  MAX_MODEL_NAME,
   MAX_TASKS,
   type TaskCount,
 } from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
 import { folderName, scoreText } from './format';
+import { announcement, fractionDone, type Progress, progressText } from './progress';
 import { RunDetails } from './RunDetails';
 import { api, Failure, formatCount, LoginDown, Message } from './ui';
 
@@ -19,7 +22,7 @@ interface Props {
   onChoice: (next: Partial<RunChoice>) => void;
   runs: SessionRun[];
   running: SessionRun | null;
-  onStart: (evalId: string, agent: string, tasks: TaskCount) => void;
+  onStart: (evalId: string, agent: string, tasks: TaskCount, userModel: string | null) => void;
   loginDown: boolean;
   onCheck: () => void;
 }
@@ -29,17 +32,26 @@ export function RunView(props: Props) {
     props;
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(String(DEFAULT_TASKS));
+  // What the person typed for each eval's customer; until then, the model the published results used.
+  const [customers, setCustomers] = useState<Record<string, string>>({});
 
   const runnable = catalog.filter((e) => !e.cantRun);
   const titleOf = (id: string) => catalog.find((e) => e.id === id)?.title ?? id;
   const chosenEval = runnable.find((e) => e.id === choice.evalId) ?? null;
   const n = Number(limit);
   const limitOk = Number.isInteger(n) && n >= 1 && n <= MAX_TASKS;
+  // An eval has a customer when the catalog names the model that played it in the published results.
+  const hasCustomer = chosenEval?.publishedUserModel != null;
+  const customer = chosenEval
+    ? (customers[chosenEval.id] ?? chosenEval.publishedUserModel ?? '')
+    : '';
+  const customerProblem = hasCustomer ? customerModelProblem(customer.trim()) : null;
   const ready =
     repo !== null &&
     choice.agent !== null &&
     chosenEval !== null &&
     (all || limitOk) &&
+    customerProblem === null &&
     !running &&
     !loginDown;
 
@@ -53,7 +65,13 @@ export function RunView(props: Props) {
         className="card run-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onStart(chosenEval.id, choice.agent ?? '', all ? 'all' : n);
+          if (ready)
+            onStart(
+              chosenEval.id,
+              choice.agent ?? '',
+              all ? 'all' : n,
+              hasCustomer ? customer.trim() : null,
+            );
         }}
       >
         <div className="form-grid">
@@ -94,6 +112,35 @@ export function RunView(props: Props) {
               </option>
             ))}
           </select>
+
+          {hasCustomer && chosenEval && (
+            <>
+              <label htmlFor="run-customer">Customer model</label>
+              <div className="customer">
+                <input
+                  id="run-customer"
+                  type="text"
+                  value={customer}
+                  maxLength={MAX_MODEL_NAME}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-describedby="run-customer-about"
+                  aria-invalid={customerProblem !== null}
+                  onChange={(e) => {
+                    setCustomers((all) => ({ ...all, [chosenEval.id]: e.target.value }));
+                  }}
+                />
+                <p
+                  id="run-customer-about"
+                  className={customerProblem ? 'cant-run small-text' : 'muted small-text'}
+                >
+                  {customerProblem ??
+                    'A model plays the customer your agent talks to, on your API key for it. The published results used ' +
+                      `${chosenEval.publishedUserModel ?? 'it'}.`}
+                </p>
+              </div>
+            </>
+          )}
 
           <span className="label">Tasks</span>
           <div className="tasks">
@@ -163,7 +210,7 @@ export function RunView(props: Props) {
                 <summary>
                   <RunHeading run={r} open={repo} title={titleOf(r.evalId)} />
                 </summary>
-                <RunBody run={r} />
+                <RunBody run={r} entry={catalog.find((e) => e.id === r.evalId) ?? null} />
               </details>
             </li>
           ))}
@@ -203,34 +250,91 @@ function Running({ run, open, title }: { run: SessionRun; open: string | null; t
       clearInterval(t);
     };
   }, []);
+  const p = run.progress;
 
   return (
-    <div className="card running" role="status">
-      <div className="running-text">
-        <p className="eyebrow">Running</p>
-        <h2 className="display">{title}</h2>
-        <p className="muted">
-          on <span className="name">{run.agent}</span>
-          {elsewhere(run, open)} ·{' '}
-          {run.tasks === 'all' ? 'every task' : `${String(run.tasks)} tasks`} ·{' '}
-          <span className="elapsed">{elapsed(now - run.startedAt)}</span>
-        </p>
-        <p className="muted small-text">
-          The engine says nothing until the run ends, and a run can take many minutes.
-        </p>
+    <div className="card running">
+      <div className="running-head">
+        <div className="running-text">
+          <p className="eyebrow">Running</p>
+          <h2 className="display">{title}</h2>
+          <p className="muted">
+            on <span className="name">{run.agent}</span>
+            {elsewhere(run, open)} ·{' '}
+            {run.tasks === 'all' ? 'every task' : `${String(run.tasks)} tasks`} ·{' '}
+            <span className="elapsed">{elapsed(now - run.startedAt)}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={stopping}
+          onClick={() => {
+            setStopping(true);
+            void api.cancelRun();
+          }}
+        >
+          {stopping ? 'Stopping…' : 'Cancel'}
+        </button>
       </div>
-      <button
-        type="button"
-        disabled={stopping}
-        onClick={() => {
-          setStopping(true);
-          void api.cancelRun();
-        }}
-      >
-        {stopping ? 'Stopping…' : 'Cancel'}
-      </button>
-      <div className="indeterminate" aria-hidden="true" />
+      <RunProgressView progress={p} />
+      <Announcer progress={p} />
+      {p.tasks === null && <div className="indeterminate" aria-hidden="true" />}
     </div>
+  );
+}
+
+function RunProgressView({ progress: p }: { progress: Progress }) {
+  const share = fractionDone(p);
+  if (p.tasks === null || share === null) {
+    return (
+      <p className="muted small-text running-starting">
+        Starting. The eval loads its tasks first, which can take a minute.
+      </p>
+    );
+  }
+  const counts = [
+    { name: 'correct', count: p.correct },
+    { name: 'wrong', count: p.incorrect },
+    ...(p.notAttempted === null ? [] : [{ name: 'not attempted', count: p.notAttempted }]),
+    { name: 'failed', count: p.errors },
+  ];
+  return (
+    <div className="progress">
+      <p className="progress-done">
+        <span className="number">{formatCount(p.done)}</span>
+        <span className="muted">of {formatCount(p.tasks)} tasks done</span>
+      </p>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label="Tasks done"
+        aria-valuemin={0}
+        aria-valuemax={p.tasks}
+        aria-valuenow={p.done}
+        aria-valuetext={`${formatCount(p.done)} of ${formatCount(p.tasks)} tasks done`}
+      >
+        <span className="progress-fill" style={{ width: `${String(share * 100)}%` }} />
+      </div>
+      <p className="breakdown progress-counts">
+        {counts.map((c) => (
+          <span key={c.name}>
+            <span className="breakdown-count">{formatCount(c.count)}</span> {c.name}
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
+/** Tells a screen reader how the run is going, politely and only at each milestone. */
+function Announcer({ progress }: { progress: Progress }) {
+  const step = announcement(progress);
+  const [said, setSaid] = useState({ step, text: progressText(progress) });
+  if (step !== said.step) setSaid({ step, text: progressText(progress) });
+  return (
+    <p className="visually-hidden" role="status" aria-live="polite">
+      {said.text}
+    </p>
   );
 }
 
@@ -260,7 +364,7 @@ function RunHeading({ run, open, title }: { run: SessionRun; open: string | null
   );
 }
 
-function RunBody({ run }: { run: SessionRun }) {
+function RunBody({ run, entry }: { run: SessionRun; entry: CatalogEntry | null }) {
   const o = run.outcome;
   if (!o) return null;
   if (!o.ok) return <Failure outcome={o} />;
@@ -271,7 +375,7 @@ function RunBody({ run }: { run: SessionRun }) {
           <pre className="plain">{o.warning}</pre>
         </Message>
       )}
-      <RunDetails result={o.value} />
+      <RunDetails result={o.value} entry={entry} />
     </>
   );
 }

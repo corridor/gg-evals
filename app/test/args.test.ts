@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { engineArgs, httpsUrl, InvalidArgument, plainName, taskCount } from '../src/main/args';
+import {
+  customerModel,
+  engineArgs,
+  httpsUrl,
+  InvalidArgument,
+  plainName,
+  taskCount,
+} from '../src/main/args';
 
 const repo = '/Users/me/code/my repo';
 
@@ -33,6 +40,7 @@ describe('engineArgs', () => {
       `--repo=${repo}`,
       '--limit=5',
       '--json',
+      '--progress',
       '--',
       'simpleqa_verified',
     ]);
@@ -47,6 +55,7 @@ describe('engineArgs', () => {
       `--repo=${repo}`,
       '--limit=5',
       '--json',
+      '--progress',
       '--',
       '--full',
     ]);
@@ -64,7 +73,43 @@ describe('engineArgs', () => {
     ]);
   });
 
+  it('passes the customer model as one argument, and only when there is one', () => {
+    const args = engineArgs.run(repo, 'tau2_retail', 'support', 5, 'openai/gpt-4.1-2025-04-14');
+    expect(args).toContain('--user-model=openai/gpt-4.1-2025-04-14');
+    expect(args.indexOf('--user-model=openai/gpt-4.1-2025-04-14')).toBeLessThan(args.indexOf('--'));
+    expect(engineArgs.run(repo, 'tau2_retail', 'support', 5, null).join(' ')).not.toContain(
+      'user-model',
+    );
+  });
+
+  it.each([
+    '',
+    ' openai/gpt-4.1',
+    'openai/gpt-4.1 --full',
+    'gpt-4.1',
+    '--grader=x/y',
+    '-x/y',
+    'openai/gpt;rm -rf',
+    'openai/$(whoami)',
+    'openai/gpt\n4',
+    'gg-login/claude-sonnet-5-5',
+    `openai/${'a'.repeat(200)}`,
+  ])('refuses the customer model %j', (bad) => {
+    expect(() => engineArgs.run(repo, 'tau2_retail', 'support', 5, bad)).toThrow(InvalidArgument);
+  });
+
+  it.each([
+    'openai/gpt-4.1-2025-04-14',
+    'anthropic/claude-sonnet-4-5',
+    'openrouter/meta-llama/llama-3.1-70b-instruct',
+    'bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0',
+    'vertex/gemini-2.5-pro@001',
+  ])('takes the customer model %j', (model) => {
+    expect(customerModel(model)).toBe(model);
+  });
+
   it('refuses values of the wrong type', () => {
+    expect(() => engineArgs.run(repo, 'tau2_retail', 'support', 5, 42)).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, 'research')).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, [])).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, [42])).toThrow(InvalidArgument);
