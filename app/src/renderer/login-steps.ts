@@ -100,10 +100,13 @@ export function lostText(status: Outcome<Status>): { say: string; recheck: boole
     };
   const login = status.value.ggLogin;
   if (!login.running)
-    return { say: `gg-login stopped, so evals can't run or be suggested. ${kept}`, recheck: false };
+    return {
+      say: `gg-login stopped, so it can't suggest evals or grade runs. ${kept}`,
+      recheck: false,
+    };
   if (login.clis.length === 0)
     return {
-      say: `gg-login is running but can't find Claude Code or Codex any more, so evals can't run or be suggested. ${kept}`,
+      say: `gg-login is running but can't find Claude Code or Codex any more, so it can't suggest evals or grade runs. ${kept}`,
       recheck: false,
     };
   return null;

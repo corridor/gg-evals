@@ -17,7 +17,7 @@ import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
-import { graderLabel, graderNote } from './grader';
+import { graderLabel, graderNote, hasGrader, runNeedsLogin } from './grader';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
 import { readyFrom } from './login-steps';
@@ -49,7 +49,7 @@ export interface ComposerProps {
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
-  agents: { name: string; hint: string }[];
+  agents: { name: string; hint: string; type: string }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;
   choice: RunChoice;
@@ -100,23 +100,27 @@ export function Composer(props: ComposerProps) {
   const published = entry?.publishedUserModel ?? null;
   const customer = entry ? (draft.customers[entry.id] ?? published ?? '').trim() : '';
   const customerProblem = published === null ? null : customerModelProblem(customer);
-  // An eval without a customer has a grader: the engine's own choice unless one is named.
-  const grader = entry && published === null ? (draft.graders[entry.id] ?? '').trim() : '';
+  // The engine's own choice of grader unless one is named.
+  const grader = entry && hasGrader(entry) ? (draft.graders[entry.id] ?? '').trim() : '';
   const graderProblem = grader === '' ? null : graderModelProblem(grader);
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
   const ready = readyFrom(status);
   const down = ready === false;
+  // Before an eval is chosen, gg-login is what suggests one.
+  const agentType = agents.find((a) => a.name === choice.agent)?.type ?? null;
+  const needsLogin = entry === null || runNeedsLogin(entry, grader || null, agentType);
   // Once the guide has been up, it stays to show gg-login turning ready, until it is put away.
   const [guided, setGuided] = useState(false);
-  if (down && !guided) setGuided(true);
+  if (down && needsLogin && !guided) setGuided(true);
+  const guide = down ? needsLogin : guided && ready === true;
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (customerProblem) waiting = 'The customer model needs a look';
   else if (graderProblem) waiting = 'The grader needs a look';
-  else if (status?.ok && down) waiting = 'Waiting for gg-login';
+  else if (status?.ok && down && needsLogin) waiting = 'Waiting for gg-login';
   const canStart = waiting === null && !running;
 
   const start = () => {
@@ -227,7 +231,7 @@ export function Composer(props: ComposerProps) {
           start();
         }}
       >
-        {(down || guided) && status && (status.ok || catalog?.ok) && (
+        {guide && status && (status.ok || catalog?.ok) && (
           <LoginGuide
             status={status}
             checking={props.checking}
@@ -283,7 +287,7 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             )}
-            {entry && published === null && (
+            {entry && hasGrader(entry) && (
               <GraderNote
                 grader={grader === '' ? null : grader}
                 published={entry.publishedGrader}
@@ -297,7 +301,7 @@ export function Composer(props: ComposerProps) {
                   onDraft({ tasks: next });
                 }}
               />
-              {entry && published === null && (
+              {entry && hasGrader(entry) && (
                 <GraderPill
                   model={draft.graders[entry.id] ?? ''}
                   published={entry.publishedGrader}

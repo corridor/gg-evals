@@ -605,6 +605,17 @@ function check(evalId, agent, userModel, grader) {
       refuse(
         `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
       );
+    // gg-login grades unless a grader is named, and runs a Claude Code agent.
+    if (grader === undefined || grader.startsWith('gg-login/') || agent === 'claude-code') {
+      const START =
+        'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+      if (ggLogin() === 'off')
+        refuse(
+          `gg-login isn't running. Start it in another terminal and leave it open:\n\n  ${START}`,
+        );
+      if (ggLogin() === 'none')
+        refuse("gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.");
+    }
     return;
   }
   if (grader !== undefined)

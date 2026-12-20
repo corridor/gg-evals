@@ -14,6 +14,7 @@ import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
+import { runNeedsLogin } from './grader';
 import { partnerOf } from './history';
 import { lostText, readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
@@ -385,7 +386,7 @@ export function App() {
           onAgents={() => {
             goTo('agents');
           }}
-          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type }))}
+          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type, type: a.type }))}
           catalog={catalog}
           onReloadCatalog={loadCatalog}
           choice={{ agent, evalId: choice.evalId }}
@@ -428,7 +429,10 @@ export function App() {
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
-      loginDown,
+      loginDown:
+        loginDown &&
+        entry !== null &&
+        runNeedsLogin(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
       tasks,
     });
     return (

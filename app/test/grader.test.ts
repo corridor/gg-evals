@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { graderLabel, graderNote } from '../src/renderer/grader';
+import { graderLabel, graderNote, hasGrader, runNeedsLogin } from '../src/renderer/grader';
 import { graderModelProblem } from '../src/shared/api';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
@@ -38,5 +38,30 @@ describe('graderModelProblem', () => {
     expect(graderModelProblem('gg-login/gpt-6.1-terra')).toBeNull();
     expect(graderModelProblem('gg-agent/research')).toMatch(/your agent/);
     expect(graderModelProblem('gpt-4.1')).toMatch(/PROVIDER\/MODEL/);
+  });
+});
+
+describe('runNeedsLogin', () => {
+  const question = { kind: 'question' };
+  const tools = { kind: 'tools' };
+
+  it('needs gg-login to grade with the default grader, or a gg-login one', () => {
+    expect(runNeedsLogin(question, null, 'python')).toBe(true);
+    expect(runNeedsLogin(question, 'gg-login/gpt-6.1-terra', 'langgraph')).toBe(true);
+  });
+
+  it("doesn't with a grader on an API key", () => {
+    expect(runNeedsLogin(question, PUBLISHED, 'python')).toBe(false);
+  });
+
+  it('needs it for a Claude Code agent, whatever grades', () => {
+    expect(runNeedsLogin(question, PUBLISHED, 'claude-code')).toBe(true);
+  });
+
+  it('never for an eval that checks the work itself, which has no grader', () => {
+    expect(hasGrader(tools)).toBe(false);
+    expect(hasGrader(question)).toBe(true);
+    expect(runNeedsLogin(tools, null, 'python')).toBe(false);
+    expect(runNeedsLogin(tools, null, null)).toBe(false);
   });
 });
