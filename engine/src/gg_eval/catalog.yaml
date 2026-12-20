@@ -118,10 +118,10 @@
     url: https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard
     checked: 2026-12-20
 
-- id: terminal_bench_2
-  title: Terminal-Bench 2.0
+- id: terminal_bench_2_1
+  title: Terminal-Bench 2.1
   description: Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.
-  source: https://github.com/harbor-framework/terminal-bench-2
+  source: https://github.com/harbor-framework/terminal-bench-2-1
   tasks: 89
   kind: container
   needs: [docker]
@@ -132,7 +132,7 @@
     checked: 2026-12-20
   data_license:
     spdx: Apache-2.0
-    url: https://github.com/harbor-framework/terminal-bench-2/blob/main/LICENSE
+    url: https://github.com/harbor-framework/terminal-bench-2-1/blob/12b7565679ce5006230b820666353673a133db93/LICENSE
     checked: 2026-12-20
 
 - id: agent_bench_os
