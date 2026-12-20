@@ -1,6 +1,8 @@
+import json
 import shlex
 import subprocess
 import sys
+from contextlib import nullcontext, redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -8,7 +10,7 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 
-from gg_eval.catalog import load_catalog
+from gg_eval.catalog import Eval, load_catalog
 
 DEFAULT_LIMIT = 5
 FIRST_LOOK = 20
@@ -31,20 +33,63 @@ def main(
     """Run public evals on your own agents."""
 
 
+Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
+
+
+def _print_json(result: object) -> None:
+    # One line, and only ASCII, so that it reads the same whatever the terminal's encoding is.
+    typer.echo(json.dumps(result))
+
+
 @app.command()
-def catalog() -> None:
+def status(as_json: Json = False) -> None:
+    """Show whether gg-login is running and what it has found."""
+    from gg_eval import gg_login
+
+    try:
+        clis, running = gg_login.connected(), True
+    except gg_login.GgLoginError:
+        clis, running = [], False
+    if as_json:
+        login = {"running": running, "clis": clis, "start": gg_login.START}
+        return _print_json({"version": version("gg-eval"), "gg_login": login})
+    typer.echo(f"gg-eval {version('gg-eval')}")
+    if not running:
+        typer.echo(f"gg-login isn't running. Start it in another terminal and leave it open:\n\n  {gg_login.START}")
+    elif clis:
+        typer.echo(f"gg-login is running, with {' and '.join(gg_login.CLIS[cli] for cli in clis)}.")
+    else:
+        typer.echo("gg-login is running, but can't find Claude Code or Codex. Install one, sign in, then restart it.")
+
+
+@app.command()
+def catalog(as_json: Json = False) -> None:
     """List the evals, how an agent plugs into each, and their licenses."""
+    if as_json:
+        from gg_eval.suggest import cant_run
+
+        return _print_json(
+            [
+                e.model_dump(mode="json", include={"id", "title", "description", "tasks", "kind", "needs", "tags"})
+                | {"source": str(e.source), "published_grader": e.published_grader, "note": e.note}
+                | {"licenses": _licenses(e), "cant_run": cant_run(e)}
+                for e in load_catalog()
+            ]
+        )
     for e in load_catalog():
         plugs_in = e.kind + (f", needs {', '.join(e.needs)}" if e.needs else "")
-        licenses = dict.fromkeys(x.spdx for x in (e.code_license, e.data_license) if x)
-        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(licenses)}")
+        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(_licenses(e))}")
+
+
+def _licenses(e: Eval) -> list[str]:
+    return list(dict.fromkeys(x.spdx for x in (e.code_license, e.data_license) if x))
 
 
 Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=False, exists=True)]
 
 
 @app.command()
-def find(repo: Repo = Path(".")) -> None:
+def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import find_agents
@@ -55,6 +100,15 @@ def find(repo: Repo = Path(".")) -> None:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
+    if as_json:
+        return _print_json(
+            {
+                "listed": [{"name": a.name, "type": a.type, "about": a.about} for a in found.listed],
+                "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
+                "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
+                "problems": found.problems,
+            }
+        )
     rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
     rows += [(a.name, found.about[a.name]) for a in found.new]
     width = max((len(name) for name, _ in rows), default=0) + 2
@@ -117,6 +171,7 @@ def suggest(
     again: Annotated[
         bool, typer.Option("--again", help="Ask the model again, not use what it said last time.")
     ] = False,
+    as_json: Json = False,
 ) -> None:
     """Suggest evals for one of your agents. A model reads the agent's files to do it."""
     from gg_eval.agents import AGENTS_FILE, AgentError, load_agent
@@ -130,6 +185,14 @@ def suggest(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
+    if as_json:
+        suggestions = [
+            {"eval": s.eval.id, "title": s.eval.title, "reason": s.reason, "cant_run": s.cant_run}
+            for s in found.suggestions
+        ]
+        return _print_json(
+            {"profile": found.profile, "model": found.model, "read": found.read, "suggestions": suggestions}
+        )
     typer.echo(f"{found.profile}\n")
     can_run = [s for s in found.suggestions if not s.cant_run]
     for s in can_run:
@@ -164,6 +227,7 @@ def run(
             help="The model that grades answers. Without it, your Claude Code or Codex does, through gg-login."
         ),
     ] = None,
+    as_json: Json = False,
 ) -> None:
     """Run an eval on one of your agents."""
     if full and limit:
@@ -177,13 +241,37 @@ def run(
     from gg_eval.store import StoreError
 
     try:
-        result = run_eval(
-            eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit or DEFAULT_LIMIT
-        )
+        # With --json, standard output is for the result alone. What a dataset's download prints goes with the errors.
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            result = run_eval(
+                eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit or DEFAULT_LIMIT
+            )
     except (AgentError, GgLoginError, RunError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
+    if as_json:
+        scores = {"correct": result.correct, "incorrect": result.incorrect}
+        if result.not_attempted is not None:
+            scores["not_attempted"] = result.not_attempted
+        # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
+        return _print_json(
+            {
+                "eval": eval_id,
+                "agent": agent,
+                "scores": scores,
+                "graded": result.graded,
+                "errors": result.errors,
+                "grader": result.grader,
+                "published_grader": result.published_grader,
+                "note": result.note,
+                "agent_tokens": result.agent_tokens,
+                "grader_tokens": result.grader_tokens,
+                "full_run_tokens": result.full_run_tokens,
+                "eval_tasks": result.eval_tasks,
+                "log": result.log,
+            }
+        )
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
