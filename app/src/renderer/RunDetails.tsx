@@ -1,28 +1,41 @@
 import { FIRST_LOOK, type RunResult } from '../shared/api';
-import { dateTime, likelyText } from './format';
+import { correctCount, dateTime, likelyText, shortScore } from './format';
+import { RangeBar } from './RangeBar';
 import { api, CopyButton, formatCount, Message } from './ui';
 
 const label = (name: string): string => name.replaceAll('_', ' ');
 
-export function RunDetails({ result: r }: { result: RunResult }) {
+export function RunDetails({ result: r, hero = true }: { result: RunResult; hero?: boolean }) {
+  const correct = correctCount(r);
   return (
     <div className="result-body">
-      <div className="scores">
-        {r.scores.map((s) => (
-          <div key={s.name} className={`score${s.name === 'correct' ? ' score-main' : ''}`}>
-            <span className="score-count">{formatCount(s.count)}</span>
-            <span className="score-label">{label(s.name)}</span>
-          </div>
-        ))}
-        <div className="score">
-          <span className="score-count">{formatCount(r.graded)}</span>
-          <span className="score-label">graded</span>
+      {hero && (
+        <div className="hero">
+          <p className="hero-score">
+            <span className="number">
+              {correct === null ? formatCount(r.graded) : shortScore(r)}
+            </span>
+            <span className="muted">{correct === null ? 'graded' : 'correct'}</span>
+          </p>
+          <RangeBar result={r} />
+          <p className="hero-likely">
+            {r.likely ? `On the whole eval, ${likelyText(r.likely)}.` : 'Nothing was graded.'}
+            {r.graded < FIRST_LOOK && r.graded > 0 && (
+              <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
+            )}
+          </p>
         </div>
-      </div>
-      {r.likely && <p>On the whole eval, {likelyText(r.likely)}.</p>}
-      {r.graded < FIRST_LOOK && (
-        <p className="muted small-text">Fewer than {FIRST_LOOK} tasks is only a first look.</p>
       )}
+      <p className="breakdown">
+        {r.scores.map((s) => (
+          <span key={s.name}>
+            <span className="breakdown-count">{formatCount(s.count)}</span> {label(s.name)}
+          </span>
+        ))}
+        <span>
+          <span className="breakdown-count">{formatCount(r.graded)}</span> graded
+        </span>
+      </p>
 
       <dl className="facts">
         <dt>Started</dt>

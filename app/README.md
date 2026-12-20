@@ -34,7 +34,7 @@ Colours, spacing and radii come from Corridor's design tokens, copied into `src/
 
 ## Licenses
 
-The font is DM Sans, bundled from `@fontsource/dm-sans` under the SIL Open Font License 1.1, so the page loads nothing from the network. A build writes `licenses.md` next to the page with the license of each library and font it bundles.
+The fonts are DM Sans and Instrument Serif, bundled from `@fontsource/dm-sans` and `@fontsource/instrument-serif` under the SIL Open Font License 1.1, so the page loads nothing from the network. A build writes `licenses.md` next to the page with the license of each library and font it bundles.
 
 ## Checks
 

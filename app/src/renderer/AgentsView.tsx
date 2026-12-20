@@ -19,9 +19,11 @@ export function AgentsView(props: Props) {
   const { repo, found, finding } = props;
   if (!repo) {
     return (
-      <section className="view">
-        <h1>Agents</h1>
-        <div className="empty">
+      <section className="view textured">
+        <div className="view-header">
+          <h1 className="display">Agents</h1>
+        </div>
+        <div className="empty card">
           <p>
             Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
             and only reads files.
@@ -37,7 +39,7 @@ export function AgentsView(props: Props) {
   return (
     <section className="view">
       <div className="view-header">
-        <h1>Agents</h1>
+        <h1 className="display">Agents</h1>
         <button type="button" onClick={props.onFindAgain} disabled={finding}>
           Find again
         </button>
@@ -72,7 +74,7 @@ function Found({
 
   return (
     <>
-      <h2>Saved in gg-eval.yaml</h2>
+      <h2 className="section-title">Saved in gg-eval.yaml</h2>
       {result.listed.length === 0 ? (
         <p className="muted">None yet. Add one that gg-eval found below.</p>
       ) : (
@@ -125,7 +127,7 @@ function Found({
       {result.found.length > 0 && (
         <>
           <div className="subheader">
-            <h2>Found</h2>
+            <h2 className="section-title">Found</h2>
             {result.found.length > 1 && (
               <button
                 type="button"
@@ -167,7 +169,9 @@ function Found({
 
       {result.outOfReach.length > 0 && (
         <>
-          <h2>Code that builds an agent gg-eval can&apos;t run as it is</h2>
+          <h2 className="section-title">
+            Code that builds an agent gg-eval can&apos;t run as it is
+          </h2>
           <ul className="rows">
             {result.outOfReach.map((o) => (
               <li key={`${o.file}:${String(o.line)}`} className="row">
@@ -189,7 +193,7 @@ function Found({
 
       {result.problems.length > 0 && (
         <>
-          <h2>Problems</h2>
+          <h2 className="section-title">Problems</h2>
           {result.problems.map((p, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and problems can repeat.
             <Message key={i} tone="warning">
@@ -206,8 +210,8 @@ function AgentText({ agent }: { agent: FoundAgent }) {
   return (
     <div className="row-text">
       <div className="row-title">
-        <span className="name">{agent.name}</span>
-        <span className="tag">{agent.type}</span>
+        <span className="name display">{agent.name}</span>
+        <span className="chip">{agent.type}</span>
       </div>
       {agent.about && <p className="muted">{agent.about}</p>}
     </div>

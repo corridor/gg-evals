@@ -11,6 +11,7 @@
 // FAKE_ENGINE_DELAY_MS: how long `run` and `suggest` take (default 0)
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN=off: report gg-login as not running
+// FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -258,7 +259,7 @@ async function answer() {
       return;
     }
     case 'results':
-      return print([...state().runs, ...history]);
+      return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
     case 'suggest':
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({

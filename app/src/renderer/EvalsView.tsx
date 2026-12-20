@@ -34,12 +34,12 @@ export function EvalsView(props: Props) {
   return (
     <section className="view">
       <div className="view-header">
-        <h1>Evals</h1>
+        <h1 className="display">Evals</h1>
       </div>
       <Suggest {...props} />
 
       <div className="subheader">
-        <h2>Catalog</h2>
+        <h2 className="section-title">Catalog</h2>
         {entries.length > 0 && (
           <input
             type="search"
@@ -62,45 +62,41 @@ export function EvalsView(props: Props) {
         </>
       )}
       {catalog?.ok && shown.length === 0 && <p className="muted">No evals match.</p>}
-      <ul className="rows">
+      <ul className="eval-cards">
         {shown.map((e) => (
-          <li key={e.id} className="row eval">
-            <div className="row-text">
-              <div className="row-title">
-                <span className="name">{e.title}</span>
-                <code className="muted">{e.id}</code>
-              </div>
-              <p>{e.description}</p>
-              <p className="meta">
-                {[
-                  `${formatCount(e.tasks)} tasks`,
-                  e.kind,
-                  e.needs.length > 0 ? `needs ${e.needs.join(', ')}` : null,
-                  e.licenses.length > 0 ? e.licenses.join(', ') : 'no license recorded',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-              {e.publishedGrader && (
-                <p className="muted small-text">
-                  Published results graded by <code>{e.publishedGrader}</code>
-                </p>
-              )}
-              {e.tags.length > 0 && (
-                <p className="tags">
-                  {e.tags.map((t) => (
-                    <span key={t} className="tag">
-                      {t}
-                    </span>
-                  ))}
-                </p>
-              )}
-              {e.note && <p className="muted">{e.note}</p>}
-              {e.cantRun && <p className="cant-run">Can&apos;t run: {e.cantRun}</p>}
+          <li key={e.id} className={`card eval-card${e.cantRun ? ' cant' : ''}`}>
+            <div className="eval-card-head">
+              <h3 className="display">{e.title}</h3>
+              <code className="muted small-text">{e.id}</code>
             </div>
-            <div className="row-actions">
-              {e.source.startsWith('https://') && <LinkButton href={e.source}>Source</LinkButton>}
-              {!e.cantRun && (
+            <p className="eval-description">{e.description}</p>
+            <p className="chips">
+              <span className="chip">{e.kind}</span>
+              {e.needs.map((n) => (
+                <span key={n} className="chip">
+                  needs {n}
+                </span>
+              ))}
+              {e.tags.map((t) => (
+                <span key={t} className="chip chip-quiet">
+                  {t}
+                </span>
+              ))}
+            </p>
+            <p className="muted small-text">
+              {formatCount(e.tasks)} tasks ·{' '}
+              {e.licenses.length > 0 ? e.licenses.join(', ') : 'no license recorded'}
+            </p>
+            {e.publishedGrader && (
+              <p className="muted small-text">
+                Published results graded by <code className="nowrap">{e.publishedGrader}</code>
+              </p>
+            )}
+            {e.note && <p className="muted small-text eval-note">{e.note}</p>}
+            <div className="eval-card-foot">
+              {e.cantRun ? (
+                <p className="cant-run">Can&apos;t run: {e.cantRun}</p>
+              ) : (
                 <button
                   type="button"
                   className="small"
@@ -111,6 +107,7 @@ export function EvalsView(props: Props) {
                   Run…
                 </button>
               )}
+              {e.source.startsWith('https://') && <LinkButton href={e.source}>Source</LinkButton>}
             </div>
           </li>
         ))}
@@ -137,8 +134,8 @@ function Suggest(props: Props) {
   };
 
   return (
-    <div className="panel">
-      <h2>Suggest for this agent</h2>
+    <div className="card glass suggest">
+      <h2 className="section-title">Suggest for this agent</h2>
       {!hasRepo || agents.length === 0 ? (
         <p className="muted">
           {hasRepo
@@ -209,7 +206,7 @@ function Suggestions({
 }) {
   return (
     <div className="suggestions">
-      <h3>What the agent does</h3>
+      <h3 className="eyebrow">What the agent does</h3>
       <p className="profile">{result.profile}</p>
       <p className="muted small-text">
         {result.read.length === 0 ? (
@@ -227,34 +224,28 @@ function Suggestions({
           </>
         )}
       </p>
-      <h3>Evals that fit</h3>
+      <h3 className="eyebrow">Evals that fit</h3>
       {result.suggestions.length === 0 && (
         <p className="muted">None in the catalog fits this agent.</p>
       )}
-      <ul className="rows">
+      <ul className="suggestion-cards">
         {result.suggestions.map((s) => (
-          <li key={s.evalId} className="row">
-            <div className="row-text">
-              <div className="row-title">
-                <span className="name">{s.title}</span>
-                <code className="muted">{s.evalId}</code>
-              </div>
-              <p>{s.reason}</p>
-              {s.cantRun && <p className="cant-run">Can&apos;t run: {s.cantRun}</p>}
-            </div>
-            <div className="row-actions">
-              {!s.cantRun && (
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => {
-                    onRun(s.evalId);
-                  }}
-                >
-                  Run…
-                </button>
-              )}
-            </div>
+          <li key={s.evalId} className={`card suggestion-card${s.cantRun ? ' cant' : ''}`}>
+            <h4 className="display">{s.title}</h4>
+            <p>{s.reason}</p>
+            {s.cantRun ? (
+              <p className="cant-run">Can&apos;t run: {s.cantRun}</p>
+            ) : (
+              <button
+                type="button"
+                className="small"
+                onClick={() => {
+                  onRun(s.evalId);
+                }}
+              >
+                Run…
+              </button>
+            )}
           </li>
         ))}
       </ul>

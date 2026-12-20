@@ -29,7 +29,7 @@ export function scoreText(r: RunResult): string {
     : `${String(correct)} of ${String(r.graded)} correct`;
 }
 
-/** "3 of 5", for a grid cell. */
+/** "3 of 5", for a score shown large. */
 export function shortScore(r: RunResult): string {
   const correct = correctCount(r);
   return correct === null
@@ -79,4 +79,13 @@ export function change(newer: RunResult, older: RunResult): string | null {
 /** The last part of a folder's path, as a short name for it. */
 export function folderName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+}
+
+function said(r: RunResult): string {
+  return r.likely ? `${scoreText(r)}, ${likelyText(r.likely)}` : scoreText(r);
+}
+
+/** A range bar in words: "3 of 5 correct, likely 23% to 88%", and the run before it when it's drawn too. */
+export function rangeLabel(r: RunResult, before?: RunResult): string {
+  return before ? `${said(r)}; the run before, ${said(before)}` : said(r);
 }
