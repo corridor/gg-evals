@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import cache
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
@@ -23,7 +23,7 @@ from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
 from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.solver import Generate, Solver, TaskState, solver
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
 
 from gg_eval import gg_login, store
 from gg_eval.agent_model import agent_model
@@ -136,9 +136,10 @@ MOST_LOG_BYTES = 200_000_000
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list.
 RESULT_FORMAT = 2
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
-# characters, comes to about 2.6 MB, 66 KB of it the tasks' outcomes. A larger result isn't kept, and its log is read
-# instead.
-MOST_RESULT_BYTES = 4_000_000
+# characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
+# each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to
+# 76 KB at most.
+MOST_RESULT_BYTES = 4_200_000
 
 NO_VERDICT = "The grader's reply had no verdict."
 NO_MESSAGE = "A task failed without saying why."
@@ -156,22 +157,24 @@ Outcome = Literal["correct", "incorrect", "not_attempted", "error", "not_graded"
 ended with neither a grade nor an error."""
 
 
-@dataclass(frozen=True)
-class TaskOutcome:
+Count = Annotated[int, Field(ge=0, le=100_000_000)]
+Tokens = Annotated[int, Field(ge=0, le=10**15)]
+Share = Annotated[float, Field(ge=0, le=1)]
+Name = Annotated[str, Field(max_length=1000)]
+Text = Annotated[str, Field(max_length=20_000)]
+
+
+# A dict, as it is printed and kept, so that listing many kept results doesn't make an object for each task.
+@with_config(ConfigDict(extra="forbid", strict=True))
+class TaskOutcome(TypedDict):
     """How one task of a run ended. Only its id: its question, its answer and the agent's reply stay in the log, as
     some evals ship their questions encrypted and a result may be shared."""
 
-    id: str
-    """The task's id in the eval, the same in every run of it."""
+    id: Name
+    """The task's id in the eval, the same in every run of it, and never changed, so that runs can be matched by it."""
     outcome: Outcome
-    epoch: int | None = None
-    """Only for a run of more than one epoch."""
-
-    def as_json(self) -> dict:
-        said: dict[str, Any] = {"id": self.id, "outcome": self.outcome}
-        if self.epoch is not None:
-            said["epoch"] = self.epoch
-        return said
+    epoch: NotRequired[Annotated[int, Field(ge=1, le=100_000)]]
+    """Only for a run with more than one epoch."""
 
 
 @dataclass
@@ -241,7 +244,7 @@ class Result:
             "graded": self.graded,
             "likely": list(self.likely) if self.likely else None,
             "errors": self.errors,
-            "tasks": None if self.tasks is None else [task.as_json() for task in self.tasks],
+            "tasks": self.tasks,
             "grader": self.grader,
             "published_grader": self.published_grader,
             "user_model": self.user_model,
@@ -430,7 +433,10 @@ def _keep(repo: Path, result: Result, log: Path) -> None:
     with suppress(OSError, store.StoreError, ValidationError):
         written = log.stat()
         said = {**result.as_json(), "log_size": written.st_size, "log_mtime_ns": written.st_mtime_ns}
-        data = json.dumps({"format": RESULT_FORMAT, **said}).encode("utf-8")
+        # Not escaped, which would take up to six bytes for a character that UTF-8 takes two for. A lone surrogate,
+        # which UTF-8 can't take, is escaped as JSON escapes it.
+        text = json.dumps({"format": RESULT_FORMAT, **said}, ensure_ascii=False)
+        data = text.encode("utf-8", errors="backslashreplace")
         # Nothing that `results` would turn away.
         if len(data) > MOST_RESULT_BYTES:
             return
@@ -441,27 +447,12 @@ def _keep(repo: Path, result: Result, log: Path) -> None:
             f.write(data)
 
 
-Count = Annotated[int, Field(ge=0, le=100_000_000)]
-Tokens = Annotated[int, Field(ge=0, le=10**15)]
-Share = Annotated[float, Field(ge=0, le=1)]
-Name = Annotated[str, Field(max_length=1000)]
-Text = Annotated[str, Field(max_length=20_000)]
-
-
 class _KeptScores(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     correct: Count
     incorrect: Count
     not_attempted: Count | None = None
-
-
-class _KeptTask(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    id: Name
-    outcome: Outcome
-    epoch: Annotated[int, Field(ge=1, le=100_000)] | None = None
 
 
 class _KeptResult(BaseModel):
@@ -478,7 +469,7 @@ class _KeptResult(BaseModel):
     graded: Count
     likely: tuple[Share, Share] | None
     errors: list[Text] = Field(max_length=100_000)
-    tasks: list[_KeptTask] | None = Field(default=None, max_length=1_000_000)
+    tasks: list[TaskOutcome] | None = Field(default=None, max_length=1_000_000)
     grader: Name | None
     published_grader: Name | None
     user_model: Name | None
@@ -540,11 +531,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
     # Format 1 is from before the tasks were kept, and they aren't known. Since then, they always are.
     if (kept.tasks is None) != (kept.format == 1):
         return None
-    tasks = None
-    if kept.tasks is not None:
-        tasks = [TaskOutcome(_plain_text(t.id, lines=False), t.outcome, t.epoch) for t in kept.tasks]
-        if not _adds_up(tasks, kept, e):
-            return None
+    if kept.tasks is not None and not _adds_up(kept.tasks, kept, e):
+        return None
     return Result(
         eval=e.id,
         agent=_plain_text(kept.agent, lines=False),
@@ -564,20 +552,20 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         user_model=_plain_text(kept.user_model, lines=False) if kept.user_model else None,
         published_user_model=_plain_text(kept.published_user_model, lines=False) if kept.published_user_model else None,
         user_tokens=kept.user_tokens,
-        tasks=tasks,
+        tasks=kept.tasks,
     )
 
 
 def _adds_up(tasks: list[TaskOutcome], kept: _KeptResult, e: Eval) -> bool:
     """Whether a kept result's tasks are each there once and come to its scores and errors, as a run's do."""
-    outcomes = Counter(task.outcome for task in tasks)
+    outcomes = Counter(task["outcome"] for task in tasks)
     scores = kept.scores
     counts = (scores.correct, scores.incorrect, scores.not_attempted or 0, len(kept.errors))
     return (
         (outcomes["correct"], outcomes["incorrect"], outcomes["not_attempted"], outcomes["error"]) == counts
-        and len({(task.id, task.epoch) for task in tasks}) == len(tasks)
-        and len({task.epoch is None for task in tasks}) <= 1
-        and len({task.id for task in tasks}) <= e.tasks
+        and len({(task["id"], task.get("epoch")) for task in tasks}) == len(tasks)
+        and len({"epoch" in task for task in tasks}) <= 1
+        and len({task["id"] for task in tasks}) <= e.tasks
     )
 
 
@@ -749,7 +737,8 @@ class _Tally:
         return failed + [NO_VERDICT] * self.grades[None]
 
     def outcomes(self, order: Iterable[int | str], *, epochs: bool) -> list[TaskOutcome]:
-        """Each task once, as it last ended. With `epochs`, for a run of more than one, each says which it was.
+        """Each task once, as it last ended. With `epochs`, for a run of more than one, each says which it was, as it
+        does too when a task ran in another epoch than the first, which a dataset can add as it goes.
 
         In the `order` that the run picked them in, as its log's header lists their ids, and not in the order of the
         log's tasks, which rewriting a log changes.
@@ -760,8 +749,11 @@ class _Tally:
             (id_, epoch), _ = item
             return epoch, place.get(str(id_), len(place)), str(id_)
 
+        epochs = epochs or any(epoch != 1 for _, epoch in self.ended)
         return [
-            TaskOutcome(str(id_), ending.outcome, epoch if epochs else None)
+            TaskOutcome(id=str(id_), outcome=ending.outcome, epoch=epoch)
+            if epochs
+            else TaskOutcome(id=str(id_), outcome=ending.outcome)
             for (id_, epoch), ending in sorted(self.ended.items(), key=key)
         ]
 

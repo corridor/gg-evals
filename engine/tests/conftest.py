@@ -85,14 +85,16 @@ def assert_tasks_add_up(result) -> None:
     from collections import Counter
 
     assert result.tasks is not None
-    outcomes = Counter(task.outcome for task in result.tasks)
+    outcomes = Counter(task["outcome"] for task in result.tasks)
     assert outcomes["correct"] == result.correct
     assert outcomes["incorrect"] == result.incorrect
     assert outcomes["not_attempted"] == (result.not_attempted or 0)
     assert outcomes["error"] == len(result.errors)
     assert set(outcomes) <= {"correct", "incorrect", "not_attempted", "error", "not_graded"}
-    assert len({(task.id, task.epoch) for task in result.tasks}) == len(result.tasks)
-    assert all(isinstance(task.id, str) for task in result.tasks)
+    assert len({(task["id"], task.get("epoch")) for task in result.tasks}) == len(result.tasks)
+    assert all(isinstance(task["id"], str) for task in result.tasks)
+    # Each says its epoch, or none does.
+    assert len({"epoch" in task for task in result.tasks}) <= 1
 
 
 @pytest.fixture(autouse=True)

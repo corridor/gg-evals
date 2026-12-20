@@ -157,7 +157,7 @@ def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, gg_logi
     monkeypatch.setattr(run_module._Tally, "add", no_grade_for_one)
     told = []
     result = run(repo, told.append)
-    assert [task.outcome for task in result.tasks or [] if task.id == "3"] == ["not_graded"]
+    assert [task["outcome"] for task in result.tasks or [] if task["id"] == "3"] == ["not_graded"]
     assert told[-1] == {
         "event": "task",
         "done": 5,
@@ -208,6 +208,37 @@ def test_a_task_that_inspect_runs_again_is_counted_once(repo, monkeypatch):
     assert (last["scores"]["correct"], last["graded"], last["errors"]) == (5, 5, [])
     # Once, as it last ended.
     assert sorted((task["id"], task["outcome"]) for task in last["tasks"]) == [(str(n), "correct") for n in range(1, 6)]
+
+
+def test_a_task_that_a_dataset_adds_in_another_epoch_says_which(repo, monkeypatch):
+    """A dataset that adds tasks as it goes can add one in an epoch of its own, though the run has only one."""
+    from inspect_ai import SampleSource, enqueue_sample
+    from inspect_ai.log._samples import sample_active
+    from inspect_ai.model import Model, ModelOutput
+
+    def adds_an_epoch(_grader: str) -> Task:
+        return Task(dataset=SampleSource.from_samples(list(small_eval("").dataset)), scorer=simpleqa_scorer())
+
+    async def grade(self, *args, **kwargs) -> ModelOutput:
+        active = sample_active()
+        assert active
+        if active.sample.id == 1 and active.epoch == 1:
+            enqueue_sample(small_eval("").dataset[0], epoch=2)
+        return ModelOutput.from_content("made-up", "B" if active.epoch == 2 else "A")
+
+    monkeypatch.setitem(
+        run_module.TASKS, "simpleqa_verified", replace(run_module.TASKS["simpleqa_verified"], task=adds_an_epoch)
+    )
+    monkeypatch.setattr(Model, "generate", grade)
+    result = gg_eval(repo, "--grader", "mockllm/model", "--json")
+    assert result.exit_code == 0, result.output
+    run = json.loads(result.stdout)
+    assert run["scores"] == {"correct": 5, "incorrect": 1, "not_attempted": 0}
+    assert [task for task in run["tasks"] if task["id"] == "1"] == [
+        {"id": "1", "outcome": "correct", "epoch": 1},
+        {"id": "1", "outcome": "incorrect", "epoch": 2},
+    ]
+    assert run_module.results(repo)[0].as_json() == run
 
 
 def test_one_runs_progress_says_nothing_of_another(repo, mixed):

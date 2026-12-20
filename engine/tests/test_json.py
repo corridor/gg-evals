@@ -482,12 +482,101 @@ def test_every_task_of_browse_comp_failing_still_fits_in_a_kept_result():
         published_grader=None,
         note=None,
         # As Inspect Evals makes BrowseComp's ids.
-        tasks=[run_module.TaskOutcome(f"browse_comp_{n:08x}", "error") for n in range(tasks)],
+        tasks=[{"id": f"browse_comp_{n:08x}", "outcome": "error"} for n in range(tasks)],
     )
     size = len(json.dumps({"format": run_module.RESULT_FORMAT, **result.as_json()}).encode("utf-8"))
     assert size < 0.8 * run_module.MOST_RESULT_BYTES
     # Of which the tasks are a small part.
     assert len(json.dumps(result.as_json()["tasks"])) < 100_000
+
+
+@pytest.mark.parametrize("char", ['"', "\u00e9", "\U0001f600"])
+def test_a_run_that_was_kept_before_tasks_were_is_kept_still(tmp_path, char):
+    """One that just fit, with every task of BrowseComp failing, is kept with its tasks too.
+
+    Its log isn't read instead, as a log can be too large to read. A quote takes two bytes however it is written, and
+    the others more when escaped.
+    """
+    tasks = run_module.find_eval("browse_comp").tasks
+    log = tmp_path / ".gg-eval/logs/a.eval"
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b"too large to read")
+
+    def failing(error: str) -> run_module.Result:
+        return run_module.Result(
+            eval="browse_comp",
+            agent="bot",
+            when="2026-01-01T12:00:00+00:00",
+            correct=0,
+            incorrect=0,
+            not_attempted=None,
+            errors=[error] * tasks,
+            log=str(log),
+            grader="test/g",
+            grader_tokens=0,
+            agent_tokens=None,
+            eval_tasks=tasks,
+            published_grader=None,
+            note=None,
+            tasks=[{"id": f"browse_comp_{n:08x}", "outcome": "error"} for n in range(tasks)],
+        )
+
+    def kept_before(result: run_module.Result) -> int:
+        """Its size as gg-eval kept it before: without tasks, and escaped."""
+        said = {k: v for k, v in result.as_json().items() if k != "tasks"}
+        return len(json.dumps({"format": 1, **said, "log_size": 17, "log_mtime_ns": 10**19}).encode("utf-8"))
+
+    plain = kept_before(failing("x" * 2000))
+    escaped = len(json.dumps(char)) - 2 - len(char)
+    many = min(2000, (3_999_000 - plain) // (tasks * escaped))
+    result = failing(char * many + "x" * (2000 - many))
+    assert 3_900_000 < kept_before(result) < 4_000_000
+    run_module._keep(tmp_path, result, log)
+    assert run_module.results(tmp_path) == [result]
+
+
+def test_an_error_that_utf_8_cant_take_doesnt_stop_the_run(tmp_path):
+    log = tmp_path / ".gg-eval/logs/a.eval"
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b"a log")
+    result = run_module.Result(
+        eval="browse_comp",
+        agent="bot",
+        when="2026-01-01T12:00:00+00:00",
+        correct=0,
+        incorrect=0,
+        not_attempted=None,
+        errors=["half of a character: \udc80"],
+        log=str(log),
+        grader="test/g",
+        grader_tokens=0,
+        agent_tokens=None,
+        eval_tasks=1266,
+        published_grader=None,
+        note=None,
+        tasks=[{"id": "1", "outcome": "error"}],
+    )
+    run_module._keep(tmp_path, result, log)
+
+
+def test_a_tasks_id_is_the_same_however_its_result_is_read(repo, gg_login, monkeypatch):
+    def with_odd_ids(grader: str) -> Task:
+        task = small_eval(grader)
+        task.dataset[0].id = "x\u00a0y"
+        task.dataset[1].id = "\u00e9\x07"
+        return task
+
+    monkeypatch.setitem(
+        run_module.TASKS, "simpleqa_verified", replace(run_module.TASKS["simpleqa_verified"], task=with_odd_ids)
+    )
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    assert {"x\u00a0y", "\u00e9\x07"} < {task["id"] for task in run["tasks"]}
+    read = logs_read(monkeypatch)
+    assert printed("results", "--repo", str(repo)) == [run]
+    assert read == []
+    from_before_results_were_kept(repo)
+    assert printed("results", "--repo", str(repo)) == [run]
+    assert len(read) == 1
 
 
 def test_scores_past_the_evals_own_tasks_are_read_from_the_log(repo, gg_login, monkeypatch):
@@ -588,7 +677,8 @@ def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
         "agent": "bot?[2J",
         "errors": ["line one\nline two?"],
         "full_run_tokens": None,
-        "tasks": [*run["tasks"], {"id": "4?[2J", "outcome": "error"}],
+        # An id is as the eval has it, so that runs can be matched by it, and it is only printed as JSON.
+        "tasks": [*run["tasks"], {"id": "4\x1b[2J", "outcome": "error"}],
     }
 
 
