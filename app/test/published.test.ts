@@ -5,6 +5,7 @@ import {
   countWithin,
   groupMarks,
   placeAmong,
+  placeFlags,
   publishedPercent,
   reach,
   readOnText,
@@ -200,5 +201,43 @@ describe('a run among the published scores', () => {
   it('counts the ones inside its likely range, the ends too', () => {
     expect(countWithin(sorted, [0.3, 0.6])).toBe(3);
     expect(countWithin(sorted, [0.91, 1])).toBe(0);
+  });
+});
+
+describe('placeFlags', () => {
+  it('names far marks in the first row, and turns a name that would pass the end', () => {
+    expect(placeFlags([0.95, 0.5, 0.1], [0.2, 0.2, 0.2], 3)).toEqual([
+      { index: 1, row: 0, side: 'right' },
+      { index: 2, row: 0, side: 'right' },
+      { index: 0, row: 0, side: 'left' },
+    ]);
+  });
+
+  // τ² telecom's: four close together at the top end.
+  const scores = [0.9825, 0.9781, 0.9583, 0.9232, 0.5724, 0.34];
+  const widths = [0.3, 0.29, 0.14, 0.26, 0.16, 0.16];
+
+  it('never lets two names overlap, or a line cross a name', () => {
+    const placed = placeFlags(scores, widths, 6).map((f) => {
+      const x = scores[f.index] ?? 0;
+      const w = widths[f.index] ?? 0;
+      return { ...f, x, from: f.side === 'right' ? x : x - w, to: f.side === 'right' ? x + w : x };
+    });
+    expect(placed).toHaveLength(6);
+    for (const a of placed) {
+      for (const b of placed) {
+        if (a === b) continue;
+        if (a.row === b.row) expect(a.to < b.from || b.to < a.from).toBe(true);
+        if (a.row > b.row) expect(a.x <= b.from || a.x >= b.to).toBe(true);
+      }
+    }
+  });
+
+  it('names the top score when the one before it would cover its line, as in τ² retail', () => {
+    expect(placeFlags([0.862, 0.816, 0.614], [0.3, 0.14, 0.25], 4)).toHaveLength(3);
+  });
+
+  it('leaves a mark without a name when the rows are full', () => {
+    expect(placeFlags(scores, widths, 2).length).toBeLessThan(6);
   });
 });

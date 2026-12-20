@@ -15,6 +15,7 @@ import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { pointsEitherWay, roughTokens, taskSteps, tokensPerTask } from './evals';
+import { Flags } from './Flags';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
 import { Picker, type PickerItem } from './Picker';
@@ -22,7 +23,6 @@ import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
-import { RangeBar } from './RangeBar';
 import { Failure, formatCount } from './ui';
 
 export interface Draft {
@@ -318,11 +318,7 @@ function Chosen({
       {published.length > 0 && (
         <div className="chosen-published">
           <p>{PUBLISHED_CAPTION}</p>
-          <RangeBar published={published} />
-          <div className="chosen-axis" aria-hidden="true">
-            <span>0%</span>
-            <span>100%</span>
-          </div>
+          <Flags published={published} />
         </div>
       )}
       {entry.note && <p className="chosen-note">{entry.note}</p>}
