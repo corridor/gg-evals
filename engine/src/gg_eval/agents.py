@@ -43,6 +43,7 @@ class _RunsInPython(BaseModel):
     python_path: list[str] = Field(
         default=[], description="More folders to import from, after those that Python has already"
     )
+    about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
     @field_validator("folder")
     @classmethod
@@ -187,6 +188,7 @@ class ClaudeCodeAgent(BaseModel):
     type: Literal["claude-code"]
     model: str
     web: bool = Field(default=False, description="Allow web search and fetch")
+    about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
     def connect(self, repo: Path) -> Ask:
         files = claude_files(repo)

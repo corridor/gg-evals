@@ -41,6 +41,7 @@ agents:
     graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable
     folder: apps/research # where it runs, if that isn't the top of the repository
     python_path: [src] # more folders to import from, if the code isn't installed
+    about: Answers research questions with web search. # optional, for `gg-eval suggest`
   - name: support
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
@@ -48,6 +49,14 @@ agents:
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
 ```
+
+Ask which evals fit one of them:
+
+```sh
+uv run gg-eval suggest research --repo path/to/your/repo
+```
+
+A model reads the agent and says in a few lines what it takes the agent to be for, then names the evals from the catalog that would tell you something about it, with a reason for each. By default the model is your own Claude Code or Codex, through [gg-login](https://github.com/corridor/gg-login); `--model` names another. It is sent the agent's own file, the files of your repository that it imports, and the nearest README, up to about 60,000 characters, and gg-eval lists which. Nothing else leaves your machine. Files that are links are not read. If it has the agent wrong, say what the agent is for under `about` in `gg-eval.yaml`. The answer is kept in your own cache folder, not in the repository, until the agent changes or you pass `--again`.
 
 Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`:
 

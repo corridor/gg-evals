@@ -3,7 +3,6 @@
 import re
 from collections import Counter
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from inspect_ai.model import ModelOutput
 from inspect_ai.scorer import CORRECT
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
-from gg_eval import gg_login
+from gg_eval import gg_login, store
 from gg_eval.agents import Ask, ClaudeCodeAgent, load_agent
 from gg_eval.catalog import Eval, load_catalog
 
@@ -166,7 +165,7 @@ def run(eval_id: str, agent_name: str, *, repo: Path, grader: str | None, limit:
             sample_shuffle=SAMPLE_SEED,
             max_samples=4,
             fail_on_error=False,
-            log_dir=str(_log_dir(repo)),
+            log_dir=str(store.folder(repo, "logs")),
             display="none",
             metadata={"agent": agent.model_dump()},
         )
@@ -191,15 +190,6 @@ def ask_agent(ask: Ask, name: str) -> Solver:
         return state
 
     return solve
-
-
-def _log_dir(repo: Path) -> Path:
-    # Logs hold the eval's questions and answers, which must not end up in the user's commits.
-    folder = repo / ".gg-eval"
-    folder.mkdir(exist_ok=True)
-    with suppress(FileExistsError), (folder / ".gitignore").open("x", encoding="utf-8") as f:
-        f.write("*\n")
-    return folder / "logs"
 
 
 def _result(log: EvalLog, e: Eval, grader: str) -> Result:
