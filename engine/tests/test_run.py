@@ -1,5 +1,6 @@
 import base64
 import sys
+from dataclasses import replace
 
 import pytest
 from inspect_ai import Task
@@ -12,14 +13,15 @@ from gg_eval.cli import app
 
 
 # Made up for these tests: the eval's own questions must not be in this repository.
-def small_eval() -> Task:
+def small_eval(_grader: str) -> Task:
     samples = [Sample(input=f"What is {n} plus {n}?", target=str(n + n), id=n) for n in range(1, 4)]
     return Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
 
 
 @pytest.fixture(autouse=True)
 def use_small_eval(monkeypatch):
-    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", small_eval)
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
 
 
 @pytest.fixture
@@ -181,6 +183,6 @@ def test_recommends_the_published_grader_only_when_another_was_used(repo, monkey
 
 
 def test_an_eval_that_cannot_run_yet(repo):
-    result = CliRunner().invoke(app, ["run", "browse_comp", "--repo", str(repo), "--agent", "bot"])
+    result = CliRunner().invoke(app, ["run", "tau2_retail", "--repo", str(repo), "--agent", "bot"])
     assert result.exit_code == 1
-    assert "can't run BrowseComp yet" in result.output
+    assert "bench retail yet" in result.output

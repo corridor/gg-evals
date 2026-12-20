@@ -21,6 +21,8 @@
   description: Hard questions that take persistent web research to answer.
   source: https://github.com/openai/simple-evals
   tasks: 1266
+  published_grader: openai/gpt-4.1-2025-04-14
+  note: BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.
   code_license:
     spdx: MIT
     url: https://github.com/UKGovernmentBEIS/inspect_evals/blob/main/LICENSE
