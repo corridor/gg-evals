@@ -76,6 +76,8 @@ After a run, gg-eval shows the tokens it used and about how many the whole eval 
 
 Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Inspect](https://inspect.aisi.org.uk/) logs, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them.
 
+`gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest` and `run` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
+
 ## Licenses of the evals
 
 gg-eval only runs an eval after a person has checked that both its code and its data have an open license. The catalog records each license and where it was found. Datasets are never copied into this repository. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).

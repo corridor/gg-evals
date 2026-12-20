@@ -125,7 +125,7 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         if choice.eval in by_id:
             chosen.setdefault(choice.eval, choice)
     suggestions = [
-        Suggestion(by_id[choice.eval], _plain(choice.reason, 300), _cant_run(by_id[choice.eval]))
+        Suggestion(by_id[choice.eval], _plain(choice.reason, 300), cant_run(by_id[choice.eval]))
         for choice in chosen.values()
     ]
     return Suggested(
@@ -241,7 +241,7 @@ def _listed(e: Eval) -> str:
     return f"- {e.id}: {e.title}. {e.description} Kind: {e.kind}.{needs}{tags}"
 
 
-def _cant_run(e: Eval) -> str | None:
+def cant_run(e: Eval) -> str | None:
     # Inspect takes seconds to import, and only this needs it.
     from gg_eval.run import TASKS
 
