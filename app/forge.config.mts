@@ -25,22 +25,17 @@ function stageEngine(): void {
   });
 }
 
-const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
-
-// Signing switches on only when its secrets are in the environment (the release workflow sets
-// them from repository secrets, if there are any). Without them the build is unsigned.
-const appleId = env('APPLE_ID');
-const appleAppPassword = env('APPLE_APP_SPECIFIC_PASSWORD');
-const appleTeamId = env('APPLE_TEAM_ID');
-const signMac = process.platform === 'darwin' && appleId && appleAppPassword && appleTeamId;
-
-// A path to a .pfx file, which the workflow writes from a base64 secret.
-const windowsCertificateFile = env('WINDOWS_CERTIFICATE_FILE');
-const windowsCertificatePassword = env('WINDOWS_CERTIFICATE_PASSWORD');
-const windowsSign =
-  windowsCertificateFile && windowsCertificatePassword
-    ? { certificateFile: windowsCertificateFile, certificatePassword: windowsCertificatePassword }
-    : undefined;
+// macOS signing switches on only when the release workflow has imported a certificate and says so
+// with SIGN_MAC; without it the build is unsigned.
+const appleId = process.env.APPLE_ID || undefined;
+const appleAppPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD || undefined;
+const appleTeamId = process.env.APPLE_TEAM_ID || undefined;
+const signMac =
+  process.platform === 'darwin' &&
+  process.env.SIGN_MAC === 'true' &&
+  appleId &&
+  appleAppPassword &&
+  appleTeamId;
 
 const config: ForgeConfig = {
   packagerConfig: {
@@ -54,7 +49,6 @@ const config: ForgeConfig = {
           osxNotarize: { appleId, appleIdPassword: appleAppPassword, teamId: appleTeamId },
         }
       : {}),
-    ...(windowsSign ? { windowsSign } : {}),
   },
   hooks: {
     prePackage: () => {
@@ -66,7 +60,7 @@ const config: ForgeConfig = {
   makers: [
     new MakerZIP({}),
     new MakerDMG({ format: 'ULFO' }),
-    new MakerSquirrel({ setupExe: 'gg-eval-Setup.exe', ...(windowsSign ? { windowsSign } : {}) }),
+    new MakerSquirrel({ setupExe: 'gg-eval-Setup.exe' }),
     new MakerDeb({
       options: {
         bin: 'gg-eval',

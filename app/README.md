@@ -67,7 +67,7 @@ git push origin v0.2.0
 
 The Release workflow builds the app for macOS (Apple silicon and Intel: a `.dmg` and a `.zip` each), Windows (a Setup `.exe` and a `.zip`) and Linux (a `.deb` and a `.zip`), then makes a draft release with those files and `SHA256SUMS.txt`. It fails if the tag and `version` differ. Wait for it to finish, check the draft under Releases, edit the notes, and press Publish. Running the workflow by hand from the Actions tab does the same builds as a dry run and keeps the files on the run page, with no release.
 
-Builds are unsigned until the repository has signing secrets. With `APPLE_CERTIFICATE` (a base64 Developer ID `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` set, the macOS builds are signed and notarized. With `WINDOWS_CERTIFICATE` (a base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`, the Windows ones are signed. Each part switches on by itself when its secrets are there.
+Builds are unsigned until the repository has signing secrets. With `APPLE_CERTIFICATE` (a base64 Developer ID `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` set, the macOS builds are signed and notarized. Signing switches on only when all five are set; with any missing, the build is unsigned. Windows builds are unsigned.
 
 ### Opening an unsigned build on macOS
 
