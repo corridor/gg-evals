@@ -113,8 +113,8 @@ const catalog = [
     "cant_run": "gg-eval can't run it yet"
   },
   {
-    "id": "terminal_bench_2",
-    "title": "Terminal-Bench 2.0",
+    "id": "terminal_bench_2_1",
+    "title": "Terminal-Bench 2.1",
     "description": "Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.",
     "tasks": 89,
     "kind": "container",
@@ -125,7 +125,7 @@ const catalog = [
       "coding",
       "terminal"
     ],
-    "source": "https://github.com/harbor-framework/terminal-bench-2",
+    "source": "https://github.com/harbor-framework/terminal-bench-2-1",
     "published_grader": null,
     "note": null,
     "licenses": [
