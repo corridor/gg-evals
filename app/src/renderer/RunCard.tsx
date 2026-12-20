@@ -28,7 +28,9 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   const evalId = run?.evalId ?? result?.evalId ?? '';
   const agent = run?.agent ?? result?.agent ?? '';
   const live = run !== null && run.outcome === null;
-  const counts = result ? resultCounts(result) : countsOf(run?.progress ?? STARTING);
+  const counts = result
+    ? resultCounts(result, run?.progress.done)
+    : countsOf(run?.progress ?? STARTING);
   // Before the engine says how many tasks it loaded, what was asked for holds their place.
   const asked = run ? (run.tasks === 'all' ? (entry?.tasks ?? null) : run.tasks) : null;
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);

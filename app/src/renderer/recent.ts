@@ -1,4 +1,13 @@
-import type { Outcome, RunResult, TaskCount } from '../shared/api';
+import {
+  type CatalogEntry,
+  customerModelProblem,
+  DEFAULT_TASKS,
+  type Outcome,
+  type RunResult,
+  type TaskCount,
+} from '../shared/api';
+import type { RunChoice, Section } from './App';
+import type { Draft } from './Composer';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
 
@@ -80,3 +89,42 @@ export const isShown = (recent: RecentRun, shown: ShownRun | null): boolean => {
   if ('id' in shown) return recent.run?.id === shown.id;
   return recent.result?.log === shown.log;
 };
+
+/** Whether a run shown can be run again as it was: here, on an agent still saved, and nothing in the way. */
+export function canRunAgain(o: {
+  entry: CatalogEntry | null;
+  userModel: string | null;
+  here: boolean;
+  sameAgent: boolean;
+  running: boolean;
+  loginDown: boolean;
+  tasks: TaskCount;
+}): boolean {
+  if (!o.here || !o.sameAgent || o.running || o.loginDown || o.tasks === 0) return false;
+  if (o.entry === null || o.entry.cantRun !== null) return false;
+  // The engine refuses a customer it can't use, so the run would only fail.
+  if (o.entry.publishedUserModel !== null)
+    return o.userModel !== null && customerModelProblem(o.userModel) === null;
+  return true;
+}
+
+/** What the composer keeps when a folder is opened. */
+export function choiceInFolder(
+  left: string | null,
+  folder: string,
+  choice: RunChoice,
+  draft: Draft,
+): { choice: RunChoice; draft: Draft } {
+  if (left === folder) return { choice, draft };
+  return { choice: { agent: null, evalId: null }, draft: { tasks: DEFAULT_TASKS, customers: {} } };
+}
+
+/** The run shown after going to a section: on Run, the one still going if the composer was up, else the composer. */
+export function shownAfter(
+  section: Section,
+  shown: ShownRun | null,
+  running: SessionRun | null,
+): ShownRun | null {
+  if (section !== 'run') return shown;
+  return running && shown === null ? { id: running.id } : null;
+}

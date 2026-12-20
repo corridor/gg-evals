@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
-import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals } from './evals';
+import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
 import { Field } from './Field';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
@@ -40,11 +40,15 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
 
   const entries = catalog?.ok ? catalog.value : [];
   const shown = listEvals(entries, filter);
-  const open = entries.find((e) => e.id === openId) ?? null;
+  const open = openEval(entries, filter, openId);
   const runnable = entries.filter((e) => e.cantRun === null).length;
+  const search = useRef<HTMLInputElement>(null);
   const close = () => {
     setOpenId(null);
-    openedFrom.current?.focus();
+    // The card it was opened from may be filtered away since.
+    const from = openedFrom.current;
+    if (from?.isConnected) from.focus();
+    else search.current?.focus();
   };
 
   return (
@@ -63,6 +67,7 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
         <label className="search-field">
           <SearchIcon />
           <input
+            ref={search}
             type="search"
             placeholder="Search evals"
             aria-label="Search evals"

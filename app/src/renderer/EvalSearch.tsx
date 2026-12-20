@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
-import { searchEvals } from './evals';
+import { type EvalRow, evalRows } from './evals';
 import { CloseIcon, KindIcon, SearchIcon } from './icons';
 import { moveActive } from './popover-list';
 import { bestFirst } from './published';
@@ -19,14 +19,6 @@ interface Props {
   canSuggest: boolean;
   onSuggest: (again: boolean) => void;
   onPick: (evalId: string) => void;
-}
-
-interface Row {
-  id: string;
-  title: string;
-  text: string;
-  cantRun: string | null;
-  entry: CatalogEntry | null;
 }
 
 /** Finds the eval to run: a search over the ones that can run, or the ones suggested for the agent. */
@@ -51,31 +43,13 @@ export function EvalSearch(props: Props) {
 
   const suggested = suggestions?.ok ? suggestions.value : null;
   const fits = suggested !== everyFor ? suggested : null;
-  const suggesting = query.trim() === '' && (asking || fits !== null);
-  const rows: Row[] =
-    suggesting && fits
-      ? fits.suggestions.map((s) => ({
-          id: s.evalId,
-          title: s.title,
-          text: s.reason,
-          cantRun: s.cantRun,
-          entry: entries?.find((e) => e.id === s.evalId) ?? null,
-        }))
-      : searchEvals(entries ?? [], query)
-          .filter((e) => e.cantRun === null)
-          .map((e) => ({
-            id: e.id,
-            title: e.title,
-            text: e.description,
-            cantRun: null,
-            entry: e,
-          }));
-  const pick = (row: Row | undefined) => {
+  const { suggesting, thinking, rows } = evalRows(entries, query, fits, asking);
+  const pick = (row: EvalRow | undefined) => {
     if (row && row.cantRun === null) onPick(row.id);
   };
 
   let body: ReactNode;
-  if (suggesting && asking) body = <Thinking agent={agent ?? ''} />;
+  if (thinking) body = <Thinking agent={agent ?? ''} />;
   else if (entries === null) body = <Skeleton rows={4} />;
   else {
     body = (

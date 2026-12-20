@@ -2,17 +2,19 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { advance, STARTING } from '../src/renderer/progress';
-import type { SessionRun } from '../src/renderer/recent';
+import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
 import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
 let RunCard: typeof import('../src/renderer/RunCard').RunCard;
+let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
   ({ RunCard } = await import('../src/renderer/RunCard'));
+  ({ Sidebar } = await import('../src/renderer/Sidebar'));
 });
 
 const tau2: RunResult = {
@@ -184,5 +186,43 @@ describe('RunCard', () => {
     expect(shown).toContain('3 of 8 done when it stopped');
     expect(shown).not.toMatch(/likely|Cancel/);
     expect(shown).toContain('Run again');
+  });
+});
+
+describe('Sidebar', () => {
+  it('can reach every run, past the newest twelve', () => {
+    const runs: RecentRun[] = Array.from({ length: 13 }, (_, i) => ({
+      key: `run-${String(i)}`,
+      open: { id: i },
+      evalId: `eval-${String(i)}`,
+      agent: 'support',
+      when: Date.parse('2026-12-20T10:00:00Z') - i * 60_000,
+      state: 'failed',
+      result: null,
+      run: null,
+    }));
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(Sidebar, {
+          section: 'run',
+          onSection: () => {},
+          repo: '/repo',
+          recent: ['/repo'],
+          onPick: () => {},
+          onChoose: () => {},
+          agentCount: 1,
+          runs,
+          shown: null,
+          onOpenRun: () => {},
+          titleOf: (id) => id,
+          status: null,
+          checking: false,
+          onCheck: () => {},
+        }),
+      ),
+    );
+    expect(shown).toContain('eval-11');
+    expect(shown).not.toContain('eval-12');
+    expect(shown).toContain('Show 1 more');
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { moreTasks } from '../src/renderer/evals';
 import type { Progress } from '../src/renderer/progress';
 import {
   countsOf,
@@ -81,6 +82,19 @@ describe('resultCounts', () => {
     } as RunResult);
     expect(counts).toEqual({ correct: 3, wrong: 1, skipped: 2, failed: 1, ungraded: 0 });
     expect(total(counts)).toBe(7);
+  });
+
+  it('keeps a task that ended with neither a grade nor a failure', () => {
+    const result = {
+      scores: [{ name: 'correct', count: 4 }],
+      errors: [],
+      evalTasks: 1000,
+    } as unknown as RunResult;
+    const counts = resultCounts(result, 5);
+    expect(counts).toEqual({ correct: 4, wrong: 0, skipped: 0, failed: 0, ungraded: 1 });
+    expect(moreTasks(total(counts), result.evalTasks)).toBe(20);
+    // A saved run has only the result to go by.
+    expect(total(resultCounts(result))).toBe(4);
   });
 });
 

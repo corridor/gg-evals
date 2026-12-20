@@ -14,7 +14,7 @@ import {
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
-import { pointsEitherWay, roughTokens, taskSteps, tokensPerTask } from './evals';
+import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
@@ -23,6 +23,7 @@ import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
+import { startsRun } from './shortcut';
 import { Failure, formatCount } from './ui';
 
 export interface Draft {
@@ -99,7 +100,7 @@ export function Composer(props: ComposerProps) {
   latest.current = start;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.repeat) {
+      if (startsRun(e)) {
         e.preventDefault();
         latest.current();
       }
@@ -280,7 +281,7 @@ function Chosen({
   tasks: TaskCount;
   results: RunResult[];
 }) {
-  const estimate = tokensPerTask(results, entry.id, agent);
+  const estimate = tokensPerTask(results, entry.id, agent, entry.publishedUserModel !== null);
   const count = tasks === 'all' ? entry.tasks : tasks;
   const published = bestFirst(entry.published);
   return (
@@ -297,11 +298,7 @@ function Chosen({
             {estimate ? `about ${roughTokens(estimate.perTask * count)} tokens` : 'tokens unknown'}
           </dd>
           <dd className="chosen-small">
-            {estimate
-              ? estimate.withAgent
-                ? 'going by your last run'
-                : "by your last run, without the agent's own"
-              : 'a first run will say'}
+            {estimate ? tokenSource(estimate) : 'a first run will say'}
           </dd>
         </div>
         {entry.needs.length > 0 && (
@@ -344,24 +341,21 @@ function TasksPicker({
   tasks: TaskCount;
   onPick: (tasks: TaskCount) => void;
 }) {
-  const steps = taskSteps(entry?.tasks ?? null);
-  const items: PickerItem[] = [
-    ...steps.map((n) => {
-      const points = pointsEitherWay(n);
-      return {
-        value: String(n),
-        label: `${String(n)} tasks`,
-        hint: `${HINTS[n] ?? ''}, give or take ${String(points)} points`,
-        aside: <Width points={points} />,
-      };
-    }),
-    {
-      value: 'all',
-      label: entry ? `All ${formatCount(entry.tasks)} tasks` : 'All tasks',
-      hint: 'the whole eval, can take hours',
-      aside: <Width points={2} />,
-    },
-  ];
+  const items: PickerItem[] = taskOptions(entry?.tasks ?? null).map(({ tasks: n, points }) =>
+    n === 'all'
+      ? {
+          value: 'all',
+          label: entry ? `All ${formatCount(entry.tasks)} tasks` : 'All tasks',
+          hint: 'the whole eval, can take hours',
+          aside: <Width points={points} />,
+        }
+      : {
+          value: String(n),
+          label: `${String(n)} tasks`,
+          hint: `${HINTS[n] ?? ''}, give or take ${String(points)} points`,
+          aside: <Width points={points} />,
+        },
+  );
   const label =
     tasks === 'all'
       ? entry

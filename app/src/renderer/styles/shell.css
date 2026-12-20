@@ -149,6 +149,15 @@
   list-style: none;
 }
 
+.recent ul:has(+ .recent-more) {
+  padding-bottom: 0;
+}
+
+.recent-more {
+  margin: 6px 12px 24px;
+  font-size: 13px;
+}
+
 .recent-run {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -46,6 +46,9 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const { section, onSection, agentCount, runs, shown, onOpenRun, titleOf } = props;
+  // A run that didn't finish is kept nowhere else, so every one can be reached from here.
+  const [all, setAll] = useState(false);
+  const hidden = runs.length - MAX_RECENT;
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -80,7 +83,7 @@ export function Sidebar(props: Props) {
         <nav aria-label="Recent runs" className="recent">
           <h2 className="recent-title">Recent runs</h2>
           <ul>
-            {runs.slice(0, MAX_RECENT).map((r) => {
+            {runs.slice(0, all ? runs.length : MAX_RECENT).map((r) => {
               const current = section === 'run' && isShown(r, shown);
               return (
                 <li key={r.key}>
@@ -106,6 +109,18 @@ export function Sidebar(props: Props) {
               );
             })}
           </ul>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="text-button recent-more"
+              aria-expanded={all}
+              onClick={() => {
+                setAll(!all);
+              }}
+            >
+              {all ? 'Show fewer' : `Show ${String(hidden)} more`}
+            </button>
+          )}
         </nav>
       )}
 

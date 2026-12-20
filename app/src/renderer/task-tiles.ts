@@ -42,8 +42,11 @@ export function nextTiles(before: readonly Tile[], counts: TileCounts): Tile[] {
   return [...placed.filter((tile) => tile !== null), ...missing];
 }
 
-/** A finished run's totals: what the result says, whatever the last event said. */
-export function resultCounts(r: RunResult): TileCounts {
+/**
+ * A finished run's totals: what the result says. A task that ended with neither a grade nor a failure is in neither,
+ * so `ran`, how many ended by the run's last event, counts it when the run was watched here.
+ */
+export function resultCounts(r: RunResult, ran = 0): TileCounts {
   const counts: TileCounts = {
     correct: 0,
     wrong: 0,
@@ -57,6 +60,7 @@ export function resultCounts(r: RunResult): TileCounts {
     else if (s.name === 'not_attempted') counts.skipped += s.count;
     else counts.ungraded += s.count;
   }
+  counts.ungraded += Math.max(0, ran - total(counts));
   return counts;
 }
 

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { STARTING } from '../src/renderer/progress';
-import { isShown, recentRuns, type SessionRun } from '../src/renderer/recent';
-import type { RunResult } from '../src/shared/api';
+import {
+  canRunAgain,
+  choiceInFolder,
+  isShown,
+  recentRuns,
+  type SessionRun,
+  shownAfter,
+} from '../src/renderer/recent';
+import { type CatalogEntry, DEFAULT_TASKS, type RunResult } from '../src/shared/api';
 
 const result = (log: string, when: string): RunResult =>
   ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
@@ -60,5 +67,62 @@ describe('recentRuns', () => {
     expect(isShown(newest, { log: '/b.eval' })).toBe(true);
     expect(isShown(newest, { id: 4 })).toBe(false);
     expect(isShown(running, null)).toBe(false);
+  });
+});
+
+describe('running a shown run again', () => {
+  const retail = {
+    id: 'retail',
+    cantRun: null,
+    publishedUserModel: 'openai/gpt-4.1',
+  } as CatalogEntry;
+  const ok = {
+    entry: retail,
+    userModel: 'openai/gpt-4.1',
+    here: true,
+    sameAgent: true,
+    running: false,
+    loginDown: false,
+    tasks: 5,
+  };
+
+  it('can when nothing is in the way', () => {
+    expect(canRunAgain(ok)).toBe(true);
+  });
+
+  it("can't when the catalog says the eval can't run now", () => {
+    expect(canRunAgain({ ...ok, entry: { ...retail, cantRun: 'Unavailable' } })).toBe(false);
+    expect(canRunAgain({ ...ok, entry: null })).toBe(false);
+  });
+
+  it("can't with a customer model the engine would refuse", () => {
+    expect(canRunAgain({ ...ok, userModel: 'gg-login/claude' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
+  });
+});
+
+describe('opening another folder', () => {
+  const choice = { agent: 'support', evalId: 'retail' };
+  const draft = { tasks: 'all' as const, customers: { retail: 'anthropic/custom' } };
+
+  it('starts the composer afresh', () => {
+    expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
+      choice: { agent: null, evalId: null },
+      draft: { tasks: DEFAULT_TASKS, customers: {} },
+    });
+  });
+
+  it('keeps what was chosen when the same folder is opened again', () => {
+    expect(choiceInFolder('/a', '/a', choice, draft)).toEqual({ choice, draft });
+  });
+});
+
+describe('going to a section', () => {
+  it('shows the composer on Run, or the run still going if the composer was up', () => {
+    const going = session(2, '2026-12-20T10:00:00Z', null);
+    expect(shownAfter('run', { id: 1 }, null)).toBeNull();
+    expect(shownAfter('run', null, going)).toEqual({ id: 2 });
+    expect(shownAfter('run', { id: 2 }, going)).toBeNull();
+    expect(shownAfter('evals', { id: 1 }, null)).toEqual({ id: 1 });
   });
 });

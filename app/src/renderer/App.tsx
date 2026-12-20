@@ -16,9 +16,16 @@ import { moreTasks } from './evals';
 import { HomeView } from './HomeView';
 import { advance, STARTING } from './progress';
 import { RunCard } from './RunCard';
-import { recentRuns, type SessionRun, type ShownRun } from './recent';
+import {
+  canRunAgain,
+  choiceInFolder,
+  recentRuns,
+  type SessionRun,
+  type ShownRun,
+  shownAfter,
+} from './recent';
 import { Sidebar } from './Sidebar';
-import { countsOf, MAX_TILES, nextTiles } from './task-tiles';
+import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 
 export type Section = 'home' | 'agents' | 'evals' | 'run';
@@ -70,6 +77,10 @@ export function App() {
   const [settingUp, setSettingUp] = useState(false);
   const [runs, setRuns] = useState<SessionRun[]>([]);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
+  const choiceNow = useRef(choice);
+  choiceNow.current = choice;
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
   // Answers about a repository that is no longer open are dropped.
   const openFolder = useRef<string | null>(null);
 
@@ -133,7 +144,9 @@ export function App() {
       setFound(null);
       setResults(null);
       setShown(null);
-      setChoice((c) => ({ ...c, agent: null }));
+      const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
+      setChoice(kept.choice);
+      setDraft(kept.draft);
       find(folder);
       loadResults(folder);
     },
@@ -251,6 +264,11 @@ export function App() {
     setSection('run');
   };
 
+  const goTo = (next: Section) => {
+    setShown(shownAfter(next, shown, running));
+    setSection(next);
+  };
+
   const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
   const shownResult = shownRun
     ? shownRun.outcome?.ok
@@ -306,18 +324,27 @@ export function App() {
         />
       );
     }
-    const ran = shownResult ? shownResult.graded + shownResult.errors.length : 0;
+    const ran = shownResult ? total(resultCounts(shownResult, shownRun?.progress.done)) : 0;
     const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
-    const canRun = here && sameAgent === agentName && !running && !loginDown && tasks !== 0;
+    const entry = entries.find((e) => e.id === evalId) ?? null;
+    const canRun = canRunAgain({
+      entry,
+      userModel,
+      here,
+      sameAgent: sameAgent === agentName,
+      running: running !== null,
+      loginDown,
+      tasks,
+    });
     return (
       <RunCard
         key={shownRun ? shownRun.id : shownResult?.log}
         run={shownRun}
         result={shownResult}
-        entry={entries.find((e) => e.id === evalId) ?? null}
+        entry={entry}
         openRepo={repo}
         onAgain={
           canRun
@@ -346,8 +373,7 @@ export function App() {
       <Sidebar
         section={section}
         onSection={(next) => {
-          if (next === 'run') setShown(running && shown === null ? { id: running.id } : null);
-          setSection(next);
+          goTo(next);
         }}
         repo={repo}
         recent={recent}
@@ -416,7 +442,7 @@ export function App() {
               if (repo) loadResults(repo);
             }}
             onChoose={() => void chooseRepo()}
-            onSection={setSection}
+            onSection={goTo}
             onRun={(name) => {
               compose({ agent: name });
             }}
