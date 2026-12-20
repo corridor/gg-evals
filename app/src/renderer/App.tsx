@@ -174,7 +174,6 @@ export function App() {
         askingNow.current.delete(key);
         setAsking((all) => {
           const rest = { ...all };
-          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete rest[key];
           return rest;
         });

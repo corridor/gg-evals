@@ -126,7 +126,7 @@ export function ResultsView({ hasRepo, results, agents, catalog, onReload }: Pro
                               </span>
                             </button>
                           ) : (
-                            <span className="muted" aria-label="No runs">
+                            <span className="muted" role="img" aria-label="No runs">
                               —
                             </span>
                           )}

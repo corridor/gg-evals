@@ -75,6 +75,7 @@ export function RunDetails({ result: r }: { result: RunResult }) {
           </p>
           <ul className="errors">
             {r.errors.map((e, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and errors can repeat.
               <li key={i}>
                 <pre className="plain">{e}</pre>
               </li>

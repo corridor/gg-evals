@@ -4,7 +4,7 @@ import { MAX_TASKS, type TaskCount } from '../shared/api';
 export class InvalidArgument extends Error {}
 
 const MAX_NAME = 200;
-// eslint-disable-next-line no-control-regex
+// biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**

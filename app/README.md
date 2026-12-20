@@ -39,9 +39,10 @@ The font is DM Sans, bundled from `@fontsource/dm-sans` under the SIL Open Font 
 ## Checks
 
 ```sh
-npm run lint
+npm run lint        # Biome
 npm run typecheck
 npm test
+npm run format      # lets Biome fix formatting and what it can of the lint
 ```
 
 With `GG_EVAL_ENGINE` set, `npm test` also checks a few names against that engine, offline. `test/percent-fixture.json` holds how Python shows percents; `test/make-percent-fixture.py` remakes it.

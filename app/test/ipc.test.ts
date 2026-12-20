@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
-import { RepoStore } from '../src/main/repos';
+import type { RepoStore } from '../src/main/repos';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());

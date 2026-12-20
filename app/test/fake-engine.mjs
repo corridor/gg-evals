@@ -20,7 +20,7 @@ const args = process.argv.slice(2);
 const env = process.env;
 const mode = env.FAKE_ENGINE_MODE ?? 'ok';
 if (env.FAKE_ENGINE_ARGV) fs.writeFileSync(env.FAKE_ENGINE_ARGV, JSON.stringify(args));
-if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify(args) + '\n');
+if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, `${JSON.stringify(args)}\n`);
 
 const dashdash = args.indexOf('--');
 const options = dashdash === -1 ? args : args.slice(0, dashdash);
@@ -30,7 +30,7 @@ const option = (name) => options.find((a) => a.startsWith(`--${name}=`))?.slice(
 const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const print = (doc) => process.stdout.write(JSON.stringify(doc, null, 2) + '\n');
+const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
 
 function state() {
   try {

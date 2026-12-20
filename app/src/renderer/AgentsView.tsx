@@ -66,9 +66,9 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
       {result.listed.length === 0 ? (
         <p className="muted">None yet. Add one that gg-eval found below.</p>
       ) : (
-        <ul className="rows" role="listbox" aria-label="Saved agents">
+        <div className="rows" role="listbox" aria-label="Saved agents">
           {result.listed.map((a) => (
-            <li
+            <div
               key={a.name}
               role="option"
               aria-selected={selected === a.name}
@@ -107,9 +107,9 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
                   Run an eval
                 </button>
               </div>
-            </li>
+            </div>
           ))}
-        </ul>
+        </div>
       )}
 
       {result.found.length > 0 && (
@@ -180,6 +180,7 @@ function Found({ result, selected, onSelect, onAdd, onSuggest, onRun }: Props & 
         <>
           <h2>Problems</h2>
           {result.problems.map((p, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and problems can repeat.
             <Message key={i} tone="warning">
               <pre className="plain">{p}</pre>
             </Message>

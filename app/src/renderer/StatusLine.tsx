@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Outcome, Status } from '../shared/api';
 import { CopyButton, UvLink } from './ui';
 
@@ -10,7 +11,7 @@ function found(clis: string[]): string {
 }
 
 export function StatusLine({ status, onCheck }: { status: Outcome<Status> | null; onCheck: () => void }) {
-  let body;
+  let body: ReactNode;
   if (status === null) {
     body = <p className="muted">Checking gg-login…</p>;
   } else if (!status.ok) {
