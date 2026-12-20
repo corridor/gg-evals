@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { change, likelyText, percent, rangeLabel, scoreText, share } from '../src/renderer/format';
+import { likelyText, percent, rangeLabel, scoreText, share } from '../src/renderer/format';
 import type { RunResult } from '../src/shared/api';
 
 // Made by test/make-percent-fixture.py: Python's `:.0%` where it differs from Math.round, and a hash of all of it.
@@ -60,23 +60,11 @@ describe('format', () => {
     expect(share(run(0, 0))).toBeNull();
   });
 
-  it('says how a run changed from the one before', () => {
-    expect(change(run(3, 5), run(2, 5))).toMatch(/^up 20 points from 40% on /);
-    expect(change(run(2, 5), run(3, 5))).toMatch(/^down 20 points from 60% on /);
-    expect(change(run(6, 10), run(3, 5))).toMatch(/^the same as 60% on /);
-    expect(change(run(3, 5), run(0, 0))).toBeNull();
-  });
-
   it('puts a range bar into words, with the run before when it is drawn', () => {
     expect(rangeLabel(run(3, 5))).toBe('3 of 5 correct, likely 20% to 80%');
     expect(rangeLabel(run(3, 5), run(0, 0))).toBe(
-      '3 of 5 correct, likely 20% to 80%; the run before, 0 of 0 correct',
+      '3 of 5 correct, likely 20% to 80%; the run before, no score',
     );
-  });
-
-  it('counts the change from the percents shown, so it adds up', () => {
-    expect(change(run(2, 3), run(1, 3))).toMatch(/^up 34 points from 33% on /);
-    expect(change(run(1, 6), run(1, 3))).toMatch(/^down 16 points from 33% on /);
   });
 });
 

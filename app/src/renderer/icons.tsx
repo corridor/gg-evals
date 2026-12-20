@@ -49,6 +49,45 @@ export const RunIcon = () => (
   </Svg>
 );
 
+export const BackIcon = () => (
+  <Svg>
+    <path d="M13 8H3.5M7.5 4L3.5 8l4 4" />
+  </Svg>
+);
+
+/** Two ranges, one over the other. */
+export const CompareIcon = () => (
+  <Svg>
+    <path d="M2.5 5.5h11M2.5 10.5h11" />
+    <rect x="4.5" y="4" width="5" height="3" rx="1.5" fill="currentColor" stroke="none" />
+    <rect x="7" y="9" width="5" height="3" rx="1.5" />
+  </Svg>
+);
+
+/** A small graph: nodes and edges. */
+const GraphIcon = () => (
+  <Svg>
+    <circle cx="4" cy="4" r="1.8" />
+    <circle cx="12" cy="8" r="1.8" />
+    <circle cx="4" cy="12" r="1.8" />
+    <path d="M5.6 4.9l4.8 2.2M5.6 11.1l4.8-2.2M4 5.8v4.4" />
+  </Svg>
+);
+
+/** Angle brackets, as for code. */
+const CodeIcon = () => (
+  <Svg>
+    <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10" />
+  </Svg>
+);
+
+/** How an agent is built: a graph for LangGraph, a prompt for Claude Code, code for the rest. */
+export function FrameworkIcon({ type }: { type: string }) {
+  if (type === 'langgraph') return <GraphIcon />;
+  if (type === 'claude-code') return <TerminalIcon />;
+  return <CodeIcon />;
+}
+
 export const FolderIcon = () => (
   <Svg>
     <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />

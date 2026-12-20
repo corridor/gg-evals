@@ -13,8 +13,9 @@ import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
-import { HomeView } from './HomeView';
+import { partnerOf } from './history';
 import { advance, STARTING } from './progress';
+import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
 import {
   canRunAgain,
@@ -28,7 +29,7 @@ import { Sidebar } from './Sidebar';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 
-export type Section = 'home' | 'agents' | 'evals' | 'run';
+export type Section = 'results' | 'agents' | 'evals' | 'run';
 
 export interface RunChoice {
   agent: string | null;
@@ -55,12 +56,14 @@ export function App() {
   const [section, setSection] = useState<Section>('run');
   // The run on the Run screen, or null for the composer.
   const [shown, setShown] = useState<ShownRun | null>(null);
+  const [place, setPlace] = useState<ResultsPlace>({ at: 'list' });
+  const [agentOpen, setAgentOpen] = useState<string | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Each section opens at its top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or the run shown changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or what it shows changes.
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
-  }, [section, shown]);
+  }, [section, shown, place, agentOpen]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
   const [checking, setChecking] = useState(false);
   const [catalog, setCatalog] = useState<Outcome<CatalogEntry[]> | null>(null);
@@ -144,6 +147,8 @@ export function App() {
       setFound(null);
       setResults(null);
       setShown(null);
+      setPlace({ at: 'list' });
+      setAgentOpen(null);
       const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
       setChoice(kept.choice);
       setDraft(kept.draft);
@@ -266,6 +271,9 @@ export function App() {
 
   const goTo = (next: Section) => {
     setShown(shownAfter(next, shown, running));
+    // A section's own item goes back to its start.
+    if (next === 'results') setPlace({ at: 'list' });
+    if (next === 'agents') setAgentOpen(null);
     setSection(next);
   };
 
@@ -386,6 +394,11 @@ export function App() {
           setShown(run);
           setSection('run');
         }}
+        partnerOf={(log) => partnerOf(saved, log)}
+        onCompare={(a, b) => {
+          setPlace({ at: 'compare', a, b, back: { at: 'list' } });
+          setSection('results');
+        }}
         titleOf={(id) => entries.find((e) => e.id === id)?.title ?? id}
         status={status}
         checking={checking}
@@ -415,9 +428,13 @@ export function App() {
             repo={repo}
             found={found}
             finding={finding}
-            selected={agent}
-            onSelect={(name) => {
-              setChoice((c) => ({ ...c, agent: name }));
+            results={saved}
+            catalog={entries}
+            open={agentOpen}
+            onOpen={setAgentOpen}
+            onOpenPair={(name, evalId) => {
+              setPlace({ at: 'pair', agent: name, evalId });
+              setSection('results');
             }}
             onFindAgain={() => {
               if (repo) find(repo);
@@ -432,19 +449,25 @@ export function App() {
             onChoose={() => void chooseRepo()}
           />
         )}
-        {section === 'home' && (
-          <HomeView
+        {section === 'results' && (
+          <ResultsView
             repo={repo}
             results={results}
             agents={listed.map((a) => a.name)}
             catalog={entries}
+            place={place}
+            onPlace={setPlace}
             onReload={() => {
               if (repo) loadResults(repo);
             }}
             onChoose={() => void chooseRepo()}
             onSection={goTo}
-            onRun={(name) => {
-              compose({ agent: name });
+            onCompose={(name, evalId) => {
+              compose({ agent: name, evalId });
+            }}
+            onOpenRun={(log) => {
+              setShown({ log });
+              setSection('run');
             }}
           />
         )}

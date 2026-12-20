@@ -56,24 +56,13 @@ export function dateTime(iso: string): string {
   return d ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : iso;
 }
 
-/** How a run's share correct differs from the run before it, in percentage points. */
-export function change(newer: RunResult, older: RunResult): string | null {
-  const now = share(newer);
-  const before = share(older);
-  if (now === null || before === null) return null;
-  // From the percents shown, so that 67% after 33% reads "up 34 points".
-  const points = wholePercent(now) - wholePercent(before);
-  const then = `${percent(before)} on ${shortDate(older.when)}`;
-  if (points === 0) return `the same as ${then}`;
-  return `${points > 0 ? 'up' : 'down'} ${String(Math.abs(points))} ${Math.abs(points) === 1 ? 'point' : 'points'} from ${then}`;
-}
-
 /** The last part of a folder's path, as a short name for it. */
 export function folderName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }
 
 function said(r: RunResult): string {
+  if (r.graded === 0) return 'no score';
   return r.likely ? `${scoreText(r)}, ${likelyText(r.likely)}` : scoreText(r);
 }
 

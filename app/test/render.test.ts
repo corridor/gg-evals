@@ -10,11 +10,15 @@ import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
 let RunCard: typeof import('../src/renderer/RunCard').RunCard;
 let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
+let CompareView: typeof import('../src/renderer/CompareView').CompareView;
+let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
+  ({ CompareView } = await import('../src/renderer/CompareView'));
+  ({ AgentsView } = await import('../src/renderer/AgentsView'));
 });
 
 const tau2: RunResult = {
@@ -76,7 +80,11 @@ const entry: CatalogEntry = {
   publishedNote: 'Scores move with the model that plays the customer.',
 };
 
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ');
 
 describe('RunDetails', () => {
   it('shows a run with no grader and a customer without printing null', () => {
@@ -189,6 +197,96 @@ describe('RunCard', () => {
   });
 });
 
+describe('CompareView', () => {
+  const compare = (a: RunResult, b: RunResult) =>
+    text(
+      renderToStaticMarkup(
+        createElement(CompareView, {
+          a,
+          b,
+          runs: [a, b],
+          entry,
+          onPick: () => {},
+          onBack: () => {},
+          backLabel: 'Every run',
+          onOpenRun: () => {},
+        }),
+      ),
+    );
+
+  it('names two agents and says when their ranges overlap', () => {
+    const shown = compare(tau2, { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' });
+    expect(shown).toContain('support against billing on τ²-bench retail');
+    expect(shown).toContain(
+      "The ranges overlap, so these runs can't tell support and billing apart.",
+    );
+    expect(shown).toMatch(/Tasks graded 5 5/);
+  });
+
+  it('names two runs of one agent by their dates', () => {
+    const older: RunResult = {
+      ...tau2,
+      when: '2026-12-10T10:00:00+00:00',
+      scores: [
+        { name: 'correct', count: 0 },
+        { name: 'incorrect', count: 40 },
+      ],
+      graded: 40,
+      likely: [0, 0.09],
+      log: '/repo/.gg-eval/logs/z.eval',
+    };
+    const shown = compare(tau2, older);
+    expect(shown).toContain('support on τ²-bench retail');
+    expect(shown).toContain(
+      'the difference is likely real: the Dec 20 run did better than the Dec 10 run.',
+    );
+  });
+});
+
+describe('AgentsView', () => {
+  it('puts the agents found but not saved first, with one action to save them all', () => {
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(AgentsView, {
+          repo: '/repo',
+          found: {
+            ok: true,
+            value: {
+              listed: [{ name: 'support', type: 'python', about: null }],
+              found: [
+                {
+                  name: 'research',
+                  type: 'langgraph',
+                  about: 'LangGraph, research in langgraph.json',
+                },
+                { name: 'claude-code', type: 'claude-code', about: null },
+              ],
+              outOfReach: [],
+              problems: [],
+            },
+          },
+          finding: false,
+          results: [tau2],
+          catalog: [entry],
+          open: null,
+          onOpen: () => {},
+          onFindAgain: () => {},
+          onAdd: async () => null,
+          onSuggest: () => {},
+          onRun: () => {},
+          onChoose: () => {},
+          onOpenPair: () => {},
+        }),
+      ),
+    );
+    expect(shown).toContain('1 saved in gg-eval.yaml, 2 more found');
+    expect(shown).toContain('Save all 2');
+    expect(shown.indexOf('research')).toBeLessThan(shown.indexOf('support'));
+    expect(shown).toContain('LangGraph, research in langgraph.json');
+    expect(shown).toMatch(/τ²-bench retail .*60%/);
+  });
+});
+
 describe('Sidebar', () => {
   it('can reach every run, past the newest twelve', () => {
     const runs: RecentRun[] = Array.from({ length: 13 }, (_, i) => ({
@@ -215,6 +313,8 @@ describe('Sidebar', () => {
           shown: null,
           onOpenRun: () => {},
           titleOf: (id) => id,
+          partnerOf: () => null,
+          onCompare: () => {},
           status: null,
           checking: false,
           onCheck: () => {},

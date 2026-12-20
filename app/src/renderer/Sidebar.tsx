@@ -2,9 +2,11 @@ import { type ReactNode, useState } from 'react';
 import type { Outcome, Status } from '../shared/api';
 import type { Section } from './App';
 import { folderName, percent, scoreText, share, shortDate } from './format';
+import { noScoreText } from './history';
 import {
   AgentsIcon,
   ChevronIcon,
+  CompareIcon,
   EvalsIcon,
   FolderIcon,
   Mark,
@@ -22,7 +24,7 @@ const SECTIONS: { id: Section; label: string; icon: () => ReactNode }[] = [
   { id: 'run', label: 'Run', icon: RunIcon },
   { id: 'evals', label: 'Evals', icon: EvalsIcon },
   { id: 'agents', label: 'Agents', icon: AgentsIcon },
-  { id: 'home', label: 'Overview', icon: OverviewIcon },
+  { id: 'results', label: 'Results', icon: OverviewIcon },
 ];
 
 const MAX_RECENT = 12;
@@ -38,6 +40,9 @@ interface Props {
   runs: RecentRun[];
   shown: ShownRun | null;
   onOpenRun: (run: ShownRun) => void;
+  /** The run a finished one is compared with first, or null when there is none. */
+  partnerOf: (log: string) => string | null;
+  onCompare: (a: string, b: string) => void;
   titleOf: (evalId: string) => string;
   status: Outcome<Status> | null;
   checking: boolean;
@@ -85,8 +90,10 @@ export function Sidebar(props: Props) {
           <ul>
             {runs.slice(0, all ? runs.length : MAX_RECENT).map((r) => {
               const current = section === 'run' && isShown(r, shown);
+              const log = r.result?.log ?? null;
+              const partner = log ? props.partnerOf(log) : null;
               return (
-                <li key={r.key}>
+                <li key={r.key} className="recent-item">
                   <button
                     type="button"
                     className={`recent-run${current ? ' active' : ''}`}
@@ -105,6 +112,20 @@ export function Sidebar(props: Props) {
                     </span>
                     <RecentRange run={r} />
                   </button>
+                  {log && partner && (
+                    <button
+                      type="button"
+                      className="recent-compare"
+                      title="Compare with another run"
+                      aria-label={`Compare ${titleOf(r.evalId)}, ${r.agent}, with another run`}
+                      onClick={() => {
+                        props.onCompare(log, partner);
+                      }}
+                    >
+                      <CompareIcon />
+                      Compare
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -145,7 +166,9 @@ function RecentScore({ run }: { run: RecentRun }) {
   if (run.state === 'failed') return <span className="recent-score quiet">failed</span>;
   const scored = run.result ? share(run.result) : null;
   return scored === null ? (
-    <span className="recent-score quiet">no score</span>
+    <span className="recent-score quiet" title={run.result ? noScoreText(run.result) : undefined}>
+      no score
+    </span>
   ) : (
     <span className="recent-score" title={run.result ? scoreText(run.result) : undefined}>
       {percent(scored)}

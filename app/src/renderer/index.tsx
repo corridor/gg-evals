@@ -11,7 +11,9 @@ import './styles/shell.css';
 import './styles/scores.css';
 import './styles/run.css';
 import './styles/evals.css';
-import './styles/overview.css';
+import './styles/pages.css';
+import './styles/results.css';
+import './styles/agents.css';
 import { startTheme } from './theme';
 
 startTheme();

@@ -1,0 +1,139 @@
+/* What the Results and Agents pages share: their heading, a way back, and what shows before there is anything. */
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px 18px;
+  margin-bottom: 18px;
+}
+
+.page-head p {
+  min-height: 1.5em;
+  margin: 6px 0 0;
+  color: var(--ink-3);
+  font-size: 16px;
+}
+
+.page-lede {
+  max-width: 660px;
+  margin-bottom: 30px;
+  color: var(--ink-2);
+}
+
+.page-section {
+  margin: 36px 0 14px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+}
+
+.back {
+  margin: 0 0 26px -10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.back:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.back .icon {
+  transition: transform var(--quick) var(--ease);
+}
+
+.back:hover .icon {
+  transform: translateX(-3px);
+}
+
+.empty {
+  max-width: 560px;
+  padding: 32px;
+}
+
+.empty h2 {
+  margin-bottom: 8px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+}
+
+.empty p {
+  margin-bottom: 18px;
+  color: var(--ink-2);
+}
+
+.steps-wrap {
+  max-width: 980px;
+  padding-top: 24px;
+}
+
+.hero-title {
+  margin-bottom: 12px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 24px;
+}
+
+.step h2 {
+  margin: 16px 0 6px;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.step p {
+  flex: 1;
+  margin-bottom: 20px;
+  color: var(--ink-2);
+}
+
+.step-number {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--track);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: var(--display-weight);
+}
+
+.step.done .step-number {
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.empty.small {
+  padding: 22px 26px;
+}
+
+.empty.small p {
+  margin: 0;
+}
+
+@media (max-width: 1060px) {
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
