@@ -69,7 +69,7 @@ def test_catalog_carries_published_scores():
         "also": "F1 55.6, which the paper ranks by",
     }
     assert by_id["tau2_banking"]["published"] == [] and by_id["tau2_banking"]["published_note"] is None
-    assert by_id["bfcl"]["published"] == []
+    assert by_id["agent_bench_os"]["published"] == []
     assert all(e["published_note"] for e in by_id.values() if e["published"])
 
 
@@ -96,7 +96,7 @@ def test_catalog():
     }
     assert by_id["tau2_retail"]["cant_run"] is None
     assert by_id["tau2_retail"]["published_user_model"] == "openai/gpt-4.1-2025-04-14"
-    assert by_id["bfcl"]["cant_run"] == "gg-eval can't run it yet"
+    assert by_id["agent_bench_os"]["cant_run"] == "gg-eval can't run it yet"
 
 
 def test_find(repo):
@@ -112,7 +112,7 @@ def test_find(repo):
 def test_suggest(repo, gg_login):
     said = {
         "profile": "Adds numbers.",
-        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("bfcl", "tau2_retail")],
+        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("agent_bench_os", "tau2_retail")],
     }
     gg_login.answer = lambda spec: json.dumps(
         said | {"suggestions": [*said["suggestions"][:1], {"eval": "simpleqa_verified", "reason": "Fits."}]}
@@ -123,7 +123,12 @@ def test_suggest(repo, gg_login):
         "model": "gg-login/claude-sonnet-5-5",
         "read": ["bot.py"],
         "suggestions": [
-            {"eval": "bfcl", "title": "BFCL", "reason": "Fits.", "cant_run": "gg-eval can't run it yet"},
+            {
+                "eval": "agent_bench_os",
+                "title": "AgentBench OS",
+                "reason": "Fits.",
+                "cant_run": "gg-eval can't run it yet",
+            },
             {"eval": "simpleqa_verified", "title": "SimpleQA Verified", "reason": "Fits.", "cant_run": None},
         ],
     }

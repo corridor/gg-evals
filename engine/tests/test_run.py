@@ -213,9 +213,9 @@ def test_recommends_the_published_grader_only_when_another_was_used(repo, monkey
 
 
 def test_an_eval_that_cannot_run_yet(repo):
-    result = CliRunner().invoke(app, ["run", "bfcl", "--repo", str(repo), "--agent", "bot"])
+    result = CliRunner().invoke(app, ["run", "agent_bench_os", "--repo", str(repo), "--agent", "bot"])
     assert result.exit_code == 1
-    assert "gg-eval can't run BFCL yet." in result.output
+    assert "gg-eval can't run AgentBench OS yet." in result.output
 
 
 @pytest.mark.parametrize("linked", [".gg-eval", ".gg-eval/logs"])

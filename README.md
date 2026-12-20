@@ -79,6 +79,8 @@ The question evals that run so far are `simpleqa_verified` and `browse_comp`. Si
 
 The τ²-bench evals, `tau2_retail`, `tau2_airline`, `tau2_telecom` and `tau2_banking`, give the agent a policy and the tools of a shop, an airline, a phone company or a bank, and a simulated customer talks with it over many turns. They check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader.
 
+`bfcl_multi_turn` is the multi-turn part of the Berkeley Function Calling Leaderboard: 800 tasks in which a user asks for things over several turns, and the agent does them with tools that keep state, such as a file system, a trading bot and a travel booking system. Some turns leave out a detail the agent should ask for, and in some a tool the agent needs is missing until a later turn, when the eval adds it. The eval checks the state the tools end in and what they returned, with no grader and no customer model, so it needs no API key beyond your agent's own. Its score is the leaderboard's multi-turn column, not BFCL's overall score, which also counts single-turn and agentic categories that gg-eval doesn't run.
+
 Your agent has to be built with the eval's tools and its system prompt, so it needs one more thing in `gg-eval.yaml`: `with_tools`, a function that takes them and returns the agent, given as `module:function` or `path/to/file.py:function`. For LangGraph, the tools are LangChain tools, and the function returns a graph, as the factories in `graph` can:
 
 ```python
@@ -91,7 +93,8 @@ def with_tools(tools, system_prompt):
     model = init_chat_model("anthropic:claude-sonnet-5-5").bind_tools(tools)
 
     def agent(state):
-        return {"messages": [model.invoke([("system", system_prompt), *state["messages"]])]}
+        system = [("system", system_prompt)] if system_prompt else []
+        return {"messages": [model.invoke([*system, *state["messages"]])]}
 
     return (
         StateGraph(MessagesState)
@@ -116,15 +119,23 @@ def with_tools(tools, system_prompt):
 
 The graph is invoked once for each thing the customer says, with only the new message, in one conversation that a checkpointer in memory keeps. For `type: python`, the function returns another function that takes what the customer says and returns the reply. Each tool has `name`, `description` and `parameters`, a JSON schema, and is called with keyword arguments and returns text. In an `async` reply function, await it.
 
+BFCL multi-turn has no system prompt, and the function gets an empty one, which is best left out of the model's messages, as above. When it adds a tool part-way through, gg-eval calls the function again with all the tools the agent has from then on, and the new graph carries on the same conversation from the checkpointer. A `type: python` agent can't take an added tool, since its reply function keeps the conversation itself, so gg-eval runs BFCL multi-turn only on LangGraph agents.
+
 Claude Code agents can't take an eval's tools.
 
-The customer needs a model of its own, one you have an API key for: pass `--user-model`. The published results used GPT-4.1, so to compare with them, set `OPENAI_API_KEY` and pass `--user-model openai/gpt-4.1-2025-04-14`. The customer's tokens are billed to that key. gg-login can't play the customer, since Claude Code and Codex take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, for telecom and banking, tools of its own.
+For τ²-bench, the customer needs a model of its own, one you have an API key for: pass `--user-model`. The published results used GPT-4.1, so to compare with them, set `OPENAI_API_KEY` and pass `--user-model openai/gpt-4.1-2025-04-14`. The customer's tokens are billed to that key. gg-login can't play the customer, since Claude Code and Codex take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, for telecom and banking, tools of its own.
 
 ```sh
 uv run gg-eval run tau2_retail --agent support --user-model openai/gpt-4.1-2025-04-14 --repo path/to/your/repo
 ```
 
-What differs from the published runs is said next to the score: each task runs once, where the leaderboard takes the average of four; the eval asks its model for a temperature of 0, and your agent keeps its own settings; and the customer is whichever model you pass. Banking searches its documents with the eval's grep tool, where the leaderboard set it up another way, so its scores can't be compared with the leaderboard's. An agent that fails, or takes longer than 10 minutes over a turn, from the customer's message to its reply, counts as a failed task, not a wrong answer. Each task's agent runs in a process of its own, which is ended with the task, along with anything it started.
+For BFCL multi-turn, the user's turns are written in the eval, and there is nothing to pass:
+
+```sh
+uv run gg-eval run bfcl_multi_turn --agent your-graph --repo path/to/your/repo
+```
+
+What differs from the published runs is said next to the score. For BFCL multi-turn, the leaderboard stops a model after 20 steps in a turn, where gg-eval gives your agent 10 minutes for each turn, and the leaderboard's scores were made with BFCL's own runner, where gg-eval runs Inspect Evals' port of it. For τ²-bench: each task runs once, where the leaderboard takes the average of four; the eval asks its model for a temperature of 0, and your agent keeps its own settings; and the customer is whichever model you pass. Banking searches its documents with the eval's grep tool, where the leaderboard set it up another way, so its scores can't be compared with the leaderboard's. An agent that fails, or takes longer than 10 minutes over a turn, from the customer's message to its reply, counts as a failed task, not a wrong answer. Each task's agent runs in a process of its own, which is ended with the task, along with anything it started.
 
 After a run, gg-eval shows the tokens it used and about how many the whole eval would take. `type: python` agents don't report theirs yet, and LangGraph agents do when their models report them.
 

@@ -294,6 +294,8 @@ def run(
         )
     if result.user_model:
         typer.echo(f"Checked by the eval itself. The customer was played by {result.user_model}.")
+    elif result.grader is None:
+        typer.echo("Checked by the eval itself.")
     if result.published_user_model and result.user_model != result.published_user_model:
         typer.echo(
             f"To compare with the published results, use their customer: --user-model {result.published_user_model}"
@@ -303,8 +305,10 @@ def run(
     agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
     if result.user_tokens is not None:
         typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
+    elif result.grader_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
     else:
-        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens or 0:,}")
+        typer.echo(f"Tokens: agent {agent_tokens}")
     if result.full_run_tokens:
         whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
         typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")

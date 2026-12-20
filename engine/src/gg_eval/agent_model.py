@@ -1,8 +1,8 @@
 """Offers a user's agent to Inspect as a model, for an eval that hands the agent its own tools and talks with it.
 
-The eval then runs as published: its solver plays the customer and runs the tools, and its scorer reads the tool calls
-where the model's would be. The agent runs in its own interpreter, one process for each task, and is sent what the model
-would be sent. See python_runner.py for how the two sides talk.
+The eval then runs as published: its solver plays the customer, or says the user's turns, and runs the tools, and its
+scorer reads the tool calls where the model's would be. The agent runs in its own interpreter, one process for each
+task, and is sent what the model would be sent. See python_runner.py for how the two sides talk.
 """
 
 import asyncio
@@ -63,8 +63,10 @@ class _Runner:
     errors: IO[bytes]
     """What the agent printed, which python_runner.py sends to stderr."""
     env: dict[str, str] | None
-    seen: int = 1
-    """How many of the conversation's messages the agent has been sent, starting with the system prompt."""
+    seen: int = 0
+    """How many of the conversation's messages the agent has been sent, the system prompt included."""
+    tools: list[dict] | None = None
+    """The tools the agent was last sent, once it has started."""
     started: bool = False
     deadline: float = math.inf
     """When the agent's turn runs out, by anyio's clock."""
@@ -141,12 +143,15 @@ class AgentModel(ModelAPI):
             # Inspect retrying a call. The agent has already been sent this, and would take it as another turn.
             self._fail(f"{self.model_name} was asked the same thing twice.")
         messages, said = [], []
+        specs = [
+            {"name": t.name, "description": t.description, "parameters": t.parameters.model_dump(exclude_none=True)}
+            for t in tools
+        ]
         if not runner.started:
-            specs = [
-                {"name": t.name, "description": t.description, "parameters": t.parameters.model_dump(exclude_none=True)}
-                for t in tools
-            ]
-            messages.append({"type": "start", "system": input[0].text, "tools": specs})
+            # An eval with no system prompt, such as BFCL multi-turn, starts with the user.
+            system = input[0].text if isinstance(input[0], ChatMessageSystem) else ""
+            messages.append({"type": "start", "system": system, "tools": specs})
+            runner.tools = specs
         for message in new:
             if isinstance(message, ChatMessageTool):
                 # As tau2-bench gives a tool's error to the agent.
@@ -159,6 +164,11 @@ class AgentModel(ModelAPI):
         if said:
             # A new turn. The tool calls in it don't add to its time.
             runner.deadline = anyio.current_time() + TURN_TIMEOUT_S
+            # Tools that the eval has changed since, as BFCL multi-turn adds some, which the agent takes from this turn
+            # on. In the order the eval gives them, but a change of order alone isn't a change.
+            if _by_name(specs) != _by_name(runner.tools or []):
+                messages.append({"type": "tools", "tools": specs})
+                runner.tools = specs
             messages.append({"type": "user", "text": "\n\n".join(said)})
         try:
             event = await _apart(self._exchange(runner, messages))
@@ -195,8 +205,8 @@ class AgentModel(ModelAPI):
             if key not in self.runners:
                 self._fail(f"{self.model_name} was called after its task ended.")
             return self.runners[key]
-        if not input or not isinstance(input[0], ChatMessageSystem):
-            self._fail(f"The eval didn't start with a system prompt for {self.model_name}.")
+        if not input:
+            self._fail(f"The eval sent {self.model_name} nothing to start with.")
         key = uuid.uuid4().hex
         store().set(RUNNER, key)
         errors = tempfile.TemporaryFile()
@@ -214,6 +224,8 @@ class AgentModel(ModelAPI):
             self._fail(f"{self.model_name} couldn't start: {redact(str(err), self.launch.env)}")
         assert process.stdout
         runner = _Runner(process, BufferedByteReceiveStream(process.stdout), errors, self.launch.env)
+        # The system prompt goes in the agent's start, and the rest as what the user says.
+        runner.seen = 1 if isinstance(input[0], ChatMessageSystem) else 0
         self.runners[key] = runner
         return runner
 
@@ -253,6 +265,10 @@ def _printable(text: str) -> str:
         with suppress(LookupError):
             text = text.encode(encoding, "backslashreplace").decode(encoding)
     return text
+
+
+def _by_name(specs: list[dict]) -> dict[str, dict]:
+    return {spec["name"]: spec for spec in specs}
 
 
 async def _apart[T](work: Coroutine[Any, Any, T]) -> T:

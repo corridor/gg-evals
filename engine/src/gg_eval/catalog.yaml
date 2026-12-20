@@ -285,20 +285,63 @@
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
     checked: 2026-12-20
 
-- id: bfcl
-  title: BFCL
-  description: Function calling. Does the agent call the right tool with the right arguments, in one step and over several turns?
-  source: https://github.com/ShishirPatil/gorilla/tree/main/berkeley-function-call-leaderboard
-  tasks: 4981
+- id: bfcl_multi_turn
+  title: BFCL multi-turn
+  description: Requests over several turns to tools that keep state, such as a file system and a trading bot. Some turns leave out a tool or a detail, which the agent should notice.
+  source: https://github.com/ShishirPatil/gorilla/tree/dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a/berkeley-function-call-leaderboard
+  tasks: 800
   kind: tools
   tags: [tool-calling]
+  note: "The multi-turn part of BFCL, scored as the leaderboard's multi-turn column: its four multi-turn categories of 200 tasks each, without multi_turn_composite. BFCL's overall score also counts single-turn and agentic categories, which this doesn't run. The tasks are those of gorilla at commit dac44e7a."
+  published_note: "The leaderboard stops a model after 20 steps in a turn, where gg-eval gives each turn 10 minutes. These scores were made with BFCL's own runner, and gg-eval runs Inspect Evals' port of it."
+  published:
+    - who: xLAM-2-70b-fc-r
+      score: 0.7738
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: Claude-Opus-4-5-20251101
+      score: 0.6838
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: GLM-4.6
+      score: 0.68
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling, thinking"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: Gemini-3-Pro-Preview
+      score: 0.6312
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: Claude-Sonnet-4-5-20250929
+      score: 0.6137
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: Claude-Haiku-4-5-20251001
+      score: 0.5362
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: GPT-4.1-2025-04-14
+      score: 0.3888
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
+    - who: GPT-5.2-2025-12-11
+      score: 0.2812
+      setup: "BFCL V4 leaderboard of 2025-12-16; native tool calling"
+      source: https://github.com/HuanzhiMao/BFCL-Result/blob/6830ed13035c0cfee9aa7a9a0ffed70f10b3dd50/2025-12-16/score/data_multi_turn.csv
+      read_on: 2026-12-20
   code_license:
     spdx: Apache-2.0
-    url: https://github.com/ShishirPatil/gorilla/blob/main/LICENSE
+    url: https://github.com/ShishirPatil/gorilla/blob/dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a/LICENSE
     checked: 2026-12-20
   data_license:
     spdx: Apache-2.0
-    url: https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard
+    url: https://github.com/ShishirPatil/gorilla/blob/dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a/LICENSE
     checked: 2026-12-20
 
 - id: terminal_bench_2_1

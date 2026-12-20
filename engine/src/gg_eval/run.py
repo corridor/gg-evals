@@ -1,6 +1,7 @@
 """Runs one eval on one agent with Inspect."""
 
 import json
+import logging
 import math
 import re
 import zipfile
@@ -51,9 +52,13 @@ class Runner:
     """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
     """Whether not attempted is one of its grades."""
+    tools: bool = False
+    """Whether the eval hands the agent its own tools, which the agent calls in the place of the model the eval would
+    test. Such an eval checks the agent's work itself, without a grader."""
     customer: bool = False
-    """Whether a model plays a customer, who talks with the agent while the agent uses the eval's own tools. Such an
-    eval checks the agent's work itself, without a grader."""
+    """Whether a model plays a customer, who talks with the agent while it uses the eval's tools."""
+    adds_tools: bool = False
+    """Whether the eval adds tools part-way through a conversation."""
 
 
 def _simpleqa_verified(_grader: str | None) -> Task:
@@ -121,10 +126,39 @@ def _tau2_grade(value: Any) -> str | None:
     return "correct" if value == CORRECT else "incorrect" if value == INCORRECT else None
 
 
+# The categories of the leaderboard's multi-turn score. It leaves out multi_turn_composite.
+BFCL_MULTI_TURN = ("multi_turn_base", "multi_turn_miss_func", "multi_turn_miss_param", "multi_turn_long_context")
+
+
+def _bfcl_multi_turn(_grader: str | None) -> Task:
+    from inspect_evals.bfcl.bfcl import bfcl
+
+    # It loads every backend of BFCL, and warns of each that it can't: those of the V4 categories need packages that
+    # gg-eval leaves out. A backend that these categories use and that failed fails its tasks, saying why.
+    loader = logging.getLogger("inspect_evals.bfcl.backends.loader")
+    level = loader.level
+    loader.setLevel(logging.ERROR)
+    try:
+        return bfcl(categories=list(BFCL_MULTI_TURN))
+    finally:
+        loader.setLevel(level)
+
+
+def _bfcl_grade(value: Any) -> str | None:
+    # 1 or 0, and never True or False, which are equal to them too.
+    if isinstance(value, bool):
+        return None
+    return "correct" if value == 1 else "incorrect" if value == 0 else None
+
+
 TASKS = {
     "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
     "browse_comp": Runner(_browse_comp, _browse_comp_grade),
-    **{f"tau2_{d}": Runner(_tau2(d), _tau2_grade, customer=True) for d in ("retail", "airline", "telecom", "banking")},
+    **{
+        f"tau2_{d}": Runner(_tau2(d), _tau2_grade, tools=True, customer=True)
+        for d in ("retail", "airline", "telecom", "banking")
+    },
+    "bfcl_multi_turn": Runner(_bfcl_multi_turn, _bfcl_grade, tools=True, adds_tools=True),
 }
 
 # For the logs of runs made before results were kept beside them. The logs of a full run of the largest question eval
@@ -300,14 +334,16 @@ def run(
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
     if runner.customer:
-        user_model = _check_customer(e, agent, grader, user_model)
+        user_model = _check_customer(e, user_model)
+    elif user_model is not None:
+        raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
+    if runner.tools:
+        _check_tools(e, runner, agent, grader)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = agent_model(agent.name, agent.with_tools_launch(repo))
-        # Always bound: with no customer of its own, the eval would have the agent play its own customer.
-        roles, solver_, cleanup = {"user": user_model}, None, api.end
+        # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
+        roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
-        if user_model is not None:
-            raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
         if isinstance(agent, ClaudeCodeAgent):
             gg_login.check("claude")
         if grader is None:
@@ -340,7 +376,9 @@ def run(
         # A grader or customer whose API key or package is missing.
         if user_model is not None:
             raise RunError(f"{user_model} can't play the customer: {_plain(str(err.message))}") from None
-        raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
+        if grader is not None:
+            raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
+        raise RunError(f"{e.title} can't start: {_plain(str(err.message))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
@@ -366,12 +404,16 @@ def _check_model(name: str, does: str) -> None:
         raise RunError(f"{name} can't {does}: {_plain(str(err))}") from None
 
 
-def _check_customer(e: Eval, agent: Agent, grader: str | None, user_model: str | None) -> str:
-    """The model that plays the customer, once it's clear that the agent can take the eval's tools."""
+def _check_tools(e: Eval, runner: Runner, agent: Agent, grader: str | None) -> None:
+    """Fails before anything starts, for an eval that hands the agent its own tools, if the agent can't take them."""
     if grader is not None:
         raise RunError(f"{e.title} checks the agent's work itself, without a grader. Leave out --grader.")
-    if problem := cant_take_tools(agent):
+    if problem := cant_take_tools(agent, added=runner.adds_tools):
         raise RunError(f"{e.title} hands the agent its own tools. {problem} See the README for how.")
+
+
+def _check_customer(e: Eval, user_model: str | None) -> str:
+    """The model that plays the customer."""
     if user_model is None or user_model.startswith("gg-login/"):
         published = e.published_user_model or "PROVIDER/MODEL"
         raise RunError(
@@ -419,7 +461,7 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     name = (said.get("agent") or {}).get("name")
     if not (e and log.status == "success" and isinstance(name, str)):
         return None
-    if not (isinstance(user_model, str) if TASKS[e.id].customer else isinstance(grader, str)):
+    if not _checked_as_it_is(TASKS[e.id], grader, user_model):
         return None
     return _result(log, log.samples or [], e, grader, name, str(file), user_model)
 
@@ -525,8 +567,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         return None
     if kept.graded + len(kept.errors) > e.tasks:
         return None
-    # As for a log: a customer's model for an eval that has a customer, and a grader for one that is graded.
-    if kept.user_model is None if TASKS[e.id].customer else kept.grader is None:
+    # As for a log.
+    if not _checked_as_it_is(TASKS[e.id], kept.grader, kept.user_model):
         return None
     # Format 1 is from before the tasks were kept, and they aren't known. Since then, they always are.
     if (kept.tasks is None) != (kept.format == 1):
@@ -567,6 +609,16 @@ def _adds_up(tasks: list[TaskOutcome], kept: _KeptResult, e: Eval) -> bool:
         and len({"epoch" in task for task in tasks}) <= 1
         and len({task["id"] for task in tasks}) <= e.tasks
     )
+
+
+def _checked_as_it_is(runner: Runner, grader: Any, user_model: Any) -> bool:
+    """Whether a run had what its eval checks answers with: a customer's model for an eval that has a customer, neither
+    that nor a grader for another that checks the agent's work itself, and a grader for the rest."""
+    if runner.customer:
+        return isinstance(user_model, str)
+    if runner.tools:
+        return grader is None and user_model is None
+    return isinstance(grader, str)
 
 
 def _plain_text(text: str, *, lines: bool = True) -> str:
@@ -640,7 +692,7 @@ def _result(
     user_tokens: int | None = 0
     agent_answers = 0
     for s in samples:
-        calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.customer else []
+        calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.tools else []
         customer = [call for call in calls if call.role == "user"]
         tally.add(s, customer[-1] if customer else None)
         if runner.customer and not s.events:
@@ -648,7 +700,7 @@ def _result(
             agent_usage = None if s.store.get(UNREPORTED) else s.model_usage.get(log.eval.model)
             user_tokens = _added(user_tokens, [s.role_usage.get("user")])
             agent_tokens = None if s.error else _added(agent_tokens, [agent_usage])
-        elif runner.customer:
+        elif runner.tools:
             # The agent reports its tokens with each reply, so those of a turn it didn't finish are unknown.
             replies = [call.output.usage for call in calls if call.model == log.eval.model and _is_reply(call)]
             user_tokens = _added(user_tokens, [call.output.usage for call in customer])
@@ -657,7 +709,7 @@ def _result(
             # A task whose grading failed still has the agent's answer, and that used tokens too.
             agent_answers += 1
             agent_tokens = _added(agent_tokens, [s.output.usage])
-    if not runner.customer:
+    if not runner.tools:
         agent_tokens = agent_tokens if agent_answers else None
     return Result(
         eval=e.id,
@@ -670,7 +722,7 @@ def _result(
         log=location,
         grader=grader,
         # Inspect counts only the models it calls itself, which for a question eval is only the grader.
-        grader_tokens=None if runner.customer else sum(u.total_tokens for u in log.stats.model_usage.values()),
+        grader_tokens=None if runner.tools else sum(u.total_tokens for u in log.stats.model_usage.values()),
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
