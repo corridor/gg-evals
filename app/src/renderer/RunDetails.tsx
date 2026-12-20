@@ -1,6 +1,7 @@
 import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
 import { Field } from './Field';
 import { dateTime, likelyText, tokensText } from './format';
+import { noScoreText } from './history';
 import { ChevronIcon } from './icons';
 import { bestFirst, countWithin } from './published';
 import { api, CopyButton, formatCount, Message } from './ui';
@@ -60,7 +61,7 @@ export function RunDetails({ result, hero = true, entry = null }: Props) {
 
 /** How far to trust the score, in a sentence, and which published scores it can't be told apart from. */
 function Likely({ result: r, entry }: { result: RunResult; entry: CatalogEntry | null }) {
-  if (!r.likely) return <p className="likely">No task was graded, so there is no score.</p>;
+  if (!r.likely) return <p className="likely">{noScoreText(r)}</p>;
   const published = entry?.published ?? [];
   const within = countWithin(published, r.likely);
   return (

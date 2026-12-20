@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { moreTasks } from './evals';
 import { correctCount, dateTime, folderName, likelyText, scoreText } from './format';
+import { noScoreShort, noScoreText } from './history';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
 import { Filled, Question } from './Question';
 import { RunDetails } from './RunDetails';
@@ -138,6 +139,14 @@ function Count({
   stopped: boolean;
   tasks: number | null;
 }) {
+  if (result && result.graded === 0) {
+    return (
+      <p className="count">
+        <span className="number none">No score</span>
+        <span className="count-of">{noScoreShort(result)}</span>
+      </p>
+    );
+  }
   if (result) {
     const correct = correctCount(result);
     return (
@@ -185,7 +194,10 @@ function Announcer({ run }: { run: SessionRun }) {
   const o = run.outcome;
   let text = said.text;
   if (o?.ok) {
-    text = `Finished: ${scoreText(o.value)}${o.value.likely ? `, ${likelyText(o.value.likely)}` : ''}.`;
+    text =
+      o.value.graded === 0
+        ? `Finished. ${noScoreText(o.value)}`
+        : `Finished: ${scoreText(o.value)}${o.value.likely ? `, ${likelyText(o.value.likely)}` : ''}.`;
   } else if (o) {
     text = o.reason === 'cancelled' ? 'The run was stopped.' : 'The run failed.';
   }

@@ -187,6 +187,25 @@ describe('RunCard', () => {
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
   });
 
+  it('says there is no score, and why, when every task failed', () => {
+    const failed: RunResult = {
+      ...tau2,
+      scores: [
+        { name: 'correct', count: 0 },
+        { name: 'incorrect', count: 0 },
+      ],
+      graded: 0,
+      likely: null,
+      errors: ["AgentError('no answer')", "AgentError('no answer')"],
+    };
+    const shown = text(card(null, failed));
+    expect(shown).toContain('No score all 2 tasks failed');
+    expect(shown).toContain(
+      "All 2 tasks failed, so there is no score. The first said: AgentError('no answer')",
+    );
+    expect(shown).not.toContain('0 of 0');
+  });
+
   it('says how far a stopped run got, and gives no score', () => {
     const run = going(task(2, 1));
     run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
