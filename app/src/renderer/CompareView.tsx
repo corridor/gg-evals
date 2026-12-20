@@ -55,9 +55,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
       <BackButton label={backLabel} onBack={onBack} />
       <h1 className="question">
         <span className="question-line">
-          {pick('a', a, b)}
-          <span>against</span>
-          {pick('b', b, a)}
+          {pick('a', a, b)} <span>against</span> {pick('b', b, a)}
         </span>{' '}
         <span className="question-line">
           <span className="question-plain">

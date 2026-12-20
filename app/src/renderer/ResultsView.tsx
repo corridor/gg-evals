@@ -219,14 +219,14 @@ function PairHistory(
       />
       <h1 className="question">
         <span className="question-line">
-          <span>How has</span>
+          <span>How has</span>{' '}
           <span className="blank filled fixed">
             <span className="picker-label">{pair.agent}</span>
-          </span>
+          </span>{' '}
           <span>done</span>
         </span>{' '}
         <span className="question-line">
-          <span>on</span>
+          <span>on</span>{' '}
           <span className="blank filled fixed">
             <span className="picker-label">{title}</span>
           </span>
