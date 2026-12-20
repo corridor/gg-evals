@@ -82,7 +82,7 @@ Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Insp
 
 ## The desktop app
 
-A first version of the app is in `app/`. It shows the same steps in a window: choose your repository, add the agents it finds, pick an eval from the catalog, run it and see the score. It runs the command line above to do each one. To try it, with [Node](https://nodejs.org/) 22 and uv installed:
+A first version of the app is in `app/`. It shows the same steps in a window: choose your repository, add the agents it finds, pick an eval from the catalog, run it and see the score, and compare each agent's past runs. It runs the command line above to do each one. To try it, with [Node](https://nodejs.org/) 22 and uv installed:
 
 ```sh
 cd gg-evals/app

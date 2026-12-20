@@ -16,7 +16,7 @@ By default the app runs the engine in this repository with `uv run --project ../
 
 ## Point it at another engine
 
-Set `GG_EVAL_ENGINE` to the command to run instead. It's split on spaces, with quotes for parts that have spaces, and run without a shell. Use full paths: the engine doesn't run in the folder you start the app from.
+In development, set `GG_EVAL_ENGINE` to the command to run instead. A packaged app ignores it. It's split on spaces, with quotes for parts that have spaces, and run without a shell. Use full paths: the engine doesn't run in the folder you start the app from.
 
 To try the app without the real engine, use the fake one the tests use:
 
@@ -24,7 +24,9 @@ To try the app without the real engine, use the fake one the tests use:
 GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 npm start
 ```
 
-`test/fake-engine.mjs` lists the other settings it reads.
+`test/fake-engine.mjs` lists the other settings it reads. Its catalog and results have the real engine's shapes.
+
+The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. A run has no limit, and Cancel stops it.
 
 ## Checks
 

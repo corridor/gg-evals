@@ -20,6 +20,14 @@ export interface CallOptions<T> {
   graceMs?: number;
   /** How long to keep reading after the engine exits, while something it started holds its output open. */
   drainMs?: number;
+  /** Stops the engine if it hasn't answered by then. No limit when left out. */
+  timeoutMs?: number;
+}
+
+function duration(ms: number): string {
+  if (ms % 60_000 === 0) return ms === 60_000 ? '1 minute' : `${String(ms / 60_000)} minutes`;
+  const seconds = Math.round(ms / 1000);
+  return seconds === 1 ? '1 second' : `${String(seconds)} seconds`;
 }
 
 const MAX_STDOUT = 64 * 1024 * 1024;
@@ -96,15 +104,24 @@ export function callEngine<T>(
   });
 
   let cancelled = false;
+  let timedOut = false;
   let killTimer: NodeJS.Timeout | undefined;
   let drainTimer: NodeJS.Timeout | undefined;
+  let timeoutTimer: NodeJS.Timeout | undefined;
   const stopped = () => {
     clearTimeout(killTimer);
     clearTimeout(drainTimer);
-    finish({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+    clearTimeout(timeoutTimer);
+    if (timedOut && options.timeoutMs !== undefined) {
+      const error = `The engine didn't answer within ${duration(options.timeoutMs)}, so gg-eval stopped it.`;
+      finish({ ok: false, reason: 'engine', error });
+    } else {
+      finish({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+    }
   };
   const answer = (code: number | null, signal: NodeJS.Signals | null) => {
     clearTimeout(drainTimer);
+    clearTimeout(timeoutTimer);
     if (stdoutOverflow) {
       finish({ ok: false, reason: 'engine', error: "The engine's answer was too long to read." });
       return;
@@ -115,6 +132,7 @@ export function callEngine<T>(
   child.on('error', (err) => {
     clearTimeout(killTimer);
     clearTimeout(drainTimer);
+    clearTimeout(timeoutTimer);
     finish(startFailure(command, err));
   });
   // Something the engine started can outlive it and hold its output open, so 'close' may never come.
@@ -155,6 +173,12 @@ export function callEngine<T>(
     signalGroup(child, 'SIGKILL');
     if (child.exitCode !== null || child.signalCode !== null) stopped();
   };
+  if (options.timeoutMs !== undefined) {
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      cancel();
+    }, options.timeoutMs);
+  }
   return { done, cancel, kill };
 }
 

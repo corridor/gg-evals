@@ -68,6 +68,7 @@ export const engineArgs = {
   status: (): string[] => ['status', '--json'],
   catalog: (): string[] => ['catalog', '--json'],
   find: (repo: string): string[] => ['find', `--repo=${absolutePath(repo)}`, '--json'],
+  results: (repo: string): string[] => ['results', `--repo=${absolutePath(repo)}`, '--json'],
   add: (repo: string, names: unknown): string[] => [
     'add',
     `--repo=${absolutePath(repo)}`,

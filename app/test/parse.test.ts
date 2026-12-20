@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { parseCatalog, parseFind, parseRun, parseStatus, parseSuggest, ShapeError } from '../src/main/parse';
+import { parseCatalog, parseFind, parseResults, parseRun, parseStatus, parseSuggest, ShapeError } from '../src/main/parse';
 
 const run = {
   eval: 'simpleqa_verified',
   agent: 'research',
+  when: '2026-12-20T10:00:00+00:00',
   scores: { incorrect: 1, not_attempted: 1, correct: 3 },
   graded: 5,
+  likely: [0.23, 0.88],
   errors: [],
   grader: 'gg-login/claude',
   published_grader: 'openai/gpt-4.1-2025-04-14',
@@ -34,12 +36,33 @@ describe('parseRun', () => {
     ]);
   });
 
+  it('reads when and the likely range, which is null when nothing was graded', () => {
+    const r = parseRun(run);
+    expect(r.when).toBe('2026-12-20T10:00:00+00:00');
+    expect(r.likely).toEqual([0.23, 0.88]);
+    expect(parseRun({ ...run, likely: null }).likely).toBeNull();
+  });
+
+  it.each([[[0.9, 0.1]], [[0.2, 1.5]], [[0.2]], ['23% to 88%'], [[-0.1, 0.5]]])('refuses likely %j', (bad) => {
+    expect(() => parseRun({ ...run, likely: bad })).toThrow(/likely/);
+  });
+
   it('refuses the wrong types', () => {
+    expect(() => parseRun({ ...run, when: 1734688800 })).toThrow(/when/);
     expect(() => parseRun({ ...run, scores: [3, 1] })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, scores: { correct: '3' } })).toThrow(/scores.correct/);
     expect(() => parseRun({ ...run, graded: -1 })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, log: undefined })).toThrow(/log/);
     expect(() => parseRun(null)).toThrow(ShapeError);
+  });
+});
+
+describe('parseResults', () => {
+  it('reads a list of runs and names the one that is wrong', () => {
+    expect(parseResults([run, { ...run, agent: 'other' }]).map((r) => r.agent)).toEqual(['research', 'other']);
+    expect(parseResults([])).toEqual([]);
+    expect(() => parseResults([run, { ...run, when: null }])).toThrow(/results\[1\]\.when/);
+    expect(() => parseResults(run)).toThrow(ShapeError);
   });
 });
 
@@ -85,12 +108,13 @@ describe('parseCatalog', () => {
 describe('parseFind', () => {
   it('reads listed, new, out of reach and problems', () => {
     const f = parseFind({
-      listed: [{ name: 'a', type: 'langgraph', about: 'x' }],
+      listed: [{ name: 'a', type: 'langgraph', about: null }],
       new: [{ name: 'b', type: 'claude-code', about: 'y' }],
       out_of_reach: [{ file: 'f.py', line: 3, why: 'in a class' }],
       problems: ['p'],
     });
     expect(f.found[0]?.name).toBe('b');
+    expect(f.listed[0]?.about).toBeNull();
     expect(f.outOfReach[0]?.line).toBe(3);
   });
 

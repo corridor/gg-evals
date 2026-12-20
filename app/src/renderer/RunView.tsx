@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_TASKS, MAX_TASKS, type CatalogEntry, type RunResult, type TaskCount } from '../shared/api';
+import { DEFAULT_TASKS, FIRST_LOOK, MAX_TASKS, type CatalogEntry, type TaskCount } from '../shared/api';
 import type { RunChoice, SessionRun } from './App';
-import { api, CopyButton, Failure, formatCount, Message } from './ui';
-
-const FIRST_LOOK = 20;
+import { scoreText } from './format';
+import { RunDetails } from './RunDetails';
+import { api, Failure, formatCount, Message } from './ui';
 
 interface Props {
   repo: string | null;
@@ -203,8 +203,7 @@ function RunHeading({ run }: { run: SessionRun }) {
   const time = new Date(run.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   let summary = '';
   if (o?.ok) {
-    const correct = o.value.scores.find((s) => s.name === 'correct');
-    summary = correct ? `${String(correct.count)} of ${String(o.value.graded)} correct` : `${String(o.value.graded)} graded`;
+    summary = scoreText(o.value);
   } else if (o) {
     summary = o.reason === 'cancelled' ? 'Stopped' : 'Failed';
   }
@@ -231,88 +230,7 @@ function RunBody({ run }: { run: SessionRun }) {
           <pre className="plain">{o.warning}</pre>
         </Message>
       )}
-      <Result result={o.value} />
+      <RunDetails result={o.value} />
     </>
-  );
-}
-
-const label = (name: string): string => name.replaceAll('_', ' ');
-
-function Result({ result: r }: { result: RunResult }) {
-  return (
-    <div className="result-body">
-      <div className="scores">
-        {r.scores.map((s) => (
-          <div key={s.name} className={`score${s.name === 'correct' ? ' score-main' : ''}`}>
-            <span className="score-count">{formatCount(s.count)}</span>
-            <span className="score-label">{label(s.name)}</span>
-          </div>
-        ))}
-        <div className="score">
-          <span className="score-count">{formatCount(r.graded)}</span>
-          <span className="score-label">graded</span>
-        </div>
-      </div>
-      {r.graded < FIRST_LOOK && (
-        <p className="muted small-text">Fewer than {FIRST_LOOK} tasks is only a first look.</p>
-      )}
-
-      <dl className="facts">
-        <dt>Grader</dt>
-        <dd>
-          <code>{r.grader}</code>
-        </dd>
-        {r.publishedGrader && r.publishedGrader !== r.grader && (
-          <>
-            <dt>Published grader</dt>
-            <dd>
-              <code>{r.publishedGrader}</code>
-              <span className="muted"> — to compare with the published results, grade with it from the command line.</span>
-            </dd>
-          </>
-        )}
-        <dt>Tokens</dt>
-        <dd>
-          Agent {r.agentTokens === null ? 'not reported' : formatCount(r.agentTokens)}, grader{' '}
-          {formatCount(r.graderTokens)}
-        </dd>
-        {r.fullRunTokens !== null && (
-          <>
-            <dt>All {formatCount(r.evalTasks)} tasks</dt>
-            <dd>
-              About {formatCount(r.fullRunTokens)} tokens{r.agentTokens === null ? ' for grading' : ''}
-            </dd>
-          </>
-        )}
-        <dt>Log</dt>
-        <dd className="log">
-          <code className="path">{r.log}</code>
-          <span className="log-actions">
-            <CopyButton text={r.log} />
-            <button type="button" className="small" onClick={() => void api.showLog(r.log)}>
-              Show in folder
-            </button>
-          </span>
-        </dd>
-      </dl>
-
-      {r.note && <p>{r.note}</p>}
-
-      {r.errors.length > 0 && (
-        <Message tone="warning">
-          <p>
-            {r.errors.length} {r.errors.length === 1 ? 'task' : 'tasks'} failed and {r.errors.length === 1 ? 'was' : 'were'}{' '}
-            not graded.
-          </p>
-          <ul className="errors">
-            {r.errors.map((e, i) => (
-              <li key={i}>
-                <pre className="plain">{e}</pre>
-              </li>
-            ))}
-          </ul>
-        </Message>
-      )}
-    </div>
   );
 }

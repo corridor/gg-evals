@@ -38,6 +38,18 @@ describe('resolveEngine', () => {
     expect(cmd.viaUv).toBe(false);
   });
 
+  it('ignores GG_EVAL_ENGINE in a packaged app', () => {
+    const cmd = resolveEngine(
+      setup({
+        packaged: true,
+        env: { PATH: '/usr/bin', GG_EVAL_ENGINE: '/tmp/evil' },
+        isExecutable: (f) => f === '/usr/bin/uv',
+      }),
+    );
+    expect(cmd.file).toBe('/usr/bin/uv');
+    expect(cmd.viaUv).toBe(true);
+  });
+
   it('runs the repository engine with uv in development', () => {
     const cmd = resolveEngine(setup({ isExecutable: (f) => f === '/opt/homebrew/bin/uv' }));
     expect(cmd.file).toBe('/opt/homebrew/bin/uv');

@@ -634,3 +634,67 @@ summary {
 .dot-off {
   background: var(--muted);
 }
+
+/* Results */
+
+.grid-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.results-grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.results-grid th,
+.results-grid td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.results-grid tbody tr:last-child th,
+.results-grid tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.results-grid thead th {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.results-grid tbody th {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-width: 130px;
+  text-align: left;
+  padding: 6px 8px;
+}
+
+.cell.selected {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+.cell-score {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-line {
+  color: var(--muted);
+  font-size: 12px;
+}

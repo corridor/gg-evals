@@ -23,7 +23,8 @@ export interface CatalogEntry {
 export interface FoundAgent {
   name: string;
   type: string;
-  about: string;
+  /** For a saved agent, the person's own description, if they wrote one. */
+  about: string | null;
 }
 
 export interface OutOfReach {
@@ -48,7 +49,8 @@ export interface Suggestion {
 
 export interface SuggestResult {
   profile: string;
-  model: string | null;
+  model: string;
+  /** Repository-relative paths of the files the model was shown. */
   read: string[];
   suggestions: Suggestion[];
 }
@@ -61,9 +63,13 @@ export interface Score {
 export interface RunResult {
   evalId: string;
   agent: string;
+  /** When the run started, in ISO 8601. */
+  when: string;
   /** In the engine's order, with `correct` first. */
   scores: Score[];
   graded: number;
+  /** The range, as fractions, that the share correct on the whole eval is likely in. Null when nothing was graded. */
+  likely: [number, number] | null;
   errors: string[];
   grader: string;
   publishedGrader: string | null;
@@ -94,6 +100,10 @@ export interface GgEvalApi {
   add(repo: string, names: string[]): Promise<Outcome<null>>;
   suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
   run(repo: string, evalId: string, agent: string, tasks: TaskCount): Promise<Outcome<RunResult>>;
+  /** Past runs in the repository, newest first. */
+  results(repo: string): Promise<Outcome<RunResult[]>>;
+  /** Stops the finds, suggestions and result reads still running for a repository the person left. */
+  leaveRepo(repo: string): Promise<void>;
   cancelRun(): Promise<void>;
   copyText(text: string): Promise<void>;
   openLink(url: string): Promise<void>;
@@ -102,4 +112,6 @@ export interface GgEvalApi {
 
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';
 export const DEFAULT_TASKS = 5;
+/** Fewer graded tasks than this is only a first look. */
+export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;

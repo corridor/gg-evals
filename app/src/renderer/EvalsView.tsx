@@ -157,7 +157,13 @@ function Suggest({ agents, agent, onAgent, suggestions, onSuggest, onRun, hasRep
           )}
         </div>
       )}
-      {asking && <Loading>Reading the agent&apos;s code and the catalog…</Loading>}
+      {agent && !suggestions && !asking && (
+        <p className="muted small-text">
+          Suggest shows up to 8 of this agent&apos;s files, such as its code and README, to your Claude Code or Codex
+          through gg-login, which then says which evals fit.
+        </p>
+      )}
+      {asking && <Loading>Your Claude Code or Codex is reading the agent…</Loading>}
       {!asking && suggestions && !suggestions.ok && <Failure outcome={suggestions} />}
       {!asking && suggestions?.ok && <Suggestions result={suggestions.value} onRun={onRun} />}
     </div>
@@ -169,19 +175,22 @@ function Suggestions({ result, onRun }: { result: SuggestResult; onRun: (evalId:
     <div className="suggestions">
       <h3>What the agent does</h3>
       <p className="profile">{result.profile}</p>
-      <details>
-        <summary className="muted small-text">
-          {result.model ? `Written by ${result.model} from ` : 'From '}
-          {result.read.length} {result.read.length === 1 ? 'file' : 'files'}
-        </summary>
-        <ul className="files">
-          {result.read.map((f) => (
-            <li key={f}>
-              <code className="path">{f}</code>
-            </li>
-          ))}
-        </ul>
-      </details>
+      <p className="muted small-text">
+        {result.read.length === 0 ? (
+          <>Written by {result.model} from the agent&apos;s description (about) in gg-eval.yaml.</>
+        ) : (
+          <>
+            Written by {result.model}, which read{' '}
+            {result.read.map((f, i) => (
+              <span key={f}>
+                {i > 0 && ', '}
+                <code className="path">{f}</code>
+              </span>
+            ))}
+            .
+          </>
+        )}
+      </p>
       <h3>Evals that fit</h3>
       {result.suggestions.length === 0 && <p className="muted">None in the catalog fits this agent.</p>}
       <ul className="rows">

@@ -3,11 +3,12 @@ import type { CatalogEntry, FindResult, Outcome, RunResult, Status, SuggestResul
 import { AgentsView } from './AgentsView';
 import { EvalsView } from './EvalsView';
 import { RepoBar } from './RepoBar';
+import { ResultsView } from './ResultsView';
 import { RunView } from './RunView';
 import { StatusLine } from './StatusLine';
 import { api } from './ui';
 
-export type Section = 'agents' | 'evals' | 'run';
+export type Section = 'agents' | 'evals' | 'run' | 'results';
 
 export interface SessionRun {
   id: number;
@@ -29,6 +30,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'agents', label: 'Agents' },
   { id: 'evals', label: 'Evals' },
   { id: 'run', label: 'Run' },
+  { id: 'results', label: 'Results' },
 ];
 
 let nextRunId = 1;
@@ -44,6 +46,7 @@ export function App() {
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [runs, setRuns] = useState<SessionRun[]>([]);
+  const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   // Answers about a repository that is no longer open are dropped.
   const openFolder = useRef<string | null>(null);
 
@@ -66,16 +69,26 @@ export function App() {
     });
   }, []);
 
+  const loadResults = useCallback((folder: string) => {
+    setResults(null);
+    void api.results(folder).then((outcome) => {
+      if (openFolder.current === folder) setResults(outcome);
+    });
+  }, []);
+
   const openRepo = useCallback(
     (folder: string) => {
+      const left = openFolder.current;
+      if (left !== null && left !== folder) void api.leaveRepo(left);
       openFolder.current = folder;
       setRepo(folder);
       setFound(null);
       setSuggestions({});
       setChoice({ agent: null, evalId: null });
       find(folder);
+      loadResults(folder);
     },
-    [find],
+    [find, loadResults],
   );
 
   useEffect(() => {
@@ -118,6 +131,7 @@ export function App() {
       .catch((err: unknown): Outcome<RunResult> => ({ ok: false, reason: 'engine', error: String(err) }))
       .then((outcome) => {
         setRuns((list) => list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)));
+        if (outcome.ok && openFolder.current === repo) loadResults(repo);
       });
   };
 
@@ -203,6 +217,17 @@ export function App() {
               goRun({ evalId });
             }}
             hasRepo={repo !== null}
+          />
+        )}
+        {section === 'results' && (
+          <ResultsView
+            hasRepo={repo !== null}
+            results={results}
+            agents={listed.map((a) => a.name)}
+            catalog={catalog?.ok ? catalog.value : []}
+            onReload={() => {
+              if (repo) loadResults(repo);
+            }}
           />
         )}
         {section === 'run' && (

@@ -8,6 +8,7 @@ describe('engineArgs', () => {
     expect(engineArgs.status()).toEqual(['status', '--json']);
     expect(engineArgs.catalog()).toEqual(['catalog', '--json']);
     expect(engineArgs.find(repo)).toEqual(['find', `--repo=${repo}`, '--json']);
+    expect(engineArgs.results(repo)).toEqual(['results', `--repo=${repo}`, '--json']);
     expect(engineArgs.add(repo, ['research', 'claude-code'])).toEqual([
       'add',
       `--repo=${repo}`,

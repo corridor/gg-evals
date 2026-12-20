@@ -8,7 +8,7 @@
 // FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
 // FAKE_ENGINE_DELAY_MS: how long `run` and `suggest` take (default 0)
-// FAKE_ENGINE_STATE: a file that remembers the agents `add` saved, so `find` lists them
+// FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN=off: report gg-login as not running
 
 import { spawn } from 'node:child_process';
@@ -30,64 +30,148 @@ const repo = option('repo') ?? process.cwd();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const print = (doc) => process.stdout.write(JSON.stringify(doc, null, 2) + '\n');
 
-function saved() {
+function state() {
   try {
-    return JSON.parse(fs.readFileSync(env.FAKE_ENGINE_STATE, 'utf8'));
+    const s = JSON.parse(fs.readFileSync(env.FAKE_ENGINE_STATE, 'utf8'));
+    return { saved: s.saved ?? [], runs: s.runs ?? [] };
   } catch {
-    return [];
+    return { saved: [], runs: [] };
   }
 }
 
+function keep(next) {
+  if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
+}
+
 const found = [
-  { name: 'research', type: 'langgraph', about: 'langgraph.json: research' },
-  { name: 'support', type: 'langgraph', about: 'apps/support/agent.py:graph' },
-  { name: 'claude-code', type: 'claude-code', about: 'CLAUDE.md and .claude/' },
+  { name: 'research', type: 'langgraph', about: 'LangGraph, research in langgraph.json' },
+  { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
+  { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
 ];
 
+// Four entries as the real catalog has them.
 const catalog = [
   {
-    id: 'simpleqa_verified',
-    title: 'SimpleQA Verified',
-    description: 'Short factual questions with one right answer. Tests whether an agent knows facts or says it does not know.',
-    source: 'https://github.com/UKGovernmentBEIS/inspect_evals',
-    tasks: 1000,
-    kind: 'question',
-    needs: ['web'],
-    tags: ['facts', 'research'],
-    licenses: ['MIT', 'CC-BY-4.0'],
-    cant_run: null,
-    published_grader: 'openai/gpt-4.1-2025-04-14',
-    note: null,
+    "id": "simpleqa_verified",
+    "title": "SimpleQA Verified",
+    "description": "Short factual questions. Does the agent answer correctly, or say it doesn't know?",
+    "tasks": 1000,
+    "kind": "question",
+    "needs": [],
+    "tags": [
+      "knowledge"
+    ],
+    "source": "https://huggingface.co/datasets/google/simpleqa-verified",
+    "published_grader": "openai/gpt-4.1-2025-04-14",
+    "note": "SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.",
+    "licenses": [
+      "MIT"
+    ],
+    "cant_run": null
   },
   {
-    id: 'bfcl',
-    title: 'Berkeley Function Calling',
-    description: 'Calls to tools described in JSON. Tests whether an agent picks the right tool and arguments.',
-    source: 'https://github.com/ShishirPatil/gorilla',
-    tasks: 2000,
-    kind: 'tools',
-    needs: [],
-    tags: ['tools'],
-    licenses: ['Apache-2.0'],
-    cant_run: null,
-    published_grader: null,
-    note: 'Graded by matching the calls, so no grader model is used.',
+    "id": "browse_comp",
+    "title": "BrowseComp",
+    "description": "Hard questions that take persistent web research to answer.",
+    "tasks": 1266,
+    "kind": "question",
+    "needs": [
+      "web"
+    ],
+    "tags": [
+      "research"
+    ],
+    "source": "https://github.com/openai/simple-evals",
+    "published_grader": "openai/gpt-4.1-2025-04-14",
+    "note": "BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.",
+    "licenses": [
+      "MIT"
+    ],
+    "cant_run": null
   },
   {
-    id: 'swe_bench_verified',
-    title: 'SWE-bench Verified',
-    description: 'Real GitHub issues to fix in Python repositories. Tests whether an agent can change code so tests pass.',
-    source: 'https://github.com/SWE-bench/SWE-bench',
-    tasks: 500,
-    kind: 'container',
-    needs: ['docker'],
-    tags: ['coding'],
-    licenses: ['MIT'],
-    cant_run: "Needs Docker containers, which gg-eval can't run yet.",
-    published_grader: null,
-    note: null,
+    "id": "tau2_retail",
+    "title": "\u03c4\u00b2-bench retail",
+    "description": "Customer service for a shop, following a written policy over many turns with a simulated customer.",
+    "tasks": 114,
+    "kind": "tools",
+    "needs": [],
+    "tags": [
+      "customer-service",
+      "tool-calling"
+    ],
+    "source": "https://github.com/sierra-research/tau2-bench",
+    "published_grader": null,
+    "note": null,
+    "licenses": [
+      "MIT"
+    ],
+    "cant_run": "gg-eval can't run it yet"
   },
+  {
+    "id": "terminal_bench_2",
+    "title": "Terminal-Bench 2.0",
+    "description": "Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.",
+    "tasks": 89,
+    "kind": "container",
+    "needs": [
+      "docker"
+    ],
+    "tags": [
+      "coding",
+      "terminal"
+    ],
+    "source": "https://github.com/harbor-framework/terminal-bench-2",
+    "published_grader": null,
+    "note": null,
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "cant_run": "gg-eval can't run it yet"
+  }
 ];
+
+// The engine's own Wilson interval at 95%.
+function likely(correct, graded) {
+  if (!graded) return null;
+  const z = 1.96;
+  const share = correct / graded;
+  const middle = share + (z * z) / (2 * graded);
+  const spread = z * Math.sqrt((share * (1 - share)) / graded + (z * z) / (4 * graded * graded));
+  return [Math.max(0, (middle - spread) / (1 + (z * z) / graded)), Math.min(1, (middle + spread) / (1 + (z * z) / graded))];
+}
+
+const tasksOf = (evalId) => catalog.find((e) => e.id === evalId)?.tasks ?? 1000;
+
+function result({ evalId, agent, when, correct, incorrect, notAttempted, errors = [] }) {
+  const graded = correct + incorrect + notAttempted;
+  return {
+    eval: evalId,
+    agent,
+    when,
+    scores: { correct, incorrect, not_attempted: notAttempted },
+    graded,
+    likely: likely(correct, graded),
+    errors,
+    grader: 'gg-login/claude-sonnet-5-5',
+    published_grader: 'openai/gpt-4.1-2025-04-14',
+    note: 'Graded by another model than the published results, so the scores may differ a little.',
+    agent_tokens: 2568 * graded,
+    grader_tokens: 26214 * graded,
+    full_run_tokens: errors.length || graded >= tasksOf(evalId) ? null : 28_782 * tasksOf(evalId),
+    eval_tasks: tasksOf(evalId),
+    log: path.join(repo, '.gg-eval', 'logs', `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`),
+  };
+}
+
+// Runs from before this session, newest first.
+const history = [
+  result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-18T15:20:00+00:00', correct: 12, incorrect: 6, notAttempted: 2 }),
+  result({ evalId: 'browse_comp', agent: 'research', when: '2026-12-17T10:05:00+00:00', correct: 1, incorrect: 4, notAttempted: 0, errors: ['Task 3: the agent timed out after 600 s.'] }),
+  result({ evalId: 'simpleqa_verified', agent: 'research', when: '2026-12-16T09:00:00+00:00', correct: 2, incorrect: 2, notAttempted: 1 }),
+  result({ evalId: 'simpleqa_verified', agent: 'old-bot', when: '2026-11-30T12:00:00+00:00', correct: 3, incorrect: 2, notAttempted: 0 }),
+];
+
 
 async function answer() {
   switch (command) {
@@ -97,15 +181,16 @@ async function answer() {
         gg_login: {
           running: env.FAKE_GG_LOGIN !== 'off',
           clis: env.FAKE_GG_LOGIN === 'off' ? [] : ['claude', 'codex'],
-          start: 'curl -fsSL https://example.invalid/gg-login.js | node - start',
+          start: 'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -',
         },
       });
     case 'catalog':
       return print(catalog);
     case 'find': {
-      const names = new Set(saved());
+      const names = new Set(state().saved);
       return print({
-        listed: found.filter((a) => names.has(a.name)),
+        // `about` of a saved agent is the person's own description, which they rarely write.
+        listed: found.filter((a) => names.has(a.name)).map((a) => ({ ...a, about: null })),
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [
           { file: 'apps/triage/graph.py', line: 42, why: 'Built inside a class, so it needs a function that returns it.' },
@@ -113,11 +198,13 @@ async function answer() {
         problems: ['langgraph.json names a graph "old", but apps/old/graph.py has no variable "graph".'],
       });
     }
-    case 'add':
-      if (env.FAKE_ENGINE_STATE) {
-        fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify([...new Set([...saved(), ...positional])]));
-      }
+    case 'add': {
+      const s = state();
+      keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
       return;
+    }
+    case 'results':
+      return print([...state().runs, ...history]);
     case 'suggest':
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
@@ -136,25 +223,20 @@ async function answer() {
       });
     case 'run': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
-      const full = options.includes('--full');
-      const graded = full ? 1000 : Number(option('limit') ?? 5);
+      const graded = options.includes('--full') ? tasksOf(positional[0]) : Number(option('limit') ?? 5);
       const correct = Math.ceil(graded * 0.6);
       const incorrect = Math.floor((graded - correct) / 2);
-      return print({
-        eval: positional[0],
+      const run = result({
+        evalId: positional[0],
         agent: option('agent'),
-        scores: { correct, incorrect, not_attempted: graded - correct - incorrect },
-        graded,
-        errors: [],
-        grader: 'gg-login/claude-sonnet-5-5',
-        published_grader: 'openai/gpt-4.1-2025-04-14',
-        note: 'Graded by another model than the published results, so the scores may differ a little.',
-        agent_tokens: 12840,
-        grader_tokens: 131072,
-        full_run_tokens: full ? null : 28_782_400,
-        eval_tasks: 1000,
-        log: path.join(repo, '.gg-eval', 'logs', '2026-12-20T10-00-00_simpleqa-verified.eval'),
+        when: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'),
+        correct,
+        incorrect,
+        notAttempted: graded - correct - incorrect,
       });
+      const s = state();
+      keep({ ...s, runs: [run, ...s.runs] });
+      return print(run);
     }
     default:
       process.stderr.write(`No such command: ${command}\n`);

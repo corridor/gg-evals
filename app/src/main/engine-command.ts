@@ -90,7 +90,8 @@ export function findUv(setup: EngineSetup, env: NodeJS.ProcessEnv): string | nul
 
 export function resolveEngine(setup: EngineSetup): EngineCommand {
   const env = widenPath(setup.env, setup.platform, setup.home);
-  const override = setup.env.GG_EVAL_ENGINE?.trim();
+  // Only in development: in a packaged app it would let an environment variable run any program as the app.
+  const override = setup.packaged ? undefined : setup.env.GG_EVAL_ENGINE?.trim();
   if (override) {
     const [file, ...args] = splitCommand(override);
     if (file === undefined) throw new Error('GG_EVAL_ENGINE is empty.');

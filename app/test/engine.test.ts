@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { engineArgs } from '../src/main/args';
 import { callEngine, interpret, UV_MISSING } from '../src/main/engine';
 import type { EngineCommand } from '../src/main/engine-command';
-import { parseCatalog, parseFind, parseRun, parseStatus } from '../src/main/parse';
+import { parseCatalog, parseFind, parseResults, parseRun, parseStatus } from '../src/main/parse';
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -55,7 +55,17 @@ describe('callEngine', () => {
     const out = await callEngine(engine({ FAKE_ENGINE_ARGV: argvFile }), args, { cwd: dir, parse: parseRun }).done;
     expect(JSON.parse(fs.readFileSync(argvFile, 'utf8'))).toEqual(args);
     expect(out.ok && out.value.graded).toBe(3);
-    expect(out.ok && out.value.log).toBe(path.join(repo, '.gg-eval', 'logs', '2026-12-20T10-00-00_simpleqa-verified.eval'));
+    expect(out.ok && out.value.log.startsWith(path.join(repo, '.gg-eval', 'logs'))).toBe(true);
+  });
+
+  it('reads past results, and the run it just made among them', async () => {
+    const state = path.join(dir, 'state.json');
+    const e = engine({ FAKE_ENGINE_STATE: state });
+    await callEngine(e, engineArgs.run('/repo', 'browse_comp', 'support', 2), { cwd: dir, parse: parseRun }).done;
+    const out = await callEngine(e, engineArgs.results('/repo'), { cwd: dir, parse: parseResults }).done;
+    expect(out.ok && out.value[0]?.agent).toBe('support');
+    expect(out.ok && out.value[0]?.likely?.length).toBe(2);
+    expect(out.ok && out.value.length).toBeGreaterThan(1);
   });
 
   it('shows the plain-text message when the engine fails', async () => {
@@ -110,7 +120,7 @@ describe('callEngine', () => {
       cwd: dir,
     }).done;
     expect(out).toEqual({ ok: true, value: null });
-    expect(JSON.parse(fs.readFileSync(state, 'utf8'))).toEqual(['research']);
+    expect((JSON.parse(fs.readFileSync(state, 'utf8')) as { saved: string[] }).saved).toEqual(['research']);
   });
 
   it('reports a missing uv with the install link', async () => {
@@ -219,6 +229,22 @@ describe('callEngine', () => {
     c.cancel();
     expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
     await until(() => !alive(child), 3000);
+  });
+
+  it.skipIf(process.platform === 'win32')('stops an engine that takes too long, with a plain error', async () => {
+    const pids = path.join(dir, 'pids.json');
+    const c = callEngine(engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }), engineArgs.catalog(), {
+      cwd: dir,
+      parse: parseCatalog,
+      timeoutMs: 1000,
+    });
+    expect(await c.done).toEqual({
+      ok: false,
+      reason: 'engine',
+      error: "The engine didn't answer within 1 second, so gg-eval stopped it.",
+    });
+    const [enginePid, child] = JSON.parse(fs.readFileSync(pids, 'utf8')) as [number, number];
+    await until(() => !alive(enginePid) && !alive(child), 3000);
   });
 
   it('does nothing when cancelled after it finished', async () => {

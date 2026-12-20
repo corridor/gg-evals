@@ -9,6 +9,8 @@ export const CHANNELS = {
   add: 'gg-eval:add',
   suggest: 'gg-eval:suggest',
   run: 'gg-eval:run',
+  results: 'gg-eval:results',
+  leaveRepo: 'gg-eval:leave-repo',
   cancelRun: 'gg-eval:cancel-run',
   copyText: 'gg-eval:copy-text',
   openLink: 'gg-eval:open-link',
