@@ -102,6 +102,51 @@ def add(
 
 
 @app.command()
+def suggest(
+    agent: Annotated[str, typer.Argument(metavar="AGENT", help="The agent's name in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+    model: Annotated[
+        str | None,
+        typer.Option(
+            help="The model that reads the agent. Without it, your Claude Code or Codex does, through gg-login."
+        ),
+    ] = None,
+    again: Annotated[
+        bool, typer.Option("--again", help="Ask the model again, not use what it said last time.")
+    ] = False,
+) -> None:
+    """Suggest evals for one of your agents. A model reads the agent's files to do it."""
+    from gg_eval.agents import AGENTS_FILE, AgentError, load_agent
+    from gg_eval.gg_login import GgLoginError
+    from gg_eval.store import StoreError
+    from gg_eval.suggest import SuggestError
+    from gg_eval.suggest import suggest as suggest_evals
+
+    try:
+        found = suggest_evals(repo.resolve(), load_agent(repo.resolve(), agent), model=model, again=again)
+    except (AgentError, GgLoginError, StoreError, SuggestError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+
+    typer.echo(f"{found.profile}\n")
+    same_repo = "" if repo == Path(".") else f" --repo {repo}"
+    can_run = [s for s in found.suggestions if not s.cant_run]
+    for s in can_run:
+        typer.echo(f"{s.eval.title}: {s.reason}")
+        typer.echo(f"  gg-eval run {s.eval.id} --agent {agent}{same_repo}\n")
+    if not can_run:
+        typer.echo("None of the evals that gg-eval can run fits this agent.\n")
+    if cant_run := [s for s in found.suggestions if s.cant_run]:
+        typer.echo("These fit too, but can't be run:")
+        for s in cant_run:
+            typer.echo(f"  {s.eval.title}: {s.reason} ({s.cant_run})")
+        typer.echo("")
+    read = ", ".join(found.read) if found.read else f"`about` in {AGENTS_FILE}"
+    typer.echo(f"Suggested by {found.model}, which read {read}.", err=True)
+    typer.echo(f"If it has the agent wrong, say what it's for under `about` in {AGENTS_FILE}.", err=True)
+
+
+@app.command()
 def run(
     eval_id: Annotated[str, typer.Argument(metavar="EVAL", help="An eval from `gg-eval catalog`.")],
     agent: Annotated[str, typer.Option(help="The agent's name in gg-eval.yaml.")],
@@ -126,12 +171,13 @@ def run(
     from gg_eval.gg_login import GgLoginError
     from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
+    from gg_eval.store import StoreError
 
     try:
         result = run_eval(
             eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit or DEFAULT_LIMIT
         )
-    except (AgentError, GgLoginError, RunError, ValidationError) as err:
+    except (AgentError, GgLoginError, RunError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
