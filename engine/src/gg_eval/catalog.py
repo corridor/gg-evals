@@ -5,7 +5,7 @@ from importlib.resources import files
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, HttpUrl, StringConstraints, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter, UrlConstraints
 
 OPEN_LICENSES = frozenset({"Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0", "MIT"})
 
@@ -20,6 +20,23 @@ class License(BaseModel):
     spdx: str
     url: HttpUrl
     checked: date
+
+
+class Published(BaseModel):
+    """A score someone else published for the eval, read from its source on `read_on`."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    who: str = Field(min_length=1, max_length=80)
+    """The model or agent as the source names it."""
+    score: float = Field(ge=0, le=1)
+    """Correct over graded tasks, the measure gg-eval reports for the eval."""
+    setup: str = Field(min_length=1, max_length=80)
+    """What the score was made with, in a short phrase of our own."""
+    source: Annotated[HttpUrl, UrlConstraints(allowed_schemes=["https"])]
+    read_on: date
+    also: str | None = Field(default=None, min_length=1, max_length=60)
+    """A second number the source ranks by, such as `F1 55.6`."""
 
 
 class Eval(BaseModel):
@@ -46,6 +63,10 @@ class Eval(BaseModel):
     """The model that played the customer in the published results, when the eval has one."""
     note: str | None = None
     """What someone needs to know to read a score. Shown after each run."""
+    published: tuple[Published, ...] = ()
+    """Scores others have published for this eval, best first."""
+    published_note: str | None = Field(default=None, max_length=300)
+    """A sentence of caution about comparing with `published`, shown once for the eval."""
 
     @property
     def blocked(self) -> str | None:
