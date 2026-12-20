@@ -669,3 +669,151 @@ button.blank.filled.other[aria-expanded="true"] {
     grid-column: 4;
   }
 }
+
+/* Task by task. */
+
+.task-compare {
+  margin: 30px 28px 6px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.compare-section {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+}
+
+.compare-shared {
+  max-width: 640px;
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.task-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0 0;
+}
+
+.task-counts div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--sunken);
+}
+
+.task-counts dt {
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.task-counts dd {
+  margin: 0;
+  font-size: 34px;
+}
+
+/* The two runs' own colours, as on their lanes. */
+.task-counts .a {
+  box-shadow: inset 0 3px 0 var(--mark);
+}
+
+.task-counts .b {
+  box-shadow: inset 0 3px 0 var(--solid);
+}
+
+.task-diff-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 24px 0 6px;
+  font-size: 15px;
+}
+
+.task-diff-title .muted {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.task-diff {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.task-diff th,
+.task-diff td {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.task-diff thead th {
+  border-top: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.task-diff tbody th {
+  width: 40%;
+  overflow-wrap: anywhere;
+}
+
+.task-diff code {
+  font-size: 13px;
+}
+
+.outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+}
+
+.outcome::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.outcome.correct {
+  color: var(--ink);
+}
+
+.outcome.correct::before {
+  background: var(--mark);
+}
+
+.outcome.incorrect::before {
+  background: var(--wrong);
+}
+
+.outcome.error::before {
+  border: 1.5px solid var(--ink-3);
+  background: transparent;
+}
+
+.task-diff-more {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+@container (max-width: 640px) {
+  .task-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

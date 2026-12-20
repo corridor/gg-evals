@@ -48,6 +48,7 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
     graderTokens: 0,
     userTokens: null,
     fullRunTokens: null,
+    tasks: null,
     evalTasks: 1000,
     log: '/l',
   };

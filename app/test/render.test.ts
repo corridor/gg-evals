@@ -43,6 +43,7 @@ const tau2: RunResult = {
   graderTokens: null,
   userTokens: 209365,
   fullRunTokens: 4773522,
+  tasks: null,
   evalTasks: 114,
   log: '/repo/.gg-eval/logs/x.eval',
 };
@@ -494,5 +495,65 @@ describe('findings from the review of the screens for results', () => {
     );
     expect(shown).toContain('No score 1 failed, 2 not graded');
     expect(shown).not.toContain('its one task failed');
+  });
+});
+
+describe('CompareView task by task', () => {
+  const page = (a: RunResult, b: RunResult) =>
+    text(
+      renderToStaticMarkup(
+        createElement(CompareView, {
+          a,
+          b,
+          runs: [a, b],
+          entry,
+          onPick: () => {},
+          onBack: () => {},
+          backLabel: 'Every run',
+          onOpenRun: () => {},
+        }),
+      ),
+    );
+  const other: RunResult = { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' };
+
+  it('counts and lists the tasks they ended differently, by id', () => {
+    const shown = page(
+      {
+        ...tau2,
+        tasks: [
+          { id: '17', outcome: 'correct', epoch: null },
+          { id: '4', outcome: 'incorrect', epoch: null },
+        ],
+      },
+      {
+        ...other,
+        tasks: [
+          { id: '17', outcome: 'correct', epoch: null },
+          { id: '4', outcome: 'error', epoch: null },
+        ],
+      },
+    );
+    expect(shown).toContain('Both ran the same 2 tasks.');
+    expect(shown).toMatch(/Both right 1 Only support right 0 Only billing right 0 Neither right 1/);
+    expect(shown).toContain('Where they differ 1 of 2 tasks');
+    expect(shown).toMatch(/Task support billing 4 wrong failed/);
+  });
+
+  it("says plainly when a run doesn't record its tasks", () => {
+    const html = renderToStaticMarkup(
+      createElement(CompareView, {
+        a: { ...tau2, tasks: [{ id: '1', outcome: 'correct', epoch: null }] },
+        b: other,
+        runs: [],
+        entry,
+        onPick: () => {},
+        onBack: () => {},
+        backLabel: 'Every run',
+        onOpenRun: () => {},
+      }),
+    );
+    expect(text(html)).toContain('There are no tasks recorded for billing');
+    expect(html).not.toMatch(/role="alert"|message-error/);
+    expect(html).not.toContain('task-counts');
   });
 });

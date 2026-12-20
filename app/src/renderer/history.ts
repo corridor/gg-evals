@@ -1,4 +1,10 @@
-import type { CatalogEntry, FoundAgent, RunResult } from '../shared/api';
+import type {
+  CatalogEntry,
+  FoundAgent,
+  RunResult,
+  TaskOutcome,
+  TaskOutcomeName,
+} from '../shared/api';
 import { percent, share, shortDate } from './format';
 import { resultCounts } from './task-tiles';
 
@@ -196,3 +202,77 @@ export const stillThere = (picked: string[], runs: RunResult[]): string[] =>
 
 /** The run to set against another agent's: the one checked last, or else the newest. */
 export const compareFrom = (picked: string[], newest: string): string => picked.at(-1) ?? newest;
+
+/** A task both runs ran whose outcomes differ. */
+export interface TaskDifference {
+  id: string;
+  epoch: number | null;
+  a: TaskOutcomeName;
+  b: TaskOutcomeName;
+}
+
+/** Two runs task by task, over the tasks both ran. */
+export interface TaskComparison {
+  /** Tasks both ran, matched by id and epoch. */
+  shared: number;
+  bothRight: number;
+  onlyA: number;
+  onlyB: number;
+  neither: number;
+  /** In the first run's order. */
+  differ: TaskDifference[];
+}
+
+const taskKey = (t: TaskOutcome): string => JSON.stringify([t.id, t.epoch]);
+
+/** Null when either run doesn't record its tasks. */
+export function compareTasks(a: RunResult, b: RunResult): TaskComparison | null {
+  if (a.tasks === null || b.tasks === null) return null;
+  const other = new Map(b.tasks.map((t) => [taskKey(t), t.outcome]));
+  const c: TaskComparison = { shared: 0, bothRight: 0, onlyA: 0, onlyB: 0, neither: 0, differ: [] };
+  for (const t of a.tasks) {
+    const theirs = other.get(taskKey(t));
+    if (theirs === undefined) continue;
+    c.shared += 1;
+    const [rightA, rightB] = [t.outcome === 'correct', theirs === 'correct'];
+    if (rightA && rightB) c.bothRight += 1;
+    else if (rightA) c.onlyA += 1;
+    else if (rightB) c.onlyB += 1;
+    else c.neither += 1;
+    if (t.outcome !== theirs) c.differ.push({ id: t.id, epoch: t.epoch, a: t.outcome, b: theirs });
+  }
+  return c;
+}
+
+const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
+  correct: 'correct',
+  incorrect: 'wrong',
+  not_attempted: 'not attempted',
+  error: 'failed',
+  not_graded: 'not graded',
+};
+
+export const outcomeName = (o: TaskOutcomeName): string => OUTCOME_NAMES[o];
+
+/**
+ * What the two runs share, in a sentence: all of the smaller one's tasks, as a run of fewer tasks takes the first of
+ * the same order, or only some, or none. Null when either doesn't record its tasks.
+ */
+export function sharedText(a: RunResult, b: RunResult, names: [string, string]): string {
+  const c = compareTasks(a, b);
+  if (c === null) {
+    if (a.tasks === null && b.tasks === null)
+      return "Neither run records its tasks: gg-eval didn't keep them for runs that old.";
+    const name = a.tasks === null ? names[0] : names[1];
+    return `There are no tasks recorded for ${name}: gg-eval didn't keep them for runs that old, so the two can't be set side by side task by task.`;
+  }
+  const [na, nb] = [a.tasks?.length ?? 0, b.tasks?.length ?? 0];
+  if (c.shared === 0)
+    return 'They have no task in common, so there is nothing to set side by side.';
+  if (c.shared === na && c.shared === nb) return `Both ran the same ${tasks(c.shared)}.`;
+  if (c.shared === Math.min(na, nb)) {
+    const [smaller, larger] = na <= nb ? [names[0], names[1]] : [names[1], names[0]];
+    return `A run of fewer tasks takes the first of the same order, so the ${tasks(c.shared)} of ${smaller} are the first of the ${formatCount(Math.max(na, nb))} of ${larger}, and those are set side by side.`;
+  }
+  return `They have ${tasks(c.shared)} in common, of ${formatCount(na)} and ${formatCount(nb)}.`;
+}

@@ -95,6 +95,72 @@ describe('parseRun', () => {
   });
 });
 
+describe("a run's tasks", () => {
+  const tasks = [
+    { id: '17', outcome: 'correct' },
+    { id: '4', outcome: 'not_attempted' },
+    { id: 'abc', outcome: 'error' },
+    { id: '9', outcome: 'not_graded' },
+  ];
+
+  it('reads each task, its outcome and its epoch', () => {
+    expect(parseRun({ ...run, tasks }).tasks?.[0]).toEqual({
+      id: '17',
+      outcome: 'correct',
+      epoch: null,
+    });
+    const epochs = [
+      { id: '17', outcome: 'correct', epoch: 1 },
+      { id: '17', outcome: 'incorrect', epoch: 2 },
+    ];
+    expect(parseRun({ ...run, tasks: epochs }).tasks?.map((t) => t.epoch)).toEqual([1, 2]);
+    expect(parseRun({ ...run, tasks: [] }).tasks).toEqual([]);
+  });
+
+  it('reads tasks that are null or missing as not known, for a result kept before them', () => {
+    expect(parseRun({ ...run, tasks: null }).tasks).toBeNull();
+    expect(parseRun(run).tasks).toBeNull();
+  });
+
+  it.each([
+    ['not a list', { a: 1 }, /tasks should be a list/],
+    ['a task that is not an object', ['17'], /tasks\[0\] should be an object/],
+    ['an id that is not text', [{ id: 17, outcome: 'correct' }], /tasks\[0\]\.id/],
+    ['an outcome the engine never gives', [{ id: '1', outcome: 'right' }], /tasks\[0\]\.outcome/],
+    ['an epoch of 0', [{ id: '1', outcome: 'correct', epoch: 0 }], /tasks\[0\]\.epoch/],
+    ['an epoch that is not a whole number', [{ id: '1', outcome: 'correct', epoch: 1.5 }], /epoch/],
+    [
+      'an id past the length the engine allows',
+      [{ id: 'x'.repeat(1001), outcome: 'correct' }],
+      /id/,
+    ],
+    [
+      'a task twice',
+      [
+        { id: '1', outcome: 'correct' },
+        { id: '1', outcome: 'error' },
+      ],
+      /each task once/,
+    ],
+    [
+      'epochs on some tasks only',
+      [
+        { id: '1', outcome: 'correct', epoch: 1 },
+        { id: '2', outcome: 'error' },
+      ],
+      /every task or none/,
+    ],
+  ])('refuses %s', (_, bad, error) => {
+    expect(() => parseRun({ ...run, tasks: bad })).toThrow(error);
+  });
+
+  it('names the result whose tasks are wrong in a list of them', () => {
+    expect(() => parseResults([run, { ...run, tasks: [{ id: '1' }] }])).toThrow(
+      /results\[1\]\.tasks\[0\]\.outcome/,
+    );
+  });
+});
+
 describe('parseResults', () => {
   it('reads a list of runs and names the one that is wrong', () => {
     expect(parseResults([run, { ...run, agent: 'other' }]).map((r) => r.agent)).toEqual([

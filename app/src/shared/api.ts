@@ -78,6 +78,24 @@ export interface Score {
   count: number;
 }
 
+export const TASK_OUTCOMES = [
+  'correct',
+  'incorrect',
+  'not_attempted',
+  'error',
+  'not_graded',
+] as const;
+
+export type TaskOutcomeName = (typeof TASK_OUTCOMES)[number];
+
+/** How one task of a run ended. The id is the eval's own, the same in every run of it. */
+export interface TaskOutcome {
+  id: string;
+  outcome: TaskOutcomeName;
+  /** Only for a run with more than one epoch. */
+  epoch: number | null;
+}
+
 export interface RunResult {
   evalId: string;
   agent: string;
@@ -102,6 +120,8 @@ export interface RunResult {
   fullRunTokens: number | null;
   evalTasks: number;
   log: string;
+  /** Each task and how it ended; null for a result kept before the engine kept them. */
+  tasks: TaskOutcome[] | null;
 }
 
 export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 'busy';
