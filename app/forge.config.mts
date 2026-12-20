@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
+import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerDMG } from '@electron-forge/maker-dmg';
+import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
@@ -23,11 +25,30 @@ function stageEngine(): void {
   });
 }
 
+// macOS signing switches on only when the release workflow has imported a certificate and says so
+// with SIGN_MAC; without it the build is unsigned.
+const appleId = process.env.APPLE_ID || undefined;
+const appleAppPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD || undefined;
+const appleTeamId = process.env.APPLE_TEAM_ID || undefined;
+const signMac =
+  process.platform === 'darwin' &&
+  process.env.SIGN_MAC === 'true' &&
+  appleId &&
+  appleAppPassword &&
+  appleTeamId;
+
 const config: ForgeConfig = {
   packagerConfig: {
     name: 'gg-eval',
     asar: true,
     extraResource: [engineStaged],
+    ...(signMac
+      ? {
+          // The Developer ID certificate is in the keychain; osx-sign finds it there.
+          osxSign: {},
+          osxNotarize: { appleId, appleIdPassword: appleAppPassword, teamId: appleTeamId },
+        }
+      : {}),
   },
   hooks: {
     prePackage: () => {
@@ -35,7 +56,19 @@ const config: ForgeConfig = {
       return Promise.resolve();
     },
   },
-  makers: [new MakerZIP({}), new MakerDMG({ format: 'ULFO' })],
+  // Each maker runs only on the platform it supports, so one config serves all three systems.
+  makers: [
+    new MakerZIP({}),
+    new MakerDMG({ format: 'ULFO' }),
+    new MakerSquirrel({ setupExe: 'gg-eval-Setup.exe' }),
+    new MakerDeb({
+      options: {
+        bin: 'gg-eval',
+        maintainer: 'Corridor',
+        homepage: 'https://github.com/corridor/gg-evals',
+      },
+    }),
+  ],
   plugins: [
     new VitePlugin({
       build: [

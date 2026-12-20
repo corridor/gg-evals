@@ -3,13 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, type IpcMainInvokeEvent, nativeTheme, session } from 'electron';
+import squirrelEvent from 'electron-squirrel-startup';
 import { resolveEngine } from './engine-command';
 import { killAll, registerIpc, stopAll } from './ipc';
 import { RepoStore } from './repos';
 
 app.enableSandbox();
 
-if (!app.requestSingleInstanceLock()) app.exit(0);
+// The Windows installer runs the app to add or remove its shortcuts; that run quits at once.
+if (squirrelEvent) app.exit(0);
+else if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const devServer = MAIN_WINDOW_VITE_DEV_SERVER_URL as string | undefined;
 const indexFile = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`);
