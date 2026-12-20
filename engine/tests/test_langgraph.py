@@ -153,22 +153,17 @@ LATE += "    return create_deep_agent(model=Shout())\n"
             "src.news.bot:agent",
             [],
         ),
-        # No relative imports, so it's loaded by its path, with its own package or the file next to it to import.
+        # A file that says which package it's in loaded by its path before, and its package's parts need that name.
         (
             {
-                "src/legacy/__init__.py": "",
-                "src/legacy/models.py": MODEL,
-                "src/legacy/graph.py": DEEP.format(imports="from legacy.models import Shout"),
+                "app/shared.py": MODEL,
+                "app/bots/__init__.py": "",
+                "app/bots/models.py": "from ..shared import Shout\n",
+                "app/bots/bot.py": "if not __package__:\n    __package__ = 'app.bots'\n" + NEAR,
             },
             ".",
-            "src/legacy/graph.py:agent",
-            ["src"],
-        ),
-        (
-            {"scripts/quiet.py": MODEL, "scripts/bot.py": DEEP.format(imports="from quiet import Shout")},
-            ".",
-            "scripts/bot.py:agent",
-            ["scripts"],
+            "app/bots/bot.py:agent",
+            [],
         ),
         # Everything below `src` is a package, and the other tree of the same name isn't this one.
         (

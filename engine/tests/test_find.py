@@ -336,6 +336,10 @@ RELATIVE = (
 NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
 LATE = "from deepagents import create_deep_agent\ndef make():\n    from .models import model\n"
 LATE += "    return create_deep_agent(model)\n"
+EARLY = "from deepagents import create_deep_agent\nimport os\ndef make():\n    if os.environ.get('OFFLINE'):\n"
+EARLY += (
+    "        return create_deep_agent('offline')\n    from .models import model\n    return create_deep_agent(model)\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -424,57 +428,42 @@ LATE += "    return create_deep_agent(model)\n"
         # A file of the package's name next to it is what Python would take.
         ({"agents.py": "", "agents/bot.py": NEAR}, "agents/bot.py:agent", []),
         ({"pkg/__init__.py": "", "pkg/agents.py": "", "pkg/agents/bot.py": NEAR}, "pkg/agents/bot.py:agent", []),
-        # It imports its own package by name, or a file next to it as a script can.
+        # Nothing is added for what a file imports by name: what Python finds for a name can't be told from here.
         (
             {"src/org/team/bot.py": "import org.team.models\n" + DEEP_AGENT, "src/org/team/models.py": ""},
             "src/org/team/bot.py:agent",
-            ["src"],
+            [],
         ),
-        (
-            {"src/pkg/__init__.py": "", "src/pkg/bot.py": "import pkg.models\n" + DEEP_AGENT},
-            "src/pkg/bot.py:agent",
-            ["src"],
-        ),
-        (
-            {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": ""},
-            "scripts/bot.py:agent",
-            ["scripts"],
-        ),
+        ({"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": ""}, "scripts/bot.py:agent", []),
         (
             {"src/pkg/__init__.py": "", "src/pkg/bot.py": "import t\n" + NEAR, "src/pkg/t.py": ""},
             "pkg.bot:agent",
-            ["src", "src/pkg"],
+            ["src"],
         ),
-        # Python finds these from where the project starts, or has them itself.
+        # A file named like a package that is installed, which its folder would put first.
         (
-            {"scripts/bot.py": "import tools\n" + DEEP_AGENT, "scripts/tools.py": "", "tools.py": ""},
-            "scripts/bot.py:agent",
+            {"examples/langgraph.py": "import langgraph.graph\nimport nearby\n" + DEEP_AGENT, "examples/nearby.py": ""},
+            "examples/langgraph.py:agent",
             [],
         ),
-        ({"scripts/bot.py": "import json\n" + DEEP_AGENT, "scripts/json.py": ""}, "scripts/bot.py:agent", []),
-        # The folder would put a package before the one that the file gets by that name now.
+        # A file that sees to its own package, or to where Python looks, may have loaded before.
         (
             {
-                "feature/engine.py": "",
-                "scripts/feature/__init__.py": "",
-                "scripts/nearby.py": "",
-                "scripts/bot.py": "import feature.engine\nimport nearby\n" + DEEP_AGENT,
+                "app/bots/__init__.py": "",
+                "app/bots/bot.py": "if not __package__:\n    __package__ = 'app.bots'\n" + NEAR,
             },
-            "scripts/bot.py:agent",
+            "app/bots/bot.py:agent",
             [],
         ),
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": "import sys\nsys.path.append('src')\n" + NEAR},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        # A function that may hand back an agent before it gets to its import.
+        ({"pkg/__init__.py": "", "pkg/bot.py": EARLY}, "pkg/bot.py:make", []),
         # A package of the same name in `src` isn't this one, which Python finds first.
         ({"sales/bot.py": NEAR, "src/sales/__init__.py": ""}, "sales.bot:agent", []),
-        (
-            {
-                "plugins/mail/client.py": "",
-                "scripts/plugins/mail/__init__.py": "",
-                "scripts/nearby.py": "",
-                "scripts/bot.py": "import plugins.mail.client\nimport nearby\n" + DEEP_AGENT,
-            },
-            "scripts/bot.py:agent",
-            [],
-        ),
         # The file's folder would put a file of the package's name before the package.
         ({"src/chat/chat.py": "import utils\n" + NEAR, "src/chat/utils.py": ""}, "chat.chat:agent", ["src"]),
         # A name too long to look for.
@@ -500,15 +489,6 @@ def test_a_folder_that_cannot_be_looked_into_does_not_stop_the_search(tmp_path):
         (tmp_path / "pkg/bot").chmod(0o755)
     # Which of the two depends on whether the Python that gg-eval runs on says the folder can't be read.
     assert isinstance(agent, LangGraphAgent) and agent.graph in ("pkg/bot.py:agent", "pkg.bot:agent")
-
-
-def test_a_folder_is_not_added_for_a_module_that_a_link_takes_out_of_the_repository(tmp_path):
-    outside = write(tmp_path / "outside", {"rules/__init__.py": "", "one.py": ""})
-    repo = write(tmp_path / "repo", {"scripts/bot.py": "import rules\nimport one\n" + DEEP_AGENT})
-    (repo / "scripts/rules").symlink_to(outside / "rules", target_is_directory=True)
-    (repo / "scripts/one.py").symlink_to(outside / "one.py")
-    [agent] = find_agents(repo).new
-    assert isinstance(agent, LangGraphAgent) and agent.python_path == []
 
 
 def test_a_package_that_langgraph_json_names_is_the_installed_one_in_src(tmp_path):

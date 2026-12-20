@@ -186,8 +186,9 @@ def _entry(repo: Path, home: Path, path: Path, agent: find_python.InCode) -> tup
     from.
 
     It's loaded by its path, as it always was, unless it has relative imports that are sure to run, which only work in
-    a module of a package. A folder is only added when that changes nothing Python finds already. So an agent that
-    loaded before is loaded the same way.
+    a module of a package. So an agent that loaded before is loaded the same way. Only the folder that holds its
+    package is added, and nothing for what it imports by name: what Python finds for a name can't be told from the
+    repository's files.
     """
     by_path = path.relative_to(home).as_posix()
     # The folders the file is in, nearest first, as far as the repository goes.
@@ -197,13 +198,6 @@ def _entry(repo: Path, home: Path, path: Path, agent: find_python.InCode) -> tup
         if packages := _packages(repo, home, path, above, agent):
             source = ".".join([*(folder.name for folder in reversed(packages)), path.stem])
             folders = [folder for folder in [packages[-1].parent] if folder != home]
-        # What the file imports by name may be in a folder of the project that it's in, as its own package is, or the
-        # file next to it that a script can import. Python has its own modules already.
-        for name in sorted(agent.imports - sys.stdlib_module_names):
-            if not any(_has_module(repo, folder, name) for folder in (home, *folders)):
-                holds = (f for f in above if home in f.parents and _has_module(repo, f, name, linked=False))
-                if (folder := next(holds, None)) and not _would_hide(repo, [home, *folders], folder):
-                    folders.append(folder)
     except OSError:
         # A folder that can't be looked into.
         return by_path, []
@@ -253,17 +247,16 @@ def _packages(repo: Path, home: Path, path: Path, above: list[Path], agent: find
     return []
 
 
-def _has_module(repo: Path, folder: Path, name: str, linked: bool = True) -> bool:
+def _has_module(repo: Path, folder: Path, name: str) -> bool:
     """Whether Python would find a module by this name in a folder: a file, or a folder with Python code in it.
 
-    A link out of the repository isn't looked into. Python would follow it, so it's taken to find a module there,
-    unless `linked` says that only the repository's own count.
+    A link out of the repository isn't looked into. Python would follow it, so it's taken to find a module there.
     """
     try:
         file, package = folder / f"{name}.py", folder / name
         for found in (file, package):
             if found.exists() and not found.resolve().is_relative_to(repo.resolve()):
-                return linked
+                return True
         if file.is_file():
             return True
         if not package.is_dir():
