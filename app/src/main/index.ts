@@ -67,7 +67,8 @@ function createWindow(): void {
     minHeight: 560,
     title: 'gg-eval',
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#ffffff',
+    // --surface-lowest of the design tokens, so the window doesn't flash another colour before the page draws.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#181c22' : '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
