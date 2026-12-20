@@ -27,7 +27,9 @@ TASK_TIMEOUT_S = 600
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
-SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL")
+SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
+# The password in an address such as postgres://user:password@host, whatever variable it came from.
+PASSWORD_IN_ADDRESS = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*:)[^\s/@]+@")
 SHORTEST_SECRET = 8
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
@@ -202,7 +204,8 @@ def _leads_inside(path: Path, repo: Path) -> bool:
 def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     """Text that an agent wrote, such as its error, with the values of secrets in its environment taken out.
 
-    Its environment is gg-eval's own and the variables given to it. A secret is a variable whose name says it is one.
+    Its environment is gg-eval's own and the variables given to it. A secret is a variable whose name says it is one,
+    or the password in an address. This catches the usual cases, not every way a secret can be written.
     """
     secrets = {
         name: value
@@ -212,7 +215,7 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     # The longest first, in case one holds another.
     for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):
         text = text.replace(value, f"[{name}]")
-    return text
+    return PASSWORD_IN_ADDRESS.sub(r"\1[password]@", text)
 
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent
+from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent, redact
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -109,3 +109,16 @@ def test_a_mistyped_field_is_refused(tmp_path):
     write(tmp_path, {"gg-eval.yaml": "agents: [{name: c, type: claude-code, model: m, wbe: true}]"})
     with pytest.raises(ValidationError, match="wbe"):
         load_agent(tmp_path, "c")
+
+
+def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):
+    monkeypatch.setenv("SERVICE_AUTH", "made-up-auth-value")
+    monkeypatch.setenv("DB_PWD", "made-up-pwd-value")
+    monkeypatch.setenv("EDITOR_NAME", "not-a-secret-value")
+    said = "auth made-up-auth-value pwd made-up-pwd-value editor not-a-secret-value at postgres://bot:hunter2222@db.example/x"
+    assert redact(said, {"MY_API_KEY": "made-up-key-value"}) == (
+        "auth [SERVICE_AUTH] pwd [DB_PWD] editor not-a-secret-value at postgres://bot:[password]@db.example/x"
+    )
+    assert redact("see https://example.com/a:b and key made-up-key-value", {"MY_API_KEY": "made-up-key-value"}) == (
+        "see https://example.com/a:b and key [MY_API_KEY]"
+    )
