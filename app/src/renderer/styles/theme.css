@@ -1,6 +1,6 @@
 /*
- * The app's own look over Corridor's tokens: their cool greys and status colours, and one gold. Gold is always yours:
- * the blanks you filled in, the tasks your agent got right, where its score likely is. Nothing else is gold.
+ * The app's own look over Corridor's tokens: their cool greys and status colours. The colour that is always yours comes
+ * from the scheme imported in index.tsx, which may also change the greys here.
  */
 
 :root {
@@ -23,13 +23,6 @@
   --ink-3: rgb(84 95 110);
   --solid: var(--slate-950);
   --on-solid: var(--gray-0);
-
-  --mark: rgb(255 196 61);
-  --mark-hover: rgb(255 181 28);
-  --mark-soft: color-mix(in oklab, var(--mark) 26%, transparent);
-  /* Round gold shapes, which on white are too faint to find by their fill alone. */
-  --mark-edge: rgb(176 116 0);
-  --on-mark: var(--slate-950);
 
   --bad: var(--error-base);
   --bad-soft: var(--error-lowest);
@@ -62,10 +55,6 @@
   --ink-3: rgb(157 167 181);
   --solid: rgb(240 243 247);
   --on-solid: var(--slate-950);
-
-  --mark-hover: rgb(255 211 106);
-  --mark-edge: var(--mark);
-  --mark-soft: color-mix(in oklab, var(--mark) 20%, transparent);
 
   --bad-soft: color-mix(in oklab, var(--error-base) 16%, var(--sheet));
   --problem: var(--error-base);

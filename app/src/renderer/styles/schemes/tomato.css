@@ -1,0 +1,61 @@
+/*
+ * Tomato: a warm red over paper and warm greys. Red would read as wrong, so a wrong task here is a plain outline with
+ * its cross, and only yours is in colour. See gold.css for what a scheme sets.
+ */
+
+:root[data-theme="light"] {
+  --page: rgb(246 242 236);
+  --sheet: rgb(255 253 250);
+  --raised: rgb(255 253 250);
+  --chosen: rgb(255 253 250);
+  --sunken: rgb(250 247 242);
+  --hover: rgb(246 242 236);
+  --pressed: rgb(237 231 223);
+  --line: rgb(235 229 220);
+  --line-strong: rgb(205 196 184);
+  --track: rgb(232 225 215);
+  --groove: rgb(150 135 118 / 26%);
+  --ink: rgb(30 24 20);
+  --ink-2: rgb(76 66 58);
+  --ink-3: rgb(108 97 87);
+  --solid: rgb(30 24 20);
+  --on-solid: rgb(255 253 250);
+
+  --mark: rgb(255 99 64);
+  --mark-hover: rgb(246 82 46);
+  --mark-soft: color-mix(in oklab, var(--mark) 16%, transparent);
+  --mark-edge: rgb(204 60 28);
+  --on-mark: rgb(30 14 8);
+
+  --wrong: var(--ink-2);
+  --wrong-soft: transparent;
+  --wrong-ink: var(--ink);
+}
+
+:root[data-theme="dark"] {
+  --page: rgb(24 21 19);
+  --sheet: rgb(33 29 26);
+  --sunken: rgb(28 25 22);
+  --raised: rgb(45 40 36);
+  --line: rgb(54 48 43);
+  --line-strong: rgb(92 83 75);
+  --track: rgb(54 48 43);
+  --chosen: rgb(64 57 51);
+  --hover: rgb(40 35 32);
+  --pressed: rgb(54 48 43);
+  --ink: rgb(245 240 234);
+  --ink-2: rgb(214 205 195);
+  --ink-3: rgb(170 160 149);
+  --solid: rgb(245 240 234);
+  --on-solid: rgb(30 24 20);
+
+  --mark: rgb(255 112 80);
+  --mark-hover: rgb(255 138 110);
+  --mark-soft: color-mix(in oklab, var(--mark) 20%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: rgb(30 14 8);
+
+  --wrong: var(--ink-2);
+  --wrong-soft: transparent;
+  --wrong-ink: var(--ink);
+}

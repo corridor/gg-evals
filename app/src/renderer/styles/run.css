@@ -29,7 +29,7 @@
   margin-left: -0.16em;
 }
 
-/* A blank in the question: dashed until it's filled in, then gold. */
+/* A blank in the question: dashed until it's filled in, then in the colour that is yours. */
 .blank {
   display: inline-flex;
   align-items: center;
@@ -290,7 +290,7 @@ button.blank:active {
   font-weight: 600;
 }
 
-/* A gold light passing over the words while the model reads. */
+/* A light in your colour passing over the words while the model reads. */
 .thinking-text {
   background: linear-gradient(100deg, var(--ink-3) 35%, var(--mark-edge) 50%, var(--ink-3) 65%);
   background-size: 300% 100%;
@@ -745,9 +745,9 @@ button.blank:active {
 }
 
 .tile-wrong {
-  background: var(--bad-soft);
-  box-shadow: inset 0 0 0 1.5px var(--bad);
-  color: var(--problem);
+  background: var(--wrong-soft);
+  box-shadow: inset 0 0 0 1.5px var(--wrong);
+  color: var(--wrong-ink);
 }
 
 .tile-skipped {

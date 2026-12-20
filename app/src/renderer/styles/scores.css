@@ -1,4 +1,4 @@
-/* A score on the line from 0 to 100%. The gold band is where the whole eval's likely is, the upright what was scored. */
+/* A score on the line from 0 to 100%. The band is where the whole eval's likely is, the upright what was scored. */
 
 .range {
   position: relative;
@@ -330,9 +330,10 @@
   background: var(--ink);
 }
 
-[data-theme="dark"] .field-mark,
-[data-theme="dark"] .range-band + .range-mark,
-[data-theme="dark"] .recent-mark {
+/* Ringed, so they stand out on a band of any colour. */
+.field-mark,
+.range-band + .range-mark,
+.recent-mark {
   box-shadow: 0 0 0 2px var(--sheet);
 }
 

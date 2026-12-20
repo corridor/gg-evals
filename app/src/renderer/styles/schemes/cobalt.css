@@ -1,0 +1,25 @@
+/* Cobalt: a deep ultramarine with white words on it, on the usual cool greys. See gold.css for what a scheme sets. */
+
+:root[data-theme="light"] {
+  --mark: rgb(44 84 235);
+  --mark-hover: rgb(31 68 214);
+  --mark-soft: color-mix(in oklab, var(--mark) 14%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: rgb(255 255 255);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}
+
+:root[data-theme="dark"] {
+  --mark: rgb(56 92 240);
+  --mark-hover: rgb(74 108 250);
+  --mark-soft: color-mix(in oklab, var(--mark) 24%, transparent);
+  --mark-edge: rgb(128 155 255);
+  --on-mark: rgb(255 255 255);
+
+  --wrong: var(--error-base);
+  --wrong-soft: color-mix(in oklab, var(--error-base) 16%, var(--sheet));
+  --wrong-ink: var(--error-base);
+}
