@@ -3,6 +3,7 @@
 import json
 import sys
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -228,6 +229,28 @@ def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login,
     assert printed("results", "--repo", str(repo)) == []
     monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 10_000_000)
     assert printed("results", "--repo", str(repo)) == [run]
+
+
+def test_a_log_that_understates_its_own_size_is_not_read(repo, gg_login, monkeypatch):
+    import zipfile
+
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
+    log = Path(run["log"])
+    with zipfile.ZipFile(log, "a", zipfile.ZIP_DEFLATED) as parts:
+        parts.writestr("samples/padding.json", b" " * 5_000_000)
+    monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1_000_000)
+    assert printed("results", "--repo", str(repo)) == []
+    # The sizes are in the list of parts at the end of the file: 5,000,000 becomes 10.
+    data = bytearray(log.read_bytes())
+    entry = data.rindex(b"PK\x01\x02")
+    assert int.from_bytes(data[entry + 24 : entry + 28], "little") == 5_000_000
+    data[entry + 24 : entry + 28] = (10).to_bytes(4, "little")
+    log.write_bytes(data)
+    assert sum(part.file_size for part in zipfile.ZipFile(log).infolist()) < 1_000_000
+    assert run_module._too_big(log)
+    assert printed("results", "--repo", str(repo)) == []
 
 
 def test_the_likely_range_ends_exactly_at_none_and_all():

@@ -232,12 +232,22 @@ def results(repo: Path) -> list[Result]:
 def _too_big(file: Path) -> bool:
     """Whether a log would take more memory to read than any real one does.
 
-    A log is a zip file, and a small one can be made to unpack into gigabytes.
+    A log is a zip file, and a small one can be made to unpack into gigabytes. The sizes that it gives for its parts
+    can be made up too, so each part is unpacked here, up to the limit, to see what it really holds.
     """
     if file.suffix != ".eval":
         return file.stat().st_size > MOST_LOG_BYTES
+    from inspect_ai._util.compression import DecompressedSizeError
+    from inspect_ai._util.zipfile import read_zip_member_bounded
+
+    left = MOST_LOG_BYTES
     with zipfile.ZipFile(file) as parts:
-        return sum(part.file_size for part in parts.infolist()) > MOST_LOG_BYTES
+        for name in set(parts.namelist()):
+            try:
+                left -= len(read_zip_member_bounded(parts, name, left))
+            except DecompressedSizeError:
+                return True
+    return False
 
 
 def _plain(message: str) -> str:
