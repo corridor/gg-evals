@@ -54,4 +54,21 @@ npm run package   # out/gg-eval-<platform>-<arch>/
 npm run make      # a .zip, and a .dmg on macOS, in out/make/
 ```
 
-The packaged app carries the engine's source and runs it with the `uv` it finds on the computer, keeping the engine's Python environment in the app's data folder. It doesn't include uv or Python, and says where to get uv if it can't find it. Builds aren't signed.
+The packaged app carries the engine's source and runs it with the `uv` it finds on the computer, keeping the engine's Python environment in the app's data folder. It doesn't include uv or Python, and says where to get uv if it can't find it.
+
+## Release it
+
+Set `version` in `package.json` to the new number and merge that. Then tag the commit and push the tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The Release workflow builds the app for macOS (Apple silicon and Intel: a `.dmg` and a `.zip` each), Windows (a Setup `.exe` and a `.zip`) and Linux (a `.deb` and a `.zip`), then makes a draft release with those files and `SHA256SUMS.txt`. It fails if the tag and `version` differ. Wait for it to finish, check the draft under Releases, edit the notes, and press Publish. Running the workflow by hand from the Actions tab does the same builds as a dry run and keeps the files on the run page, with no release.
+
+Builds are unsigned until the repository has signing secrets. With `APPLE_CERTIFICATE` (a base64 Developer ID `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` set, the macOS builds are signed and notarized. With `WINDOWS_CERTIFICATE` (a base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`, the Windows ones are signed. Each part switches on by itself when its secrets are there.
+
+### Opening an unsigned build on macOS
+
+macOS blocks an app that isn't signed and notarized, and says it can't check it for malware. To open it anyway: try to open the app once, then go to System Settings > Privacy & Security, scroll down to the message about gg-eval, click Open Anyway, and enter your password. You only need to do this the first time. Windows may show a SmartScreen warning for an unsigned build: click More info, then Run anyway.
