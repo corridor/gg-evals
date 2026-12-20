@@ -90,7 +90,7 @@ class LangGraphAgent(_RunsInPython):
             return _ask_python(self, repo, "langgraph", self.graph)
         home = repo / self.folder
         path = home / LANGGRAPH_FILE
-        if not path.exists():
+        if not path.is_file():
             raise AgentError(f"{self.name} needs a {LANGGRAPH_FILE}, or `graph` set to path/to/file.py:variable.")
         config = LangGraphFile.model_validate_json(path.read_bytes())
         if self.graph not in config.graphs:
@@ -197,8 +197,12 @@ def claude_paths(repo: Path) -> list[Path]:
     root = repo.resolve()
     paths = [repo / name for name in CLAUDE_FILES]
     for folder in CLAUDE_FOLDERS:
-        if (repo / folder).resolve().is_relative_to(root):
-            paths += sorted((repo / folder).rglob("*"))
+        try:
+            if (repo / folder).resolve().is_relative_to(root):
+                paths += sorted((repo / folder).rglob("*"))
+        except (OSError, RuntimeError):
+            # A link that leads to itself.
+            continue
     # A link to somewhere outside the repository is not part of the agent.
     return [p for p in paths if os.path.isfile(p) and p.resolve().is_relative_to(root)]
 
@@ -213,6 +217,9 @@ def load_agents(repo: Path) -> list[Agent]:
         raise AgentError(f"No {AGENTS_FILE} in {repo.resolve()}. `gg-eval find` looks for agents to put in one.")
     if path.is_symlink() and not path.resolve().is_relative_to(repo.resolve()):
         raise AgentError(f"{AGENTS_FILE} is a link to a file outside the repository, so gg-eval won't read it.")
+    if not path.is_file():
+        # Reading something else, such as a pipe, could wait forever.
+        raise AgentError(f"{AGENTS_FILE} isn't a file.")
     try:
         return parse_agents(path.read_text(encoding="utf-8"))
     except UnicodeDecodeError:
@@ -223,9 +230,13 @@ def load_agents(repo: Path) -> list[Agent]:
 
 def parse_agents(text: str) -> list[Agent]:
     try:
-        return AgentsFile.model_validate(yaml.safe_load(text)).agents
+        loaded = yaml.safe_load(text)
     except yaml.YAMLError as err:
         raise AgentError(f"{AGENTS_FILE} isn't valid YAML: {err}") from None
+    except (ValueError, RecursionError):
+        # A date that doesn't exist, or lists inside lists too deep to read.
+        raise AgentError(f"{AGENTS_FILE} isn't valid YAML.") from None
+    return AgentsFile.model_validate(loaded).agents
 
 
 def load_agent(repo: Path, name: str) -> Agent:

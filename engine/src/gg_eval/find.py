@@ -70,7 +70,7 @@ def find_agents(repo: Path) -> Found:
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
     # The file and variable of each graph in gg-eval.yaml, so that it isn't found again.
     saved = [a for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph]
-    known = {target for a in saved if (target := _target(repo / a.folder, a.graph))}
+    known = {target for a in saved if (target := _target(repo, repo / a.folder, a.graph))}
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
@@ -81,6 +81,10 @@ def find_agents(repo: Path) -> Found:
         shown = path.relative_to(repo).as_posix()
         if _leads_outside(repo, path):
             found.problems.append(f"Didn't read {shown}: it's a link to a file outside the repository.")
+            continue
+        if not path.is_file():
+            # Reading something else, such as a pipe, could wait forever.
+            found.problems.append(f"Can't read {shown}: it isn't a file.")
             continue
         try:
             config = LangGraphFile.model_validate_json(path.read_bytes())
@@ -102,7 +106,14 @@ def find_agents(repo: Path) -> Found:
                 # In gg-eval.yaml a colon means path/to/file.py:variable.
                 found.problems.append(f"{graph} in {shown} has a colon in its name, which gg-eval can't run.")
                 continue
-            if target := _target(path.parent, entry, config.dependencies):
+            if "\0" in entry:
+                found.problems.append(f"{graph} in {shown} doesn't point to a file that gg-eval can load.")
+                continue
+            target = _target(repo, path.parent, entry, config.dependencies)
+            if target and (lacks := _lacks(target)):
+                found.problems.append(f"{graph} in {shown} points to {entry}, but {lacks}.")
+                continue
+            if target:
                 named.add(target[0])
             # Not when gg-eval.yaml has it already, under this name or as the file and variable themselves.
             if (folder, graph) not in graphs and target not in known:
@@ -168,27 +179,49 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
         found.about[name] = f"{made.label}, {variable} in {shown}"
 
 
-def _target(home: Path, entry: str, dependencies: list[str] | None = None) -> tuple[Path, str] | None:
-    """The file and variable that a graph's entry points to, if it's clear from the files alone."""
+def _target(repo: Path, home: Path, entry: str, dependencies: list[str] | None = None) -> tuple[Path, str] | None:
+    """The file and variable that a graph's entry points to, if it's clear from the repository's files alone."""
     source, _, variable = entry.rpartition(":")
+
+    def own(file: Path) -> Path | None:
+        # By how the path is written first, so that nothing outside the repository is even looked at.
+        if not Path(os.path.normpath(file)).is_relative_to(repo):
+            return None
+        return resolved if (resolved := file.resolve()).is_relative_to(repo.resolve()) else None
+
     try:
         if source.endswith(".py"):
-            return (home / source).resolve(), variable
+            return (file, variable) if (file := own(home / source)) else None
         # In the order that Python looks when the agent is run, then where a project that is installed keeps its code.
-        # Python takes a package with an __init__.py before a folder that is one only by where it is.
         loose = None
-        for root in (home, *(home / d for d in dependencies or []), home / "src") if source else ():
-            module = root.joinpath(*source.split("."))
-            for file in (module / "__init__.py", module.parent / f"{module.name}.py"):
-                if file.is_file():
-                    packages = [folder for folder in file.parents if root in folder.parents]
-                    if all((folder / "__init__.py").is_file() for folder in packages):
-                        return file.resolve(), variable
-                    loose = loose or (file.resolve(), variable)
+        names = source.split(".") if source else []
+        for root in (home, *(home / d for d in dependencies or []), home / "src") if names else ():
+            if not own(root):
+                continue
+            module = root.joinpath(*names)
+            files = (f for f in (module / "__init__.py", module.parent / f"{module.name}.py") if f.is_file())
+            file = (found := next(files, None)) and own(found)
+            # Python looks no further than the first folder with a file or a real package of that name. A folder
+            # that is a package only by where it is gives way to those.
+            if (root / names[0] / "__init__.py").is_file() or (root / f"{names[0]}.py").is_file():
+                return (file, variable) if file else None
+            loose = loose or ((file, variable) if file else None)
         return loose
     except (OSError, RuntimeError, ValueError):
         # A link that leads to itself, or a path that the system won't take.
         return None
+
+
+def _lacks(target: tuple[Path, str]) -> str:
+    """What a graph's entry points to that its file doesn't have, when the file shows it."""
+    file, variable = target
+    try:
+        readable = file.is_file() and file.stat().st_size <= LONGEST_FILE
+        if readable and not find_python.defines(file.read_bytes(), variable):
+            return f"{file.name} has no `{variable}`"
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        pass
+    return ""
 
 
 def _leads_outside(repo: Path, path: Path) -> bool:
@@ -267,8 +300,12 @@ def _unused_name(name: str, folder: Path, used: set[str]) -> str:
 def _claude_model(repo: Path) -> str:
     settings = repo / ".claude/settings.json"
     try:
-        model = None if _leads_outside(repo, settings) else json.loads(settings.read_bytes())["model"]
-    except (OSError, ValueError, KeyError, TypeError):
+        readable = settings.is_file() and not _leads_outside(repo, settings)
+        model = json.loads(settings.read_bytes())["model"] if readable else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return CLAUDE_MODEL
+    # Not text that can't be shown, such as half of a character.
+    if not isinstance(model, str) or not model.isprintable():
         return CLAUDE_MODEL
     # gg-login refuses Claude Code's suffix for the longer context window.
-    return model.removesuffix("[1m]") if isinstance(model, str) and model else CLAUDE_MODEL
+    return model.removesuffix("[1m]") or CLAUDE_MODEL

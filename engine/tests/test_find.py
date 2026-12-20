@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -110,7 +111,7 @@ def test_claude_code_uses_the_model_the_repository_names(tmp_path, settings, mod
 
 
 def test_claude_settings_alone_are_not_an_agent(tmp_path):
-    write(tmp_path, {".claude/settings.local.json": "{}"})
+    write(tmp_path, {".claude/settings.local.json": "{}", ".claude/settings.json": '{"model": "opus"}'})
     assert find_agents(tmp_path).new == []
 
 
@@ -274,10 +275,62 @@ def test_links_and_paths_that_lead_nowhere_are_passed_over(tmp_path):
         tmp_path / "repo", {"agent.py": DEEP_AGENT, "langgraph.json": '{"graphs": {"a": "bad\\u0000.py:agent"}}'}
     )
     (repo / "loop.py").symlink_to(repo / "loop.py")
-    assert [a.name for a in find_agents(repo).new] == ["a", "agent"]
+    (repo / ".claude").mkdir()
+    (repo / ".claude/agents").symlink_to(repo / ".claude/agents")
+    found = find_agents(repo)
+    assert [a.name for a in found.new] == ["agent"]
+    assert found.problems == ["a in langgraph.json doesn't point to a file that gg-eval can load."]
 
 
-def test_files_outside_the_repository_are_not_read(tmp_path):
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no named pipes in folders")
+def test_a_pipe_in_place_of_a_file_is_not_waited_on(tmp_path):
+    write(tmp_path, {"CLAUDE.md": "Be brief.", "app/agent.py": DEEP_AGENT, ".claude/skills/s/SKILL.md": "s"})
+    for name in ("langgraph.json", ".claude/settings.json", "app/pipe.py"):
+        os.mkfifo(tmp_path / name)
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["agent", "claude-code"]
+    assert found.problems == ["Can't read langgraph.json: it isn't a file."]
+    os.mkfifo(tmp_path / "gg-eval.yaml")
+    with pytest.raises(AgentError, match="isn't a file"):
+        find_agents(tmp_path)
+
+
+@pytest.mark.parametrize("text", ["agents: 2026-02-31", "agents: " + "[" * 3000])
+def test_agents_file_that_yaml_cannot_take(tmp_path, text):
+    write(tmp_path, {"gg-eval.yaml": text})
+    with pytest.raises(AgentError, match="isn't valid YAML"):
+        find_agents(tmp_path)
+
+
+@pytest.mark.parametrize("settings", ['{"model": "\\ud800"}', '{"model": ' + "[" * 100_000 + "}"])
+def test_claude_settings_that_cannot_be_used(tmp_path, settings):
+    write(tmp_path, {"CLAUDE.md": "Be brief.", ".claude/settings.json": settings})
+    [agent] = find_agents(tmp_path).new
+    assert isinstance(agent, ClaudeCodeAgent) and agent.model == "claude-sonnet-5-5"
+
+
+def test_a_graph_that_its_file_does_not_have_is_said_and_does_not_hide_the_rest(tmp_path):
+    write(tmp_path, {"langgraph.json": graphs(prod="agent.py:stale", late="lazy.py:agent"), "agent.py": DEEP_AGENT})
+    write(tmp_path, {"lazy.py": "def __getattr__(name): ..."})
+    found = find_agents(tmp_path)
+    assert [(a.name, a.graph) for a in found.new if isinstance(a, LangGraphAgent)] == [
+        ("late", "late"),
+        ("agent", "agent.py:agent"),
+    ]
+    assert found.problems == ["prod in langgraph.json points to agent.py:stale, but agent.py has no `stale`."]
+
+
+def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):
+    # Python stops at the first `pkg`, which has no `agent`, so the graph by that name can't be this file's.
+    listed = {"graphs": {"prod": "pkg.agent:agent"}, "dependencies": ["lib"]}
+    files = {"pkg/__init__.py": "", "lib/pkg/__init__.py": "", "lib/pkg/agent.py": DEEP_AGENT}
+    write(tmp_path, files | {"langgraph.json": json.dumps(listed)})
+    graphs = [a.graph for a in find_agents(tmp_path).new if isinstance(a, LangGraphAgent)]
+    assert graphs == ["prod", "lib/pkg/agent.py:agent"]
+
+
+def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
+    real_read = Path.read_bytes
     outside = write(tmp_path / "outside", {"langgraph.json": graphs(secret="a.py:graph"), "gg-eval.yaml": "agents: []"})
     write(outside, {"settings.json": '{"model": "theirs"}'})
     repo = write(tmp_path / "repo", {"app/CLAUDE.md": "", "CLAUDE.md": "Be brief."})
@@ -287,6 +340,18 @@ def test_files_outside_the_repository_are_not_read(tmp_path):
     found = find_agents(repo)
     assert [a.name for a in found.new] == ["claude-code"] and found.about["claude-code"].endswith("claude-sonnet-5-5")
     assert found.problems == ["Didn't read app/langgraph.json: it's a link to a file outside the repository."]
+
+    # Nor is anything outside looked at for a graph that says it is there.
+    write(outside, {"bot.py": "agent = None"})
+    (repo / "app/langgraph.json").unlink()
+    write(repo, {"app/langgraph.json": graphs(out="../../outside/bot.py:missing")})
+    looked_at = []
+    monkeypatch.setattr(Path, "read_bytes", lambda path: looked_at.append(path) or real_read(path))
+    assert [a.name for a in find_agents(repo).new] == ["out", "claude-code"]
+    assert looked_at and not [path for path in looked_at if outside in path.resolve().parents]
+    monkeypatch.undo()
+    (repo / "app/langgraph.json").unlink()
+    (repo / "app/langgraph.json").symlink_to(outside / "langgraph.json")
 
     (repo / "gg-eval.yaml").symlink_to(outside / "gg-eval.yaml")
     with pytest.raises(AgentError, match="outside the repository"):
@@ -350,7 +415,7 @@ def test_agents_file_that_is_not_text(tmp_path):
         find_agents(tmp_path)
     (tmp_path / "gg-eval.yaml").unlink()
     (tmp_path / "gg-eval.yaml").mkdir()
-    with pytest.raises(AgentError, match="Can't read gg-eval.yaml"):
+    with pytest.raises(AgentError, match="gg-eval.yaml isn't a file"):
         find_agents(tmp_path)
 
 
