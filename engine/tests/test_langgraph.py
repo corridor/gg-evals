@@ -202,17 +202,29 @@ LATE += "    return create_deep_agent(model=Shout())\n"
             "pkg/sub/__init__.py:agent",
             [],
         ),
-        # The file has its own way around a relative import that fails.
+        # A relative import that never runs, in a package that can't be imported: it loaded by its path before.
         (
             {
-                "pkg/__init__.py": "raise RuntimeError\n",
-                "pkg/models.py": MODEL,
-                "pkg/bot.py": "try:\n    from . import models\nexcept ImportError:\n    import models\n"
-                + DEEP.format(imports="Shout = models.Shout"),
+                "pkg/__init__.py": "import a_package_that_nobody_has\n",
+                "shout.py": MODEL,
+                "pkg/bot.py": "if __package__:\n    from .models import Shout\nelse:\n    from shout import Shout\n"
+                + DEEP.format(imports="def helper():\n    from . import models"),
             },
             ".",
             "pkg/bot.py:agent",
-            ["pkg"],
+            [],
+        ),
+        # A file next to it that it can do without, and that can't be imported here.
+        (
+            {
+                "shout.py": MODEL,
+                "scripts/settings.py": "import os\nURL = os.environ['A_VARIABLE_THAT_IS_NOT_SET']\n",
+                "scripts/bot.py": "try:\n    import settings\nexcept ImportError:\n    settings = None\n"
+                + DEEP.format(imports="from shout import Shout"),
+            },
+            ".",
+            "scripts/bot.py:agent",
+            [],
         ),
         # A folder that would change what `feature` means isn't added, for a file that never needs it.
         (

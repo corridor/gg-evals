@@ -334,6 +334,8 @@ RELATIVE = (
     "from deepagents import create_deep_agent\nfrom {dots}models import model\nagent = create_deep_agent(model)\n"
 )
 NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
+LATE = "from deepagents import create_deep_agent\ndef make():\n    from .models import model\n"
+LATE += "    return create_deep_agent(model)\n"
 
 
 @pytest.mark.parametrize(
@@ -382,7 +384,7 @@ NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
         ({"pkg/__init__.py": "", "pkg/py.py": NEAR}, "pkg/py.py:agent", []),
         ({"pkg/__init__.py": "", "pkg/bot.py": NEAR, "pkg/bot/__init__.py": ""}, "pkg/bot.py:agent", []),
         ({"bot.py": NEAR}, "bot.py:agent", []),
-        # The file has its own way around a relative import that fails, which is left to work as it did.
+        # Imports that may not run, or that the file has its own way around, change nothing: it loaded before.
         (
             {
                 "pkg/__init__.py": "",
@@ -390,8 +392,38 @@ NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
                 "pkg/bot.py": "try:\n    from . import models\nexcept ImportError:\n    import models\n" + DEEP_AGENT,
             },
             "pkg/bot.py:agent",
-            ["pkg"],
+            [],
         ),
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": "if __package__:\n    from .models import model\n" + DEEP_AGENT},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": DEEP_AGENT + "def helper():\n    from .models import model\n"},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        (
+            {
+                "scripts/settings.py": "",
+                "scripts/bot.py": "try:\n    import settings\nexcept ImportError:\n    settings = None\n" + DEEP_AGENT,
+            },
+            "scripts/bot.py:agent",
+            [],
+        ),
+        # A function that is the agent makes its own imports before gg-eval has the agent.
+        (
+            {
+                "pkg/__init__.py": "",
+                "pkg/bot.py": LATE,
+            },
+            "pkg.bot:make",
+            [],
+        ),
+        # A file of the package's name next to it is what Python would take.
+        ({"agents.py": "", "agents/bot.py": NEAR}, "agents/bot.py:agent", []),
+        ({"pkg/__init__.py": "", "pkg/agents.py": "", "pkg/agents/bot.py": NEAR}, "pkg/agents/bot.py:agent", []),
         # It imports its own package by name, or a file next to it as a script can.
         (
             {"src/org/team/bot.py": "import org.team.models\n" + DEEP_AGENT, "src/org/team/models.py": ""},
@@ -433,8 +465,20 @@ NEAR, FAR = RELATIVE.format(dots="."), RELATIVE.format(dots="..")
         ),
         # A package of the same name in `src` isn't this one, which Python finds first.
         ({"sales/bot.py": NEAR, "src/sales/__init__.py": ""}, "sales.bot:agent", []),
+        (
+            {
+                "plugins/mail/client.py": "",
+                "scripts/plugins/mail/__init__.py": "",
+                "scripts/nearby.py": "",
+                "scripts/bot.py": "import plugins.mail.client\nimport nearby\n" + DEEP_AGENT,
+            },
+            "scripts/bot.py:agent",
+            [],
+        ),
+        # The file's folder would put a file of the package's name before the package.
+        ({"src/chat/chat.py": "import utils\n" + NEAR, "src/chat/utils.py": ""}, "chat.chat:agent", ["src"]),
         # A name too long to look for.
-        ({"scripts/bot.py": f"if False:\n    import {'x' * 2048}\n" + DEEP_AGENT}, "scripts/bot.py:agent", []),
+        ({"scripts/bot.py": f"import {'x' * 2048}\n" + DEEP_AGENT}, "scripts/bot.py:agent", []),
     ],
 )
 def test_how_an_agent_is_saved_follows_from_what_it_imports(tmp_path, files, graph, python_path):
@@ -456,6 +500,22 @@ def test_a_folder_that_cannot_be_looked_into_does_not_stop_the_search(tmp_path):
         (tmp_path / "pkg/bot").chmod(0o755)
     # Which of the two depends on whether the Python that gg-eval runs on says the folder can't be read.
     assert isinstance(agent, LangGraphAgent) and agent.graph in ("pkg/bot.py:agent", "pkg.bot:agent")
+
+
+def test_a_folder_is_not_added_for_a_module_that_a_link_takes_out_of_the_repository(tmp_path):
+    outside = write(tmp_path / "outside", {"rules/__init__.py": "", "one.py": ""})
+    repo = write(tmp_path / "repo", {"scripts/bot.py": "import rules\nimport one\n" + DEEP_AGENT})
+    (repo / "scripts/rules").symlink_to(outside / "rules", target_is_directory=True)
+    (repo / "scripts/one.py").symlink_to(outside / "one.py")
+    [agent] = find_agents(repo).new
+    assert isinstance(agent, LangGraphAgent) and agent.python_path == []
+
+
+def test_a_package_that_langgraph_json_names_is_the_installed_one_in_src(tmp_path):
+    # Python takes the package in `src`, which is installed, before the folder of the same name beside it.
+    files = {"support/bot.py": "from src.support.bot import agent\n", "src/support/__init__.py": ""}
+    write(tmp_path, files | {"src/support/bot.py": DEEP_AGENT, "langgraph.json": graphs(prod="support.bot:agent")})
+    assert [a.name for a in find_agents(tmp_path).new] == ["prod"]
 
 
 def test_a_link_out_of_the_repository_is_not_looked_into_for_a_module(tmp_path):
