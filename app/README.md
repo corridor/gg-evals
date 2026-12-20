@@ -32,6 +32,8 @@ The app stops `status`, `catalog`, `find` and `results` if they take more than a
 
 Greys and status colours come from Corridor's design tokens, copied into `src/renderer/corridor-tokens.css` from `corridor/gg-skills` (Apache-2.0); its header names the commit. The app's own colours are over them in `src/renderer/styles/theme.css`, and its type is chosen in `src/renderer/fonts.ts` and `fonts.css`. Light and dark follow the system setting unless one is picked in the sidebar.
 
+The app icon is drawn in `assets/icon/icon.svg`, with a bolder `icon-small.svg` for 16 and 32 px. After changing either, run `npm run icons` on macOS to remake `icon.icns`, `icon.ico` and `icon.png` beside them; the builds use those.
+
 ## Licenses
 
 The fonts are Bricolage Grotesque and Hanken Grotesk, bundled from `@fontsource-variable/bricolage-grotesque` and `@fontsource-variable/hanken-grotesk` under the SIL Open Font License 1.1, so the page loads nothing from the network. A build writes `licenses.md` next to the page with the license of each library and font it bundles.

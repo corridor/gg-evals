@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>gg-eval</title>
+  <!-- gg-eval's icon: the sidebar's mark (the scale from 0 to 100%, where the score likely is, and the score) on macOS's icon grid. Bolder, for 16 and 32 px. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#36A8FA"/>
+      <stop offset="0.5" stop-color="#0C8CE9"/>
+      <stop offset="1" stop-color="#0257A2"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="100" x2="0" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="rgba(255,255,255,0.35)"/>
+      <stop offset="1" stop-color="rgba(255,255,255,0.35)" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0" y1="370.25" x2="0" y2="653.75" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0EFFE"/>
+    </linearGradient>
+    <filter id="drop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.3"/>
+    </filter>
+    <clipPath id="clip"><path d="M285 100H739A185 185 0 0 1 924 285V739A185 185 0 0 1 739 924H285A185 185 0 0 1 100 739V285A185 185 0 0 1 285 100Z"/></clipPath>
+  </defs>
+  <path d="M285 100H739A185 185 0 0 1 924 285V739A185 185 0 0 1 739 924H285A185 185 0 0 1 100 739V285A185 185 0 0 1 285 100Z" fill="url(#body)" filter="url(#drop)"/>
+  <g clip-path="url(#clip)">
+    <path d="M285 100H739A185 185 0 0 1 924 285V739A185 185 0 0 1 739 924H285A185 185 0 0 1 100 739V285A185 185 0 0 1 285 100Z" fill="none" stroke="url(#edge)" stroke-width="6"/>
+  </g>
+  <path d="M215 512H809" stroke="rgba(255,255,255,0.28)" stroke-width="118.8" stroke-linecap="round"/>
+  <rect x="296" y="370.25" width="432" height="283.5" rx="141.75" fill="url(#band)"/>
+  <path d="M606.5 296V728" stroke="#05192E" stroke-width="102.6" stroke-linecap="round"/>
+</svg>
