@@ -2,15 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  change,
-  likelyText,
-  percent,
-  rangeLabel,
-  scoreText,
-  share,
-  shortScore,
-} from '../src/renderer/format';
+import { change, likelyText, percent, rangeLabel, scoreText, share } from '../src/renderer/format';
 import type { RunResult } from '../src/shared/api';
 
 // Made by test/make-percent-fixture.py: Python's `:.0%` where it differs from Math.round, and a hash of all of it.
@@ -64,7 +56,6 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
 describe('format', () => {
   it('writes scores and the likely range', () => {
     expect(scoreText(run(3, 5))).toBe('3 of 5 correct');
-    expect(shortScore(run(3, 5))).toBe('3 of 5');
     expect(likelyText([0.2307, 0.8824])).toBe('likely 23% to 88%');
     expect(share(run(0, 0))).toBeNull();
   });

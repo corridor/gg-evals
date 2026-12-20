@@ -1,0 +1,344 @@
+.evals-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  margin-bottom: 26px;
+}
+
+.evals-head p {
+  min-height: 1.5em;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 16px;
+}
+
+.evals-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.search-field {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-3);
+  transition: border-color var(--quick) var(--ease);
+}
+
+.search-field:hover {
+  border-color: var(--line-strong);
+}
+
+.search-field:focus-within {
+  border-color: var(--ink);
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+}
+
+.search-field input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.evals-filters {
+  display: flex;
+  gap: 8px;
+}
+
+.evals-none {
+  padding: 24px 0;
+  font-size: 16px;
+}
+
+.evals-body {
+  display: grid;
+  gap: 20px;
+}
+
+.eval-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eval-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 268px;
+  padding: 20px 20px 14px;
+  border-radius: 22px;
+  background: var(--sheet);
+  box-shadow: 0 1px 2px rgb(15 18 22 / 5%);
+  transition:
+    box-shadow var(--quick) var(--ease),
+    transform var(--quick) var(--ease);
+}
+
+.eval-card:hover {
+  box-shadow: var(--lift);
+  transform: translateY(-2px);
+}
+
+.eval-card:active {
+  transform: none;
+}
+
+.eval-card.open {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.eval-card:has(.eval-card-open:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.eval-card-kind {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.eval-card-kind .chip {
+  margin-left: auto;
+}
+
+.eval-card h2 {
+  margin: 10px 0 6px;
+}
+
+.eval-card-open {
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--display-weight);
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  text-align: left;
+}
+
+.eval-card-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+}
+
+.eval-card-about {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-bottom: 14px;
+  color: var(--ink-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.eval-card-published {
+  margin-top: auto;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.eval-card-published p {
+  margin: 4px 0 0;
+}
+
+.eval-card-published .range-track {
+  height: 5px;
+}
+
+.eval-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Over the card's own button, and large enough to hit. */
+.run-it {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  margin-right: -8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  transition: background var(--quick) var(--ease);
+}
+
+.run-it .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--quick) var(--ease);
+}
+
+.run-it:hover .icon {
+  transform: translateX(3px);
+}
+
+.run-it:focus-visible,
+.eval-card:hover .run-it {
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.eval-card .run-it:hover {
+  background: var(--mark-hover);
+}
+
+.eval-card.cant {
+  background: color-mix(in oklab, var(--sheet) 50%, transparent);
+  box-shadow: none;
+}
+
+.eval-card.cant .eval-card-open {
+  color: var(--ink-3);
+}
+
+.eval-card-cant {
+  text-align: right;
+}
+
+/* An eval's detail: beside the cards where there is room, over them where there isn't. */
+
+.eval-detail {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  padding: 20px 24px 24px;
+  animation: slide-in var(--slow) var(--ease);
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.eval-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -8px;
+}
+
+.eval-detail h2 {
+  margin: 8px 0 10px;
+  outline: none;
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.05;
+}
+
+.eval-detail-about {
+  margin-bottom: 18px;
+  font-size: 16px;
+  text-wrap: pretty;
+}
+
+.eval-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eval-detail-actions .pill {
+  height: 44px;
+}
+
+.eval-detail-cant {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.eval-detail .facts {
+  margin: 24px 0 16px;
+}
+
+.eval-detail-note {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
+.eval-detail .field {
+  --who: minmax(0, 1fr);
+  --plot: minmax(0, 1fr);
+  --score: 50px;
+
+  margin: 12px -12px 0;
+}
+
+.eval-detail .published-caption,
+.eval-detail .published-note {
+  padding: 0 12px;
+}
+
+/* By the window, not the space: a container would hold the panel that lies over the cards, and scroll it away. */
+@media (min-width: 1140px) {
+  .with-detail .evals-body {
+    grid-template-columns: minmax(0, 1fr) minmax(400px, 46%);
+  }
+
+  .eval-detail {
+    position: sticky;
+    top: 20px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 1139.9px) {
+  .eval-detail {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 20;
+    width: min(460px, calc(100vw - 24px));
+    overflow-y: auto;
+    box-shadow: var(--float);
+  }
+}

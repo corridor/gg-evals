@@ -1,49 +1,87 @@
-import { useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
-import { correctCount, dateTime, likelyText, shortScore, tokensText } from './format';
-import { PublishedList } from './PublishedScores';
-import { bestFirst } from './published';
-import { RangeBar } from './RangeBar';
+import { Field } from './Field';
+import { dateTime, likelyText, tokensText } from './format';
+import { ChevronIcon } from './icons';
+import { bestFirst, countWithin } from './published';
 import { api, CopyButton, formatCount, Message } from './ui';
+
+const failedTasks = (errors: string[]): string =>
+  `${formatCount(errors.length)} ${errors.length === 1 ? 'task' : 'tasks'} failed`;
 
 const label = (name: string): string => name.replaceAll('_', ' ');
 
 interface Props {
   result: RunResult;
+  /** Without it, only the facts of the run: for a list that shows the score itself. */
   hero?: boolean;
   /** The eval's catalog entry, for its published scores. */
   entry?: CatalogEntry | null;
 }
 
-export function RunDetails({ result: r, hero = true, entry = null }: Props) {
-  const correct = correctCount(r);
-  const [active, setActive] = useState<number | null>(null);
-  const published = bestFirst(entry?.published ?? []);
+export function RunDetails({ result, hero = true, entry = null }: Props) {
+  const { note, errors } = result;
+  if (!hero) {
+    return (
+      <>
+        <Facts result={result} />
+        {note && <p>{note}</p>}
+        {errors.length > 0 && <Failures errors={errors} />}
+      </>
+    );
+  }
   return (
     <div className="result-body">
-      {hero && (
-        <div className="hero">
-          <p className="hero-score">
-            <span className="number">
-              {correct === null ? formatCount(r.graded) : shortScore(r)}
-            </span>
-            <span className="muted">{correct === null ? 'graded' : 'correct'}</span>
-          </p>
-          <RangeBar result={r} published={published} active={active} />
-          <p className="hero-likely">
-            {r.likely ? `On the whole eval, ${likelyText(r.likely)}.` : 'Nothing was graded.'}
-            {r.graded < FIRST_LOOK && r.graded > 0 && (
-              <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
-            )}
-          </p>
-          <PublishedList
-            scores={published}
-            note={entry?.publishedNote ?? null}
-            active={active}
-            onActive={setActive}
-          />
-        </div>
+      <Likely result={result} entry={entry} />
+      <Field
+        published={bestFirst(entry?.published ?? [])}
+        note={entry?.publishedNote ?? null}
+        result={result}
+      />
+      {note && <p className="run-note">{note}</p>}
+      {errors.length > 0 && (
+        <details className="disclosure" open={result.graded === 0}>
+          <summary className="pill">
+            {failedTasks(errors)}
+            <ChevronIcon />
+          </summary>
+          <Failures errors={errors} />
+        </details>
       )}
+      <details className="disclosure">
+        <summary className="pill">
+          Details
+          <ChevronIcon />
+        </summary>
+        <Facts result={result} />
+      </details>
+    </div>
+  );
+}
+
+/** How far to trust the score, in a sentence, and which published scores it can't be told apart from. */
+function Likely({ result: r, entry }: { result: RunResult; entry: CatalogEntry | null }) {
+  if (!r.likely) return <p className="likely">No task was graded, so there is no score.</p>;
+  const published = entry?.published ?? [];
+  const within = countWithin(published, r.likely);
+  return (
+    <div className="likely">
+      <p>
+        On the whole eval, {likelyText(r.likely)}.
+        {published.length > 0 &&
+          (within === 0
+            ? ' No published score is inside that range.'
+            : ` ${formatCount(within)} of ${formatCount(published.length)} published ${published.length === 1 ? 'score' : 'scores'} ${within === 1 ? 'is' : 'are'} inside that range.`)}
+      </p>
+      {r.graded < FIRST_LOOK && (
+        <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
+      )}
+    </div>
+  );
+}
+
+function Facts({ result: r }: { result: RunResult }) {
+  return (
+    <div className="run-facts">
       <p className="breakdown">
         {r.scores.map((s) => (
           <span key={s.name}>
@@ -119,31 +157,30 @@ export function RunDetails({ result: r, hero = true, entry = null }: Props) {
           <code className="path">{r.log}</code>
           <span className="log-actions">
             <CopyButton text={r.log} />
-            <button type="button" className="small" onClick={() => void api.showLog(r.log)}>
+            <button type="button" className="pill" onClick={() => void api.showLog(r.log)}>
               Show in folder
             </button>
           </span>
         </dd>
       </dl>
-
-      {r.note && <p>{r.note}</p>}
-
-      {r.errors.length > 0 && (
-        <Message tone="warning">
-          <p>
-            {r.errors.length} {r.errors.length === 1 ? 'task' : 'tasks'} failed and{' '}
-            {r.errors.length === 1 ? 'was' : 'were'} not graded.
-          </p>
-          <ul className="errors">
-            {r.errors.map((e, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and errors can repeat.
-              <li key={i}>
-                <pre className="plain">{e}</pre>
-              </li>
-            ))}
-          </ul>
-        </Message>
-      )}
     </div>
+  );
+}
+
+function Failures({ errors }: { errors: string[] }) {
+  return (
+    <Message tone="warning">
+      <p>
+        {failedTasks(errors)} and {errors.length === 1 ? 'was' : 'were'} not graded.
+      </p>
+      <ul className="errors">
+        {errors.map((e, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes order, and errors can repeat.
+          <li key={i}>
+            <pre className="plain">{e}</pre>
+          </li>
+        ))}
+      </ul>
+    </Message>
   );
 }

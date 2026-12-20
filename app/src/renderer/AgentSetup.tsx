@@ -1,0 +1,152 @@
+import { useState } from 'react';
+import type { FindResult, Outcome } from '../shared/api';
+import { folderName } from './format';
+import { FolderIcon } from './icons';
+import { Failure } from './ui';
+
+interface Props {
+  starting: boolean;
+  repo: string | null;
+  recent: string[];
+  found: Outcome<FindResult> | null;
+  finding: boolean;
+  onOpen: (repo: string) => void;
+  onChoose: () => void;
+  onFindAgain: () => void;
+  onAdd: (names: string[]) => Promise<Outcome<null> | null>;
+  onAgents: () => void;
+}
+
+/** What has to happen before an eval can run: a folder, then an agent saved from it. One step at a time, in place. */
+export function AgentSetup(props: Props) {
+  const { repo, recent, found, finding, onChoose, onFindAgain } = props;
+
+  if (props.starting) {
+    return (
+      <div className="setup">
+        <div className="indeterminate" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (repo === null) {
+    return (
+      <div className="setup">
+        <h2>Where is your agent&apos;s code?</h2>
+        <p>gg-eval looks through the folder for agents it can run. It only reads files.</p>
+        <div className="setup-actions">
+          <button type="button" className="go" onClick={onChoose}>
+            Choose folder…
+          </button>
+          {recent.slice(0, 3).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className="pill"
+              title={p}
+              onClick={() => {
+                props.onOpen(p);
+              }}
+            >
+              <FolderIcon />
+              {folderName(p)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (finding || found === null) {
+    return (
+      <div className="setup" role="status">
+        <h2>Looking for agents in {folderName(repo)}</h2>
+        <p>LangGraph, Deep Agents and Claude Code agents, so far.</p>
+        <div className="indeterminate" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (!found.ok) {
+    return (
+      <div className="setup">
+        <h2>Couldn&apos;t look through {folderName(repo)}</h2>
+        <Failure outcome={found} />
+        <div className="setup-actions">
+          <button type="button" className="go" onClick={onFindAgain}>
+            Look again
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (found.value.found.length === 0) {
+    return (
+      <div className="setup">
+        <h2>No agents found in {folderName(repo)}</h2>
+        <p>
+          gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to
+          gg-eval.yaml yourself, then look again.
+        </p>
+        <div className="setup-actions">
+          <button type="button" className="go" onClick={onFindAgain}>
+            Look again
+          </button>
+          <button type="button" className="pill" onClick={props.onAgents}>
+            What it looked at
+          </button>
+          <button type="button" className="pill" onClick={onChoose}>
+            Choose another folder…
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return <SaveAgents {...props} result={found.value} repo={repo} />;
+}
+
+function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo: string }) {
+  const [adding, setAdding] = useState<string[]>([]);
+  const [problem, setProblem] = useState<Outcome<null> | null>(null);
+  const add = async (names: string[]) => {
+    setAdding(names);
+    setProblem(null);
+    const outcome = await onAdd(names);
+    setAdding([]);
+    if (outcome && !outcome.ok) setProblem(outcome);
+  };
+  return (
+    <div className="setup">
+      <h2>Which of these is yours?</h2>
+      <p>Found in {folderName(repo)}. Saving one writes it to gg-eval.yaml there.</p>
+      {problem && !problem.ok && <Failure outcome={problem} />}
+      <ul className="setup-agents">
+        {result.found.map((a) => (
+          <li key={a.name}>
+            <button
+              type="button"
+              className="setup-agent"
+              disabled={adding.length > 0}
+              onClick={() => void add([a.name])}
+            >
+              <span className="eval-row-text">
+                <span className="eval-row-title">{a.name}</span>
+                <span className="eval-row-about">{a.about ?? a.type}</span>
+              </span>
+              <span className="setup-save">{adding.includes(a.name) ? 'Saving…' : 'Save'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {result.found.length > 1 && (
+        <div className="setup-actions">
+          <button
+            type="button"
+            className="pill"
+            disabled={adding.length > 0}
+            onClick={() => void add(result.found.map((a) => a.name))}
+          >
+            Save all {result.found.length}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

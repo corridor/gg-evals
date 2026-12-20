@@ -1,0 +1,66 @@
+/*
+ * Corridor: only the product's own tokens from corridor-tokens.css, so it follows them if they change. Gray in light and
+ * slate in dark, as the product has them. See gold.css for what a scheme sets.
+ */
+
+:root[data-theme="light"] {
+  --page: var(--surface-low);
+  --sheet: var(--surface-lowest);
+  --sunken: var(--surface-low);
+  --raised: var(--surface-lowest);
+  --chosen: var(--surface-lowest);
+  --hover: var(--surface-hover);
+  --pressed: var(--surface-pressed);
+  --line: var(--outline-low);
+  --line-strong: var(--outline-medium);
+  --track: var(--surface-high);
+  --groove: var(--surface-pressed);
+  --ink: var(--text-high);
+  --ink-2: var(--text-medium);
+  /* --text-low is under 4.5:1 on hovered rows and the tracks, so the faintest words are a step darker. */
+  --ink-3: var(--gray-600);
+  --solid: var(--surface-contrast);
+  --on-solid: var(--text-contrast);
+
+  /* White on --primary-base is 3.5:1, too little for the words in a blank; on --primary-high it is 5.1:1. */
+  --mark: var(--primary-high);
+  --mark-hover: var(--primary-higher);
+  --mark-soft: var(--primary-lower);
+  --mark-edge: var(--primary-base);
+  --on-mark: var(--text-static-white);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}
+
+:root[data-theme="dark"] {
+  --page: var(--surface-lowest);
+  --sheet: var(--surface-medium);
+  --sunken: var(--surface-lowest);
+  --raised: var(--surface-high);
+  --chosen: var(--surface-highest);
+  --hover: var(--surface-hover);
+  --pressed: var(--surface-pressed);
+  --line: var(--outline-low);
+  --line-strong: var(--outline-high);
+  --track: var(--surface-highest);
+  --groove: var(--surface-pressed);
+  --ink: var(--text-high);
+  /* --text-low is under 4.5:1 on raised surfaces and the tracks, so the faintest words are a step lighter. */
+  --ink-2: var(--slate-200);
+  --ink-3: var(--text-medium);
+  --solid: var(--surface-contrast);
+  --on-solid: var(--text-contrast);
+
+  /* The dark theme's primary is light, so the words on it are dark: 7.3:1. */
+  --mark: var(--primary-base);
+  --mark-hover: var(--primary-high);
+  --mark-soft: var(--primary-lowest);
+  --mark-edge: var(--primary-base);
+  --on-mark: var(--text-contrast);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}

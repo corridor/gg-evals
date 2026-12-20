@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { STARTING } from '../src/renderer/progress';
+import {
+  canRunAgain,
+  choiceInFolder,
+  isShown,
+  recentRuns,
+  type SessionRun,
+  shownAfter,
+} from '../src/renderer/recent';
+import { type CatalogEntry, DEFAULT_TASKS, type RunResult } from '../src/shared/api';
+
+const result = (log: string, when: string): RunResult =>
+  ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
+
+const session = (id: number, startedAt: string, outcome: SessionRun['outcome']): SessionRun => ({
+  id,
+  evalId: 'simple',
+  agent: 'research',
+  tasks: 5,
+  userModel: null,
+  repo: '/repo',
+  startedAt: Date.parse(startedAt),
+  finishedAt: null,
+  outcome,
+  progress: STARTING,
+  tiles: [],
+});
+
+describe('recentRuns', () => {
+  const saved = [
+    result('/b.eval', '2026-12-20T10:00:00Z'),
+    result('/a.eval', '2026-12-18T10:00:00Z'),
+  ];
+
+  it('lists a run that finished here once, before and after the saved ones are read again', () => {
+    const finished = session(1, '2026-12-20T10:00:00Z', {
+      ok: true,
+      value: result('/b.eval', '2026-12-20T10:00:00Z'),
+    });
+    for (const list of [saved, saved.slice(1)]) {
+      const recent = recentRuns([finished], list);
+      expect(recent.map((r) => r.result?.log)).toEqual(['/b.eval', '/a.eval']);
+      expect(recent[0]?.open).toEqual({ id: 1 });
+    }
+  });
+
+  it('puts the newest first and says how each ended', () => {
+    const runs = [
+      session(4, '2026-12-21T10:00:00Z', null),
+      session(3, '2026-12-19T10:00:00Z', { ok: false, reason: 'cancelled', error: 'Stopped.' }),
+      session(2, '2026-12-19T09:00:00Z', { ok: false, reason: 'engine', error: 'x' }),
+    ];
+    expect(recentRuns(runs, saved).map((r) => r.state)).toEqual([
+      'running',
+      'done',
+      'stopped',
+      'failed',
+      'done',
+    ]);
+  });
+
+  it('knows which one is shown', () => {
+    const [running, newest] = recentRuns([session(4, '2026-12-21T10:00:00Z', null)], saved);
+    if (!running || !newest) throw new Error('two runs expected');
+    expect(isShown(running, { id: 4 })).toBe(true);
+    expect(isShown(newest, { log: '/b.eval' })).toBe(true);
+    expect(isShown(newest, { id: 4 })).toBe(false);
+    expect(isShown(running, null)).toBe(false);
+  });
+});
+
+describe('running a shown run again', () => {
+  const retail = {
+    id: 'retail',
+    cantRun: null,
+    publishedUserModel: 'openai/gpt-4.1',
+  } as CatalogEntry;
+  const ok = {
+    entry: retail,
+    userModel: 'openai/gpt-4.1',
+    here: true,
+    sameAgent: true,
+    running: false,
+    loginDown: false,
+    tasks: 5,
+  };
+
+  it('can when nothing is in the way', () => {
+    expect(canRunAgain(ok)).toBe(true);
+  });
+
+  it("can't when the catalog says the eval can't run now", () => {
+    expect(canRunAgain({ ...ok, entry: { ...retail, cantRun: 'Unavailable' } })).toBe(false);
+    expect(canRunAgain({ ...ok, entry: null })).toBe(false);
+  });
+
+  it("can't with a customer model the engine would refuse", () => {
+    expect(canRunAgain({ ...ok, userModel: 'gg-login/claude' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
+  });
+});
+
+describe('opening another folder', () => {
+  const choice = { agent: 'support', evalId: 'retail' };
+  const draft = { tasks: 'all' as const, customers: { retail: 'anthropic/custom' } };
+
+  it('starts the composer afresh', () => {
+    expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
+      choice: { agent: null, evalId: null },
+      draft: { tasks: DEFAULT_TASKS, customers: {} },
+    });
+  });
+
+  it('keeps what was chosen when the same folder is opened again', () => {
+    expect(choiceInFolder('/a', '/a', choice, draft)).toEqual({ choice, draft });
+  });
+});
+
+describe('going to a section', () => {
+  it('shows the composer on Run, or the run still going if the composer was up', () => {
+    const going = session(2, '2026-12-20T10:00:00Z', null);
+    expect(shownAfter('run', { id: 1 }, null)).toBeNull();
+    expect(shownAfter('run', null, going)).toEqual({ id: 2 });
+    expect(shownAfter('run', { id: 2 }, going)).toBeNull();
+    expect(shownAfter('evals', { id: 1 }, null)).toEqual({ id: 1 });
+  });
+});

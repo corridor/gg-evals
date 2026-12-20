@@ -1,0 +1,41 @@
+/* Lagoon: a bright sea green with dark words on it, on greys turned a little green. See gold.css for what a scheme sets. */
+
+:root[data-theme="light"] {
+  --page: rgb(237 243 242);
+  --sunken: rgb(244 248 247);
+  --hover: rgb(237 243 242);
+  --track: rgb(219 229 228);
+  --line: rgb(222 231 230);
+
+  --mark: rgb(25 196 160);
+  --mark-hover: rgb(18 178 145);
+  --mark-soft: color-mix(in oklab, var(--mark) 20%, transparent);
+  --mark-edge: rgb(0 128 104);
+  --on-mark: rgb(6 32 28);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}
+
+:root[data-theme="dark"] {
+  --page: rgb(14 22 23);
+  --sheet: rgb(21 31 32);
+  --sunken: rgb(17 26 27);
+  --raised: rgb(29 41 42);
+  --line: rgb(36 50 51);
+  --track: rgb(36 50 51);
+  --chosen: rgb(44 60 61);
+  --hover: rgb(26 37 38);
+  --pressed: rgb(36 50 51);
+
+  --mark: rgb(46 214 175);
+  --mark-hover: rgb(92 228 196);
+  --mark-soft: color-mix(in oklab, var(--mark) 18%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: rgb(6 32 28);
+
+  --wrong: var(--error-base);
+  --wrong-soft: color-mix(in oklab, var(--error-base) 16%, var(--sheet));
+  --wrong-ink: var(--error-base);
+}

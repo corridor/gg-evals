@@ -1,284 +1,371 @@
-import { useState } from 'react';
-import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
-import { PublishedList } from './PublishedScores';
-import { bestFirst } from './published';
+import { useEffect, useRef, useState } from 'react';
+import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
+import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
+import { Field } from './Field';
+import { share } from './format';
+import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
+import { Picker } from './Picker';
+import { bestFirst, publishedPercent } from './published';
 import { RangeBar } from './RangeBar';
-import { Failure, formatCount, LinkButton, Loading, LoginDown } from './ui';
+import { api, Failure, formatCount, Loading } from './ui';
 
 interface Props {
   catalog: Outcome<CatalogEntry[]> | null;
   onReload: () => void;
-  agents: string[];
-  agent: string | null;
-  onAgent: (name: string) => void;
-  suggestions: Outcome<SuggestResult> | null;
-  /** Whether this agent's suggestions are being asked for now. */
-  asking: boolean;
-  onSuggest: (agent: string, again: boolean) => void;
-  loginDown: boolean;
-  onCheck: () => void;
   onRun: (evalId: string) => void;
-  hasRepo: boolean;
+  /** The repository's runs, newest first. */
+  results: RunResult[];
+  agent: string | null;
 }
 
-export function EvalsView(props: Props) {
-  const { catalog } = props;
-  const [filter, setFilter] = useState('');
+const SORTS: { value: EvalSort; label: string; hint: string }[] = [
+  { value: 'catalog', label: 'Catalog order', hint: 'as gg-eval lists them' },
+  { value: 'name', label: 'Name', hint: 'A to Z' },
+  { value: 'short', label: 'Shortest', hint: 'fewest tasks first' },
+  { value: 'published', label: 'Most published', hint: 'most published scores first' },
+];
+
+export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
+  const [filter, setFilter] = useState<EvalFilter>({
+    query: '',
+    kind: null,
+    runnable: false,
+    sort: 'catalog',
+  });
+  const change = (next: Partial<EvalFilter>) => {
+    setFilter((f) => ({ ...f, ...next }));
+  };
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openedFrom = useRef<HTMLElement | null>(null);
 
   const entries = catalog?.ok ? catalog.value : [];
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = entries.filter((e) => {
-    const text = [e.id, e.title, e.description, e.kind, ...e.tags, ...e.needs, ...e.licenses]
-      .join(' ')
-      .toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
+  const shown = listEvals(entries, filter);
+  const open = openEval(entries, filter, openId);
+  const runnable = entries.filter((e) => e.cantRun === null).length;
+  const search = useRef<HTMLInputElement>(null);
+  const close = () => {
+    setOpenId(null);
+    // The card it was opened from may be filtered away since.
+    const from = openedFrom.current;
+    if (from?.isConnected) from.focus();
+    else search.current?.focus();
+  };
 
   return (
-    <section className="view">
-      <div className="view-header">
-        <h1 className="display">Evals</h1>
-      </div>
-      <Suggest {...props} />
+    <section className={`view evals-view${open ? ' with-detail' : ''}`}>
+      <header className="evals-head">
+        <h1 className="title">Evals</h1>
+        {/* It keeps its line while the catalog is read. */}
+        <p>
+          {entries.length > 0
+            ? `${formatCount(entries.length)} public evals, ${formatCount(runnable)} you can run now`
+            : ' '}
+        </p>
+      </header>
 
-      <div className="subheader">
-        <h2 className="section-title">Catalog</h2>
-        {entries.length > 0 && (
+      <div className="evals-bar">
+        <label className="search-field">
+          <SearchIcon />
           <input
+            ref={search}
             type="search"
-            placeholder="Filter"
-            aria-label="Filter the catalog"
-            value={filter}
+            placeholder="Search evals"
+            aria-label="Search evals"
+            value={filter.query}
             onChange={(e) => {
-              setFilter(e.target.value);
+              change({ query: e.target.value });
             }}
           />
-        )}
+        </label>
+        <fieldset className="segmented kinds">
+          <legend className="visually-hidden">Kind</legend>
+          {[
+            {
+              kind: null,
+              label: 'All',
+              count: listEvals(entries, { ...filter, kind: null }).length,
+            },
+            ...kindCounts(entries, filter).map((k) => ({ ...k, label: kindName(k.kind) })),
+          ].map((k) => (
+            <label key={k.label}>
+              <input
+                type="radio"
+                name="kind"
+                className="visually-hidden"
+                checked={filter.kind === k.kind}
+                onChange={() => {
+                  change({ kind: k.kind });
+                }}
+              />
+              {k.label} <span className="segment-count">{k.count}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="evals-filters">
+          <button
+            type="button"
+            className={`pill${filter.runnable ? ' pill-on' : ''}`}
+            aria-pressed={filter.runnable}
+            onClick={() => {
+              change({ runnable: !filter.runnable });
+            }}
+          >
+            {filter.runnable && <CheckIcon />}
+            Can run now
+          </button>
+          <Picker
+            name="Sort"
+            label={SORTS.find((s) => s.value === filter.sort)?.label}
+            items={SORTS}
+            selected={filter.sort}
+            onPick={(value) => {
+              change({ sort: value as EvalSort });
+            }}
+          />
+        </div>
       </div>
+
       {catalog === null && <Loading>Reading the catalog…</Loading>}
       {catalog && !catalog.ok && (
         <>
           <Failure outcome={catalog} />
-          <button type="button" onClick={props.onReload}>
+          <button type="button" className="go" onClick={onReload}>
             Try again
           </button>
         </>
       )}
-      {catalog?.ok && shown.length === 0 && <p className="muted">No evals match.</p>}
-      <ul className="eval-cards">
-        {shown.map((e) => (
-          <li key={e.id} className={`card eval-card${e.cantRun ? ' cant' : ''}`}>
-            <div className="eval-card-head">
-              <h3 className="display">{e.title}</h3>
-              <code className="muted small-text">{e.id}</code>
-            </div>
-            <p className="eval-description">{e.description}</p>
-            <p className="chips">
-              <span className="chip">{e.kind}</span>
-              {e.needs.map((n) => (
-                <span key={n} className="chip">
-                  needs {n}
-                </span>
-              ))}
-              {e.tags.map((t) => (
-                <span key={t} className="chip chip-quiet">
-                  {t}
-                </span>
-              ))}
-            </p>
-            <p className="muted small-text">
-              {formatCount(e.tasks)} tasks ·{' '}
-              {e.licenses.length > 0 ? e.licenses.join(', ') : 'no license recorded'}
-            </p>
-            {e.publishedGrader && (
-              <p className="muted small-text">
-                Published results graded by <code className="nowrap">{e.publishedGrader}</code>
-              </p>
-            )}
-            {e.publishedUserModel && (
-              <p className="muted small-text">
-                Published results with <code className="nowrap">{e.publishedUserModel}</code> as the
-                customer
-              </p>
-            )}
-            {e.note && <p className="muted small-text eval-note">{e.note}</p>}
-            {e.published.length > 0 && <EvalPublished entry={e} />}
-            <div className="eval-card-foot">
-              {e.cantRun ? (
-                <p className="cant-run">Can&apos;t run: {e.cantRun}</p>
-              ) : (
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => {
-                    props.onRun(e.id);
-                  }}
-                >
-                  Run…
-                </button>
-              )}
-              {e.source.startsWith('https://') && <LinkButton href={e.source}>Source</LinkButton>}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {catalog?.ok && shown.length === 0 && (
+        <p className="evals-none">
+          No evals match.{' '}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              change({ query: '', kind: null, runnable: false });
+            }}
+          >
+            Clear the filters
+          </button>
+        </p>
+      )}
+
+      <div className="evals-body">
+        <ul className="eval-cards">
+          {shown.map((e) => (
+            <EvalCard
+              key={e.id}
+              entry={e}
+              open={e.id === openId}
+              onOpen={(from) => {
+                openedFrom.current = from;
+                setOpenId(e.id === openId ? null : e.id);
+              }}
+              onRun={onRun}
+            />
+          ))}
+        </ul>
+        {open && (
+          <EvalDetail
+            key={open.id}
+            entry={open}
+            result={
+              results.find(
+                (r) =>
+                  r.evalId === open.id &&
+                  share(r) !== null &&
+                  (agent === null || r.agent === agent),
+              ) ?? null
+            }
+            onRun={onRun}
+            onClose={close}
+          />
+        )}
+      </div>
     </section>
   );
 }
 
-/** How many published scores an eval has, opening to the scores on a bar and in a list. */
-function EvalPublished({ entry }: { entry: CatalogEntry }) {
-  const [active, setActive] = useState<number | null>(null);
-  const scores = bestFirst(entry.published);
-  return (
-    <details className="eval-published">
-      <summary className="eval-published-summary">
-        {scores.length} published {scores.length === 1 ? 'score' : 'scores'}
-      </summary>
-      <RangeBar published={scores} active={active} />
-      <PublishedList
-        scores={scores}
-        note={entry.publishedNote}
-        active={active}
-        onActive={setActive}
-      />
-    </details>
-  );
-}
-
-function Suggest(props: Props) {
-  const {
-    agents,
-    agent,
-    onAgent,
-    suggestions,
-    asking,
-    onSuggest,
-    onRun,
-    hasRepo,
-    loginDown,
-    onCheck,
-  } = props;
-  const ask = (again: boolean) => {
-    if (agent) onSuggest(agent, again);
-  };
-
-  return (
-    <div className="card glass suggest">
-      <h2 className="section-title">Suggest for this agent</h2>
-      {!hasRepo || agents.length === 0 ? (
-        <p className="muted">
-          {hasRepo
-            ? 'Save an agent in Agents first.'
-            : 'Choose a repository and save an agent first.'}
-        </p>
-      ) : (
-        <div className="form-row">
-          <label htmlFor="suggest-agent">Agent</label>
-          <select
-            id="suggest-agent"
-            value={agent ?? ''}
-            onChange={(e) => {
-              onAgent(e.target.value);
-            }}
-          >
-            {agent === null && <option value="">Choose an agent</option>}
-            {agents.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={!agent || asking || loginDown}
-            onClick={() => {
-              ask(false);
-            }}
-          >
-            Suggest
-          </button>
-          {suggestions?.ok && (
-            <button
-              type="button"
-              disabled={asking || loginDown}
-              onClick={() => {
-                ask(true);
-              }}
-            >
-              Suggest again
-            </button>
-          )}
-        </div>
-      )}
-      {hasRepo && agents.length > 0 && loginDown && (
-        <LoginDown action="Suggest" onCheck={onCheck} />
-      )}
-      {agent && !suggestions && !asking && (
-        <p className="muted small-text">
-          Suggest shows up to 8 of this agent&apos;s files, such as its code and README, to your
-          Claude Code or Codex through gg-login, which then says which evals fit.
-        </p>
-      )}
-      {asking && <Loading>Your Claude Code or Codex is reading the agent…</Loading>}
-      {!asking && suggestions && !suggestions.ok && <Failure outcome={suggestions} />}
-      {!asking && suggestions?.ok && <Suggestions result={suggestions.value} onRun={onRun} />}
-    </div>
-  );
-}
-
-function Suggestions({
-  result,
+function EvalCard({
+  entry: e,
+  open,
+  onOpen,
   onRun,
 }: {
-  result: SuggestResult;
+  entry: CatalogEntry;
+  open: boolean;
+  onOpen: (from: HTMLElement) => void;
   onRun: (evalId: string) => void;
 }) {
+  const best = bestFirst(e.published);
   return (
-    <div className="suggestions">
-      <h3 className="eyebrow">What the agent does</h3>
-      <p className="profile">{result.profile}</p>
-      <p className="muted small-text">
-        {result.read.length === 0 ? (
-          <>Written by {result.model} from the agent&apos;s description (about) in gg-eval.yaml.</>
-        ) : (
+    <li className={`eval-card${open ? ' open' : ''}${e.cantRun ? ' cant' : ''}`}>
+      <div className="eval-card-kind">
+        <KindIcon kind={e.kind} />
+        {kindName(e.kind)}
+        {e.needs.map((n) => (
+          <span key={n} className="chip">
+            needs {n}
+          </span>
+        ))}
+      </div>
+      <h2>
+        {/* The whole card opens it: the button's ::after covers the card, under the Run button. */}
+        <button
+          type="button"
+          className="eval-card-open"
+          aria-expanded={open}
+          onClick={(ev) => {
+            onOpen(ev.currentTarget);
+          }}
+        >
+          {e.title}
+        </button>
+      </h2>
+      <p className="eval-card-about">{e.description}</p>
+      <div className="eval-card-published">
+        {best[0] ? (
           <>
-            Written by {result.model}, which read{' '}
-            {result.read.map((f, i) => (
-              <span key={f}>
-                {i > 0 && ', '}
-                <code className="path">{f}</code>
-              </span>
-            ))}
-            .
+            <RangeBar published={best} still />
+            <p>
+              {best.length} published {best.length === 1 ? 'score' : 'scores'}, up to{' '}
+              {publishedPercent(best[0].score)}
+            </p>
+          </>
+        ) : (
+          <p>No published scores</p>
+        )}
+      </div>
+      <div className="eval-card-foot">
+        <span>{formatCount(e.tasks)} tasks</span>
+        {e.cantRun ? (
+          <span className="eval-card-cant">{e.cantRun}</span>
+        ) : (
+          <button
+            type="button"
+            className="run-it"
+            aria-label={`Run ${e.title}`}
+            onClick={() => {
+              onRun(e.id);
+            }}
+          >
+            Run it
+            <ArrowIcon />
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function EvalDetail({
+  entry: e,
+  result,
+  onRun,
+  onClose,
+}: {
+  entry: CatalogEntry;
+  result: RunResult | null;
+  onRun: (evalId: string) => void;
+  onClose: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') latest.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  return (
+    <aside className="sheet eval-detail" aria-label={e.title}>
+      <div className="eval-detail-top">
+        <span className="eval-card-kind">
+          <KindIcon kind={e.kind} />
+          {kindName(e.kind)}
+        </span>
+        <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
+        </button>
+      </div>
+      <h2 ref={heading} tabIndex={-1}>
+        {e.title}
+      </h2>
+      <p className="eval-detail-about">{e.description}</p>
+      <div className="eval-detail-actions">
+        {e.cantRun ? (
+          <p className="eval-detail-cant">Can&apos;t run: {e.cantRun}</p>
+        ) : (
+          <button
+            type="button"
+            className="go"
+            onClick={() => {
+              onRun(e.id);
+            }}
+          >
+            Run it
+            <ArrowIcon />
+          </button>
+        )}
+        {e.source.startsWith('https://') && (
+          <button
+            type="button"
+            className="pill"
+            title={e.source}
+            onClick={() => void api.openLink(e.source)}
+          >
+            Source
+            <OutIcon />
+          </button>
+        )}
+      </div>
+      <dl className="facts">
+        <dt>Tasks</dt>
+        <dd>{formatCount(e.tasks)}</dd>
+        {e.needs.length > 0 && (
+          <>
+            <dt>Needs</dt>
+            <dd>{e.needs.join(', ')}</dd>
           </>
         )}
-      </p>
-      <h3 className="eyebrow">Evals that fit</h3>
-      {result.suggestions.length === 0 && (
-        <p className="muted">None in the catalog fits this agent.</p>
+        <dt>License</dt>
+        <dd>{e.licenses.join(', ') || 'none recorded'}</dd>
+        {e.publishedGrader && (
+          <>
+            <dt>Published grader</dt>
+            <dd>
+              <code>{e.publishedGrader}</code>
+            </dd>
+          </>
+        )}
+        {e.publishedUserModel && (
+          <>
+            <dt>Published customer</dt>
+            <dd>
+              <code>{e.publishedUserModel}</code>
+            </dd>
+          </>
+        )}
+        {e.tags.length > 0 && (
+          <>
+            <dt>Tags</dt>
+            <dd>{e.tags.join(', ')}</dd>
+          </>
+        )}
+        <dt>Name in gg-eval</dt>
+        <dd>
+          <code>{e.id}</code>
+        </dd>
+      </dl>
+      {e.note && <p className="eval-detail-note">{e.note}</p>}
+      {e.published.length > 0 && (
+        <Field published={bestFirst(e.published)} note={e.publishedNote} result={result} />
       )}
-      <ul className="suggestion-cards">
-        {result.suggestions.map((s) => (
-          <li key={s.evalId} className={`card suggestion-card${s.cantRun ? ' cant' : ''}`}>
-            <h4 className="display">{s.title}</h4>
-            <p>{s.reason}</p>
-            {s.cantRun ? (
-              <p className="cant-run">Can&apos;t run: {s.cantRun}</p>
-            ) : (
-              <button
-                type="button"
-                className="small"
-                onClick={() => {
-                  onRun(s.evalId);
-                }}
-              >
-                Run…
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
+    </aside>
   );
 }

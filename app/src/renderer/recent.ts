@@ -1,0 +1,130 @@
+import {
+  type CatalogEntry,
+  customerModelProblem,
+  DEFAULT_TASKS,
+  type Outcome,
+  type RunResult,
+  type TaskCount,
+} from '../shared/api';
+import type { RunChoice, Section } from './App';
+import type { Draft } from './Composer';
+import type { Progress } from './progress';
+import type { Tile } from './task-tiles';
+
+export interface SessionRun {
+  id: number;
+  evalId: string;
+  agent: string;
+  tasks: TaskCount;
+  userModel: string | null;
+  repo: string;
+  startedAt: number;
+  finishedAt: number | null;
+  outcome: Outcome<RunResult> | null;
+  /** How far it has got, while it runs. Each run starts from nothing. */
+  progress: Progress;
+  tiles: Tile[];
+}
+
+/** A run to show: one of this session by its id, or a saved one by its log. */
+export type ShownRun = { id: number } | { log: string };
+
+export interface RecentRun {
+  key: string;
+  open: ShownRun;
+  evalId: string;
+  agent: string;
+  when: number;
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  result: RunResult | null;
+  run: SessionRun | null;
+}
+
+const logOf = (run: SessionRun): string | null => (run.outcome?.ok ? run.outcome.value.log : null);
+
+function stateOf(run: SessionRun): RecentRun['state'] {
+  if (run.outcome === null) return 'running';
+  if (run.outcome.ok) return 'done';
+  return run.outcome.reason === 'cancelled' ? 'stopped' : 'failed';
+}
+
+/**
+ * This session's runs and the repository's saved ones, newest first and each once: a run that finished here is also
+ * in the saved ones as soon as they are read again.
+ */
+export function recentRuns(runs: SessionRun[], saved: RunResult[]): RecentRun[] {
+  const here = new Set(runs.map(logOf));
+  return [
+    ...runs.map(
+      (run): RecentRun => ({
+        key: `run-${String(run.id)}`,
+        open: { id: run.id },
+        evalId: run.evalId,
+        agent: run.agent,
+        when: run.startedAt,
+        state: stateOf(run),
+        result: run.outcome?.ok ? run.outcome.value : null,
+        run,
+      }),
+    ),
+    ...saved
+      .filter((r) => !here.has(r.log))
+      .map(
+        (r): RecentRun => ({
+          key: r.log,
+          open: { log: r.log },
+          evalId: r.evalId,
+          agent: r.agent,
+          when: Date.parse(r.when) || 0,
+          state: 'done',
+          result: r,
+          run: null,
+        }),
+      ),
+  ].sort((a, b) => b.when - a.when);
+}
+
+export const isShown = (recent: RecentRun, shown: ShownRun | null): boolean => {
+  if (shown === null) return false;
+  if ('id' in shown) return recent.run?.id === shown.id;
+  return recent.result?.log === shown.log;
+};
+
+/** Whether a run shown can be run again as it was: here, on an agent still saved, and nothing in the way. */
+export function canRunAgain(o: {
+  entry: CatalogEntry | null;
+  userModel: string | null;
+  here: boolean;
+  sameAgent: boolean;
+  running: boolean;
+  loginDown: boolean;
+  tasks: TaskCount;
+}): boolean {
+  if (!o.here || !o.sameAgent || o.running || o.loginDown || o.tasks === 0) return false;
+  if (o.entry === null || o.entry.cantRun !== null) return false;
+  // The engine refuses a customer it can't use, so the run would only fail.
+  if (o.entry.publishedUserModel !== null)
+    return o.userModel !== null && customerModelProblem(o.userModel) === null;
+  return true;
+}
+
+/** What the composer keeps when a folder is opened. */
+export function choiceInFolder(
+  left: string | null,
+  folder: string,
+  choice: RunChoice,
+  draft: Draft,
+): { choice: RunChoice; draft: Draft } {
+  if (left === folder) return { choice, draft };
+  return { choice: { agent: null, evalId: null }, draft: { tasks: DEFAULT_TASKS, customers: {} } };
+}
+
+/** The run shown after going to a section: on Run, the one still going if the composer was up, else the composer. */
+export function shownAfter(
+  section: Section,
+  shown: ShownRun | null,
+  running: SessionRun | null,
+): ShownRun | null {
+  if (section !== 'run') return shown;
+  return running && shown === null ? { id: running.id } : null;
+}

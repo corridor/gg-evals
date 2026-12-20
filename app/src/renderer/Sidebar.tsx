@@ -1,16 +1,31 @@
 import { type ReactNode, useState } from 'react';
 import type { Outcome, Status } from '../shared/api';
 import type { Section } from './App';
-import { folderName } from './format';
-import { AgentsIcon, EvalsIcon, FolderIcon, OverviewIcon, RunIcon } from './icons';
-import { CopyButton, UvLink } from './ui';
+import { folderName, percent, scoreText, share, shortDate } from './format';
+import {
+  AgentsIcon,
+  ChevronIcon,
+  EvalsIcon,
+  FolderIcon,
+  Mark,
+  OverviewIcon,
+  RunIcon,
+} from './icons';
+import { LoginGuide } from './LoginGuide';
+import { Picker } from './Picker';
+import { Popover } from './Popover';
+import { at, band } from './published';
+import { isShown, type RecentRun, type ShownRun } from './recent';
+import { ThemeSwitch } from './ThemeSwitch';
 
 const SECTIONS: { id: Section; label: string; icon: () => ReactNode }[] = [
-  { id: 'home', label: 'Overview', icon: OverviewIcon },
-  { id: 'agents', label: 'Agents', icon: AgentsIcon },
-  { id: 'evals', label: 'Evals', icon: EvalsIcon },
   { id: 'run', label: 'Run', icon: RunIcon },
+  { id: 'evals', label: 'Evals', icon: EvalsIcon },
+  { id: 'agents', label: 'Agents', icon: AgentsIcon },
+  { id: 'home', label: 'Overview', icon: OverviewIcon },
 ];
+
+const MAX_RECENT = 12;
 
 interface Props {
   section: Section;
@@ -20,73 +35,171 @@ interface Props {
   onPick: (repo: string) => void;
   onChoose: () => void;
   agentCount: number;
-  running: boolean;
+  runs: RecentRun[];
+  shown: ShownRun | null;
+  onOpenRun: (run: ShownRun) => void;
+  titleOf: (evalId: string) => string;
   status: Outcome<Status> | null;
+  checking: boolean;
   onCheck: () => void;
 }
 
 export function Sidebar(props: Props) {
-  const { section, onSection, agentCount, running } = props;
+  const { section, onSection, agentCount, runs, shown, onOpenRun, titleOf } = props;
+  // A run that didn't finish is kept nowhere else, so every one can be reached from here.
+  const [all, setAll] = useState(false);
+  const hidden = runs.length - MAX_RECENT;
   return (
     <aside className="sidebar">
-      <div className="wordmark">gg-eval</div>
-      <RepoSwitcher {...props} />
+      <div className="brand">
+        <Mark />
+        <span className="wordmark">gg-eval</span>
+        <ThemeSwitch />
+      </div>
       <nav aria-label="Sections" className="nav">
-        {SECTIONS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={`nav-item${section === s.id ? ' active' : ''}`}
-            aria-current={section === s.id ? 'page' : undefined}
-            onClick={() => {
-              onSection(s.id);
-            }}
-          >
-            <s.icon />
-            <span className="nav-label">{s.label}</span>
-            {s.id === 'agents' && agentCount > 0 && <span className="count">{agentCount}</span>}
-            {s.id === 'run' && running && <span className="count live">running</span>}
-          </button>
-        ))}
+        {SECTIONS.map((s) => {
+          const current = section === s.id && (s.id !== 'run' || shown === null);
+          return (
+            <button
+              key={s.id}
+              type="button"
+              className={`nav-item${current ? ' active' : ''}`}
+              aria-current={current ? 'page' : undefined}
+              onClick={() => {
+                onSection(s.id);
+              }}
+            >
+              <s.icon />
+              <span className="nav-label">{s.label}</span>
+              {s.id === 'agents' && agentCount > 0 && (
+                <span className="nav-count">{agentCount}</span>
+              )}
+            </button>
+          );
+        })}
       </nav>
-      <LoginPill status={props.status} onCheck={props.onCheck} />
+
+      {runs.length > 0 && (
+        <nav aria-label="Recent runs" className="recent">
+          <h2 className="recent-title">Recent runs</h2>
+          <ul>
+            {runs.slice(0, all ? runs.length : MAX_RECENT).map((r) => {
+              const current = section === 'run' && isShown(r, shown);
+              return (
+                <li key={r.key}>
+                  <button
+                    type="button"
+                    className={`recent-run${current ? ' active' : ''}`}
+                    aria-current={current ? 'page' : undefined}
+                    onClick={() => {
+                      onOpenRun(r.open);
+                    }}
+                  >
+                    <span className="recent-name">{titleOf(r.evalId)}</span>
+                    <RecentScore run={r} />
+                    <span className="recent-agent">
+                      {r.agent}
+                      {r.run && r.run.repo !== props.repo
+                        ? ` in ${folderName(r.run.repo)}`
+                        : `, ${shortDate(new Date(r.when).toISOString())}`}
+                    </span>
+                    <RecentRange run={r} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="text-button recent-more"
+              aria-expanded={all}
+              onClick={() => {
+                setAll(!all);
+              }}
+            >
+              {all ? 'Show fewer' : `Show ${String(hidden)} more`}
+            </button>
+          )}
+        </nav>
+      )}
+
+      <div className="sidebar-foot">
+        <RepoPicker {...props} />
+        {props.status && <LoginState {...props} status={props.status} />}
+      </div>
     </aside>
   );
 }
 
-function RepoSwitcher({ repo, recent, onPick, onChoose }: Props) {
+function RecentScore({ run }: { run: RecentRun }) {
+  if (run.state === 'running' && run.run) {
+    const { done, tasks } = run.run.progress;
+    return (
+      <span className="recent-score live">
+        {tasks === null ? 'starting' : `${String(done)} of ${String(tasks)}`}
+      </span>
+    );
+  }
+  if (run.state === 'stopped') return <span className="recent-score quiet">stopped</span>;
+  if (run.state === 'failed') return <span className="recent-score quiet">failed</span>;
+  const scored = run.result ? share(run.result) : null;
+  return scored === null ? (
+    <span className="recent-score quiet">no score</span>
+  ) : (
+    <span className="recent-score" title={run.result ? scoreText(run.result) : undefined}>
+      {percent(scored)}
+    </span>
+  );
+}
+
+/** Where the score likely is, very small, so wide ranges and narrow ones tell apart at a glance. */
+function RecentRange({ run }: { run: RecentRun }) {
+  if (run.state === 'running' && run.run) {
+    const { done, tasks } = run.run.progress;
+    return (
+      <span className="recent-range" aria-hidden="true">
+        <span className="recent-band" style={{ left: 0, width: at(tasks ? done / tasks : 0) }} />
+      </span>
+    );
+  }
+  const scored = run.result ? share(run.result) : null;
   return (
-    <div className="repo">
-      <label className="eyebrow" htmlFor="repo">
-        Repository
-      </label>
-      {recent.length > 0 ? (
-        <select
-          id="repo"
-          className="repo-select"
-          value={repo ?? ''}
-          title={repo ?? undefined}
-          onChange={(e) => {
-            onPick(e.target.value);
-          }}
-        >
-          {repo === null && <option value="">Choose a repository</option>}
-          {recent.map((p) => (
-            <option key={p} value={p}>
-              {folderName(p)} — {p}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <p id="repo" className="repo-none">
-          None chosen yet
-        </p>
-      )}
-      <button type="button" className="quiet repo-choose" onClick={onChoose}>
+    <span className="recent-range" aria-hidden="true">
+      {run.result?.likely && <span className="recent-band" style={band(run.result.likely)} />}
+      {scored !== null && <span className="recent-mark" style={{ left: at(scored) }} />}
+    </span>
+  );
+}
+
+const CHOOSE = ' choose';
+
+function RepoPicker({ repo, recent, onPick, onChoose }: Props) {
+  if (recent.length === 0) {
+    return (
+      <button type="button" className="foot-button" onClick={onChoose}>
         <FolderIcon />
-        Choose folder…
+        <span className="picker-label">Choose folder…</span>
       </button>
-    </div>
+    );
+  }
+  return (
+    <Picker
+      name="Repository"
+      label={repo === null ? 'Choose a repository' : folderName(repo)}
+      className="foot-button"
+      icon={<FolderIcon />}
+      items={[
+        ...recent.map((p) => ({ value: p, label: folderName(p), hint: p })),
+        { value: CHOOSE, label: 'Choose folder…' },
+      ]}
+      selected={repo}
+      searchable={recent.length > 6}
+      onPick={(value) => {
+        if (value === CHOOSE) onChoose();
+        else if (value !== repo) onPick(value);
+      }}
+    />
   );
 }
 
@@ -98,68 +211,52 @@ function found(clis: string[]): string {
   return `Found ${names.join(' and ')}.`;
 }
 
-/** gg-login's state as a pill; its details, and the command that starts it, open from it. */
-function LoginPill({ status, onCheck }: { status: Outcome<Status> | null; onCheck: () => void }) {
-  const healthy = status === null || (status.ok && status.value.ggLogin.running);
-  // Open by itself while something needs doing; the person can close it.
-  const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? !healthy;
+function loginText(status: Outcome<Status>): string {
+  if (!status.ok)
+    return status.reason === 'uv-missing' ? 'uv is not installed' : "The engine didn't answer";
+  return status.value.ggLogin.running ? 'gg-login is running' : "gg-login isn't running";
+}
 
-  let tone = 'off';
-  let title = 'Checking gg-login…';
-  let body: ReactNode = null;
-  if (status === null) {
-    tone = 'wait';
-  } else if (!status.ok) {
-    title = status.reason === 'uv-missing' ? 'uv is not installed' : "The engine didn't answer";
-    body = (
-      <>
-        <pre className="plain small-text">{status.error}</pre>
-        {status.reason === 'uv-missing' && <UvLink />}
-      </>
-    );
-  } else if (status.value.ggLogin.running) {
-    tone = 'on';
-    title = 'gg-login is running';
-    body = <p className="muted small-text">{found(status.value.ggLogin.clis)}</p>;
-  } else {
-    title = "gg-login isn't running";
-    const start = status.value.ggLogin.start;
-    body = start ? (
-      <>
-        <p className="muted small-text">Start it in a terminal and leave it open:</p>
-        <pre className="command">{start}</pre>
-        <CopyButton text={start} label="Copy command" />
-      </>
-    ) : null;
-  }
-
+/** gg-login's state in a line; its details, and the command that starts it, open from it. */
+function LoginState({
+  status,
+  checking,
+  onCheck,
+}: Props & {
+  status: Outcome<Status>;
+}) {
+  const [open, setOpen] = useState(false);
+  const on = status.ok && status.value.ggLogin.running;
   return (
-    <section className="login" aria-label="gg-login">
-      {shown && status !== null && (
-        <div className="login-panel" id="login-panel" aria-live="polite">
-          {body}
-          <div className="login-footer">
-            <button type="button" className="small" onClick={onCheck}>
-              Check again
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      className="login"
+      trigger={({ ref, ...rest }) => (
+        <button {...rest} ref={ref} type="button" className="foot-button" aria-haspopup="dialog">
+          <span className={`dot ${on ? 'dot-on' : 'dot-off'}`} aria-hidden="true" />
+          <span className="picker-label" role="status">
+            {checking ? 'Checking gg-login…' : loginText(status)}
+          </span>
+          <ChevronIcon />
+        </button>
+      )}
+    >
+      {on ? (
+        <div className="guide">
+          <p>
+            <strong>gg-login is running.</strong> {found(status.value.ggLogin.clis)}
+          </p>
+          <div className="guide-actions">
+            <button type="button" className="pill" disabled={checking} onClick={onCheck}>
+              {checking ? 'Checking…' : 'Check again'}
             </button>
-            {status.ok && <span className="muted small-text">Engine {status.value.version}</span>}
           </div>
         </div>
+      ) : (
+        <LoginGuide status={status} checking={checking} onCheck={onCheck} />
       )}
-      <button
-        type="button"
-        className="pill login-pill"
-        aria-expanded={shown}
-        aria-controls="login-panel"
-        disabled={status === null}
-        onClick={() => {
-          setOpen(!shown);
-        }}
-      >
-        <span className={`dot dot-${tone}`} aria-hidden="true" />
-        {title}
-      </button>
-    </section>
+      {status.ok && <p className="engine-version">Engine {status.value.version}</p>}
+    </Popover>
   );
 }

@@ -1,0 +1,44 @@
+/* Iris: a violet, white words on it in light and dark words on a paler one at night, over violet-tinted greys and a
+ * dark the colour of ink. See gold.css for what a scheme sets. */
+
+:root[data-theme="light"] {
+  --page: rgb(242 240 249);
+  --sunken: rgb(247 246 252);
+  --hover: rgb(242 240 249);
+  --track: rgb(227 224 240);
+  --line: rgb(230 227 241);
+
+  --mark: rgb(108 82 246);
+  --mark-hover: rgb(92 66 232);
+  --mark-soft: color-mix(in oklab, var(--mark) 14%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: rgb(255 255 255);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}
+
+:root[data-theme="dark"] {
+  --page: rgb(19 17 31);
+  --sheet: rgb(27 24 43);
+  --sunken: rgb(23 20 37);
+  --raised: rgb(37 33 57);
+  --line: rgb(45 41 68);
+  --line-strong: rgb(78 72 108);
+  --track: rgb(45 41 68);
+  --chosen: rgb(55 50 82);
+  --hover: rgb(33 29 51);
+  --pressed: rgb(45 41 68);
+  --ink-3: rgb(166 160 190);
+
+  --mark: rgb(150 132 255);
+  --mark-hover: rgb(172 158 255);
+  --mark-soft: color-mix(in oklab, var(--mark) 22%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: rgb(18 12 46);
+
+  --wrong: var(--error-base);
+  --wrong-soft: color-mix(in oklab, var(--error-base) 16%, var(--sheet));
+  --wrong-ink: var(--error-base);
+}

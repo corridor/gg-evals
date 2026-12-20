@@ -81,3 +81,88 @@ export function sourceHost(url: string): string {
     return url;
   }
 }
+
+/** A place on a line from 0 to 100%. */
+export const at = (fraction: number): string => `${String(clamp(fraction) * 100)}%`;
+
+export const band = ([low, high]: [number, number]): { left: string; width: string } => ({
+  left: at(low),
+  width: at(high - low),
+});
+
+/** Where a score goes in a best-first list: before the first that isn't above it. */
+export function placeAmong(sorted: PublishedScore[], score: number): number {
+  const below = sorted.findIndex((s) => s.score <= score);
+  return below === -1 ? sorted.length : below;
+}
+
+/** How many of the scores are inside a range. */
+export const countWithin = (scores: PublishedScore[], [low, high]: [number, number]): number =>
+  scores.filter((s) => s.score >= low && s.score <= high).length;
+
+/** A name under a mark on the line: which row down, and which side of its mark the words are on. */
+export interface Flag {
+  index: number;
+  row: number;
+  side: 'left' | 'right';
+}
+
+/**
+ * Where the names of published scores go under their marks, so that no two overlap and no line down to a name crosses
+ * another. `widths` are the names' widths as parts of the line. A mark with no room in `rows` gets no name.
+ */
+export function placeFlags(scores: number[], widths: number[], rows: number): Flag[] {
+  const marks = scores
+    .map((score, index) => ({ index, x: clamp(score), width: widths[index] ?? 0 }))
+    .sort((a, b) => a.x - b.x);
+  const depth = (flags: Flag[]): number => Math.max(0, ...flags.map((f) => f.row));
+  let best: Flag[] = [];
+  // Names left of some mark go right of their marks, and the rest go left. Which mark splits them best depends on how
+  // the scores bunch up, so each is tried.
+  for (let split = marks.length; split >= 0; split--) {
+    const flags = flagsSplitAt(marks, split, rows);
+    if (
+      flags.length > best.length ||
+      (flags.length === best.length && depth(flags) < depth(best))
+    ) {
+      best = flags;
+    }
+  }
+  return best;
+}
+
+function flagsSplitAt(
+  marks: { index: number; x: number; width: number }[],
+  split: number,
+  rows: number,
+): Flag[] {
+  const flags = marks.map(({ index, x, width }, i) => {
+    const side: Flag['side'] = i < split ? 'right' : 'left';
+    return {
+      index,
+      side,
+      x,
+      from: side === 'right' ? x : x - width,
+      to: side === 'right' ? x + width : x,
+    };
+  });
+  // Nearest the open end first, so the lines of the others pass beside its name.
+  const order = [...flags.slice(0, split).reverse(), ...flags.slice(split)];
+  const placed: ((typeof flags)[number] & { row: number })[] = [];
+  for (const flag of order) {
+    if (flag.from < 0 || flag.to > 1) continue;
+    for (let row = 0; row < rows; row++) {
+      const clear = placed.every(
+        (p) =>
+          (p.row !== row || flag.to < p.from || flag.from > p.to) &&
+          (p.row >= row || flag.x <= p.from || flag.x >= p.to) &&
+          (p.row <= row || p.x <= flag.from || p.x >= flag.to),
+      );
+      if (clear) {
+        placed.push({ ...flag, row });
+        break;
+      }
+    }
+  }
+  return placed.map(({ index, row, side }) => ({ index, row, side }));
+}

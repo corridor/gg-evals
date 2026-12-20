@@ -29,14 +29,6 @@ export function scoreText(r: RunResult): string {
     : `${String(correct)} of ${String(r.graded)} correct`;
 }
 
-/** "3 of 5", for a score shown large. */
-export function shortScore(r: RunResult): string {
-  const correct = correctCount(r);
-  return correct === null
-    ? `${String(r.graded)} graded`
-    : `${String(correct)} of ${String(r.graded)}`;
-}
-
 /** The share correct, or null when nothing was graded. */
 export function share(r: RunResult): number | null {
   const correct = correctCount(r);

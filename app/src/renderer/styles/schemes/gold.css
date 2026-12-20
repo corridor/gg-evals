@@ -1,0 +1,29 @@
+/*
+ * Gold. A scheme sets these for light and for dark: the colour that is yours (filled-in blanks, correct tasks, the likely
+ * range and its wash), how a wrong task looks, and optionally the greys of theme.css.
+ */
+
+:root[data-theme="light"] {
+  --mark: rgb(255 196 61);
+  --mark-hover: rgb(255 181 28);
+  --mark-soft: color-mix(in oklab, var(--mark) 26%, transparent);
+  /* The colour as a thin line or a light over text, where the fill itself is too faint on white. */
+  --mark-edge: rgb(176 116 0);
+  --on-mark: var(--slate-950);
+
+  --wrong: var(--error-base);
+  --wrong-soft: var(--error-lowest);
+  --wrong-ink: var(--error-high);
+}
+
+:root[data-theme="dark"] {
+  --mark: rgb(255 196 61);
+  --mark-hover: rgb(255 211 106);
+  --mark-soft: color-mix(in oklab, var(--mark) 20%, transparent);
+  --mark-edge: var(--mark);
+  --on-mark: var(--slate-950);
+
+  --wrong: var(--error-base);
+  --wrong-soft: color-mix(in oklab, var(--error-base) 16%, var(--sheet));
+  --wrong-ink: var(--error-base);
+}
