@@ -3,9 +3,11 @@
 import json
 import os
 import posixpath
+import re
 import shutil
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
@@ -22,6 +24,16 @@ AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
+# The end of what an agent printed, for an error.
+MOST_ERROR_CHARS = 2000
+# Environment variables whose values aren't to be written or shown, from an agent's own error text.
+SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
+# Stops at the next /, : or @, so a long word is gone over once.
+USER_OF_ADDRESS = re.compile(r"://[^\s/:@]*:")
+# The most of an agent's error text that is redacted, from its end. The rest is never shown.
+MOST_REDACTED_CHARS = 200_000
+SHORTEST_SECRET = 8
+NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
 # The parts of a Claude Code setup that shape its answers. Settings are left out because they can hold hooks, which
 # would run on every task.
@@ -45,6 +57,12 @@ class _RunsInPython(BaseModel):
         default=[], description="More folders to import from, after those that Python has already"
     )
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
+    with_tools: str | None = Field(
+        default=None,
+        pattern=r"^([\w.]+|[^:\x00-\x1f\x7f]+\.py):\w+$",
+        description="module:function or path/to/file.py:function that builds the agent with an eval's tools and system"
+        " prompt, for evals that hand the agent their own tools",
+    )
 
     @field_validator("folder")
     @classmethod
@@ -60,6 +78,11 @@ class _RunsInPython(BaseModel):
             reached = posixpath.normpath(posixpath.join(self.folder, PurePath(folder).as_posix()))
             if reached.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
                 raise ValueError("python_path must be folders inside the repository")
+        file = self.with_tools.rpartition(":")[0] if self.with_tools else ""
+        if file.endswith(".py"):
+            reached = posixpath.normpath(posixpath.join(self.folder, PurePath(file).as_posix()))
+            if reached.split("/")[0] in ("", "..") or PurePath(file).is_absolute():
+                raise ValueError("with_tools must be in a file inside the repository")
         return self
 
 
@@ -68,7 +91,13 @@ class PythonAgent(_RunsInPython):
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
     def connect(self, repo: Path) -> Ask:
-        return _ask_python(self, repo, "python", self.entry)
+        return _ask(self, _launch(self, repo, "python", self.entry))
+
+    def with_tools_launch(self, repo: Path) -> "Launch":
+        """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
+        if self.with_tools is None:
+            raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
+        return _launch(self, repo, "python-tools", self.with_tools)
 
 
 class LangGraphEntry(BaseModel):
@@ -99,8 +128,21 @@ class LangGraphAgent(_RunsInPython):
     graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
 
     def connect(self, repo: Path) -> Ask:
+        entry, folders, env = self._from_langgraph_file(repo)
+        return _ask(self, _launch(self, repo, "langgraph", entry, folders=folders, env=env))
+
+    def with_tools_launch(self, repo: Path) -> "Launch":
+        """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
+        if self.with_tools is None:
+            raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
+        # The graph's own folders and variables from langgraph.json, which the code that builds it needs too.
+        _, folders, env = self._from_langgraph_file(repo)
+        return _launch(self, repo, "langgraph-tools", self.with_tools, folders=folders, env=env)
+
+    def _from_langgraph_file(self, repo: Path) -> tuple[str, list[str], dict[str, str] | None]:
+        """Where the graph is, and the folders to import from and the variables it gets, as `langgraph dev` has them."""
         if ":" in self.graph:
-            return _ask_python(self, repo, "langgraph", self.graph)
+            return self.graph, [], None
         home = repo / self.folder
         path = home / LANGGRAPH_FILE
         if not path.is_file():
@@ -112,15 +154,24 @@ class LangGraphAgent(_RunsInPython):
         entry = config.entry(self.graph)
         if is_javascript(entry):
             raise AgentError(f"{self.graph} is written in JavaScript. gg-eval can only run Python graphs so far.")
-        # Load the graph as `langgraph dev` does, with the same folders to import from and the same variables.
         folders = [str(home / d) for d in config.dependencies if (home / d).is_dir()]
         env = config.env
         if isinstance(env, str):
             env = {k: v for k, v in dotenv_values(home / env).items() if v is not None}
-        return _ask_python(self, repo, "langgraph", entry, folders=folders, env=env)
+        return entry, folders, env
 
 
-def _ask_python(
+@dataclass(frozen=True)
+class Launch:
+    """How to start python_runner.py for an agent: in its own interpreter and folder, with its own variables."""
+
+    command: list[str]
+    folder: Path
+    env: dict[str, str] | None
+    """Variables to add to gg-eval's own."""
+
+
+def _launch(
     agent: PythonAgent | LangGraphAgent,
     repo: Path,
     kind: str,
@@ -128,29 +179,71 @@ def _ask_python(
     *,
     folders: list[str] | None = None,
     env: dict[str, str] | None = None,
-) -> Ask:
+) -> Launch:
     home = repo / agent.folder
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
     for folder in agent.python_path:
-        # By where it leads, since a link inside the repository can point out of it.
-        try:
-            inside = (home / folder).resolve().is_relative_to(repo.resolve())
-        except (OSError, RuntimeError, ValueError):
-            # A link that leads to itself, or a path that the system won't take.
-            inside = False
-        if not inside:
+        if not _leads_inside(home / folder, repo):
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
+    file = entry.rpartition(":")[0]
+    if kind.endswith("-tools") and file.endswith(".py") and not _leads_inside(home / file, repo):
+        raise AgentError(f"{agent.name} has {file} in with_tools, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
-    command = [_interpreter(agent, repo), str(RUNNER), kind, entry, *folders]
     _forget_own_environment()
+    return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
 
+
+def _leads_inside(path: Path, repo: Path) -> bool:
+    # By where it leads, since a link inside the repository can point out of it.
+    try:
+        return path.resolve().is_relative_to(repo.resolve())
+    except (OSError, RuntimeError, ValueError):
+        # A link that leads to itself, or a path that the system won't take.
+        return False
+
+
+def redact(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Text that an agent wrote, such as its error, with the values of secrets in its environment taken out.
+
+    Its environment is gg-eval's own and the variables given to it. A secret is a variable whose name says it is one,
+    or the password in an address. This catches the usual cases, not every way a secret can be written.
+    """
+    secrets = {
+        name: value
+        for name, value in {**os.environ, **(env or {})}.items()
+        if SECRET_NAME.search(name.upper()) and len(value) >= SHORTEST_SECRET
+    }
+    # The longest first, in case one holds another.
+    for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):
+        text = text.replace(value, f"[{name}]")
+    return re.sub(r"\S+", _without_password, text)
+
+
+def _without_password(word: re.Match) -> str:
+    """A word without the password of an address in it, such as postgres://user:password@host.
+
+    Up to the last @, since a password can hold / and @. An address with a port and an @ in its path loses that part
+    too. Each address in the word is looked at, as compact JSON is one word.
+    """
+    text = word[0]
+    at = text.rfind("@")
+    for user in USER_OF_ADDRESS.finditer(text):
+        if user.end() <= at:
+            return f"{text[: user.end()]}[password]{text[at:]}"
+    return text
+
+
+def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
-        result = await subprocess(command, input=json.dumps(question), cwd=home, env=env, timeout=TASK_TIMEOUT_S)
+        result = await subprocess(
+            launch.command, input=json.dumps(question), cwd=launch.folder, env=launch.env, timeout=TASK_TIMEOUT_S
+        )
         if not result.success:
-            raise AgentError(f"{agent.name} failed:\n{result.stderr.strip()[-2000:]}")
+            printed = result.stderr.strip()[-MOST_REDACTED_CHARS:]
+            raise AgentError(f"{agent.name} failed:\n{redact(printed, launch.env)[-MOST_ERROR_CHARS:]}")
         answer = json.loads(result.stdout)
-        return Answer(answer["text"], _usage(answer["usage"]))
+        return Answer(answer["text"], reported_usage(answer["usage"]))
 
     return ask
 
@@ -185,7 +278,7 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
     raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
 
 
-def _usage(tokens: dict[str, int] | None) -> ModelUsage | None:
+def reported_usage(tokens: dict[str, int] | None) -> ModelUsage | None:
     if tokens is None:
         return None
     read, written = tokens["cache_read"], tokens["cache_write"]
@@ -217,6 +310,15 @@ class ClaudeCodeAgent(BaseModel):
 
 
 Agent = Annotated[PythonAgent | LangGraphAgent | ClaudeCodeAgent, Field(discriminator="type")]
+
+
+def cant_take_tools(agent: Agent) -> str | None:
+    """Why an agent can't be handed an eval's own tools, or None if it can."""
+    if isinstance(agent, ClaudeCodeAgent):
+        return "A Claude Code agent can't be given an eval's tools."
+    if agent.with_tools is None:
+        return NEEDS_WITH_TOOLS.format(name=agent.name)
+    return None
 
 
 class AgentsFile(BaseModel):

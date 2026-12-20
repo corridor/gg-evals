@@ -74,7 +74,8 @@ def catalog(as_json: Json = False) -> None:
         return _print_json(
             [
                 e.model_dump(mode="json", include={"id", "title", "description", "tasks", "kind", "needs", "tags"})
-                | {"source": str(e.source), "published_grader": e.published_grader, "note": e.note}
+                | {"source": str(e.source), "published_grader": e.published_grader}
+                | {"published_user_model": e.published_user_model, "note": e.note}
                 | {"licenses": _licenses(e), "cant_run": cant_run(e)}
                 for e in load_catalog()
             ]
@@ -201,6 +202,8 @@ def suggest(
     for s in can_run:
         typer.echo(f"{s.eval.title}: {s.reason}")
         command = ["gg-eval", "run", s.eval.id, "--agent", agent, *([] if repo == Path(".") else ["--repo", str(repo)])]
+        if s.eval.published_user_model:
+            command += ["--user-model", s.eval.published_user_model]
         # Quoted, so that a name with a space in it can be pasted as it is.
         typer.echo(f"  {subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)}\n")
     if not can_run:
@@ -230,6 +233,12 @@ def run(
             help="The model that grades answers. Without it, your Claude Code or Codex does, through gg-login."
         ),
     ] = None,
+    user_model: Annotated[
+        str | None,
+        typer.Option(
+            help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
+        ),
+    ] = None,
     as_json: Json = False,
 ) -> None:
     """Run an eval on one of your agents."""
@@ -247,7 +256,12 @@ def run(
         # With --json, standard output is for the result alone. What a dataset's download prints goes with the errors.
         with redirect_stdout(sys.stderr) if as_json else nullcontext():
             result = run_eval(
-                eval_id, agent, repo=repo.resolve(), grader=grader, limit=None if full else limit or DEFAULT_LIMIT
+                eval_id,
+                agent,
+                repo=repo.resolve(),
+                grader=grader,
+                limit=None if full else limit or DEFAULT_LIMIT,
+                user_model=user_model,
             )
     except (AgentError, GgLoginError, RunError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
@@ -255,7 +269,7 @@ def run(
 
     if as_json:
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
-        return _print_json(_as_json(result))
+        return _print_json(result.as_json())
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
@@ -264,18 +278,28 @@ def run(
         typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
     if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
-    typer.echo(f"Graded by {result.grader}.")
+    if result.grader:
+        typer.echo(f"Graded by {result.grader}.")
     if result.published_grader and result.grader != result.published_grader:
         typer.echo(
             "To compare with the published results, use their grader, which needs an API key: "
             f"--grader {result.published_grader}"
         )
+    if result.user_model:
+        typer.echo(f"Checked by the eval itself. The customer was played by {result.user_model}.")
+    if result.published_user_model and result.user_model != result.published_user_model:
+        typer.echo(
+            f"To compare with the published results, use their customer: --user-model {result.published_user_model}"
+        )
     if result.note:
         typer.echo(result.note)
     agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
-    typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
+    if result.user_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
+    else:
+        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens or 0:,}")
     if result.full_run_tokens:
-        whose = "" if result.agent_tokens is not None else " for grading"
+        whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
         typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
     typer.echo(f"Log: {result.log}")
     if result.errors:
@@ -290,7 +314,7 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
 
     found = past_results(repo.resolve())
     if as_json:
-        return _print_json([_as_json(result) for result in found])
+        return _print_json([result.as_json() for result in found])
     if not found:
         typer.echo("No runs yet. `gg-eval run EVAL --agent NAME` makes the first.")
     rows = [(r.when[:16].replace("T", " "), r.eval, _shown(r.agent), _score(r)) for r in found]
@@ -309,29 +333,6 @@ def _score(result: "Result") -> str:
 def _shown(text: str) -> str:
     """A name from a log, which someone else may have written, as plain text."""
     return "".join(c if c.isprintable() else "?" for c in text)[:60]
-
-
-def _as_json(result: "Result") -> dict:
-    scores = {"correct": result.correct, "incorrect": result.incorrect}
-    if result.not_attempted is not None:
-        scores["not_attempted"] = result.not_attempted
-    return {
-        "eval": result.eval,
-        "agent": result.agent,
-        "when": result.when,
-        "scores": scores,
-        "graded": result.graded,
-        "likely": list(result.likely) if result.likely else None,
-        "errors": result.errors,
-        "grader": result.grader,
-        "published_grader": result.published_grader,
-        "note": result.note,
-        "agent_tokens": result.agent_tokens,
-        "grader_tokens": result.grader_tokens,
-        "full_run_tokens": result.full_run_tokens,
-        "eval_tasks": result.eval_tasks,
-        "log": result.log,
-    }
 
 
 def start() -> None:

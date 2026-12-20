@@ -13,7 +13,15 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from gg_eval import gg_login
-from gg_eval.agents import LANGGRAPH_FILE, Agent, ClaudeCodeAgent, LangGraphAgent, LangGraphFile, claude_paths
+from gg_eval.agents import (
+    LANGGRAPH_FILE,
+    Agent,
+    ClaudeCodeAgent,
+    LangGraphAgent,
+    LangGraphFile,
+    cant_take_tools,
+    claude_paths,
+)
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.find import _target
 
@@ -125,7 +133,7 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         if choice.eval in by_id:
             chosen.setdefault(choice.eval, choice)
     suggestions = [
-        Suggestion(by_id[choice.eval], _plain(choice.reason, 300), cant_run(by_id[choice.eval]))
+        Suggestion(by_id[choice.eval], _plain(choice.reason, 300), cant_run(by_id[choice.eval], agent))
         for choice in chosen.values()
     ]
     return Suggested(
@@ -241,13 +249,18 @@ def _listed(e: Eval) -> str:
     return f"- {e.id}: {e.title}. {e.description} Kind: {e.kind}.{needs}{tags}"
 
 
-def cant_run(e: Eval) -> str | None:
+def cant_run(e: Eval, agent: Agent | None = None) -> str | None:
+    """Why gg-eval can't run an eval, on the agent if one is given."""
     # Inspect takes seconds to import, and only this needs it.
     from gg_eval.run import TASKS
 
     if e.blocked:
         return e.blocked
-    return None if e.id in TASKS else "gg-eval can't run it yet"
+    if e.id not in TASKS:
+        return "gg-eval can't run it yet"
+    if agent is not None and TASKS[e.id].customer and (problem := cant_take_tools(agent)):
+        return problem.rstrip(".")
+    return None
 
 
 def _connected_model() -> str:

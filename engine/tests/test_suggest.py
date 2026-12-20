@@ -98,21 +98,40 @@ def test_a_link_out_of_the_repository_is_not_read(tmp_path):
 
 def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, gg_login):
     gg_login.answer = lambda spec: answer(
-        ("tau2_retail", "It follows a refund policy."), ("simpleqa_verified", "It answers questions.")
+        ("tau2_retail", "It follows a refund policy."),
+        ("bfcl", "It calls tools."),
+        ("simpleqa_verified", "It answers questions."),
     )
     result = gg_eval(repo, "support")
     assert result.exit_code == 0, result.output
     assert result.stdout.startswith("A support agent for a shop.\n\nSimpleQA Verified: It answers questions.\n")
     assert f"  gg-eval run simpleqa_verified --agent support --repo {repo}\n" in result.stdout
-    # One that gg-eval can't run yet is still worth knowing about, and comes after the ones it can.
-    assert "These fit too, but can't be run:\n  τ²-bench retail: It follows a refund policy. (gg-eval can't" in (
-        result.stdout
-    )
+    # One that can't be run is still worth knowing about, and comes after the ones that can.
+    assert (
+        "These fit too, but can't be run:\n"
+        "  τ²-bench retail: It follows a refund policy. (support needs `with_tools` in gg-eval.yaml: a function that"
+        " builds it with an eval's tools)\n"
+        "  BFCL: It calls tools. (gg-eval can't run it yet)\n"
+    ) in result.stdout
     assert "Suggested by gg-login/claude-sonnet-5-5, which read shop/bot.py, " in result.stderr
     [run] = gg_login.runs
     assert run["cli"] == "claude" and run["web"] is False and run["files"] == {}
     assert "Help the customer, within the refund policy." in run["prompt"] and "SECRET" not in run["prompt"]
     assert "- tau2_retail: τ²-bench retail." in run["prompt"]
+
+
+def test_a_tools_eval_runs_on_an_agent_that_takes_tools(repo, gg_login):
+    (repo / "gg-eval.yaml").write_text(
+        "agents:\n  - {name: support, type: langgraph, graph: 'shop.bot:agent', with_tools: 'shop.bot:build'}\n"
+        "  - {name: claude, type: claude-code, model: m}\n"
+    )
+    gg_login.answer = lambda spec: answer(("tau2_retail", "It follows a refund policy."))
+    result = gg_eval(repo, "support")
+    # With the customer the published results used, so that the command works as it is.
+    command = f"gg-eval run tau2_retail --agent support --repo {repo} --user-model openai/gpt-4.1-2025-04-14"
+    assert f"τ²-bench retail: It follows a refund policy.\n  {command}\n" in result.stdout
+    result = gg_eval(repo, "claude")
+    assert "(A Claude Code agent can't be given an eval's tools)" in result.stdout
 
 
 def test_the_same_agent_is_only_asked_about_once(repo, gg_login, own_cache):

@@ -2,7 +2,7 @@
 
 Run public evals on your own agents.
 
-gg-eval will be a desktop app: pick evals from a searchable catalog, run them on the agents in your repository, and see how each agent did. It's at an early stage. So far there is a command line that finds agents in your repository and runs two evals, SimpleQA Verified and BrowseComp, on LangGraph, Deep Agents, Claude Code and other Python agents.
+gg-eval will be a desktop app: pick evals from a searchable catalog, run them on the agents in your repository, and see how each agent did. It's at an early stage. So far there is a command line that finds agents in your repository and runs SimpleQA Verified, BrowseComp and the four τ²-bench evals on LangGraph, Deep Agents, Claude Code and other Python agents.
 
 ## Try it
 
@@ -45,6 +45,7 @@ agents:
   - name: support
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
+    with_tools: support.agent:make_chat # optional, for evals that hand the agent their own tools
   - name: claude-code
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
@@ -58,13 +59,13 @@ uv run gg-eval suggest research --repo path/to/your/repo
 
 A model reads the agent and says in a few lines what it takes the agent to be for, then names the evals from the catalog that would tell you something about it, with a reason for each. By default the model is your own Claude Code or Codex, through [gg-login](https://github.com/corridor/gg-login); `--model` names another. It is sent the agent's own file, the files of your repository that it imports, and the nearest README, up to about 60,000 characters, and gg-eval lists which. Nothing else leaves your machine. Files that are links are not read. If it has the agent wrong, say what the agent is for under `about` in `gg-eval.yaml`. The answer is kept in your own cache folder, not in the repository, until the agent changes or you pass `--again`.
 
-Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`:
+Then run an eval on one of them. It runs 5 tasks unless you pass `--limit` or `--full`. A first look picks its tasks with a fixed seed, so it runs the same tasks every time, and two agents are compared on the same tasks:
 
 ```sh
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 ```
 
-The evals that run so far are `simpleqa_verified` and `browse_comp`. SimpleQA Verified is meant for agents without web search, and BrowseComp for agents that can browse the web. A Claude Code agent can only do that with `web: true` in `gg-eval.yaml`.
+The question evals that run so far are `simpleqa_verified` and `browse_comp`. SimpleQA Verified is meant for agents without web search, and BrowseComp for agents that can browse the web. A Claude Code agent can only do that with `web: true` in `gg-eval.yaml`.
 
 - **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, because its memories are part of your agent, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
@@ -72,11 +73,62 @@ The evals that run so far are `simpleqa_verified` and `browse_comp`. SimpleQA Ve
 - **Claude Code agents** run through [gg-login](https://github.com/corridor/gg-login) on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files.
 - **Grading** needs a model too. By default gg-eval uses whichever you have connected through gg-login: Claude Code, or Codex if you don't have Claude Code. To compare your score with published ones, use the grader they used. gg-eval names it after each run. For SimpleQA Verified and BrowseComp, set `OPENAI_API_KEY` and pass `--grader openai/gpt-4.1-2025-04-14`. An API key also uses far fewer tokens: Claude Code adds its own long prompt to every call, about 25,000 tokens in our first run.
 
+### Evals that hand the agent their own tools
+
+The τ²-bench evals, `tau2_retail`, `tau2_airline`, `tau2_telecom` and `tau2_banking`, give the agent a policy and the tools of a shop, an airline, a phone company or a bank, and a simulated customer talks with it over many turns. They check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader.
+
+Your agent has to be built with the eval's tools and its system prompt, so it needs one more thing in `gg-eval.yaml`: `with_tools`, a function that takes them and returns the agent, given as `module:function` or `path/to/file.py:function`. For LangGraph, the tools are LangChain tools, and the function returns a graph, as the factories in `graph` can:
+
+```python
+from langchain.chat_models import init_chat_model
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+
+
+def with_tools(tools, system_prompt):
+    model = init_chat_model("anthropic:claude-sonnet-5-5").bind_tools(tools)
+
+    def agent(state):
+        return {"messages": [model.invoke([("system", system_prompt), *state["messages"]])]}
+
+    return (
+        StateGraph(MessagesState)
+        .add_node(agent)
+        .add_node("tools", ToolNode(tools))
+        .add_edge(START, "agent")
+        .add_conditional_edges("agent", tools_condition)
+        .add_edge("tools", "agent")
+        .compile()
+    )
+```
+
+A Deep Agent takes them as they are:
+
+```python
+from deepagents import create_deep_agent
+
+
+def with_tools(tools, system_prompt):
+    return create_deep_agent(model="anthropic:claude-sonnet-5-5", tools=tools, system_prompt=system_prompt)
+```
+
+The graph is invoked once for each thing the customer says, with only the new message, in one conversation that a checkpointer in memory keeps. For `type: python`, the function returns another function that takes what the customer says and returns the reply. Each tool has `name`, `description` and `parameters`, a JSON schema, and is called with keyword arguments and returns text. In an `async` reply function, await it.
+
+Claude Code agents can't take an eval's tools.
+
+The customer needs a model of its own, one you have an API key for: pass `--user-model`. The published results used GPT-4.1, so to compare with them, set `OPENAI_API_KEY` and pass `--user-model openai/gpt-4.1-2025-04-14`. The customer's tokens are billed to that key. gg-login can't play the customer, since Claude Code and Codex take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, for telecom and banking, tools of its own.
+
+```sh
+uv run gg-eval run tau2_retail --agent support --user-model openai/gpt-4.1-2025-04-14 --repo path/to/your/repo
+```
+
+What differs from the published runs is said next to the score: each task runs once, where the leaderboard takes the average of four; the eval asks its model for a temperature of 0, and your agent keeps its own settings; and the customer is whichever model you pass. Banking searches its documents with the eval's grep tool, where the leaderboard set it up another way, so its scores can't be compared with the leaderboard's. An agent that fails, or takes longer than 10 minutes over a turn, from the customer's message to its reply, counts as a failed task, not a wrong answer. Each task's agent runs in a process of its own, which is ended with the task, along with anything it started.
+
 After a run, gg-eval shows the tokens it used and about how many the whole eval would take. `type: python` agents don't report theirs yet, and LangGraph agents do when their models report them.
 
 Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Inspect](https://inspect.aisi.org.uk/) logs, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them.
 
-`gg-eval results` lists the runs so far in a repository, the newest first, from the logs in its `.gg-eval` folder. Each score comes with the range that the score on the whole eval is likely in, going by the tasks that ran, so that 3 of 5 doesn't look the same as 60 of 100.
+`gg-eval results` lists the runs so far in a repository, the newest first. Each run's result is kept in `.gg-eval/results`, beside its log. Each score comes with the range that the score on the whole eval is likely in, going by the tasks that ran, so that 3 of 5 doesn't look the same as 60 of 100.
 
 `gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest`, `run` and `results` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
 

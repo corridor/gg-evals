@@ -44,6 +44,8 @@
   tasks: 114
   kind: tools
   tags: [customer-service, tool-calling]
+  published_user_model: openai/gpt-4.1-2025-04-14
+  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
@@ -60,6 +62,8 @@
   tasks: 50
   kind: tools
   tags: [customer-service, tool-calling]
+  published_user_model: openai/gpt-4.1-2025-04-14
+  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
@@ -76,6 +80,8 @@
   tasks: 114
   kind: tools
   tags: [customer-service, tool-calling]
+  published_user_model: openai/gpt-4.1-2025-04-14
+  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
@@ -92,7 +98,8 @@
   tasks: 97
   kind: tools
   tags: [customer-service, tool-calling, retrieval]
-  note: Scores made with tau2-bench before version 1.0.1 were graded differently and can't be compared with later ones.
+  published_user_model: openai/gpt-4.1-2025-04-14
+  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings. The agent searches the documents with the eval's grep tool, where the leaderboard set it up another way, so scores can't be compared with it. Scores made with tau2-bench before version 1.0.1 were graded differently and can't be compared with later ones.
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE

@@ -118,6 +118,23 @@ def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
     assert gg_login.runs == []
 
 
+def test_an_agents_secrets_are_left_out_of_its_errors(repo, gg_login, monkeypatch):
+    import json
+    import zipfile
+
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    (repo / "tells.py").write_text("import os\ndef answer(q):\n    raise RuntimeError(os.environ['MADE_UP_API_KEY'])\n")
+    with (repo / "gg-eval.yaml").open("a") as f:
+        f.write(f"  - {{name: tells, type: python, entry: 'tells:answer', python: '{sys.executable}'}}\n")
+    result = gg_eval(repo, "--agent", "tells", "--json")
+    run = json.loads(result.stdout)
+    assert "RuntimeError: [MADE_UP_API_KEY]" in run["errors"][0]
+    assert key not in result.output
+    with zipfile.ZipFile(run["log"]) as log:
+        assert all(key.encode() not in log.read(name) for name in log.namelist())
+
+
 def test_an_empty_answer_is_still_graded(repo, gg_login):
     gg_login.answer = lambda spec: "" if spec["model"] == "claude-test" else "C"
     assert "3 not attempted" in gg_eval(repo, "--agent", "claude").output
@@ -196,9 +213,9 @@ def test_recommends_the_published_grader_only_when_another_was_used(repo, monkey
 
 
 def test_an_eval_that_cannot_run_yet(repo):
-    result = CliRunner().invoke(app, ["run", "tau2_retail", "--repo", str(repo), "--agent", "bot"])
+    result = CliRunner().invoke(app, ["run", "bfcl", "--repo", str(repo), "--agent", "bot"])
     assert result.exit_code == 1
-    assert "bench retail yet" in result.output
+    assert "gg-eval can't run BFCL yet." in result.output
 
 
 @pytest.mark.parametrize("linked", [".gg-eval", ".gg-eval/logs"])

@@ -42,6 +42,8 @@ class Eval(BaseModel):
     data_license: License | None = None
     published_grader: str | None = None
     """The model that graded the published results, when the eval needs one."""
+    published_user_model: str | None = None
+    """The model that played the customer in the published results, when the eval has one."""
     note: str | None = None
     """What someone needs to know to read a score. Shown after each run."""
 
