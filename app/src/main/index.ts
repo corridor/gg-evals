@@ -51,6 +51,10 @@ let listening = false;
 let waiting: WindowCommand[] = [];
 let quitting = false;
 let asking = false;
+// Once the person chooses to stop the run, the close or quit goes on even if the run is slow to end.
+let stopChosen = false;
+// A quit that came while the close question was up, done once the window has closed.
+let quitWaiting = false;
 
 function isAppPage(url: string): boolean {
   try {
@@ -111,6 +115,8 @@ function screens() {
 
 /** Sends a command to the window, opening one first if there is none. */
 function send(command: WindowCommand): void {
+  // A folder gone since the menu was made comes off it; the window says so when it hears of it.
+  if (command.command === 'open-recent' && repos?.allowed(command.folder) === null) updateMenus();
   if (mainWindow === null) createWindow();
   else if (mainWindow.isMinimized()) mainWindow.restore();
   if (mainWindow && listening) mainWindow.webContents.send(CHANNELS.onCommand, command);
@@ -163,7 +169,11 @@ function onWindowState(state: WindowState): void {
 
 /** Asks before a quit or a close stops a running eval, and stops it if the person agrees. */
 async function stopRunFirst(action: 'quit' | 'close'): Promise<boolean> {
-  if (asking) return false;
+  if (stopChosen) return true;
+  if (asking) {
+    if (action === 'quit') quitWaiting = true;
+    return false;
+  }
   asking = true;
   try {
     const options: MessageBoxOptions = {
@@ -178,7 +188,11 @@ async function stopRunFirst(action: 'quit' | 'close'): Promise<boolean> {
     const { response } = mainWindow
       ? await dialog.showMessageBox(mainWindow, options)
       : await dialog.showMessageBox(options);
-    if (response !== 0) return false;
+    if (response !== 0) {
+      quitWaiting = false;
+      return false;
+    }
+    stopChosen = true;
     await stopRun();
     return true;
   } finally {
@@ -212,6 +226,7 @@ function createWindow(): void {
   });
   mainWindow = window;
   listening = false;
+  stopChosen = false;
   window.once('ready-to-show', () => {
     if (saved.maximized) window.maximize();
     window.show();
@@ -231,15 +246,22 @@ function createWindow(): void {
   });
   window.on('close', (e) => {
     save({ bounds: window.getNormalBounds(), maximized: window.isMaximized() });
-    if (quitting || !runGoing()) return;
+    if (quitting || stopChosen || !runGoing()) return;
     e.preventDefault();
     void stopRunFirst('close').then((stopped) => {
-      if (stopped) window.close();
+      if (!stopped) return;
+      window.close();
+      if (quitWaiting) {
+        quitWaiting = false;
+        app.quit();
+      }
     });
   });
   window.on('closed', () => {
     mainWindow = null;
     listening = false;
+    // Commands for this window go with it, not to the next one.
+    waiting = [];
     windowState = { ...NO_WINDOW, theme: windowState.theme };
     updateMenus();
     // Nothing could show what they return, or stop them.
@@ -301,6 +323,10 @@ void app.whenReady().then(() => {
   updateMenus();
   createWindow();
 
+  // Folders deleted while the app was in the back come off Open Recent and the Dock menu.
+  app.on('browser-window-focus', updateMenus);
+  app.on('did-become-active', updateMenus);
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -323,7 +349,7 @@ app.on('window-all-closed', () => {
 // A quit while an eval runs asks first, then stops the run and waits for it before going on.
 app.on('before-quit', (e) => {
   if (quitting) return;
-  if (runGoing()) {
+  if (runGoing() && !stopChosen) {
     e.preventDefault();
     void stopRunFirst('quit').then((stopped) => {
       if (stopped) {

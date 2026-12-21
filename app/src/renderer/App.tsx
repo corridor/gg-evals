@@ -13,6 +13,7 @@ import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
+import { folderName } from './format';
 import { partnerOf } from './history';
 import { advance, STARTING } from './progress';
 import { type ResultsPlace, ResultsView } from './ResultsView';
@@ -80,6 +81,8 @@ export function App() {
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
   const [settingUp, setSettingUp] = useState(false);
+  // A folder chosen from Open Recent that is no longer there.
+  const [gone, setGone] = useState<string | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
@@ -295,7 +298,10 @@ export function App() {
       openRecent: (folder) => {
         void api.recentRepos().then((list) => {
           setRecent(list);
-          if (list.includes(folder)) openRepo(folder);
+          if (list.includes(folder)) {
+            setGone(null);
+            openRepo(folder);
+          } else setGone(folder);
         });
       },
       recentChanged: () => {
@@ -438,6 +444,23 @@ export function App() {
       />
 
       <main className="content" ref={mainRef}>
+        {gone !== null && (
+          <div className="folder-gone" role="alert">
+            <p>
+              <strong>{folderName(gone)}</strong> isn't there any more, so it is off the recent
+              folders. It may have been moved or deleted.
+            </p>
+            <button
+              type="button"
+              className="pill"
+              onClick={() => {
+                setGone(null);
+              }}
+            >
+              OK
+            </button>
+          </div>
+        )}
         {settingUp && (
           <div className="setting-up">
             <Loading>Setting up the engine. This happens once.</Loading>

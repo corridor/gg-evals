@@ -36,12 +36,15 @@ const THEME_ITEMS: { theme: ThemeName; label: string }[] = [
 
 const separator: Item = { type: 'separator' };
 
-/** Each folder by its name, or by its whole path where two share a name. */
+/**
+ * Each folder by its name, or by its whole path where two share a name. A menu reads `&` as marking the next letter as
+ * its shortcut (Electron's macOS menus too), so it is doubled to show as itself.
+ */
 export function recentLabels(recent: string[]): string[] {
   const names = recent.map((p) => path.basename(p) || p);
-  return names.map((name, i) =>
-    names.filter((n) => n === name).length > 1 ? (recent[i] ?? name) : name,
-  );
+  return names
+    .map((name, i) => (names.filter((n) => n === name).length > 1 ? (recent[i] ?? name) : name))
+    .map((label) => label.replaceAll('&', '&&'));
 }
 
 function recentItems(ctx: MenuContext): Item[] {

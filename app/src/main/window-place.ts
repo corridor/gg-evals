@@ -94,7 +94,11 @@ export function placeWindow(
   if (!best || seen.width < VISIBLE || seen.height < VISIBLE) return sized(saved, main);
 
   const size = sized(saved, best);
-  const x = Math.min(Math.max(Math.round(saved.x), best.x), best.x + best.width - size.width);
-  const y = Math.min(Math.max(Math.round(saved.y), best.y), best.y + best.height - size.height);
+  // Inside the screen where it fits. Where it can't (a screen smaller than the smallest window), the top-left corner
+  // stays on it, so the title bar can still be reached, and the rest runs off the right and bottom.
+  const inside = (at: number, start: number, room: number, size: number) =>
+    Math.max(start, Math.min(Math.round(at), start + room - size));
+  const x = inside(saved.x, best.x, best.width, size.width);
+  const y = inside(saved.y, best.y, best.height, size.height);
   return { x, y, ...size };
 }

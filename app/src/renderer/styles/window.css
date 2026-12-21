@@ -44,3 +44,21 @@
 [data-titlebar="inset"][data-full-screen] .titlebar-drag {
   display: none;
 }
+
+/* Open Recent named a folder that is gone. */
+.folder-gone {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 820px;
+  margin: 32px auto 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+
+.folder-gone p {
+  flex: 1;
+  margin: 0;
+}

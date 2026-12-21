@@ -97,6 +97,24 @@ describe('where the window opens', () => {
     });
   });
 
+  it('keeps its title bar on a screen shorter than the smallest window, and runs off the bottom', () => {
+    // 1366 by 768 at 125% with a taskbar.
+    const short = { x: 0, y: 0, width: 1093, height: 574 };
+    expect(placeWindow({ x: 50, y: 20, width: 1100, height: 760 }, [short])).toEqual({
+      x: 0,
+      y: 0,
+      width: Math.max(SIZE.minWidth, 1093),
+      height: SIZE.minHeight,
+    });
+    const narrow = { x: 200, y: 40, width: 800, height: 500 };
+    expect(placeWindow({ x: 250, y: 60, width: 950, height: 650 }, [narrow])).toEqual({
+      x: 200,
+      y: 40,
+      width: SIZE.minWidth,
+      height: SIZE.minHeight,
+    });
+  });
+
   it('keeps where it was and the theme in a file, and starts afresh from a damaged one', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-window-'));
     const file = path.join(dir, 'window.json');

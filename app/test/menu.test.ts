@@ -232,6 +232,11 @@ describe('names', () => {
     ]);
   });
 
+  it('shows an ampersand in a folder name as itself, not as a shortcut letter', () => {
+    expect(recentLabels(['/a/R&D', '/b/x'])).toEqual(['R&&D', 'x']);
+    expect(recentLabels(['/a/R&D', '/b/R&D'])).toEqual(['/a/R&&D', '/b/R&&D']);
+  });
+
   it('titles the window with the open folder', () => {
     expect(windowTitle(null)).toBe('gg-eval');
     expect(windowTitle('/Users/a/my-agents')).toBe('my-agents — gg-eval');
