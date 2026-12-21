@@ -601,21 +601,30 @@ function check(evalId, agent, userModel, grader) {
       refuse(
         `${grader} isn't the name of a model, which is PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.`,
       );
-    if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1')
-      refuse(
-        `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
-      );
-    // gg-login grades unless a grader is named, and runs a Claude Code agent.
-    if (grader === undefined || grader.startsWith('gg-login/') || agent === 'claude-code') {
-      const START =
-        'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+    // gg-login grades unless a grader is named, and runs a Claude Code agent, each with the CLI it needs.
+    const START =
+      'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+    const connected = () => {
       if (ggLogin() === 'off')
         refuse(
           `gg-login isn't running. Start it in another terminal and leave it open:\n\n  ${START}`,
         );
-      if (ggLogin() === 'none')
-        refuse("gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.");
-    }
+      return { none: [], claude: ['claude'], codex: ['codex'] }[ggLogin()] ?? ['claude', 'codex'];
+    };
+    const names = { claude: 'Claude Code', codex: 'Codex' };
+    const need = (cli) => {
+      if (!connected().includes(cli))
+        refuse(`gg-login can't find ${names[cli]}. Install it, sign in, then restart gg-login.`);
+    };
+    if (agent === 'claude-code') need('claude');
+    if (grader === undefined && connected().length === 0)
+      refuse("gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.");
+    if (grader?.startsWith('gg-login/'))
+      need(grader.slice('gg-login/'.length).startsWith('gpt-') ? 'codex' : 'claude');
+    if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1')
+      refuse(
+        `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
+      );
     return;
   }
   if (grader !== undefined)

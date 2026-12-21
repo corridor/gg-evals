@@ -30,6 +30,16 @@ describe('loginSteps', () => {
     });
   });
 
+  it('waits on the CLI a run needs when gg-login has found only the other', () => {
+    expect(loginSteps(login(true, ['codex']), ['claude'])).toEqual({
+      node: 'done',
+      cli: 'now',
+      start: 'done',
+      ready: 'later',
+    });
+    expect(loginSteps(login(true, ['codex', 'claude']), ['claude']).ready).toBe('done');
+  });
+
   it('ticks every step off once gg-login has found one', () => {
     expect(Object.values(loginSteps(login(true, ['codex'])))).toEqual([
       'done',

@@ -17,10 +17,10 @@ import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
-import { graderLabel, graderNote, hasGrader, runNeedsLogin } from './grader';
+import { graderLabel, graderNote, guideShown, hasGrader, loginBlocks, loginNeeds } from './grader';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
-import { readyFrom } from './login-steps';
+import { loginReady, readyFrom } from './login-steps';
 import { Picker, type PickerItem } from './Picker';
 import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
@@ -65,6 +65,8 @@ export interface ComposerProps {
   onCheck: () => void;
   onPoll: () => Promise<void>;
   loginStopped: boolean;
+  /** The person asked to see how to set gg-login up, whatever the run needs. */
+  guideAsked: boolean;
   running: boolean;
   onShowRunning: () => void;
   onStart: (
@@ -109,18 +111,27 @@ export function Composer(props: ComposerProps) {
   const down = ready === false;
   // Before an eval is chosen, gg-login is what suggests one.
   const agentType = agents.find((a) => a.name === choice.agent)?.type ?? null;
-  const needsLogin = entry === null || runNeedsLogin(entry, grader || null, agentType);
+  // Before an eval is chosen, gg-login is what suggests one, with either CLI.
+  const needs =
+    entry === null ? { any: true, clis: [] } : loginNeeds(entry, grader || null, agentType);
+  const login = status?.ok ? status.value.ggLogin : null;
+  // Ready as this run needs it: the CLIs it needs in particular, as well as either.
+  const loginFits =
+    login !== null && loginReady(login) && (needs?.clis ?? []).every((c) => login.clis.includes(c));
   // Once the guide has been up, it stays to show gg-login turning ready, until it is put away.
   const [guided, setGuided] = useState(false);
-  if (down && needsLogin && !guided) setGuided(true);
-  const guide = down ? needsLogin : guided && ready === true;
+  const wanted = needs !== null || props.guideAsked;
+  if (status !== null && !loginFits && wanted && !guided) setGuided(true);
+  const guide =
+    status !== null &&
+    guideShown({ ready: loginFits, needed: needs !== null, asked: props.guideAsked, guided });
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (customerProblem) waiting = 'The customer model needs a look';
   else if (graderProblem) waiting = 'The grader needs a look';
-  else if (status?.ok && down && needsLogin) waiting = 'Waiting for gg-login';
+  else if (login !== null && loginBlocks(login, needs)) waiting = 'Waiting for gg-login';
   const canStart = waiting === null && !running;
 
   const start = () => {
@@ -238,6 +249,7 @@ export function Composer(props: ComposerProps) {
             onCheck={props.onCheck}
             onPoll={props.onPoll}
             stopped={props.loginStopped}
+            need={needs?.clis ?? []}
             onHide={() => {
               setGuided(false);
             }}

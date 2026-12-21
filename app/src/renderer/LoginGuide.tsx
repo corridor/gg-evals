@@ -16,14 +16,27 @@ interface Props {
   stopped?: boolean;
   /** Puts the guide away once gg-login is ready. */
   onHide?: () => void;
+  /** The CLIs the chosen run needs in particular, where either won't do. */
+  need?: string[];
 }
 
 /**
  * Setting up gg-login step by step, each step ticking itself off as the engine's status shows it done, or what to do
  * about an engine that doesn't answer. While a step is left, it looks again every few seconds.
  */
-export function LoginGuide({ status, checking, onCheck, onPoll, stopped = false, onHide }: Props) {
-  const ready = status.ok && loginReady(status.value.ggLogin);
+export function LoginGuide({
+  status,
+  checking,
+  onCheck,
+  onPoll,
+  stopped = false,
+  onHide,
+  need = [],
+}: Props) {
+  const ready =
+    status.ok &&
+    loginReady(status.value.ggLogin) &&
+    need.every((c) => status.value.ggLogin.clis.includes(c));
   usePolling(!ready, onPoll);
   const title = useId();
   const again = (
@@ -40,7 +53,8 @@ export function LoginGuide({ status, checking, onCheck, onPoll, stopped = false,
     );
   }
   const login = status.value.ggLogin;
-  const steps = loginSteps(login);
+  const steps = loginSteps(login, need);
+  const needed = need.length > 0 ? cliNames(need) : null;
   const found = cliNames(login.clis);
   return (
     <section className="guide login-guide" aria-labelledby={title}>
@@ -59,11 +73,19 @@ export function LoginGuide({ status, checking, onCheck, onPoll, stopped = false,
         <Step
           n={2}
           state={steps.cli}
-          title={steps.cli === 'done' ? `${found}, signed in` : 'Claude Code or Codex, signed in'}
+          title={
+            steps.cli === 'done'
+              ? `${found}, signed in`
+              : `${needed ?? 'Claude Code or Codex'}, signed in`
+          }
         >
           {steps.cli === 'now'
-            ? "gg-login can't find either. Install one and sign in, then stop gg-login and start it again."
-            : 'Install either one and sign in. gg-login finds it when it starts.'}
+            ? needed
+              ? `gg-login can't find ${needed}, which this run needs. Install it and sign in, then stop gg-login and start it again.`
+              : "gg-login can't find either. Install one and sign in, then stop gg-login and start it again."
+            : needed
+              ? `This run needs ${needed}. Install it and sign in. gg-login finds it when it starts.`
+              : 'Install either one and sign in. gg-login finds it when it starts.'}
         </Step>
         <Step n={3} state={steps.start} title="Start gg-login in a terminal and leave it open">
           <pre className="command">{login.start}</pre>
