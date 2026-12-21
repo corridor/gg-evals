@@ -406,7 +406,8 @@ def show(
             ("Question", t["input"]),
             ("Answer", t["answer"]),
             ("Expected", t["target"]),
-            ("Grader", score.get("explanation")),
+            # Its reason, or what its model replied, for a grader that keeps that instead.
+            ("Grader", score.get("explanation") or score.get("grader_reply")),
             ("Error", t["error"]),
         ):
             if text and text["text"].strip():

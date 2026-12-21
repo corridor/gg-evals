@@ -24,6 +24,7 @@ from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
 from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, grouped, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, solver
+from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
 
 from gg_eval import gg_login, store
@@ -396,7 +397,12 @@ def run(
             _check_model(grader, "grade")
             if grader.startswith("gg-login/"):
                 gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
-        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(agent.connect(repo), agent.name), None
+        if isinstance(agent, ClaudeCodeAgent):
+            # What it did is kept in the task's store, which neither the eval nor its grader reads.
+            ask = agent.connect(repo, keep_steps=lambda steps: inspect_store().set(gg_login.AGENT_STEPS, steps))
+        else:
+            ask = agent.connect(repo)
+        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         task = runner.task(grader)

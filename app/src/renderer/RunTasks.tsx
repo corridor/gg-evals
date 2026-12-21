@@ -177,13 +177,22 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
         <dd>
           <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
         </dd>
-        {t.score?.explanation && (
+        {t.score?.explanation ? (
           <>
             <dt>Grader&apos;s reason</dt>
             <dd>
               <Plain text={t.score.explanation} label={`Grader's reason, task ${t.id}`} />
             </dd>
           </>
+        ) : (
+          t.score?.graderReply && (
+            <>
+              <dt>Grader&apos;s reply</dt>
+              <dd>
+                <Plain text={t.score.graderReply} label={`Grader's reply, task ${t.id}`} />
+              </dd>
+            </>
+          )
         )}
         {t.error && (
           <>

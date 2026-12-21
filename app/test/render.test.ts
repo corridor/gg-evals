@@ -824,7 +824,7 @@ describe("a run's tasks", () => {
     input: t('What is <b>1</b> plus 1? See https://example.com'),
     answer: t(`**3** ${'x'.repeat(20)}`, true),
     target: t('2'),
-    score: { value: t('I'), answer: t('3'), explanation: t('3 is not 2.') },
+    score: { value: t('I'), answer: t('3'), explanation: t('3 is not 2.'), graderReply: t('B') },
     error: null,
     tokens: [
       { who: 'gg-login/claude-sonnet-5-5', total: 26214 },
@@ -887,6 +887,15 @@ describe("a run's tasks", () => {
       (m) => m[1],
     );
     expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("shows the grader's reply where it gives no reason", () => {
+    const reason = renderToStaticMarkup(createElement(Transcript, { task }));
+    expect(text(reason)).not.toContain("Grader's reply");
+    const score = { value: t('I'), answer: t('3'), explanation: null, graderReply: t('B') };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: { ...task, score } }));
+    expect(text(html)).toContain("Grader's reply B");
+    expect(text(html)).not.toContain("Grader's reason");
   });
 
   it("says when the task didn't answer, and why it failed", () => {

@@ -51,6 +51,7 @@ def repo(tmp_path):
 agents:
   - {{name: bot, type: python, entry: "bot:answer", python: '{sys.executable}'}}
   - {{name: broken, type: python, entry: "broken:answer", python: '{sys.executable}'}}
+  - {{name: claude, type: claude-code, model: claude-sonnet-5-5, web: true}}
 """)
     return tmp_path
 
@@ -485,3 +486,125 @@ def test_a_log_that_unpacks_to_more_than_any_run_is_turned_down(repo, gg_login, 
     assert shown(repo, made.name, "--task", "3")["tasks"][0]["id"] == "3"
     monkeypatch.setattr(show_module, "MOST_PARTS", 39)
     assert "padded.eval has more tasks than any run's log." in show(repo, made.name, "--task", "3").output
+
+
+def asked(spec: dict) -> int | None:
+    """The number in a question to the agent, or None for the grader's."""
+    words = spec["prompt"].split()
+    return int(words[2]) if spec["prompt"].startswith("What is") else None
+
+
+def answered(spec: dict) -> str:
+    """The grader's verdict, A for right, or the agent's answer, which is right."""
+    n = asked(spec)
+    return "A" if n is None else str(2 * n)
+
+
+def claude_steps(spec: dict) -> list[dict]:
+    """What a Claude Code agent does for a question, as its stream says: a search it may not make, and a file read."""
+    if asked(spec) is None:
+        return []
+    where = f"/tmp/gg-login/{spec['workspace']}"
+    search = {"type": "tool_use", "id": "t1", "name": "WebSearch", "input": {"query": "plus"}}
+    read = {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": f"{where}/notes.md"}}
+    blocked = {"type": "tool_result", "tool_use_id": "t1", "content": "Web search isn't allowed.", "is_error": True}
+    notes = [{"type": "text", "text": f"{where}/notes.md: add them."}, {"type": "image", "source": {}}]
+    return [
+        {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "A plan."}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Let me look."}, search]}},
+        {"type": "user", "message": {"content": [blocked]}},
+        {"type": "assistant", "message": {"content": [read]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": notes}]}},
+        {"type": "stream_event", "event": {"delta": "ignored"}},
+    ]
+
+
+def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
+    gg_login.steps = claude_steps
+    gg_login.answer = answered
+    log = run(repo, "claude")
+    first = shown(repo, log, "--task", "1")["tasks"][0]
+    # What the eval saw and graded is the answer alone.
+    assert (first["outcome"], first["answer"]["text"]) == ("correct", "2")
+    assert first["score"]["grader_reply"] == {"text": "A", "cut": False}
+    assert first["steps"] == [
+        {
+            "role": "assistant",
+            "text": {"text": "Let me look.", "cut": False},
+            "tool_calls": [{"name": "WebSearch", "arguments": {"text": '{"query": "plus"}', "cut": False}}],
+        },
+        {
+            "role": "tool",
+            "text": None,
+            "tool": "WebSearch",
+            "error": {"text": "Web search isn't allowed.", "cut": False},
+        },
+        {
+            "role": "assistant",
+            "text": None,
+            "tool_calls": [{"name": "Read", "arguments": {"text": '{"file_path": "./notes.md"}', "cut": False}}],
+        },
+        {
+            "role": "tool",
+            "text": {"text": "./notes.md: add them.\n\n[image]", "cut": False},
+            "tool": "Read",
+            "error": None,
+        },
+    ]
+    assert first["steps_cut"] is False
+    [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
+    kept = sample.store["gg-eval:agent-steps"]
+    assert (kept["cost_usd"], kept["usage"]["output_tokens"]) == (0.01, 2)
+    # Nothing of where it ran, or of how the CLI was set up, or of its thinking.
+    written = json.dumps(sample.store)
+    assert "gg-login/" not in written and "apiKeySource" not in written and "A plan." not in written
+    assert sample.messages[-1].text == "2"
+    assert "  Grader: A\n" in show(repo, log, "--task", "1").output
+
+
+def test_a_claude_code_agent_that_failed_still_has_its_steps(repo, gg_login):
+    gg_login.steps = claude_steps
+    gg_login.answer = lambda spec: {"error": "timeout", "message": "It took too long."} if asked(spec) else "A"
+    first = shown(repo, run(repo, "claude"), "--task", "1")["tasks"][0]
+    assert first["outcome"] == "error" and "It took too long." in first["error"]["text"]
+    assert [s["role"] for s in first["steps"]] == ["assistant", "tool", "assistant", "tool"]
+
+
+def test_a_claude_code_agents_steps_are_capped(repo, gg_login):
+    def many(spec: dict) -> list[dict]:
+        if asked(spec) is None:
+            return []
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 30_000}]}}
+        return [said] * 600
+
+    gg_login.steps = many
+    gg_login.answer = answered
+    log = run(repo, "claude")
+    [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
+    kept = sample.store["gg-eval:agent-steps"]
+    assert (len(kept["steps"]), kept["cut"], len(kept["steps"][0]["text"])) == (500, True, 20_001)
+    first = shown(repo, log, "--task", "1")["tasks"][0]
+    assert first["steps_cut"] is True and first["steps"][0]["text"] == {"text": "x" * 20_000, "cut": True}
+
+
+def test_steps_kept_in_a_log_are_checked_before_they_are_shown():
+    assert show_module._did({"role": "tool", "tool": 3, "text": ["x"], "error": "yes"}) == {
+        "role": "tool",
+        "text": None,
+        "tool": None,
+        "error": None,
+    }
+    assert show_module._did({"role": "system", "text": "hi", "tool_calls": [{"name": 1}, "x", {"name": "f"}]}) == {
+        "role": "assistant",
+        "text": {"text": "hi", "cut": False},
+        "tool_calls": [{"name": "f", "arguments": None}],
+    }
+
+
+def test_the_folder_a_claude_code_agent_ran_in_is_left_out_of_its_steps():
+    from gg_eval.gg_login import _without
+
+    said = 'cat /tmp/x/gg-eval-1/a.md; {"path": "C:\\\\Users\\\\me\\\\gg-eval-1\\\\b.md"} gg-eval-1'
+    assert _without(said, "gg-eval-1") == 'cat ./a.md; {"path": ".\\\\b.md"} .'
+    # In time that grows with the text, however long it is.
+    assert _without("x" * 1_000_000 + "/gg-eval-1", "gg-eval-1") == "."

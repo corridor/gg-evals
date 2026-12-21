@@ -13,6 +13,8 @@ class FakeGgLogin:
         self.busy = 0
         self.clis = ["claude"]
         self.answer = lambda spec: "A"
+        # Claude Code's lines before its result, as stream-json gives them: its messages and tool calls.
+        self.steps = lambda spec: []
 
 
 @pytest.fixture
@@ -44,13 +46,23 @@ def gg_login(monkeypatch):
                 return self._send(429, {"error": "busy"})
             fake.runs.append(spec)
             answer = fake.answer(spec)
+            # Where gg-login runs it, and how the CLI is set up, which only its first line says.
+            init = {
+                "type": "system",
+                "subtype": "init",
+                "cwd": f"/tmp/gg-login/{spec['workspace']}",
+                "apiKeySource": "x",
+            }
+            steps = [init, *fake.steps(spec)] if spec["cli"] == "claude" else []
             if isinstance(answer, dict):
-                return self._send(200, {"type": "exit", **answer})
+                return self._send(
+                    200, *({"type": "line", "line": json.dumps(x)} for x in steps), {"type": "exit", **answer}
+                )
             # Both report 15 tokens, 10 of them cached, each in its own way.
             if spec["cli"] == "claude":
                 usage = {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 10}
-                result = {"type": "result", "is_error": False, "result": answer, "usage": usage}
-                lines = [{"type": "system", "subtype": "init"}, result]
+                result = {"type": "result", "is_error": False, "result": answer, "usage": usage, "total_cost_usd": 0.01}
+                lines = [*steps, result]
             else:
                 usage = {
                     "input_tokens": 13,

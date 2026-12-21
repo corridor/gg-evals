@@ -158,7 +158,13 @@ export interface TaskTranscript {
   input: LogText | null;
   answer: LogText | null;
   target: LogText | null;
-  score: { value: LogText | null; answer: LogText | null; explanation: LogText | null } | null;
+  /** `graderReply` is what the grader's model replied, for a grader that keeps that and gives no explanation. */
+  score: {
+    value: LogText | null;
+    answer: LogText | null;
+    explanation: LogText | null;
+    graderReply: LogText | null;
+  } | null;
   error: LogText | null;
   /** Tokens each model used on the task, as far as the log knows. */
   tokens: { who: string; total: number }[];

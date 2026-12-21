@@ -360,6 +360,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
       value: optionalLogText(score.value, `${at}.score.value`),
       answer: optionalLogText(score.answer, `${at}.score.answer`),
       explanation: optionalLogText(score.explanation, `${at}.score.explanation`),
+      graderReply: optionalLogText(score.grader_reply, `${at}.score.grader_reply`),
     },
     error: optionalLogText(o.error, `${at}.error`),
     tokens: Object.entries(tokens).map(([who, n]) => ({

@@ -342,7 +342,7 @@ describe('parseShow', () => {
     input: t('What is 1 plus 1?'),
     answer: t('2'),
     target: t('2'),
-    score: { value: t('C'), answer: t('2'), explanation: null },
+    score: { value: t('C'), answer: t('2'), explanation: null, grader_reply: t('A') },
     error: null,
     tokens: { 'gg-login/claude-sonnet-5-5': 15 },
     steps: [
@@ -376,7 +376,12 @@ describe('parseShow', () => {
       ['tool', 0, 'calculate'],
       ['customer', 0, null],
     ]);
-    expect(one?.score).toEqual({ value: t('C'), answer: t('2'), explanation: null });
+    expect(one?.score).toEqual({
+      value: t('C'),
+      answer: t('2'),
+      explanation: null,
+      graderReply: t('A'),
+    });
   });
 
   it('takes a task left out with only its id and outcome', () => {

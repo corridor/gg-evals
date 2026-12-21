@@ -797,6 +797,7 @@ async function show() {
                 answer: answer === undefined ? null : text(answer),
                 explanation:
                   outcome === 'correct' ? text('The answer is the expected year.') : null,
+                grader_reply: outcome === 'correct' ? null : text('B'),
               },
         error: outcome === 'error' ? text(`${r.agent} failed: the model returned no answer`) : null,
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },

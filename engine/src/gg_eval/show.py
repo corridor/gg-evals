@@ -1,7 +1,8 @@
 """A run's tasks as its log has them: the question, the agent's answer, the grade, and the messages in between.
 
-Only the tasks' messages, scores, output, error and token counts are read out of the log. Its events and the calls
-to models, which carry each request as it was sent, stay in it, as does the rest of each task's store.
+Only the tasks' messages, scores, output, error and token counts are read out of the log, and from each task's store,
+tau2-bench's conversation with the agent and what a Claude Code agent did. Its events and the calls to models, which
+carry each request as it was sent, stay in it, as does the rest of each task's store.
 """
 
 import json
@@ -20,6 +21,7 @@ from pydantic import TypeAdapter
 
 from gg_eval import store
 from gg_eval.catalog import load_catalog
+from gg_eval.gg_login import AGENT_STEPS
 from gg_eval.run import MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
@@ -113,14 +115,14 @@ def _show(
     left = MOST_CHARS if task is None else MOST_TASK_CHARS
     tasks = []
     for key in wanted:
-        s, customer, messages = _sample(read(key), conversation if runner.customer else None)
+        s, customer, messages, did = _sample(read(key), conversation if runner.customer else None)
         tally = _Tally(runner)
         tally.add(s, customer)
         about = {"id": key[0], "epoch": key[1], "outcome": tally.ended[s.id, s.epoch].outcome}
         if left <= 0:
             tasks.append({**about, "left_out": True})
             continue
-        shown = {**about, **_task(s, messages, runner.customer, min(left, MOST_TASK_CHARS)), "left_out": False}
+        shown = {**about, **_task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS)), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
@@ -225,23 +227,31 @@ def _unpacked(parts: zipfile.ZipFile, info: zipfile.ZipInfo, end: int) -> bytear
     return out
 
 
-def _sample(data: dict, conversation: str | None) -> tuple[EvalSample, ModelEvent | None, list[ChatMessage]]:
-    """A task as far as it is shown, its customer's last call in an eval with one, and the agent's conversation."""
+def _sample(
+    data: dict, conversation: str | None
+) -> tuple[EvalSample, ModelEvent | None, list[ChatMessage], dict | None]:
+    """A task as far as it is shown, its customer's last call in an eval with one, the agent's conversation, and what a
+    Claude Code agent did, as gg_login keeps it."""
     from inspect_ai._util.constants import get_deserializing_context
     from inspect_ai.log import resolve_sample_attachments
 
     context = get_deserializing_context()
     s = EvalSample.model_validate({k: data[k] for k in _KEPT if k in data}, context=context)
     s = resolve_sample_attachments(s, "core")
+    kept = data.get("store")
+    kept = kept if isinstance(kept, dict) else {}
+    did = kept.get(AGENT_STEPS)
+    did = did if isinstance(did, dict) and isinstance(did.get("steps"), list) else None
     if conversation is None:
-        return s, None, s.messages
+        return s, None, s.messages, did
     calls = [e for e in data.get("events") or [] if e.get("event") == "model" and e.get("role") == "user"]
     customer = ModelEvent.model_validate(calls[-1], context=context) if calls else None
-    stored = (data.get("store") or {}).get(conversation)
-    return s, customer, _MESSAGES.validate_python(stored, context=context) if isinstance(stored, list) else []
+    stored = kept.get(conversation)
+    messages = _MESSAGES.validate_python(stored, context=context) if isinstance(stored, list) else []
+    return s, customer, messages, did
 
 
-def _task(s: EvalSample, messages: list[ChatMessage], customer: bool, budget: int) -> dict:
+def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer: bool, budget: int) -> dict:
     score = next(iter(s.scores.values()), None) if s.scores else None
     if customer:
         # From the agent's side: the customer's first message, and the agent's last reply to them.
@@ -252,9 +262,14 @@ def _task(s: EvalSample, messages: list[ChatMessage], customer: bool, budget: in
         # An eval of many turns, as BFCL's are, starts with none, and has its first in the messages.
         question = s.input if isinstance(s.input, str) else _last_question(s.input) or _last_question(messages[:1])
         answer = s.output.completion if s.output.choices else _last_reply(messages)
-    steps, cut = [], False
-    for n, message in enumerate(messages):
-        step = _step(message, customer)
+    # A Claude Code agent's messages are only the question and its answer. What it did in between is kept apart.
+    if did is not None:
+        all_steps = [_did(step) for step in did["steps"][:MOST_STEPS] if isinstance(step, dict)]
+        cut = did.get("cut") is True or len(did["steps"]) > MOST_STEPS
+    else:
+        all_steps, cut = [_step(message, customer) for message in messages[: MOST_STEPS + 1]], False
+    steps = []
+    for n, step in enumerate(all_steps):
         size = len(json.dumps(step))
         if n >= MOST_STEPS or size > budget:
             cut = True
@@ -316,13 +331,45 @@ def _step(message: ChatMessage, customer: bool) -> dict:
     return step
 
 
+def _did(step: dict) -> dict:
+    """A step of a Claude Code agent's, as `_step` shows a message. A log can be made to say anything, so each part
+    is checked."""
+
+    def said(text: object) -> dict | None:
+        return _text(text) if isinstance(text, str) else None
+
+    if step.get("role") == "tool":
+        failed = step.get("error") is True
+        tool = step.get("tool")
+        return {
+            "role": "tool",
+            "text": None if failed else said(step.get("text")),
+            "tool": _name(tool) if isinstance(tool, str) else None,
+            "error": said(step.get("text")) if failed else None,
+        }
+    calls = step.get("tool_calls")
+    calls = calls if isinstance(calls, list) else []
+    return {
+        "role": "assistant",
+        "text": said(step.get("text")),
+        "tool_calls": [
+            {"name": _name(call["name"]), "arguments": said(call.get("arguments"))}
+            for call in calls[:MOST_STEPS]
+            if isinstance(call, dict) and isinstance(call.get("name"), str)
+        ],
+    }
+
+
 def _score(score: Score) -> dict:
     value = score.value
     shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    # SimpleQA's grader gives no reason, but keeps what its model replied, which says why.
+    reply = (score.metadata or {}).get("grader_response") if not score.explanation else None
     return {
         "value": _text(shown),
         "answer": _text(score.answer),
         "explanation": _text(score.explanation),
+        "grader_reply": _text(reply) if isinstance(reply, str) else None,
     }
 
 
