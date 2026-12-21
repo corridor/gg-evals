@@ -33,6 +33,12 @@ MOST_NAME = 200
 MOST_MODELS = 20
 MOST_TASK_BYTES = MOST_LOG_BYTES
 """One task's part of a log, unpacked. A tau2-bench task's is about 18 MB, most of it the eval's database."""
+MOST_READ_BYTES = 4_000_000_000
+"""The tasks' parts that one `show` unpacks, together. The largest real run, tau2-bench's 114 retail or telecom tasks
+at up to 18 MB each, comes to about 2 GB. A log made for the purpose could otherwise hold thousands of small parts
+that each unpack to the most a task can, and take hours to read."""
+MOST_PARTS = 20_000
+"""Tasks in a log. gg-eval runs each task once, and its largest eval, BrowseComp, has 1,266."""
 
 # What is read of each task. The rest, its events and its store most of all, is left in the log.
 _KEPT = ("id", "epoch", "input", "target", "messages", "output", "scores", "error", "model_usage", "attachments")
@@ -139,9 +145,18 @@ def _opened(file: Path) -> Generator[tuple[EvalLog, list[Key], Callable[[Key], d
                 for name in parts.namelist():
                     if (k := _sample_key(name)) is not None:
                         members[k.sample_id, k.epoch] = name
+                if len(members) > MOST_PARTS:
+                    raise ShowError(f"{_plain_text(file.name, lines=False)} has more tasks than any run's log.")
+                ends = _ends(parts)
+                left = MOST_READ_BYTES
 
                 def read(k: Key) -> dict:
-                    return json.loads(_unpacked(parts, members[k]))
+                    nonlocal left
+                    info = parts.getinfo(members[k])
+                    if info.file_size > left:
+                        raise ShowError(f"{_plain_text(file.name, lines=False)} holds more than any run's log.")
+                    left -= info.file_size
+                    return json.loads(_unpacked(parts, info, ends[info.header_offset]))
 
                 yield _read_header(parts, str(file)), list(members), read
             return
@@ -154,7 +169,16 @@ def _opened(file: Path) -> Generator[tuple[EvalLog, list[Key], Callable[[Key], d
         yield EvalLog.model_validate(whole, context=get_deserializing_context()), list(samples), samples.__getitem__
 
 
-def _unpacked(parts: zipfile.ZipFile, member: str) -> bytearray:
+def _ends(parts: zipfile.ZipFile) -> dict[int, int]:
+    """Where each part of the log must end, by where it starts: before the next one starts. Parts that overlap, which
+    could have one small piece of data unpacked as many tasks, are turned down, as Python's own zip reader does."""
+    starts = sorted(info.header_offset for info in parts.infolist())
+    if len(set(starts)) != len(starts):
+        raise zipfile.BadZipFile("Overlapped entries")
+    return dict(zip(starts, [*starts[1:], parts.start_dir], strict=True))
+
+
+def _unpacked(parts: zipfile.ZipFile, info: zipfile.ZipInfo, end: int) -> bytearray:
     """A part of the log, unpacked, as Inspect's `read_zip_member_bounded` does it, but into one buffer of the size
     that the log gives for it, which it can't go past. On macOS, a buffer that grows as it fills leaves memory that
     the next task's can't use, and a run's tasks would take as much as all of them together.
@@ -162,7 +186,7 @@ def _unpacked(parts: zipfile.ZipFile, member: str) -> bytearray:
     from inspect_ai._util.compression import PieceDecompressor
     from inspect_ai._util.zip_common import ZipCompressionMethod
 
-    info = parts.getinfo(member)
+    member = info.orig_filename
     if info.file_size > MOST_TASK_BYTES or parts.fp is None:
         raise ValueError(f"{member} is larger than any task's.")
     out = bytearray(info.file_size)
@@ -180,9 +204,14 @@ def _unpacked(parts: zipfile.ZipFile, member: str) -> bytearray:
     local = fp.read(30)
     if len(local) != 30 or local[:4] != b"PK\x03\x04":
         raise zipfile.BadZipFile(f"Bad local file header for {member}")
-    start = info.header_offset + 30 + int.from_bytes(local[26:28], "little") + int.from_bytes(local[28:30], "little")
-    # Inside the archive, before its list of parts: the sizes it gives can be made up.
-    if start + info.compress_size > parts.start_dir:
+    name_length = int.from_bytes(local[26:28], "little")
+    name = fp.read(name_length)
+    # Named as the list of parts names it, as Python's own zip reader checks.
+    if name.decode("utf-8" if info.flag_bits & 0x800 else "cp437") != member:
+        raise zipfile.BadZipFile(f"File name in directory {member} and header differ.")
+    start = info.header_offset + 30 + name_length + int.from_bytes(local[28:30], "little")
+    # Before the next part: the sizes it gives can be made up.
+    if start + info.compress_size > end:
         raise zipfile.BadZipFile(f"Overlapped entries: {member}")
     fp.seek(start)
     unpacking = PieceDecompressor(ZipCompressionMethod(info.compress_type), sink)

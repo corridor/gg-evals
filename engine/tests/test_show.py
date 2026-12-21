@@ -1,8 +1,10 @@
 import json
 import os
 import shutil
+import struct
 import sys
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -393,3 +395,92 @@ def test_a_task_larger_than_any_is_not_read(repo, gg_login, monkeypatch):
     log = run(repo)
     monkeypatch.setattr(show_module, "MOST_TASK_BYTES", 100)
     assert "can't be read as a log." in show(repo, log).output
+
+
+class ZipMaker:
+    """Writes a zip part by part, with a list of parts that can say what it likes, as a log made to do harm could."""
+
+    def __init__(self) -> None:
+        self.body = bytearray()
+        self.records: list[tuple[bytes, int, int, int, int, int]] = []
+
+    def add(self, name: str, data: bytes, *, method: int = 8, local_name: str | None = None) -> tuple:
+        packed = zlib.compressobj(9, zlib.DEFLATED, -15)
+        packed = packed.compress(data) + packed.flush() if method == 8 else data
+        crc, at = zlib.crc32(data), len(self.body)
+        local = (local_name or name).encode()
+        self.body += struct.pack(
+            "<4s5H3L2H", b"PK\x03\x04", 20, 0, method, 0, 0, crc, len(packed), len(data), len(local), 0
+        )
+        self.body += local + packed
+        self.records.append((name.encode(), method, crc, len(packed), len(data), at))
+        return self.records[-1]
+
+    def alias(self, name: str, record: tuple) -> None:
+        self.records.append((name.encode(), *record[1:]))
+
+    def bytes(self) -> bytes:
+        listed = b"".join(
+            struct.pack("<4s6H3L5H2L", b"PK\x01\x02", 20, 20, 0, m, 0, 0, crc, cs, us, len(n), 0, 0, 0, 0, 0, at) + n
+            for n, m, crc, cs, us, at in self.records
+        )
+        end = struct.pack(
+            "<4s4H2LH", b"PK\x05\x06", 0, 0, len(self.records), len(self.records), len(listed), len(self.body), 0
+        )
+        return bytes(self.body) + listed + end
+
+
+def remade(log: Path, name: str, make: Callable[[ZipMaker, dict[str, bytes]], None]) -> Path:
+    """The run's log, its parts other than its tasks' kept, and its tasks' made by `make` from them."""
+    from inspect_ai._util.zipfile import read_zip_member_bounded
+
+    with zipfile.ZipFile(log) as z:
+        parts = {n: read_zip_member_bounded(z, n, 10**9) for n in z.namelist()}
+    maker = ZipMaker()
+    for n, data in parts.items():
+        if not n.startswith("samples/"):
+            maker.add(n, data)
+    make(maker, parts)
+    made = log.with_name(name)
+    made.write_bytes(maker.bytes())
+    return made
+
+
+def test_one_part_listed_as_many_tasks_is_turned_down(repo, gg_login):
+    def aliased(maker: ZipMaker, parts: dict[str, bytes]) -> None:
+        record = maker.add("samples/1_epoch_1.json", parts["samples/1_epoch_1.json"] + b" " * 100_000)
+        for n in range(40):
+            maker.alias(f"samples/x{n}_epoch_1.json", record)
+
+    result = show(repo, remade(Path(run(repo)), "aliased.eval", aliased).name)
+    assert result.exit_code == 1
+    assert "aliased.eval can't be read as a log." in result.output
+
+
+def test_a_part_named_otherwise_in_its_own_header_is_turned_down(repo, gg_login):
+    def renamed(maker: ZipMaker, parts: dict[str, bytes]) -> None:
+        for n, data in parts.items():
+            if n.startswith("samples/"):
+                maker.add(n, data, local_name="samples/other_epoch_1.json" if n == "samples/1_epoch_1.json" else None)
+
+    made = remade(Path(run(repo)), "renamed.eval", renamed)
+    assert shown(repo, made.name, "--task", "2")["tasks"][0]["id"] == "2"
+    assert "renamed.eval can't be read as a log." in show(repo, made.name, "--task", "1").output
+
+
+def test_a_log_that_unpacks_to_more_than_any_run_is_turned_down(repo, gg_login, monkeypatch):
+    def padded(maker: ZipMaker, parts: dict[str, bytes]) -> None:
+        sample = parts["samples/1_epoch_1.json"] + b" " * 100_000
+        for n in range(40):
+            maker.add(f"samples/{n}_epoch_1.json", sample.replace(b'"id":1', f'"id":{n}'.encode(), 1))
+
+    made = remade(Path(run(repo)), "padded.eval", padded)
+    assert len(shown(repo, made.name)["tasks"]) == 40
+    monkeypatch.setattr(show_module, "MOST_READ_BYTES", 10 * 100_000)
+    result = show(repo, made.name)
+    assert result.exit_code == 1
+    assert "padded.eval holds more than any run's log." in result.output
+    # A task of it alone is less.
+    assert shown(repo, made.name, "--task", "3")["tasks"][0]["id"] == "3"
+    monkeypatch.setattr(show_module, "MOST_PARTS", 39)
+    assert "padded.eval has more tasks than any run's log." in show(repo, made.name, "--task", "3").output
