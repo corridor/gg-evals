@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -170,6 +171,11 @@ def test_run(repo, gg_login, monkeypatch):
         "full_run_tokens": 15000,
         "eval_tasks": 1000,
         "log": result["log"],
+        # As the run's log has them. A made-up eval has no version.
+        "agent_type": "python",
+        "agent_model": None,
+        "eval_version": None,
+        "gg_eval_version": version("gg-eval"),
     }
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
     # By the tasks' own ids, as text, and without an epoch, as the run has one.
@@ -260,7 +266,8 @@ def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_logi
     log.eval.task = "inspect_evals/simpleqa_verified"
     write_eval_log(log, run["log"])
     from_before_results_were_kept(repo)
-    assert printed("results", "--repo", str(repo)) == [run]
+    # Nor which gg-eval ran it.
+    assert printed("results", "--repo", str(repo)) == [{**run, "gg_eval_version": None}]
 
 
 def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login, monkeypatch):

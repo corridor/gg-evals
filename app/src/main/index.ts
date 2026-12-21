@@ -94,6 +94,11 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-redirect', (e) => {
     e.preventDefault();
   });
+  // A frame inside the page, as the preview of a shared result is, stays on the page it was given: a link in it opens
+  // nothing, here or outside.
+  contents.on('will-frame-navigate', (e) => {
+    if (!e.isMainFrame && e.url !== 'about:srcdoc') e.preventDefault();
+  });
   contents.on('will-attach-webview', (e) => {
     e.preventDefault();
   });

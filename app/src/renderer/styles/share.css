@@ -1,0 +1,167 @@
+/* Sharing a result: what goes in the file beside the file itself. */
+
+.share-dialog {
+  width: min(1040px, calc(100vw - 48px));
+  height: min(780px, calc(100vh - 48px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--float);
+}
+
+.share-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: share-in var(--quick) var(--ease);
+}
+
+.share-dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+@keyframes share-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 10px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.share-head h2 {
+  font-size: 17px;
+}
+
+.share-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.share-what {
+  overflow: auto;
+  padding: 16px 20px;
+  border-right: 1px solid var(--line);
+}
+
+.share-what h3,
+.share-preview h3 {
+  margin: 0 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.share-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.share-tick {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 5px;
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.share-tick .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.2;
+}
+
+.share-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.share-option input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--mark);
+}
+
+.share-never {
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.share-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 20px;
+}
+
+.share-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--page);
+}
+
+.share-foot {
+  border-radius: 0 0 22px 22px;
+}
+
+.share-state {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-state .message {
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .share-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(240px, 1fr);
+    overflow: auto;
+  }
+
+  .share-what {
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-dialog[open] {
+    animation: none;
+  }
+}

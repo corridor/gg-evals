@@ -571,7 +571,13 @@ def test_run_and_results_agree(repo):
         "full_run_tokens": 2200,
         "eval_tasks": 50,
         "log": run["log"],
+        "agent_type": "langgraph",
+        "agent_model": None,
+        "eval_version": run["eval_version"],
+        "gg_eval_version": run["gg_eval_version"],
     }
+    # tau2-bench's own, as Inspect Evals gives it.
+    assert run["eval_version"] and run["eval_version"][0].isdigit()
     # Two of the eval's own task ids, which the made-up tasks have.
     assert [task["outcome"] for task in run["tasks"]] == ["correct", "correct"]
     assert {task["id"] for task in run["tasks"]} < {"0", "1", "3", "4"}

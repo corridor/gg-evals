@@ -510,6 +510,11 @@ function result({
               eval_tasks,
           ),
     eval_tasks,
+    // As the run's log has them; none for a result kept before they were recorded.
+    agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
+    agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
+    eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
+    gg_eval_version: keptBefore ? null : '0.1.0',
     tasks: keptBefore
       ? null
       : taskList(evalId, agent, when, {

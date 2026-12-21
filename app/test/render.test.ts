@@ -18,6 +18,7 @@ let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
+let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -29,6 +30,7 @@ beforeAll(async () => {
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
+  ({ ShareDialog } = await import('../src/renderer/ShareDialog'));
 });
 
 const tau2: RunResult = {
@@ -53,6 +55,10 @@ const tau2: RunResult = {
   fullRunTokens: 4773522,
   tasks: null,
   evalTasks: 114,
+  agentType: null,
+  agentModel: null,
+  evalVersion: null,
+  ggEvalVersion: null,
   log: '/repo/.gg-eval/logs/x.eval',
 };
 
@@ -950,5 +956,38 @@ describe("a task's row, opened", () => {
       }),
     );
     expect(text(html)).toContain('Customer Hi.');
+  });
+});
+
+describe('sharing a result', () => {
+  it('is offered for a finished run, and not while one runs', () => {
+    const html = renderToStaticMarkup(
+      createElement(RunCard, {
+        run: null,
+        result: tau2,
+        entry,
+        openRepo: '/Users/me/my-repo',
+        onAgain: () => {},
+        onMore: () => {},
+        onOther: () => {},
+      }),
+    );
+    expect(text(html)).toContain('Share…');
+  });
+
+  it('lists what goes in, with the repository left out until it is ticked', () => {
+    const html = renderToStaticMarkup(
+      createElement(ShareDialog, { result: tau2, repo: '/Users/me/my-repo', onClose: () => {} }),
+    );
+    for (const said of [
+      "The eval's name and version",
+      "Each task's id and how it ended",
+      "The repository's name, my-repo",
+      "Never in it: the questions, the agent's answers and steps",
+    ])
+      expect(text(html)).toContain(said);
+    expect(html).toMatch(/<input type="checkbox"\/>/);
+    expect(html).not.toContain('/Users/me');
+    expect(html).toContain('aria-labelledby="share-title"');
   });
 });

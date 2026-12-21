@@ -403,3 +403,29 @@ describe('parseShow', () => {
     expect(bad({ tokens: { ['m'.repeat(201)]: 1 } })).toThrow(ShapeError);
   });
 });
+
+describe("what a run's log recorded", () => {
+  it('reads the agent, the versions and the model, or null from an engine that gives none', () => {
+    const recorded = parseRun({
+      ...run,
+      agent_type: 'claude-code',
+      agent_model: 'claude-sonnet-5-5',
+      eval_version: '1-A',
+      gg_eval_version: '0.1.0',
+    });
+    expect([
+      recorded.agentType,
+      recorded.agentModel,
+      recorded.evalVersion,
+      recorded.ggEvalVersion,
+    ]).toEqual(['claude-code', 'claude-sonnet-5-5', '1-A', '0.1.0']);
+    const older = parseRun(run);
+    expect([older.agentType, older.agentModel, older.evalVersion, older.ggEvalVersion]).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(() => parseRun({ ...run, agent_type: 7 })).toThrow(ShapeError);
+  });
+});

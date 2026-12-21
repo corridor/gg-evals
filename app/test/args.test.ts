@@ -5,6 +5,7 @@ import {
   httpsUrl,
   InvalidArgument,
   plainName,
+  shareOptions,
   taskCount,
   taskKey,
 } from '../src/main/args';
@@ -252,5 +253,22 @@ describe('show', () => {
       { id: 'x', epoch: 1, more: true },
     ])
       expect(() => taskKey(bad)).toThrow(InvalidArgument);
+  });
+});
+
+describe('shareOptions', () => {
+  it('takes only the choices the app has, each true or false', () => {
+    expect(shareOptions({ repository: true })).toEqual({ repository: true });
+    expect(shareOptions({ repository: false })).toEqual({ repository: false });
+    for (const bad of [
+      null,
+      undefined,
+      'x',
+      [],
+      {},
+      { repository: 1 },
+      { repository: true, more: false },
+    ])
+      expect(() => shareOptions(bad)).toThrow(InvalidArgument);
   });
 });

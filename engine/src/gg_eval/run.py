@@ -11,6 +11,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
+from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
@@ -278,6 +279,13 @@ class Result:
     user_tokens: int | None = None
     tasks: list[TaskOutcome] | None = None
     """Each task that ran, which add up to the scores and errors. None when it isn't known, for a run kept before."""
+    agent_type: str | None = None
+    agent_model: str | None = None
+    """The model the agent was set up with, for an agent that names one, such as Claude Code."""
+    eval_version: str | None = None
+    """The eval's own version, as Inspect Evals gives it."""
+    gg_eval_version: str | None = None
+    """The version of gg-eval that ran it. These four are None for a run from before they were recorded."""
 
     @property
     def graded(self) -> int:
@@ -333,6 +341,10 @@ class Result:
             "full_run_tokens": self.full_run_tokens,
             "eval_tasks": self.eval_tasks,
             "log": self.log,
+            "agent_type": self.agent_type,
+            "agent_model": self.agent_model,
+            "eval_version": self.eval_version,
+            "gg_eval_version": self.gg_eval_version,
         }
 
 
@@ -412,7 +424,13 @@ def run(
                 fail_on_error=False,
                 log_dir=str(store.folder(repo, "logs")),
                 display="none",
-                metadata={"agent": agent.model_dump(), "eval": e.id, "grader": grader, "user_model": user_model},
+                metadata={
+                    "agent": agent.model_dump(),
+                    "eval": e.id,
+                    "grader": grader,
+                    "user_model": user_model,
+                    "gg_eval": version("gg-eval"),
+                },
                 # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
                 log_header_only=True,
             )
@@ -571,6 +589,10 @@ class _KeptResult(BaseModel):
     full_run_tokens: Tokens | None
     eval_tasks: Annotated[int, Field(ge=1, le=100_000_000)]
     log: Annotated[str, Field(max_length=4096)]
+    agent_type: Name | None = None
+    agent_model: Name | None = None
+    eval_version: Name | None = None
+    gg_eval_version: Name | None = None
     log_size: Annotated[int, Field(ge=0)]
     log_mtime_ns: int
 
@@ -643,6 +665,10 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         published_user_model=_plain_text(kept.published_user_model, lines=False) if kept.published_user_model else None,
         user_tokens=kept.user_tokens,
         tasks=kept.tasks,
+        agent_type=_plain_text(kept.agent_type, lines=False) if kept.agent_type else None,
+        agent_model=_plain_text(kept.agent_model, lines=False) if kept.agent_model else None,
+        eval_version=_plain_text(kept.eval_version, lines=False) if kept.eval_version else None,
+        gg_eval_version=_plain_text(kept.gg_eval_version, lines=False) if kept.gg_eval_version else None,
     )
 
 
@@ -779,7 +805,27 @@ def _result(
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
         tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
+        **_recorded(log),
     )
+
+
+def _recorded(log: EvalLog) -> dict[str, str | None]:
+    """What the run's log says of the agent, the eval's version and gg-eval's, each a short name or None."""
+    said = log.eval.metadata or {}
+    given = said.get("agent")
+    agent: dict = given if isinstance(given, dict) else {}
+
+    def short(value: Any) -> str | None:
+        return _plain_text(value, lines=False)[:200] if isinstance(value, str) and value else None
+
+    # Inspect gives a task with no version 0.
+    task_version = said.get("full_task_version") or log.eval.task_version or None
+    return {
+        "agent_type": short(agent.get("type")),
+        "agent_model": short(agent.get("model")),
+        "eval_version": short(str(task_version)) if type(task_version) in (str, int) else None,
+        "gg_eval_version": short(said.get("gg_eval")),
+    }
 
 
 @dataclass(frozen=True)

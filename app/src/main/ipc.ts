@@ -1,5 +1,8 @@
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import {
+  app,
   BrowserWindow,
   clipboard,
   dialog,
@@ -8,10 +11,10 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { Outcome, RunProgress, RunResult } from '../shared/api';
+import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { parseWindowState, type WindowState } from '../shared/window';
-import { engineArgs, httpsUrl, InvalidArgument } from './args';
+import { engineArgs, httpsUrl, InvalidArgument, shareOptions } from './args';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
@@ -26,6 +29,7 @@ import {
 import { ProgressReader } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
+import { sharedRun, shareFileName, shareHtml } from './share';
 
 export interface IpcContext {
   engine: () => EngineCommand;
@@ -317,6 +321,70 @@ export function registerIpc(ctx: IpcContext): void {
       });
     }),
   );
+
+  /**
+   * A run's result as a page to share, built from what the engine says of the run now, and never from the window,
+   * which sends only which run and what the person chose to put in.
+   */
+  const sharePage = (repo: unknown, log: unknown, options: unknown) =>
+    inRepo(repo, async (r): Promise<Outcome<SharePreview>> => {
+      let chosen: ReturnType<typeof shareOptions>;
+      try {
+        chosen = shareOptions(options);
+      } catch (err) {
+        return failure(err);
+      }
+      if (typeof log !== 'string' || !logs.has(log) || !isRunLog(r, log))
+        return refuse('invalid', "This run's log isn't in the repository any more.");
+      const results = await call(ctx, () => engineArgs.results(r), {
+        parse: parseResults,
+        timeoutMs: SHORT,
+        leaves: r,
+        slot: sameQuestion,
+      });
+      if (!results.ok) return results;
+      const result = results.value.find((x) => x.log === log);
+      if (!result)
+        return refuse('invalid', "The repository's results don't have this run any more.");
+      const [catalog, status] = await Promise.all([
+        call(ctx, engineArgs.catalog, {
+          parse: parseCatalog,
+          timeoutMs: SHORT,
+          slot: sameQuestion,
+        }),
+        call(ctx, engineArgs.status, { parse: parseStatus, timeoutMs: SHORT, slot: sameQuestion }),
+      ]);
+      if (!catalog.ok) return catalog;
+      const entry = catalog.value.find((e) => e.id === result.evalId) ?? null;
+      const run = sharedRun(result, entry, status.ok ? status.value.version : null, r, chosen);
+      return { ok: true, value: { html: shareHtml(run), fileName: shareFileName(run) } };
+    });
+
+  handle(CHANNELS.sharePreview, sharePage);
+
+  // Written only where the Save dialog says.
+  handle(CHANNELS.shareSave, async (repo, log, options): Promise<Outcome<string | null>> => {
+    const page = await sharePage(repo, log, options);
+    if (!page.ok) return page;
+    const dialogOptions = {
+      title: 'Save the result',
+      defaultPath: path.join(app.getPath('downloads'), page.value.fileName),
+      filters: [{ name: 'Web page', extensions: ['html'] }],
+      properties: ['createDirectory' as const, 'showOverwriteConfirmation' as const],
+    };
+    const window = BrowserWindow.getFocusedWindow();
+    const picked = window
+      ? await dialog.showSaveDialog(window, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions);
+    if (picked.canceled || !picked.filePath) return { ok: true, value: null };
+    try {
+      await fs.writeFile(picked.filePath, page.value.html, 'utf8');
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return { ok: false, reason: 'engine', error: `gg-eval couldn't save the file: ${why}` };
+    }
+    return { ok: true, value: path.basename(picked.filePath) };
+  });
 
   handle(CHANNELS.leaveRepo, (repo) => {
     for (const [c, tracked] of calls) {

@@ -151,6 +151,10 @@ describe('tokensText', () => {
     fullRunTokens: null,
     tasks: null,
     evalTasks: 114,
+    agentType: null,
+    agentModel: null,
+    evalVersion: null,
+    ggEvalVersion: null,
     log: '/l',
     ...more,
   });

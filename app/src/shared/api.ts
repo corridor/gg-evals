@@ -126,6 +126,25 @@ export interface RunResult {
   log: string;
   /** Each task and how it ended; null for a result kept before the engine kept them. */
   tasks: TaskOutcome[] | null;
+  /** As the run's log has them; null for a run from before they were recorded. */
+  agentType: string | null;
+  /** The model the agent was set up with, for an agent that names one. */
+  agentModel: string | null;
+  evalVersion: string | null;
+  /** The version of gg-eval that ran it. */
+  ggEvalVersion: string | null;
+}
+
+/** What the person chose to put in a shared result, beyond what always goes in. */
+export interface ShareOptions {
+  /** The repository's folder name. Never its path. */
+  repository: boolean;
+}
+
+/** A shared result as it will be saved: the whole page, and the name the Save dialog suggests. */
+export interface SharePreview {
+  html: string;
+  fileName: string;
 }
 
 /** A text from a run's log, as the engine gives it: cut to its first 20,000 characters when `cut`. */
@@ -230,6 +249,13 @@ export interface GgEvalApi {
   results(repo: string): Promise<Outcome<RunResult[]>>;
   /** What a run's tasks said, from its log: all of them, or only `task`. `log` is one that `results` or `run` gave. */
   showRun(repo: string, log: string, task: TaskKey | null): Promise<Outcome<RunTranscript>>;
+  /** The page that sharing a run would save, built in the main process from the engine's own results. */
+  sharePreview(repo: string, log: string, options: ShareOptions): Promise<Outcome<SharePreview>>;
+  /**
+   * Builds the same page again and saves it where the person picks in the Save dialog. Resolves to the saved file's
+   * name, or null when they cancel.
+   */
+  shareSave(repo: string, log: string, options: ShareOptions): Promise<Outcome<string | null>>;
   /** Stops the finds, suggestions and result reads still running for a repository the person left. */
   leaveRepo(repo: string): Promise<void>;
   cancelRun(): Promise<void>;

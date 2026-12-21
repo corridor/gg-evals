@@ -25,6 +25,9 @@ const api: GgEvalApi = {
   },
   results: (repo) => ipcRenderer.invoke(CHANNELS.results, repo),
   showRun: (repo, log, task) => ipcRenderer.invoke(CHANNELS.showRun, repo, log, task),
+  sharePreview: (repo, log, options) =>
+    ipcRenderer.invoke(CHANNELS.sharePreview, repo, log, options),
+  shareSave: (repo, log, options) => ipcRenderer.invoke(CHANNELS.shareSave, repo, log, options),
   leaveRepo: (repo) => ipcRenderer.invoke(CHANNELS.leaveRepo, repo),
   cancelRun: () => ipcRenderer.invoke(CHANNELS.cancelRun),
   copyText: (text) => ipcRenderer.invoke(CHANNELS.copyText, text),
