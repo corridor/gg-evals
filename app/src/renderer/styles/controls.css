@@ -464,3 +464,103 @@ label:has(:checked) > .segment-count {
     animation: none;
   }
 }
+
+/* Setting up gg-login, step by step. */
+
+.login-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.login-why {
+  max-width: 600px;
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.login-steps {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.step-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition:
+    background-color 200ms ease,
+    color 200ms ease;
+}
+
+.step-mark svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.2;
+}
+
+.login-step.check .step-mark {
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+  background: transparent;
+}
+
+.login-step.now .step-mark {
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.login-step.done .step-mark {
+  background: var(--success-high);
+  color: var(--sheet);
+}
+
+.step-title {
+  margin: 2px 0 0;
+  font-weight: 500;
+}
+
+.login-step.later .step-title {
+  color: var(--ink-2);
+}
+
+.step-more {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+
+.step-more pre.command {
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+
+.step-more .guide-actions {
+  margin-top: 8px;
+}
+
+.login-poll {
+  align-self: center;
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-mark {
+    transition: none;
+  }
+}

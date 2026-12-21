@@ -353,3 +353,37 @@
   padding: 14px 16px;
   border-top: 1px solid var(--line);
 }
+
+/* gg-login stopping, said above whatever is shown. */
+.login-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 20px 36px 0;
+  padding: 12px 14px 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--sheet);
+}
+
+.login-stopped p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.login-stopped p::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: var(--error-base);
+  vertical-align: 1px;
+}
+
+.login-stopped + .view {
+  padding-top: 24px;
+}

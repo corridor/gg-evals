@@ -18,6 +18,7 @@ import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from 
 import { Flags } from './Flags';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
 import { LoginGuide } from './LoginGuide';
+import { readyFrom } from './login-steps';
 import { Picker, type PickerItem } from './Picker';
 import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
@@ -58,12 +59,18 @@ export interface ComposerProps {
   status: Outcome<Status> | null;
   checking: boolean;
   onCheck: () => void;
+  onPoll: () => Promise<void>;
+  loginStopped: boolean;
   running: boolean;
   onShowRunning: () => void;
   onStart: (evalId: string, agent: string, tasks: TaskCount, userModel: string | null) => void;
   /** Hears the way to start the run while it can start, and null while it can't, for the menu bar. */
   onCanStart?: (start: (() => void) | null) => void;
 }
+
+/** What the menu bar hears: the way to start while the card's Start is enabled, else null. */
+export const menuStart = (canStart: boolean, start: () => void): (() => void) | null =>
+  canStart ? start : null;
 
 /** The question with its blanks, and the card that fills them in and starts the run. */
 export function Composer(props: ComposerProps) {
@@ -85,25 +92,30 @@ export function Composer(props: ComposerProps) {
   const customerProblem = published === null ? null : customerModelProblem(customer);
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
-  const down = status !== null && !(status.ok && status.value.ggLogin.running);
+  const ready = readyFrom(status);
+  const down = ready === false;
+  // Once the guide has been up, it stays to show gg-login turning ready, until it is put away.
+  const [guided, setGuided] = useState(false);
+  if (down && !guided) setGuided(true);
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (customerProblem) waiting = 'The customer model needs a look';
-  else if (status?.ok && !status.value.ggLogin.running) waiting = 'Waiting for gg-login';
-  const ready = waiting === null && !running;
+  else if (status?.ok && down) waiting = 'Waiting for gg-login';
+  const canStart = waiting === null && !running;
 
   const start = () => {
-    if (ready && entry && choice.agent !== null)
+    if (canStart && entry && choice.agent !== null)
       props.onStart(entry.id, choice.agent, tasks, published === null ? null : customer);
   };
   const latest = useRef(start);
   latest.current = start;
   const { onCanStart } = props;
+  // The menu bar's Start is the card's: there exactly when the card's button is enabled.
   useEffect(() => {
-    onCanStart?.(ready ? () => latest.current() : null);
-  }, [ready, onCanStart]);
+    onCanStart?.(menuStart(canStart, () => latest.current()));
+  }, [canStart, onCanStart]);
   useEffect(
     () => () => {
       onCanStart?.(null);
@@ -195,6 +207,18 @@ export function Composer(props: ComposerProps) {
           start();
         }}
       >
+        {(down || guided) && status && (status.ok || catalog?.ok) && (
+          <LoginGuide
+            status={status}
+            checking={props.checking}
+            onCheck={props.onCheck}
+            onPoll={props.onPoll}
+            stopped={props.loginStopped}
+            onHide={() => {
+              setGuided(false);
+            }}
+          />
+        )}
         {needsAgent ? (
           <AgentSetup
             starting={props.starting}
@@ -239,9 +263,6 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             )}
-            {down && status && (status.ok || catalog?.ok) && (
-              <LoginGuide status={status} checking={props.checking} onCheck={props.onCheck} />
-            )}
             <footer className="sheet-foot" ref={foot}>
               <TasksPicker
                 entry={entry}
@@ -269,7 +290,12 @@ export function Composer(props: ComposerProps) {
                   waiting
                 )}
               </span>
-              <button type="submit" className="go" disabled={!ready} aria-describedby="start-wait">
+              <button
+                type="submit"
+                className="go"
+                disabled={!canStart}
+                aria-describedby="start-wait"
+              >
                 Start
                 <ArrowIcon />
               </button>
