@@ -68,11 +68,15 @@ const config: ForgeConfig = {
     // Packaging rewrites Info.plist and flips fuses after Electron's own ad-hoc signature, which breaks it, and macOS
     // on Apple silicon calls an app with a broken signature damaged. Without a Developer ID, sign it again, ad hoc.
     postPackage: (_config, { platform, outputPaths }) => {
-      if (platform === 'darwin' && !signMac)
+      if (platform === 'darwin' && process.platform === 'darwin' && !signMac)
         for (const folder of outputPaths)
-          execFileSync('codesign', ['--force', '--deep', '--sign', '-', path.join(folder, 'gg-eval.app')], {
-            stdio: 'inherit',
-          });
+          execFileSync(
+            'codesign',
+            ['--force', '--deep', '--sign', '-', path.join(folder, 'gg-eval.app')],
+            {
+              stdio: 'inherit',
+            },
+          );
       return Promise.resolve();
     },
   },
