@@ -309,13 +309,13 @@ export function registerIpc(ctx: IpcContext): void {
     }
   });
 
-  handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel) =>
+  handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader) =>
     inRepo(repo, async (r) => {
       if (currentRun) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
       let argv: string[];
       try {
-        argv = engineArgs.run(r, evalId, agent, tasks, userModel);
+        argv = engineArgs.run(r, evalId, agent, tasks, userModel, grader);
       } catch (err) {
         return failure(err);
       }

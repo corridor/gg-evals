@@ -158,13 +158,17 @@ export interface GgEvalApi {
   find(repo: string): Promise<Outcome<FindResult>>;
   add(repo: string, names: string[]): Promise<Outcome<null>>;
   suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
-  /** `userModel` plays the customer in evals that have one; null for the others. */
+  /**
+   * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
+   * without one; null for the engine's own choice, the person's Claude Code or Codex through gg-login.
+   */
   run(
     repo: string,
     evalId: string,
     agent: string,
     tasks: TaskCount,
     userModel: string | null,
+    grader: string | null,
   ): Promise<Outcome<RunResult>>;
   /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
   onRunProgress(listener: (progress: RunProgress) => void): () => void;
@@ -195,9 +199,22 @@ export const MAX_MODEL_NAME = 200;
  */
 export function customerModelProblem(name: string): string | null {
   if (name.trim() === '') return 'Enter the model that plays the customer, as PROVIDER/MODEL.';
-  if (name.length > MAX_MODEL_NAME) return 'That model name is too long.';
   if (/^gg-login\//i.test(name))
     return "gg-login can't play the customer. Use a model you have an API key for.";
+  return modelProblem(name);
+}
+
+/**
+ * Why a grader can't go on the engine's command line, or null when it can. The same characters as a customer model,
+ * and, as the engine has it, any provider but gg-agent, which is the agent itself; gg-login is the person's own.
+ */
+export function graderModelProblem(name: string): string | null {
+  if (/^gg-agent\//i.test(name)) return "gg-agent is your agent, so it can't grade itself.";
+  return modelProblem(name);
+}
+
+function modelProblem(name: string): string | null {
+  if (name.length > MAX_MODEL_NAME) return 'That model name is too long.';
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._:@+/-]+$/.test(name))
     return 'Write the model as PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.';
   return null;

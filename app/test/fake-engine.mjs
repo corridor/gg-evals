@@ -17,6 +17,7 @@
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN: off (not running), none (running, but with neither CLI), claude, codex, or both (default)
 // FAKE_GG_LOGIN_FILE: a file holding one of those, read at each `status`, to change it while the app runs
+// FAKE_OPENAI_KEY=1: run as if OPENAI_API_KEY were set, so an OpenAI grader can be used
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -470,6 +471,7 @@ function result({
   userModel = null,
   // A result kept before the engine kept each task's outcome.
   keptBefore = false,
+  grader = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -491,7 +493,7 @@ function result({
     graded,
     likely: likely(correct, graded),
     errors,
-    grader: customer ? null : 'gg-login/claude-sonnet-5-5',
+    grader: customer ? null : (grader ?? 'gg-login/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
@@ -588,15 +590,45 @@ function refuse(message, code = 1) {
 }
 
 // What `run` refuses before it starts, in the engine's words.
-function check(evalId, agent, userModel) {
+function check(evalId, agent, userModel, grader) {
   const e = evalOf(evalId);
   if (!e) refuse(`No eval called ${evalId}. \`gg-eval catalog\` lists them.`);
   if (e.cant_run) refuse(`gg-eval can't run ${e.title} yet.`);
   if (!hasCustomer(evalId)) {
     if (userModel !== undefined)
       refuse(`${e.title} has no customer for a model to play. Leave out --user-model.`);
+    if (grader !== undefined && !grader.split('/')[1])
+      refuse(
+        `${grader} isn't the name of a model, which is PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.`,
+      );
+    // gg-login grades unless a grader is named, and runs a Claude Code agent, each with the CLI it needs.
+    const START =
+      'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+    const connected = () => {
+      if (ggLogin() === 'off')
+        refuse(
+          `gg-login isn't running. Start it in another terminal and leave it open:\n\n  ${START}`,
+        );
+      return { none: [], claude: ['claude'], codex: ['codex'] }[ggLogin()] ?? ['claude', 'codex'];
+    };
+    const names = { claude: 'Claude Code', codex: 'Codex' };
+    const need = (cli) => {
+      if (!connected().includes(cli))
+        refuse(`gg-login can't find ${names[cli]}. Install it, sign in, then restart gg-login.`);
+    };
+    if (agent === 'claude-code') need('claude');
+    if (grader === undefined && connected().length === 0)
+      refuse("gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.");
+    if (grader?.startsWith('gg-login/'))
+      need(grader.slice('gg-login/'.length).startsWith('gpt-') ? 'codex' : 'claude');
+    if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1')
+      refuse(
+        `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
+      );
     return;
   }
+  if (grader !== undefined)
+    refuse(`${e.title} checks the agent's work itself, without a grader. Leave out --grader.`);
   if (agent === 'claude-code')
     refuse(
       `${e.title} hands the agent its own tools. ${CLAUDE_CODE_NO_TOOLS}. See the README for how.`,
@@ -641,7 +673,8 @@ async function run() {
   const evalId = positional[0];
   const agent = option('agent');
   const userModel = option('user-model');
-  check(evalId, agent, userModel);
+  const grader = option('grader');
+  check(evalId, agent, userModel, grader);
   const progress = options.includes('--progress') && options.includes('--json');
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
@@ -704,6 +737,7 @@ async function run() {
     notAttempted,
     errors,
     userModel: userModel ?? null,
+    grader,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });

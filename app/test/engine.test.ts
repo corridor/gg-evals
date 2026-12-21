@@ -429,3 +429,27 @@ describe('interpret', () => {
     });
   });
 });
+
+describe('the fake engine, refusing as the engine does', () => {
+  const run = (grader: string | null, agent: string, ggLogin: string) => {
+    const args = engineArgs.run('/repo', 'simpleqa_verified', agent, 5, null, grader);
+    return callEngine(
+      engine({ FAKE_GG_LOGIN: ggLogin, FAKE_ENGINE_STATE: path.join(dir, 'state.json') }),
+      args,
+      { cwd: dir, parse: parseRun, reader: reading(args) },
+    ).done;
+  };
+
+  it('refuses a gg-login grader whose CLI gg-login has not found', async () => {
+    const out = await run('gg-login/claude-sonnet-5-5', 'research', 'codex');
+    expect(out.ok).toBe(false);
+    expect(out.ok ? '' : out.error).toMatch(/gg-login can't find Claude Code/);
+    const fine = await run('gg-login/gpt-6.1-terra', 'research', 'codex');
+    expect(fine.ok ? '' : fine.error).toBe('');
+  });
+
+  it('refuses a Claude Code agent without Claude Code', async () => {
+    const out = await run('openai/gpt-4.1-2025-04-14', 'claude-code', 'codex');
+    expect(out.ok ? '' : out.error).toMatch(/gg-login can't find Claude Code/);
+  });
+});

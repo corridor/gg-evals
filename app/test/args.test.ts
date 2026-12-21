@@ -108,6 +108,50 @@ describe('engineArgs', () => {
     expect(customerModel(model)).toBe(model);
   });
 
+  it('passes the grader as one argument before the eval, and only when one is chosen', () => {
+    const args = engineArgs.run(
+      repo,
+      'simpleqa_verified',
+      'research',
+      5,
+      null,
+      'openai/gpt-4.1-2025-04-14',
+    );
+    expect(args).toContain('--grader=openai/gpt-4.1-2025-04-14');
+    expect(args.indexOf('--grader=openai/gpt-4.1-2025-04-14')).toBeLessThan(args.indexOf('--'));
+    expect(
+      engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, null).join(' '),
+    ).not.toContain('grader');
+    // As the engine names its own: gg-login is the person's Claude Code or Codex.
+    expect(
+      engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, 'gg-login/gpt-6.1-terra'),
+    ).toContain('--grader=gg-login/gpt-6.1-terra');
+  });
+
+  it.each([
+    '',
+    'gpt-4.1',
+    'openai/',
+    '/gpt-4.1',
+    'openai/gpt-4.1 --full',
+    '--user-model=x/y',
+    'openai/$(whoami)',
+    'openai/gpt\n4',
+    'gg-agent/research',
+    `openai/${'a'.repeat(200)}`,
+    42,
+  ])('refuses the grader %j', (bad) => {
+    expect(() => engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, bad)).toThrow(
+      InvalidArgument,
+    );
+  });
+
+  it('refuses a grader for an eval with a customer, which the engine refuses too', () => {
+    expect(() =>
+      engineArgs.run(repo, 'tau2_retail', 'support', 5, 'openai/gpt-4.1', 'openai/gpt-4.1'),
+    ).toThrow(/checks the work itself/);
+  });
+
   it('refuses values of the wrong type', () => {
     expect(() => engineArgs.run(repo, 'tau2_retail', 'support', 5, 42)).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, 'research')).toThrow(InvalidArgument);

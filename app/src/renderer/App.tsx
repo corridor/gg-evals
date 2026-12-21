@@ -14,6 +14,7 @@ import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
+import { againGrader, loginBlocks, loginNeeds } from './grader';
 import { partnerOf } from './history';
 import { lostText, readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
@@ -77,7 +78,7 @@ export function App() {
   const [found, setFound] = useState<Outcome<FindResult> | null>(null);
   const [finding, setFinding] = useState(false);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
-  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {} });
+  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {}, graders: {} });
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
@@ -135,11 +136,15 @@ export function App() {
 
   // gg-login going away after it was ready is said where the person is, until it is ready again.
   const [loginLost, setLoginLost] = useState(false);
+  // Asked for from the bar: the Run card then shows the guide whatever the run needs.
+  const [guideAsked, setGuideAsked] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
-    if (ready) setLoginLost(false);
-    else if (wasReady.current) setLoginLost(true);
+    if (ready) {
+      setLoginLost(false);
+      setGuideAsked(false);
+    } else if (wasReady.current) setLoginLost(true);
     wasReady.current = ready;
   }, [ready]);
   const lost = loginLost && status ? lostText(status) : null;
@@ -251,6 +256,7 @@ export function App() {
     agentName: string,
     tasks: TaskCount,
     userModel: string | null,
+    grader: string | null,
   ) => {
     if (!repo || running) return;
     const id = nextRunId++;
@@ -260,6 +266,7 @@ export function App() {
       agent: agentName,
       tasks,
       userModel,
+      grader,
       repo,
       startedAt: Date.now(),
       finishedAt: null,
@@ -271,7 +278,7 @@ export function App() {
     setShown({ id });
     setSection('run');
     void api
-      .run(repo, evalId, agentName, tasks, userModel)
+      .run(repo, evalId, agentName, tasks, userModel, grader)
       .catch(failed)
       .then((outcome) => {
         setRuns((list) =>
@@ -311,7 +318,6 @@ export function App() {
       });
   };
 
-  const loginDown = status?.ok === true && !ready;
   const entries = catalog?.ok ? catalog.value : [];
   const saved = results?.ok ? results.value : [];
   const recentList = recentRuns(runs, saved);
@@ -383,7 +389,7 @@ export function App() {
           onAgents={() => {
             goTo('agents');
           }}
-          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type }))}
+          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type, type: a.type }))}
           catalog={catalog}
           onReloadCatalog={loadCatalog}
           choice={{ agent, evalId: choice.evalId }}
@@ -403,6 +409,7 @@ export function App() {
           onCheck={() => void checkStatus()}
           onPoll={checkQuietly}
           loginStopped={loginStopped}
+          guideAsked={guideAsked}
           running={running !== null}
           onShowRunning={() => {
             if (running) setShown({ id: running.id });
@@ -415,16 +422,25 @@ export function App() {
     const ran = shownResult ? total(resultCounts(shownResult, shownRun?.progress.done)) : 0;
     const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
+    // The person's own choice: a saved result names the model the engine picked, not that it picked it.
+    const grader = shownRun ? shownRun.grader : againGrader(shownResult?.grader ?? null);
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
     const entry = entries.find((e) => e.id === evalId) ?? null;
     const canRun = canRunAgain({
       entry,
       userModel,
+      grader,
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
-      loginDown,
+      loginDown:
+        status?.ok === true &&
+        entry !== null &&
+        loginBlocks(
+          status.value.ggLogin,
+          loginNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
+        ),
       tasks,
     });
     return (
@@ -437,7 +453,7 @@ export function App() {
         onAgain={
           canRun
             ? () => {
-                startRun(evalId, agentName, tasks, userModel);
+                startRun(evalId, agentName, tasks, userModel, grader);
               }
             : null
         }
@@ -446,6 +462,7 @@ export function App() {
           setDraft((d) => ({
             tasks: more ?? d.tasks,
             customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
+            graders: { ...d.graders, [evalId]: grader ?? '' },
           }));
           compose({ agent: sameAgent, evalId });
         }}
@@ -520,7 +537,10 @@ export function App() {
               disabled={lost.recheck && checking}
               onClick={() => {
                 if (lost.recheck) void checkStatus();
-                else compose({});
+                else {
+                  setGuideAsked(true);
+                  compose({});
+                }
               }}
             >
               {lost.recheck ? 'Check again' : loginStopped ? 'How to start it' : 'What to do'}

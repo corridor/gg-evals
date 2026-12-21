@@ -29,10 +29,12 @@ export interface LoginSteps {
   ready: StepState;
 }
 
-export function loginSteps(login: Login): LoginSteps {
+/** `need`: the CLIs a run needs in particular, where either won't do. */
+export function loginSteps(login: Login, need: string[] = []): LoginSteps {
   if (!login.running) return { node: 'check', cli: 'check', start: 'now', ready: 'later' };
   // A running gg-login means Node.js is there.
-  if (login.clis.length === 0) return { node: 'done', cli: 'now', start: 'done', ready: 'later' };
+  if (login.clis.length === 0 || !need.every((c) => login.clis.includes(c)))
+    return { node: 'done', cli: 'now', start: 'done', ready: 'later' };
   return { node: 'done', cli: 'done', start: 'done', ready: 'done' };
 }
 
@@ -100,10 +102,13 @@ export function lostText(status: Outcome<Status>): { say: string; recheck: boole
     };
   const login = status.value.ggLogin;
   if (!login.running)
-    return { say: `gg-login stopped, so evals can't run or be suggested. ${kept}`, recheck: false };
+    return {
+      say: `gg-login stopped, so it can't suggest evals or grade runs. ${kept}`,
+      recheck: false,
+    };
   if (login.clis.length === 0)
     return {
-      say: `gg-login is running but can't find Claude Code or Codex any more, so evals can't run or be suggested. ${kept}`,
+      say: `gg-login is running but can't find Claude Code or Codex any more, so it can't suggest evals or grade runs. ${kept}`,
       recheck: false,
     };
   return null;
