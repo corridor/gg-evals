@@ -1,13 +1,23 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 import type { Outcome, Status } from '../shared/api';
-import { CheckIcon } from './icons';
-import { cliNames, loginReady, loginSteps, poll, type StepState } from './login-steps';
-import { CopyButton, Failure, LinkButton } from './ui';
-
-const NODE_URL = 'https://nodejs.org/';
+import type { GgLoginService } from '../shared/gg-login';
+import { CheckIcon, ChevronIcon } from './icons';
+import {
+  cliNames,
+  loginReady,
+  loginSteps,
+  poll,
+  type StepState,
+  serviceTitle,
+} from './login-steps';
+import { CopyButton, Failure } from './ui';
 
 interface Props {
   status: Outcome<Status>;
+  /** gg-login as the app keeps it running. */
+  service: GgLoginService;
+  /** Starts gg-login again from nothing. */
+  onRetry: () => void;
   checking: boolean;
   onCheck: () => void;
   /** A quiet look at the status, for while the guide waits; it settles once the look is done. */
@@ -21,11 +31,13 @@ interface Props {
 }
 
 /**
- * Setting up gg-login step by step, each step ticking itself off as the engine's status shows it done, or what to do
- * about an engine that doesn't answer. While a step is left, it looks again every few seconds.
+ * Getting gg-login ready: the person signs in to Claude Code or Codex, and gg-eval runs gg-login. Each step ticks
+ * itself off as the engine's status shows it done. While a step is left, it looks again every few seconds.
  */
 export function LoginGuide({
   status,
+  service,
+  onRetry,
   checking,
   onCheck,
   onPoll,
@@ -53,9 +65,12 @@ export function LoginGuide({
     );
   }
   const login = status.value.ggLogin;
-  const steps = loginSteps(login, need);
+  const steps = loginSteps(login, service, need);
   const needed = need.length > 0 ? cliNames(need) : null;
   const found = cliNames(login.clis);
+  // Only a gg-login of gg-eval's own can be started again from here; one the person started is theirs to restart.
+  const ours = service.state === 'ours';
+  const failed = service.state === 'failed' && !login.running;
   return (
     <section className="guide login-guide" aria-labelledby={title}>
       <h2 id={title} className="login-title">
@@ -63,43 +78,71 @@ export function LoginGuide({
       </h2>
       <p className="login-why">
         gg-login lets gg-eval use the Claude Code or Codex you&apos;re already signed in to, so
-        grading and suggestions run on your own subscription. It runs on your computer, and gg-eval
-        talks to it at 127.0.0.1.
+        grading and suggestions run on your own subscription. gg-eval runs it for you, on this
+        computer only.
       </p>
       <ol className="login-steps">
-        <Step n={1} state={steps.node} title="Node.js 20 or later">
-          gg-login runs on Node.js. <LinkButton href={NODE_URL}>Get Node.js</LinkButton>
-        </Step>
         <Step
-          n={2}
+          n={1}
           state={steps.cli}
           title={
             steps.cli === 'done'
               ? `${found}, signed in`
               : `${needed ?? 'Claude Code or Codex'}, signed in`
           }
-        >
-          {steps.cli === 'now'
-            ? needed
-              ? `gg-login can't find ${needed}, which this run needs. Install it and sign in, then stop gg-login and start it again.`
-              : "gg-login can't find either. Install one and sign in, then stop gg-login and start it again."
-            : needed
-              ? `This run needs ${needed}. Install it and sign in. gg-login finds it when it starts.`
-              : 'Install either one and sign in. gg-login finds it when it starts.'}
-        </Step>
-        <Step n={3} state={steps.start} title="Start gg-login in a terminal and leave it open">
-          <pre className="command">{login.start}</pre>
-          <div className="guide-actions">
-            <CopyButton text={login.start} label="Copy command" />
-          </div>
-        </Step>
-        <Step
-          n={4}
-          state={steps.ready}
-          title={ready ? `gg-login is running and found ${found}` : 'Ready to run evals'}
           live
         >
-          This turns green on its own.
+          {steps.cli === 'now' ? (
+            <>
+              {needed
+                ? `gg-login can't find ${needed}, which this run needs. Install it and sign in`
+                : "gg-login can't find either. Install one and sign in"}
+              {ours ? ', then look again.' : ', then stop gg-login and start it again.'}
+              {ours && (
+                <div className="guide-actions">
+                  <button type="button" className="pill" onClick={onRetry}>
+                    Look again
+                  </button>
+                </div>
+              )}
+            </>
+          ) : needed ? (
+            `This run needs ${needed}. Install it and sign in. gg-login finds it when it starts.`
+          ) : (
+            'Install either one and sign in. gg-login finds it when it starts.'
+          )}
+        </Step>
+        <Step n={2} state={steps.service} title={serviceTitle(login, service)} live>
+          {failed && (
+            <>
+              {service.reason}
+              <div className="guide-actions">
+                <button type="button" className="pill" onClick={onRetry}>
+                  Try again
+                </button>
+              </div>
+              <details className="disclosure login-details">
+                <summary className="pill">
+                  Details
+                  <ChevronIcon />
+                </summary>
+                {service.output.length > 0 && (
+                  <>
+                    <p>What gg-login said:</p>
+                    <pre className="command">{service.output.join('\n')}</pre>
+                  </>
+                )}
+                <p>
+                  To start gg-login yourself instead, run this in a terminal and leave it open. It
+                  needs Node.js 18 or later.
+                </p>
+                <pre className="command">{login.start}</pre>
+                <div className="guide-actions">
+                  <CopyButton text={login.start} label="Copy command" />
+                </div>
+              </details>
+            </>
+          )}
         </Step>
       </ol>
       <div className="guide-actions">
@@ -125,6 +168,7 @@ const STATE_WORDS: Record<StepState, string> = {
   now: 'to do now',
   check: 'to check',
   later: 'not yet',
+  busy: 'in progress',
 };
 
 function Step({
@@ -150,7 +194,7 @@ function Step({
           {title}
           <span className="visually-hidden">, {STATE_WORDS[state]}</span>
         </p>
-        {state !== 'done' && <div className="step-more">{children}</div>}
+        {state !== 'done' && children && <div className="step-more">{children}</div>}
       </div>
     </li>
   );

@@ -5,6 +5,7 @@ import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
 import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
+import type { GgLoginService } from '../src/shared/gg-login';
 
 // The page's modules reach for the preload's API when they load.
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
@@ -349,6 +350,8 @@ describe('Sidebar', () => {
           onCheck: () => {},
           onPoll: () => Promise.resolve(),
           loginStopped: false,
+          service: { state: 'ours', reason: null, output: [] },
+          onRetryGgLogin: () => {},
         }),
       ),
     );
@@ -465,6 +468,8 @@ describe('findings from the review of the screens for results', () => {
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
         loginStopped: false,
+        service: { state: 'ours', reason: null, output: [] },
+        onRetryGgLogin: () => {},
       }),
     );
     expect(html.match(/class="recent-item[^"]*"/g)).toEqual([
@@ -572,14 +577,22 @@ describe('CompareView task by task', () => {
 describe('LoginGuide', () => {
   const start =
     'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+  const ours: GgLoginService = { state: 'ours', reason: null, output: [] };
   const guide = (
     running: boolean,
     clis: string[],
-    more: { stopped?: boolean; onHide?: () => void } = {},
+    more: {
+      stopped?: boolean;
+      onHide?: () => void;
+      service?: GgLoginService;
+      need?: string[];
+    } = {},
   ) =>
     renderToStaticMarkup(
       createElement(LoginGuide, {
         status: { ok: true, value: { version: '0.1.0', ggLogin: { running, clis, start } } },
+        service: ours,
+        onRetry: () => {},
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
@@ -588,31 +601,76 @@ describe('LoginGuide', () => {
     );
   const marks = (html: string) => [...html.matchAll(/login-step (\w+)/g)].map((m) => m[1]);
 
-  it('says what gg-login is, and starts with the command to run', () => {
-    const html = guide(false, []);
+  it('asks only for Claude Code or Codex, while gg-eval starts gg-login itself', () => {
+    const html = guide(false, [], { service: { state: 'starting', reason: null, output: [] } });
     expect(text(html)).toContain('Set up gg-login');
     expect(text(html)).toContain(
       "gg-login lets gg-eval use the Claude Code or Codex you're already signed in to",
     );
-    expect(text(html)).toContain('127.0.0.1');
-    expect(text(html)).toContain(start);
-    expect(text(html)).toContain('Copy command');
-    expect(text(html)).toContain('Get Node.js');
+    expect(text(html)).toContain('gg-eval runs it for you');
+    expect(text(html)).toContain('Claude Code or Codex, signed in');
+    expect(text(html)).toContain('Starting gg-login…');
     expect(text(html)).toContain('Looks again every few seconds.');
-    expect(marks(html)).toEqual(['check', 'check', 'now', 'later']);
+    expect(marks(html)).toEqual(['check', 'busy']);
+    // No Node.js to install and no command to run.
+    expect(text(html)).not.toContain('Node.js');
+    expect(text(html)).not.toContain(start);
+  });
+
+  it("says who started the gg-login that's running", () => {
+    expect(text(guide(true, ['claude']))).toContain('gg-login is running, started by gg-eval');
+    const theirs = guide(true, ['claude'], {
+      service: { state: 'theirs', reason: null, output: [] },
+    });
+    expect(text(theirs)).toContain('Using the gg-login already running');
+  });
+
+  it("says why it couldn't start, with Try again, and the command only under Details", () => {
+    const html = guide(false, [], {
+      service: {
+        state: 'failed',
+        reason: 'Another program is using port 5180, where gg-login listens.',
+        output: ['Port 5180 is in use.'],
+      },
+    });
+    expect(marks(html)).toEqual(['check', 'now']);
+    expect(text(html)).toContain("Couldn't start gg-login");
+    expect(text(html)).toContain('Another program is using port 5180');
+    expect(text(html)).toContain('Try again');
+    const details = html.slice(html.indexOf('<details'));
+    expect(html.indexOf('<details')).toBeGreaterThan(-1);
+    expect(text(details)).toContain('Details');
+    expect(text(details)).toContain('Port 5180 is in use.');
+    expect(text(details)).toContain(start);
+    expect(text(details)).toContain('Copy command');
+    expect(text(details)).toContain('It needs Node.js 18 or later.');
+    expect(html.slice(0, html.indexOf('<details'))).not.toContain(start);
   });
 
   it('points at Claude Code or Codex when gg-login is running without either', () => {
     const html = guide(true, []);
-    expect(marks(html)).toEqual(['done', 'now', 'done', 'later']);
-    expect(text(html)).toContain("gg-login can't find either.");
+    expect(marks(html)).toEqual(['now', 'done']);
+    expect(text(html)).toContain(
+      "gg-login can't find either. Install one and sign in, then look again.",
+    );
+    expect(text(html)).toContain('Look again');
     expect(text(html)).toContain('Check again');
+  });
+
+  it('asks to restart a gg-login the person started, as gg-eval leaves it alone', () => {
+    const html = guide(true, [], { service: { state: 'theirs', reason: null, output: [] } });
+    expect(text(html)).toContain('then stop gg-login and start it again.');
+    expect(text(html)).not.toContain('Look again');
+  });
+
+  it('names the CLI a run needs', () => {
+    const html = guide(true, ['codex'], { need: ['claude'] });
+    expect(text(html)).toContain("gg-login can't find Claude Code, which this run needs.");
   });
 
   it('turns green with what gg-login found, and can be put away', () => {
     const html = guide(true, ['claude'], { onHide: () => {} });
-    expect(marks(html)).toEqual(['done', 'done', 'done', 'done']);
-    expect(text(html)).toContain('gg-login is running and found Claude Code');
+    expect(marks(html)).toEqual(['done', 'done']);
     expect(text(html)).toContain('Claude Code, signed in');
     expect(text(html)).toContain('Done');
     expect(text(html)).not.toContain('Check again');
@@ -669,6 +727,8 @@ describe("the Run card's Start and the menu bar's", () => {
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
         loginStopped: false,
+        service: { state: 'ours', reason: null, output: [] },
+        onRetryGgLogin: () => {},
         running: false,
         onShowRunning: () => {},
         onStart: () => {},

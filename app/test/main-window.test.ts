@@ -56,6 +56,9 @@ const h = vi.hoisted(() => ({
   sent: [] as unknown[],
   menus: [] as Item[][],
   ctx: null as IpcContext | null,
+  /** What the main process did with gg-login. */
+  ggLogin: [] as string[],
+  ggLoginChange: null as ((service: unknown) => void) | null,
   app: null as unknown as (Emitter & { quit(): void; quitting: boolean }) | null,
 }));
 
@@ -72,6 +75,26 @@ vi.mock('../src/main/ipc', () => ({
     if (h.stops) h.running = false;
     return Promise.resolve();
   },
+}));
+
+// gg-login's own tests are in gg-login.test.ts; here it only matters when the app starts and stops it.
+vi.mock('../src/main/gg-login', () => ({
+  GgLoginSupervisor: class {
+    constructor(options: { onChange: (service: unknown) => void }) {
+      h.ggLoginChange = options.onChange;
+    }
+    ensure() {
+      h.ggLogin.push('ensure');
+      return Promise.resolve();
+    }
+    stop() {
+      h.ggLogin.push('stop');
+    }
+  },
+  childOf: () => undefined,
+  ggLoginEnv: () => ({}),
+  ggLoginPort: () => 5180,
+  ggLoginScript: () => '/nowhere/gg-login.mjs',
 }));
 
 vi.mock('electron', () => {
@@ -211,7 +234,7 @@ async function boot(platform: NodeJS.Platform, recent: string[] = []) {
   h.userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-main-'));
   fs.writeFileSync(path.join(h.userData, 'settings.json'), JSON.stringify({ recentRepos: recent }));
   Object.assign(h, { windows: [], boxes: [], answers: [], sent: [], menus: [] });
-  Object.assign(h, { running: false, stops: true, quits: 0 });
+  Object.assign(h, { running: false, stops: true, quits: 0, ggLogin: [] });
   Object.defineProperty(process, 'platform', { value: platform });
   Object.assign(globalThis, {
     MAIN_WINDOW_VITE_DEV_SERVER_URL: undefined,
@@ -346,5 +369,18 @@ describe('Open Recent', () => {
     expect(openRecent().map((i) => i.label)).toEqual(['a', undefined, 'Clear Menu']);
     // The window is still told, so it can say the folder is gone.
     expect(h.sent).toContainEqual({ command: 'open-recent', folder: c });
+  });
+});
+
+describe('gg-login', () => {
+  it('is looked after from launch, its state goes to the window, and it is stopped on quit', async () => {
+    await boot('darwin');
+    expect(h.ggLogin).toEqual(['ensure']);
+    const failed = { state: 'failed', reason: 'It stopped 6 times in a row.', output: [] };
+    h.ggLoginChange?.(failed);
+    expect(h.sent).toContainEqual(failed);
+    h.app?.quit();
+    await settle();
+    expect(h.ggLogin).toEqual(['ensure', 'stop']);
   });
 });

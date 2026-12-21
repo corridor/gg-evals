@@ -554,6 +554,14 @@ label:has(:checked) > .segment-count {
   margin-top: 8px;
 }
 
+.login-details {
+  margin-top: 10px;
+}
+
+.login-details p {
+  margin: 10px 0 4px;
+}
+
 .login-poll {
   align-self: center;
   font-size: 12.5px;

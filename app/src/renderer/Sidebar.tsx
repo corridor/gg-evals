@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import type { Outcome, Status } from '../shared/api';
+import type { GgLoginService } from '../shared/gg-login';
 import type { Section } from './App';
 import { folderName, percent, scoreText, share, shortDate } from './format';
 import { noScoreText } from './history';
@@ -14,7 +15,7 @@ import {
   RunIcon,
 } from './icons';
 import { LoginGuide } from './LoginGuide';
-import { cliNames, loginReady } from './login-steps';
+import { cliNames, loginReady, serviceTitle } from './login-steps';
 import { Picker } from './Picker';
 import { Popover } from './Popover';
 import { at, band } from './published';
@@ -50,6 +51,8 @@ interface Props {
   onCheck: () => void;
   onPoll: () => Promise<void>;
   loginStopped: boolean;
+  service: GgLoginService;
+  onRetryGgLogin: () => void;
 }
 
 export function Sidebar(props: Props) {
@@ -232,11 +235,12 @@ function RepoPicker({ repo, recent, onPick, onChoose }: Props) {
   );
 }
 
-function loginText(status: Outcome<Status>): string {
+function loginText(status: Outcome<Status>, service: GgLoginService): string {
   if (!status.ok)
     return status.reason === 'uv-missing' ? 'uv is not installed' : "The engine didn't answer";
   const login = status.value.ggLogin;
-  if (!login.running) return "gg-login isn't running";
+  if (!login.running)
+    return service.state === 'failed' ? "gg-login couldn't start" : 'Starting gg-login…';
   return loginReady(login) ? 'gg-login is running' : 'gg-login needs setting up';
 }
 
@@ -247,6 +251,8 @@ function LoginState({
   onCheck,
   onPoll,
   loginStopped,
+  service,
+  onRetryGgLogin,
 }: Props & {
   status: Outcome<Status>;
 }) {
@@ -261,7 +267,7 @@ function LoginState({
         <button {...rest} ref={ref} type="button" className="foot-button" aria-haspopup="dialog">
           <span className={`dot ${on ? 'dot-on' : 'dot-off'}`} aria-hidden="true" />
           <span className="picker-label" role="status">
-            {checking ? 'Checking gg-login…' : loginText(status)}
+            {checking ? 'Checking gg-login…' : loginText(status, service)}
           </span>
           <ChevronIcon />
         </button>
@@ -270,7 +276,8 @@ function LoginState({
       {on ? (
         <div className="guide">
           <p>
-            <strong>gg-login is running.</strong> Found {cliNames(status.value.ggLogin.clis)}.
+            <strong>{serviceTitle(status.value.ggLogin, service)}.</strong> Found{' '}
+            {cliNames(status.value.ggLogin.clis)}.
           </p>
           <div className="guide-actions">
             <button type="button" className="pill" disabled={checking} onClick={onCheck}>
@@ -281,6 +288,8 @@ function LoginState({
       ) : (
         <LoginGuide
           status={status}
+          service={service}
+          onRetry={onRetryGgLogin}
           checking={checking}
           onCheck={onCheck}
           onPoll={onPoll}

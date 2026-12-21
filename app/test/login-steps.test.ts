@@ -7,46 +7,69 @@ import {
   nextPoll,
   poll,
   readyFrom,
+  serviceTitle,
 } from '../src/renderer/login-steps';
+import type { GgLoginService } from '../src/shared/gg-login';
 
 const login = (running: boolean, clis: string[] = []) => ({ running, clis, start: 'node x' });
 
 describe('loginSteps', () => {
-  it("leaves Node.js and the CLIs to check until gg-login answers, as they can't be seen before", () => {
-    expect(loginSteps(login(false))).toEqual({
-      node: 'check',
+  const service = (state: GgLoginService['state']): GgLoginService => ({
+    state,
+    reason: state === 'failed' ? 'It stopped 6 times in a row.' : null,
+    output: [],
+  });
+
+  it("leaves the CLIs to check while gg-eval starts gg-login, as they can't be seen before", () => {
+    expect(loginSteps(login(false), service('starting'))).toEqual({
       cli: 'check',
-      start: 'now',
-      ready: 'later',
+      service: 'busy',
     });
+    // Started, but the engine hasn't seen it yet.
+    expect(loginSteps(login(false), service('ours'))).toEqual({ cli: 'check', service: 'busy' });
+  });
+
+  it("asks the person to act on gg-login only once gg-eval couldn't start it", () => {
+    expect(loginSteps(login(false), service('failed'))).toEqual({ cli: 'check', service: 'now' });
   });
 
   it('points at the CLIs when gg-login runs without either', () => {
-    expect(loginSteps(login(true))).toEqual({
-      node: 'done',
-      cli: 'now',
-      start: 'done',
-      ready: 'later',
-    });
+    expect(loginSteps(login(true), service('ours'))).toEqual({ cli: 'now', service: 'done' });
   });
 
   it('waits on the CLI a run needs when gg-login has found only the other', () => {
-    expect(loginSteps(login(true, ['codex']), ['claude'])).toEqual({
-      node: 'done',
+    expect(loginSteps(login(true, ['codex']), service('theirs'), ['claude'])).toEqual({
       cli: 'now',
-      start: 'done',
-      ready: 'later',
+      service: 'done',
     });
-    expect(loginSteps(login(true, ['codex', 'claude']), ['claude']).ready).toBe('done');
+    expect(loginSteps(login(true, ['codex', 'claude']), service('ours'), ['claude']).cli).toBe(
+      'done',
+    );
   });
 
-  it('ticks every step off once gg-login has found one', () => {
-    expect(Object.values(loginSteps(login(true, ['codex'])))).toEqual([
-      'done',
-      'done',
-      'done',
-      'done',
-    ]);
+  it('ticks both steps off once gg-login has found one', () => {
+    expect(loginSteps(login(true, ['codex']), service('ours'))).toEqual({
+      cli: 'done',
+      service: 'done',
+    });
+  });
+});
+
+describe('serviceTitle', () => {
+  const s = (state: GgLoginService['state']): GgLoginService => ({
+    state,
+    reason: null,
+    output: [],
+  });
+  it('says who started gg-login, once it runs', () => {
+    expect(serviceTitle(login(true), s('ours'))).toBe('gg-login is running, started by gg-eval');
+    expect(serviceTitle(login(true), s('theirs'))).toBe('Using the gg-login already running');
+  });
+
+  it("says it is starting, or that it couldn't", () => {
+    expect(serviceTitle(login(false), s('starting'))).toBe('Starting gg-login…');
+    expect(serviceTitle(login(false), s('ours'))).toBe('Starting gg-login…');
+    expect(serviceTitle(login(false), s('failed'))).toBe("Couldn't start gg-login");
   });
 });
 

@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import type { Outcome, RunProgress, RunResult } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
+import type { GgLoginService } from '../shared/gg-login';
 import { parseWindowState, type WindowState } from '../shared/window';
 import { engineArgs, httpsUrl, InvalidArgument } from './args';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
@@ -34,6 +35,7 @@ export interface IpcContext {
   onWindowState?: (state: WindowState) => void;
   /** Hears that the list of recent repositories changed. */
   onReposChanged?: () => void;
+  ggLogin: { state: () => GgLoginService; retry: () => Promise<GgLoginService> };
 }
 
 const SHORT = 60_000;
@@ -348,6 +350,9 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(CHANNELS.openLink, (url) => openHttps(url));
+  // Whatever the window sends with these is ignored.
+  handle(CHANNELS.ggLogin, () => ctx.ggLogin.state());
+  handle(CHANNELS.retryGgLogin, () => ctx.ggLogin.retry());
 
   // A folder the window names must be one the person chose, as for every other call.
   handle(CHANNELS.windowState, (value) => {

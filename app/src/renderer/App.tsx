@@ -9,6 +9,7 @@ import {
   type SuggestResult,
   type TaskCount,
 } from '../shared/api';
+import { GG_LOGIN_STARTING, type GgLoginService } from '../shared/gg-login';
 import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
 import { EvalsView } from './EvalsView';
@@ -133,6 +134,23 @@ export function App() {
   };
   const checkQuietly = () => checkStatus(true);
   const ready = readyFrom(status);
+
+  // gg-login as the main process keeps it running. Once it answers, the engine's status is looked at again.
+  const [service, setService] = useState<GgLoginService>(GG_LOGIN_STARTING);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
+  useEffect(() => {
+    const heard = (next: GgLoginService) => {
+      setService(next);
+      if (next.state === 'ours' || next.state === 'theirs') void checkStatus(true);
+    };
+    const off = api.onGgLogin(heard);
+    void api.ggLogin().then(setService);
+    return off;
+  }, []);
+  const retryGgLogin = () => {
+    setService(GG_LOGIN_STARTING);
+    void api.retryGgLogin().then(setService);
+  };
 
   // gg-login going away after it was ready is said where the person is, until it is ready again.
   const [loginLost, setLoginLost] = useState(false);
@@ -409,6 +427,8 @@ export function App() {
           onCheck={() => void checkStatus()}
           onPoll={checkQuietly}
           loginStopped={loginStopped}
+          service={service}
+          onRetryGgLogin={retryGgLogin}
           guideAsked={guideAsked}
           running={running !== null}
           onShowRunning={() => {
@@ -503,6 +523,8 @@ export function App() {
         onCheck={() => void checkStatus()}
         onPoll={checkQuietly}
         loginStopped={loginStopped}
+        service={service}
+        onRetryGgLogin={retryGgLogin}
       />
 
       <main className="content" ref={mainRef}>
@@ -543,7 +565,7 @@ export function App() {
                 }
               }}
             >
-              {lost.recheck ? 'Check again' : loginStopped ? 'How to start it' : 'What to do'}
+              {lost.recheck ? 'Check again' : 'What to do'}
             </button>
           </div>
         )}

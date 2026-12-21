@@ -12,11 +12,13 @@ import {
   nativeTheme,
   screen,
   session,
+  utilityProcess,
 } from 'electron';
 import squirrelEvent from 'electron-squirrel-startup';
 import { CHANNELS } from '../shared/channels';
 import { NO_WINDOW, type WindowCommand, type WindowState } from '../shared/window';
 import { resolveEngine } from './engine-command';
+import { childOf, GgLoginSupervisor, ggLoginEnv, ggLoginPort, ggLoginScript } from './gg-login';
 import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
 import { dockTemplate, LINKS, type MenuContext, menuTemplate, windowTitle } from './menu';
 import { RepoStore } from './repos';
@@ -42,6 +44,7 @@ const PAGE = { light: '#f9fafb', dark: '#181c22' };
 
 let mainWindow: BrowserWindow | null = null;
 let repos: RepoStore | null = null;
+let ggLogin: GgLoginSupervisor | null = null;
 const savedFile = path.join(app.getPath('userData'), 'window.json');
 let saved: Saved = readSaved(savedFile);
 nativeTheme.themeSource = saved.theme;
@@ -75,6 +78,36 @@ function trusted(event: IpcMainInvokeEvent): boolean {
     frame === event.sender.mainFrame &&
     isAppPage(frame.url)
   );
+}
+
+/** Keeps gg-login running: the one already on its port, or the bundled one, run by Electron's own Node. */
+function superviseGgLogin(): GgLoginSupervisor {
+  const port = ggLoginPort(process.env);
+  const script = ggLoginScript({
+    packaged: app.isPackaged,
+    env: process.env,
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+  });
+  return new GgLoginSupervisor({
+    port,
+    launch: () => {
+      if (!fs.existsSync(script)) throw new Error('gg-login is missing from the app.');
+      // A utility process rather than ELECTRON_RUN_AS_NODE, which the packaged app's fuses turn off. Its stdin is
+      // never a terminal, so gg-login refuses websites rather than asking about them.
+      const proc = utilityProcess.fork(script, ['--port', String(port)], {
+        env: ggLoginEnv(process.env, process.platform, os.homedir()),
+        cwd: os.homedir(),
+        stdio: 'pipe',
+        serviceName: 'gg-login',
+      });
+      return childOf(proc);
+    },
+    onChange: (service) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed())
+        mainWindow.webContents.send(CHANNELS.onGgLogin, service);
+    },
+  });
 }
 
 function isExecutable(file: string): boolean {
@@ -319,7 +352,17 @@ void app.whenReady().then(() => {
       home: os.homedir(),
       isExecutable,
     });
-  registerIpc({ engine, repos: store, trusted, onWindowState, onReposChanged: updateMenus });
+  const login = superviseGgLogin();
+  ggLogin = login;
+  void login.ensure();
+  registerIpc({
+    engine,
+    repos: store,
+    trusted,
+    onWindowState,
+    onReposChanged: updateMenus,
+    ggLogin: login,
+  });
   updateMenus();
   createWindow();
 
@@ -362,4 +405,7 @@ app.on('before-quit', (e) => {
   quitting = true;
 });
 
-app.on('will-quit', killAll);
+app.on('will-quit', () => {
+  killAll();
+  ggLogin?.stop();
+});

@@ -28,6 +28,12 @@ GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 FAKE_E
 
 The app stops `status`, `catalog`, `find` and `results` if they take more than a minute, and `suggest` after 15 minutes. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
 
+## gg-login
+
+The app keeps [gg-login](https://github.com/corridor/gg-login) running, so the engine can grade and suggest with the person's own Claude Code or Codex. On launch it asks for gg-login's `/health` at 127.0.0.1, on `GG_LOGIN_PORT` or 5180. If gg-login answers, the app uses that one and leaves it running on quit. If another program answers, the app says so. If nothing does, it starts the copy in `vendor/gg-login` in an Electron utility process, with only the environment it needs, starts it again if it stops (5 times in a row at most, waiting 1, 2, 4, 8 and 16 seconds), and stops it on quit.
+
+That copy is gg-login's own file, unchanged: `vendor/gg-login/README.md` records its tag, commit and SHA-256, a test checks the hash, and `scripts/refresh-gg-login.mjs` replaces it with another tag's. In development, `GG_EVAL_GG_LOGIN` names another script to start instead, such as `test/fake-gg-login.mjs`. A packaged app ignores it.
+
 ## Look
 
 Greys and status colours come from Corridor's design tokens, copied into `src/renderer/corridor-tokens.css` from `corridor/gg-skills` (Apache-2.0); its header names the commit. The app's own colours are over them in `src/renderer/styles/theme.css`, and its type is chosen in `src/renderer/fonts.ts` and `fonts.css`. Light and dark follow the system setting unless one is picked in the sidebar.
@@ -36,7 +42,7 @@ The app icon is drawn in `assets/icon/icon.svg`, with a bolder `icon-small.svg` 
 
 ## Licenses
 
-The fonts are Bricolage Grotesque and Hanken Grotesk, bundled from `@fontsource-variable/bricolage-grotesque` and `@fontsource-variable/hanken-grotesk` under the SIL Open Font License 1.1, so the page loads nothing from the network. A build writes `licenses.md` next to the page with the license of each library and font it bundles.
+The fonts are Bricolage Grotesque and Hanken Grotesk, bundled from `@fontsource-variable/bricolage-grotesque` and `@fontsource-variable/hanken-grotesk` under the SIL Open Font License 1.1, so the page loads nothing from the network. gg-login ships unchanged under its MIT license, which is in `vendor/gg-login/LICENSE` and next to it in the app. A build writes `licenses.md` next to the page with the license of each library and font it bundles.
 
 ## Checks
 

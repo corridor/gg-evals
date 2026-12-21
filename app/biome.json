@@ -6,7 +6,8 @@
       "**",
       "!package-lock.json",
       "!src/renderer/corridor-tokens.css",
-      "!test/percent-fixture.json"
+      "!test/percent-fixture.json",
+      "!vendor"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

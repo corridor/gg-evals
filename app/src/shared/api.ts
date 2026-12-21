@@ -1,3 +1,4 @@
+import type { GgLoginService } from './gg-login';
 import type { WindowCommand, WindowState } from './window';
 
 // What the engine returns, after the main process has checked its shape.
@@ -184,6 +185,12 @@ export interface GgEvalApi {
   onCommand(listener: (command: WindowCommand) => void): () => void;
   /** Tells the main process what the menus should show. */
   windowState(state: WindowState): Promise<void>;
+  /** gg-login as the app keeps it running. */
+  ggLogin(): Promise<GgLoginService>;
+  /** Starts gg-login again from nothing, as after it couldn't start. */
+  retryGgLogin(): Promise<GgLoginService>;
+  /** Calls `listener` each time gg-login's state changes. Returns a function that stops it. */
+  onGgLogin(listener: (service: GgLoginService) => void): () => void;
 }
 
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';

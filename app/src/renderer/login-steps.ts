@@ -1,4 +1,5 @@
 import type { Outcome, Status } from '../shared/api';
+import type { GgLoginService } from '../shared/gg-login';
 
 type Login = Status['ggLogin'];
 
@@ -17,25 +18,30 @@ export function readyFrom(status: Outcome<Status> | null): boolean | null {
 }
 
 /**
- * Where each step of setting up gg-login stands, as far as the engine's status can tell. Before gg-login answers,
- * neither Node.js nor the CLIs can be seen, so those two are left for the person to check.
+ * Where each step of setting up gg-login stands. Before gg-login answers, the CLIs can't be seen, so that step is
+ * left for the person to check. `busy` is gg-eval's own work, with nothing for the person to do.
  */
-export type StepState = 'done' | 'now' | 'check' | 'later';
+export type StepState = 'done' | 'now' | 'check' | 'later' | 'busy';
 
 export interface LoginSteps {
-  node: StepState;
   cli: StepState;
-  start: StepState;
-  ready: StepState;
+  service: StepState;
 }
 
 /** `need`: the CLIs a run needs in particular, where either won't do. */
-export function loginSteps(login: Login, need: string[] = []): LoginSteps {
-  if (!login.running) return { node: 'check', cli: 'check', start: 'now', ready: 'later' };
-  // A running gg-login means Node.js is there.
-  if (login.clis.length === 0 || !need.every((c) => login.clis.includes(c)))
-    return { node: 'done', cli: 'now', start: 'done', ready: 'later' };
-  return { node: 'done', cli: 'done', start: 'done', ready: 'done' };
+export function loginSteps(login: Login, service: GgLoginService, need: string[] = []): LoginSteps {
+  if (!login.running) return { cli: 'check', service: service.state === 'failed' ? 'now' : 'busy' };
+  const found = login.clis.length > 0 && need.every((c) => login.clis.includes(c));
+  return { cli: found ? 'done' : 'now', service: 'done' };
+}
+
+/** gg-login's step, in a line. */
+export function serviceTitle(login: Login, service: GgLoginService): string {
+  if (login.running)
+    return service.state === 'ours'
+      ? 'gg-login is running, started by gg-eval'
+      : 'Using the gg-login already running';
+  return service.state === 'failed' ? "Couldn't start gg-login" : 'Starting gg-login…';
 }
 
 export const FIRST_POLL_MS = 3000;

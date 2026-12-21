@@ -16,7 +16,10 @@ export const CHANNELS = {
   openLink: 'gg-eval:open-link',
   showLog: 'gg-eval:show-log',
   windowState: 'gg-eval:window-state',
+  ggLogin: 'gg-eval:gg-login',
+  retryGgLogin: 'gg-eval:retry-gg-login',
   // The channels the other way: the main process sends on them, the window only listens.
   onRunProgress: 'gg-eval:run-progress',
   onCommand: 'gg-eval:command',
+  onGgLogin: 'gg-eval:gg-login-changed',
 } as const satisfies Record<keyof GgEvalApi, string>;

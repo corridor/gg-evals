@@ -17,6 +17,7 @@
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_GG_LOGIN: off (not running), none (running, but with neither CLI), claude, codex, or both (default)
 // FAKE_GG_LOGIN_FILE: a file holding one of those, read at each `status`, to change it while the app runs
+// FAKE_GG_LOGIN=probe: ask the gg-login on 127.0.0.1:GG_LOGIN_PORT (or 5180), as the engine does
 // FAKE_OPENAI_KEY=1: run as if OPENAI_API_KEY were set, so an OpenAI grader can be used
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -748,8 +749,25 @@ async function run() {
 function ggLogin() {
   const file = env.FAKE_GG_LOGIN_FILE;
   if (file && fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
+  if (env.FAKE_GG_LOGIN === 'probe') return probed;
   return env.FAKE_GG_LOGIN ?? 'both';
 }
+
+/** What the gg-login on the port says it found, in FAKE_GG_LOGIN's words. */
+async function probeGgLogin() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${env.GG_LOGIN_PORT ?? 5180}/health`, {
+      headers: { 'x-gg-login-client': 'gg-eval' },
+    });
+    const health = await res.json();
+    if (health.name !== 'gg-login') return 'off';
+    const found = ['claude', 'codex'].filter((c) => health.clis?.[c]?.found);
+    return found.length === 2 ? 'both' : (found[0] ?? 'none');
+  } catch {
+    return 'off';
+  }
+}
+const probed = env.FAKE_GG_LOGIN === 'probe' ? await probeGgLogin() : null;
 
 async function answer() {
   switch (command) {

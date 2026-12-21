@@ -13,6 +13,8 @@ const engineSource = path.resolve(import.meta.dirname, '..', 'engine');
 const engineStaged = path.resolve(import.meta.dirname, '.engine-resource', 'engine');
 // Made from icon.svg by `npm run icons`. The packager adds .icns on macOS and .ico on Windows.
 const icon = path.resolve(import.meta.dirname, 'assets', 'icon', 'icon');
+// gg-login, unchanged, with its license; the app starts it from Resources/gg-login.
+const ggLoginResource = path.resolve(import.meta.dirname, 'vendor', 'gg-login');
 
 // Only what `uv run` needs, so a local .venv or caches in engine/ never end up in the app.
 function stageEngine(): void {
@@ -50,7 +52,7 @@ const config: ForgeConfig = {
     appCategoryType: 'public.app-category.developer-tools',
     asar: true,
     // icon.png is the window's icon on Linux, and the About panel's on Linux and Windows.
-    extraResource: [engineStaged, `${icon}.png`],
+    extraResource: [engineStaged, `${icon}.png`, ggLoginResource],
     ...(signMac
       ? {
           // The Developer ID certificate is in the keychain; osx-sign finds it there.

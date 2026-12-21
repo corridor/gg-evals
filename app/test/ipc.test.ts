@@ -32,6 +32,7 @@ let repo: string;
 let log: string;
 let env: Record<string, string> = {};
 const states: WindowState[] = [];
+const retries: unknown[][] = [];
 
 beforeAll(() => {
   registerIpc({
@@ -44,6 +45,13 @@ beforeAll(() => {
     repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
     trusted: () => true,
     onWindowState: (state) => states.push(state),
+    ggLogin: {
+      state: () => ({ state: 'ours', reason: null, output: [] }),
+      retry: (...args: unknown[]) => {
+        retries.push(args);
+        return Promise.resolve({ state: 'starting', reason: null, output: [] });
+      },
+    },
   });
 });
 
@@ -226,5 +234,21 @@ describe('ipc', () => {
     expect(runGoing()).toBe(false);
     expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
     await stopRun();
+  });
+});
+
+describe('gg-login', () => {
+  it("gives the window gg-login's state and starts it again, taking nothing from the window", async () => {
+    expect(await invoke(CHANNELS.ggLogin, 'x')).toEqual({
+      state: 'ours',
+      reason: null,
+      output: [],
+    });
+    expect(await invoke(CHANNELS.retryGgLogin, '--allow', 'https://site.example')).toEqual({
+      state: 'starting',
+      reason: null,
+      output: [],
+    });
+    expect(retries).toEqual([[]]);
   });
 });

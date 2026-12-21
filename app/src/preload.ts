@@ -1,6 +1,7 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
 import type { GgEvalApi, RunProgress } from './shared/api';
 import { CHANNELS } from './shared/channels';
+import { parseGgLogin } from './shared/gg-login';
 import { parseCommand } from './shared/window';
 
 const api: GgEvalApi = {
@@ -41,6 +42,19 @@ const api: GgEvalApi = {
     };
   },
   windowState: (state) => ipcRenderer.invoke(CHANNELS.windowState, state),
+  // Nothing goes from the window to gg-login: these take no arguments.
+  ggLogin: () => ipcRenderer.invoke(CHANNELS.ggLogin),
+  retryGgLogin: () => ipcRenderer.invoke(CHANNELS.retryGgLogin),
+  onGgLogin: (listener) => {
+    const heard = (_event: IpcRendererEvent, message: unknown) => {
+      const service = parseGgLogin(message);
+      if (service) listener(service);
+    };
+    ipcRenderer.on(CHANNELS.onGgLogin, heard);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.onGgLogin, heard);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('ggEval', api);

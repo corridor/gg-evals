@@ -12,6 +12,7 @@ import {
   type SuggestResult,
   type TaskCount,
 } from '../shared/api';
+import type { GgLoginService } from '../shared/gg-login';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
@@ -65,6 +66,8 @@ export interface ComposerProps {
   onCheck: () => void;
   onPoll: () => Promise<void>;
   loginStopped: boolean;
+  service: GgLoginService;
+  onRetryGgLogin: () => void;
   /** The person asked to see how to set gg-login up, whatever the run needs. */
   guideAsked: boolean;
   running: boolean;
@@ -245,6 +248,8 @@ export function Composer(props: ComposerProps) {
         {guide && status && (status.ok || catalog?.ok) && (
           <LoginGuide
             status={status}
+            service={props.service}
+            onRetry={props.onRetryGgLogin}
             checking={props.checking}
             onCheck={props.onCheck}
             onPoll={props.onPoll}
