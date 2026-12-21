@@ -28,9 +28,8 @@ vi.mock('electron', () => ({
   },
 }));
 
-const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc, runGoing, stopRun } = await import(
-  '../src/main/ipc'
-);
+const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc, runGoing, stopAll, stopRun } =
+  await import('../src/main/ipc');
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -110,29 +109,76 @@ function starts(): string[][] {
 }
 
 describe('ipc', () => {
-  it('holds engine calls until the environment is ready, then no longer', async () => {
-    const shell = path.join(dir, 'slow-sh');
-    fs.writeFileSync(
-      shell,
-      '#!/bin/sh\nsleep 0.4\nexec /usr/bin/env -i OPENAI_API_KEY="from the shell" /bin/sh -c "$2"\n',
-      { mode: 0o755 },
-    );
-    gate = readLoginEnv({ shell, platform: 'linux', fromTerminal: false, log: () => {} }).then(
-      (found) => {
-        env = { ...env, ...found };
-      },
-    );
-    const status = invoke(CHANNELS.status);
-    const run = invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1);
-    await new Promise((r) => setTimeout(r, 150));
+  /** An environment that is ready when `release` is called. */
+  function held() {
+    let release: () => void = () => {};
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
+  const later = () => new Promise((r) => setTimeout(r, 100));
+
+  it('does not start a find for a repository that was left while waiting', async () => {
+    const release = held();
+    const find = invoke(CHANNELS.find, repo);
+    invoke(CHANNELS.leaveRepo, repo);
+    release();
+    expect(await find).toMatchObject({ ok: false, reason: 'cancelled' });
+    await later();
     expect(starts()).toEqual([]);
-    expect((await status).ok).toBe(true);
-    await run;
-    expect(keysSeen.length).toBeGreaterThan(0);
-    expect(keysSeen.every((k) => k === 'from the shell')).toBe(true);
-    await invoke(CHANNELS.status);
-    expect(starts().filter((argv) => argv[0] === 'status')).toHaveLength(2);
   });
+
+  it('does not start calls waiting when everything is stopped', async () => {
+    const release = held();
+    const status = invoke(CHANNELS.status);
+    stopAll();
+    release();
+    expect(await status).toMatchObject({ ok: false, reason: 'cancelled' });
+    await later();
+    expect(starts()).toEqual([]);
+  });
+
+  it('does not start a run that was cancelled while waiting, and the next run still starts', async () => {
+    let release = held();
+    const first = invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1);
+    invoke(CHANNELS.cancelRun);
+    release();
+    expect(await first).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(starts()).toEqual([]);
+    release = held();
+    const second = invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1);
+    release();
+    await second;
+    expect(starts().map((a) => a[0])).toEqual(['run']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'holds engine calls until the environment is ready, then no longer',
+    async () => {
+      const shell = path.join(dir, 'slow-sh');
+      fs.writeFileSync(
+        shell,
+        '#!/bin/sh\nsleep 0.4\nexec /usr/bin/env -i OPENAI_API_KEY="from the shell" /bin/sh -c "$4"\n',
+        { mode: 0o755 },
+      );
+      gate = readLoginEnv({ shell, platform: 'linux', fromTerminal: false, log: () => {} }).then(
+        (found) => {
+          env = { ...env, ...found };
+        },
+      );
+      const status = invoke(CHANNELS.status);
+      const run = invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(starts()).toEqual([]);
+      expect((await status).ok).toBe(true);
+      await run;
+      expect(keysSeen.length).toBeGreaterThan(0);
+      expect(keysSeen.every((k) => k === 'from the shell')).toBe(true);
+      await invoke(CHANNELS.status);
+      expect(starts().filter((argv) => argv[0] === 'status')).toHaveLength(2);
+    },
+  );
 
   it('answers a repeat of a question still being answered from the same engine', async () => {
     const first = invoke(CHANNELS.suggest, repo, 'research', false);

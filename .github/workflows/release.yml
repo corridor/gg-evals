@@ -97,16 +97,20 @@ jobs:
 
       - name: Build
         shell: bash
-        # Making the macOS dmg sometimes fails in hdiutil. Only there is it tried again, from a clean out/make.
+        # Making the macOS dmg sometimes fails in hdiutil. Only that failure, only on macOS, is tried again, from a
+        # clean out/make. Anything else, such as signing, fails at once.
         run: |
           attempts=1
           if [ "${{ matrix.platform }}" = darwin ]; then attempts=3; fi
+          log="$RUNNER_TEMP/make.log"
           for attempt in $(seq 1 "$attempts"); do
-            if npx electron-forge make --arch ${{ matrix.arch }}; then exit 0; fi
-            if [ "$attempt" -lt "$attempts" ]; then
-              echo "::warning::make failed (attempt $attempt of $attempts), trying again"
+            if npx electron-forge make --arch ${{ matrix.arch }} 2>&1 | tee "$log"; then exit 0; fi
+            if [ "$attempt" -lt "$attempts" ] && grep -q hdiutil "$log"; then
+              echo "::warning::hdiutil failed (attempt $attempt of $attempts), trying again"
               rm -rf out/make
               sleep 10
+            else
+              exit 1
             fi
           done
           exit 1

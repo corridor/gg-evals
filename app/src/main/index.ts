@@ -310,18 +310,19 @@ void app.whenReady().then(() => {
   const store = new RepoStore(path.join(app.getPath('userData'), 'settings.json'));
   repos = store;
   // Read in the background, capped at 5 s. An engine call made before it finishes waits for it.
-  let loginEnv: Record<string, string> = {};
+  // For the engine only, never the window. Joined once, when the read finishes.
+  let engineEnv: NodeJS.ProcessEnv = process.env;
   const loginRead = readLoginEnv({
     shell: process.env.SHELL,
     platform: process.platform,
     fromTerminal: Boolean(process.stdout.isTTY || process.stdin.isTTY),
     log: (line) => console.log(line),
   }).then((found) => {
-    loginEnv = found;
+    engineEnv = addLoginEnv(process.env, found, process.platform);
   });
   const engine = () =>
     resolveEngine({
-      env: addLoginEnv(process.env, loginEnv, process.platform),
+      env: engineEnv,
       packaged: app.isPackaged,
       appPath: app.getAppPath(),
       resourcesPath: process.resourcesPath,

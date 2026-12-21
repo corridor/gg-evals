@@ -54,9 +54,20 @@ interface Tracked {
   slot?: string;
 }
 
+/** Calls waiting for the environment, which the person can still leave or stop before an engine starts. */
+interface Waiting {
+  leaves?: string;
+  slot?: string;
+  cancelled: boolean;
+}
+const waiting = new Set<Waiting>();
 const calls = new Map<EngineCall<unknown>, Tracked>();
 /** Calls that a repeat of the same question shares rather than starting another engine. */
 const slots = new Map<string, Promise<Outcome<unknown>>>();
+const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stopped.' };
+/** A run waiting for the environment, and whether it was stopped meanwhile. */
+let starting = false;
+let runCancelled = false;
 let currentRun: EngineCall<unknown> | null = null;
 /** Until the first engine call after launch settles, short calls get the setup's time. */
 let setupStarted = false;
@@ -66,6 +77,8 @@ const logs = new Set<string>();
 
 /** Asks every running engine to stop, as when the window closes. */
 export function stopAll(): void {
+  for (const w of waiting) w.cancelled = true;
+  if (starting) runCancelled = true;
   for (const c of calls.keys()) c.cancel();
 }
 
@@ -180,7 +193,14 @@ function call<T>(
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
   const answer = (async () => {
-    await ctx.ready;
+    const wait: Waiting = { leaves: options.leaves, slot, cancelled: false };
+    waiting.add(wait);
+    try {
+      await ctx.ready;
+    } finally {
+      waiting.delete(wait);
+    }
+    if (wait.cancelled) return STOPPED;
     const c = start(ctx, argv, options);
     if (!('done' in c)) return c;
     return track(c, { leaves: options.leaves, slot });
@@ -324,6 +344,11 @@ export function registerIpc(ctx: IpcContext): void {
   );
 
   handle(CHANNELS.leaveRepo, (repo) => {
+    for (const w of waiting) {
+      if (w.leaves === undefined || w.leaves !== repo) continue;
+      if (w.slot !== undefined) slots.delete(w.slot);
+      w.cancelled = true;
+    }
     for (const [c, tracked] of calls) {
       if (tracked.leaves === undefined || tracked.leaves !== repo) continue;
       // A new question about this repository starts afresh rather than sharing the one being stopped.
@@ -334,8 +359,7 @@ export function registerIpc(ctx: IpcContext): void {
 
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader) =>
     inRepo(repo, async (r) => {
-      await ctx.ready;
-      if (currentRun) return refuse('busy', 'An eval is already running.');
+      if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
       let argv: string[];
       try {
@@ -350,6 +374,14 @@ export function registerIpc(ctx: IpcContext): void {
         // Only the run still going is told about; a stopped one's last lines go nowhere.
         if (c !== null && currentRun === c) sendProgress(sender, progress);
       });
+      runCancelled = false;
+      starting = true;
+      try {
+        await ctx.ready;
+      } finally {
+        starting = false;
+      }
+      if (runCancelled) return STOPPED;
       c = start(ctx, argv, { parse: parseRun, reader });
       if (!('done' in c)) return c;
       currentRun = c;
@@ -364,6 +396,7 @@ export function registerIpc(ctx: IpcContext): void {
   );
 
   handle(CHANNELS.cancelRun, () => {
+    if (starting) runCancelled = true;
     currentRun?.cancel();
   });
 
