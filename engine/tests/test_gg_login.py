@@ -52,7 +52,7 @@ def test_counts_that_could_be_counts_are_added_up():
 
 
 def test_an_exit_error_has_its_folders_written_short(gg_login, monkeypatch):
-    # The home folder as this system writes it: C:\\Users\\jane-style on Windows, /Users/jane elsewhere.
+    # Written with the separators of the system the test runs on, as a real message would be.
     home = Path("/Users/jane")
     monkeypatch.setattr(Path, "home", lambda: home)
     gg_login.answer = lambda spec: {
