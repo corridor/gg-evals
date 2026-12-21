@@ -356,6 +356,7 @@ describe('parseShow', () => {
       { role: 'customer', text: t('Thanks.') },
     ],
     steps_cut: false,
+    steps_recorded: true,
   };
   const doc = {
     log: '/r/.gg-eval/logs/a.eval',
@@ -376,6 +377,7 @@ describe('parseShow', () => {
       ['tool', 0, 'calculate'],
       ['customer', 0, null],
     ]);
+    expect(one?.stepsRecorded).toBe(true);
     expect(one?.score).toEqual({
       value: t('C'),
       answer: t('2'),
@@ -403,6 +405,7 @@ describe('parseShow', () => {
     expect(bad({ outcome: 'great' })).toThrow(ShapeError);
     expect(bad({ tokens: { x: -1 } })).toThrow(ShapeError);
     expect(bad({ left_out: 'no' })).toThrow(ShapeError);
+    expect(bad({ steps_recorded: 'yes' })).toThrow(ShapeError);
     const models = Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`m${String(n)}`, 1]));
     expect(bad({ tokens: models })).toThrow(ShapeError);
     expect(bad({ tokens: { ['m'.repeat(201)]: 1 } })).toThrow(ShapeError);

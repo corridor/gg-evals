@@ -2,7 +2,8 @@
 
 Only the tasks' messages, scores, output, error and token counts are read out of the log, and from each task's store,
 tau2-bench's conversation with the agent and what a Claude Code agent did. Its events and the calls to models, which
-carry each request as it was sent, stay in it, as does the rest of each task's store.
+carry each request as it was sent, stay in it, as does the rest of each task's store. What a Claude Code agent did
+holds whatever it read and printed, such as the files it opened.
 """
 
 import json
@@ -20,8 +21,8 @@ from inspect_ai.scorer import Score
 from pydantic import TypeAdapter
 
 from gg_eval import store
+from gg_eval.agent_steps import AGENT_STEPS, home_and_temp
 from gg_eval.catalog import load_catalog
-from gg_eval.gg_login import AGENT_STEPS
 from gg_eval.run import MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
@@ -265,14 +266,21 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
     # A Claude Code agent's messages are only the question and its answer. What it did in between is kept apart.
     if did is not None:
         all_steps = [_did(step) for step in did["steps"][:MOST_STEPS] if isinstance(step, dict)]
-        cut = did.get("cut") is True or len(did["steps"]) > MOST_STEPS
+        calls_cut = [step.pop("calls_cut") for step in all_steps]
+        cut = did.get("cut") is True or len(did["steps"]) > MOST_STEPS or any(calls_cut)
     else:
         all_steps, cut = [_step(message, customer) for message in messages[: MOST_STEPS + 1]], False
     steps = []
     for n, step in enumerate(all_steps):
-        size = len(json.dumps(step))
-        if n >= MOST_STEPS or size > budget:
+        if n >= MOST_STEPS:
             cut = True
+            break
+        size = len(json.dumps(step))
+        if size > budget:
+            cut = True
+            # Some of the first, rather than none of them.
+            if not steps:
+                steps.append(_fitted(step, budget))
             break
         budget -= size
         steps.append(step)
@@ -285,7 +293,30 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "tokens": _tokens(s),
         "steps": steps,
         "steps_cut": cut,
+        # What a Claude Code agent did, as it was recorded: what recording cut is gone, not only left out here.
+        "steps_recorded": did is not None,
     }
+
+
+def _fitted(step: dict, budget: int) -> dict:
+    """As much of a step as fits in `budget` characters: who it is from, then its texts, then as many calls as fit."""
+    fitted = {**step, "text": None}
+    if "error" in step:
+        fitted["error"] = None
+    calls = step.get("tool_calls") or []
+    kept: list[dict] = []
+    if "tool_calls" in step:
+        fitted["tool_calls"] = kept
+    for key in ("text", "error"):
+        if step.get(key) is not None and len(json.dumps({**fitted, key: step[key]})) <= budget:
+            fitted[key] = step[key]
+    size = len(json.dumps(fitted))
+    for call in calls:
+        size += len(json.dumps(call)) + 2
+        if size > budget:
+            break
+        kept.append(call)
+    return fitted
 
 
 def _text(text: str | None) -> dict | None:
@@ -346,6 +377,7 @@ def _did(step: dict) -> dict:
             "text": None if failed else said(step.get("text")),
             "tool": _name(tool) if isinstance(tool, str) else None,
             "error": said(step.get("text")) if failed else None,
+            "calls_cut": False,
         }
     calls = step.get("tool_calls")
     calls = calls if isinstance(calls, list) else []
@@ -357,19 +389,22 @@ def _did(step: dict) -> dict:
             for call in calls[:MOST_STEPS]
             if isinstance(call, dict) and isinstance(call.get("name"), str)
         ],
+        "calls_cut": len(calls) > MOST_STEPS,
     }
 
 
 def _score(score: Score) -> dict:
     value = score.value
     shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    # SimpleQA's grader gives no reason, but keeps what its model replied, which says why.
-    reply = (score.metadata or {}).get("grader_response") if not score.explanation else None
+    explanation = score.explanation if score.explanation and score.explanation.strip() else None
+    # SimpleQA's grader gives no reason, but keeps what its model replied, which says why. Written by a model that
+    # gg-login ran, so without the folders it ran in.
+    reply = (score.metadata or {}).get("grader_response") if explanation is None else None
     return {
         "value": _text(shown),
         "answer": _text(score.answer),
-        "explanation": _text(score.explanation),
-        "grader_reply": _text(reply) if isinstance(reply, str) else None,
+        "explanation": _text(explanation),
+        "grader_reply": _text(home_and_temp(reply)) if isinstance(reply, str) and reply.strip() else None,
     }
 
 

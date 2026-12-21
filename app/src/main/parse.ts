@@ -341,6 +341,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
       tokens: [],
       steps: [],
       stepsCut: false,
+      stepsRecorded: false,
     };
   }
   const score = o.score === null || o.score === undefined ? null : object(o.score, `${at}.score`);
@@ -350,6 +351,8 @@ function transcript(v: unknown, at: string): TaskTranscript {
   if (Array.isArray(o.steps) && o.steps.length > MAX_STEPS)
     fail(`${at}.steps`, `at most ${String(MAX_STEPS)} messages`);
   if (typeof o.steps_cut !== 'boolean') fail(`${at}.steps_cut`, 'true or false');
+  if (o.steps_recorded !== undefined && typeof o.steps_recorded !== 'boolean')
+    fail(`${at}.steps_recorded`, 'true or false');
   return {
     ...about,
     leftOut: false,
@@ -369,6 +372,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
     })),
     steps: list(step)(o.steps, `${at}.steps`),
     stepsCut: o.steps_cut,
+    stepsRecorded: o.steps_recorded === true,
   };
 }
 

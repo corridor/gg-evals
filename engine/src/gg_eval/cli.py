@@ -374,6 +374,10 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo("".join(f"{cell:<{width}}" for cell, width in zip(row, widths, strict=False)) + row[3])
 
 
+SHORT_STEP = 160
+"""Characters of a step's text that `show` prints on its line."""
+
+
 @app.command()
 def show(
     log: Annotated[str, typer.Argument(help="The run's log, as `results` gives it, or its file's name.")],
@@ -413,7 +417,26 @@ def show(
             if text and text["text"].strip():
                 more = " [cut]" if text["cut"] else ""
                 typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
+        # What a Claude Code agent did, a line for each message and tool call. `--json` has all of it.
+        if t.get("steps_recorded") and (t["steps"] or t["steps_cut"]):
+            typer.echo("  Steps:")
+            for line in (line for step in t["steps"] for line in _step_lines(step)):
+                typer.echo(f"    {line}")
+            if t["steps_cut"]:
+                typer.echo("    Some steps weren't kept.")
         typer.echo("")
+
+
+def _step_lines(step: dict) -> list[str]:
+    def short(text: dict | None) -> str:
+        said = " ".join((text or {}).get("text", "").split())
+        return said if len(said) <= SHORT_STEP else said[: SHORT_STEP - 3] + "..."
+
+    if step["role"] == "tool":
+        tool = step.get("tool") or "tool"
+        return [f"{tool} failed: {short(step['error'])}" if step.get("error") else f"{tool}: {short(step['text'])}"]
+    lines = [f"Agent: {short(step['text'])}"] if step.get("text") and step["text"]["text"].strip() else []
+    return lines + [f"Calls {call['name']} {short(call['arguments'])}" for call in step.get("tool_calls") or []]
 
 
 def _score(result: "Result") -> str:

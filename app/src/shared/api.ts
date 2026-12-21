@@ -171,6 +171,11 @@ export interface TaskTranscript {
   steps: TaskStep[];
   /** Some of the messages were left out, as there were too many. */
   stepsCut: boolean;
+  /**
+   * The steps are what a Claude Code agent did, as gg-eval recorded them. What the recording left out, past its limits,
+   * is gone, where the messages of other agents are all in the log.
+   */
+  stepsRecorded: boolean;
 }
 
 export interface RunTranscript {

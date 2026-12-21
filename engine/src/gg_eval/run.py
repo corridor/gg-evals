@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from gg_eval import gg_login, store
 from gg_eval.agent_model import CALLS, agent_model
+from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 
@@ -399,7 +400,7 @@ def run(
                 gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
         if isinstance(agent, ClaudeCodeAgent):
             # What it did is kept in the task's store, which neither the eval nor its grader reads.
-            ask = agent.connect(repo, keep_steps=lambda steps: inspect_store().set(gg_login.AGENT_STEPS, steps))
+            ask = agent.connect(repo, keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps))
         else:
             ask = agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None

@@ -25,9 +25,9 @@ from inspect_ai.tool import ToolCall, ToolCallError
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
+from gg_eval import agent_steps, store
 from gg_eval import run as run_module
 from gg_eval import show as show_module
-from gg_eval import store
 from gg_eval.cli import app
 
 
@@ -102,6 +102,7 @@ def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, gg_logi
     found = shown(repo, run(repo))
     assert set(found) == {"log", "eval", "agent", "tasks"}
     keys = {"id", "epoch", "outcome", "input", "answer", "target", "score", "error", "tokens", "steps", "steps_cut"}
+    keys |= {"steps_recorded"}
     assert set(found["tasks"][0]) == keys | {"left_out"}
     # The grader's request, as it was sent to gg-login, stays in the log.
     assert "x-gg-login-client" not in json.dumps(found)
@@ -209,7 +210,8 @@ def test_a_large_run_leaves_out_what_doesnt_fit(repo, gg_login, monkeypatch):
     assert shown(repo, log, "--task", "3")["tasks"][0]["left_out"] is False
     monkeypatch.setattr(show_module, "MOST_TASK_CHARS", 1)
     first = shown(repo, log, "--task", "1")["tasks"][0]
-    assert (first["steps"], first["steps_cut"]) == ([], True)
+    # Who the first message is from, without what it says, rather than nothing.
+    assert (first["steps"], first["steps_cut"]) == ([{"role": "user", "text": None}], True)
 
 
 def test_shown_as_text(repo, gg_login):
@@ -546,7 +548,7 @@ def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
         },
         {
             "role": "tool",
-            "text": {"text": "./notes.md: add them.\n\n[image]", "cut": False},
+            "text": {"text": "./notes.md: add them.", "cut": False},
             "tool": "Read",
             "error": None,
         },
@@ -559,7 +561,17 @@ def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
     written = json.dumps(sample.store)
     assert "gg-login/" not in written and "apiKeySource" not in written and "A plan." not in written
     assert sample.messages[-1].text == "2"
-    assert "  Grader: A\n" in show(repo, log, "--task", "1").output
+    printed = show(repo, log, "--task", "1").output
+    assert "  Grader: A\n" in printed
+    # The steps, a line each.
+    assert (
+        "  Steps:\n"
+        "    Agent: Let me look.\n"
+        '    Calls WebSearch {"query": "plus"}\n'
+        "    WebSearch failed: Web search isn't allowed.\n"
+        '    Calls Read {"file_path": "./notes.md"}\n'
+        "    Read: ./notes.md: add them.\n"
+    ) in printed
 
 
 def test_a_claude_code_agent_that_failed_still_has_its_steps(repo, gg_login):
@@ -582,7 +594,9 @@ def test_a_claude_code_agents_steps_are_capped(repo, gg_login):
     log = run(repo, "claude")
     [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
     kept = sample.store["gg-eval:agent-steps"]
-    assert (len(kept["steps"]), kept["cut"], len(kept["steps"][0]["text"])) == (500, True, 20_001)
+    # As many as the task's text allows.
+    most = agent_steps.MOST_CHARS // 20_001
+    assert (len(kept["steps"]), kept["cut"], len(kept["steps"][0]["text"])) == (most, True, 20_001)
     first = shown(repo, log, "--task", "1")["tasks"][0]
     assert first["steps_cut"] is True and first["steps"][0]["text"] == {"text": "x" * 20_000, "cut": True}
 
@@ -593,18 +607,61 @@ def test_steps_kept_in_a_log_are_checked_before_they_are_shown():
         "text": None,
         "tool": None,
         "error": None,
+        "calls_cut": False,
     }
     assert show_module._did({"role": "system", "text": "hi", "tool_calls": [{"name": 1}, "x", {"name": "f"}]}) == {
         "role": "assistant",
         "text": {"text": "hi", "cut": False},
         "tool_calls": [{"name": "f", "arguments": None}],
+        "calls_cut": False,
     }
 
 
 def test_the_folder_a_claude_code_agent_ran_in_is_left_out_of_its_steps():
-    from gg_eval.gg_login import _without
+    from gg_eval.agent_steps import _without
 
     said = 'cat /tmp/x/gg-eval-1/a.md; {"path": "C:\\\\Users\\\\me\\\\gg-eval-1\\\\b.md"} gg-eval-1'
     assert _without(said, "gg-eval-1") == 'cat ./a.md; {"path": ".\\\\b.md"} .'
     # In time that grows with the text, however long it is.
     assert _without("x" * 1_000_000 + "/gg-eval-1", "gg-eval-1") == "."
+
+
+def recorded_log(log: Path, record: dict | None = None, explanation: str | None = None, reply: str = "") -> Path:
+    """The run's log with what a Claude Code agent did on the first task, or its grader's reason and reply, made up."""
+    from gg_eval.agent_steps import AGENT_STEPS
+
+    read = read_eval_log(str(log))
+    sample = next(x for x in read.samples or [] if x.id == 1)
+    if record is not None:
+        sample.store[AGENT_STEPS] = record
+    score = next(iter((sample.scores or {}).values()))
+    score.explanation, score.metadata = explanation, {"grader_response": reply}
+    made = log.with_name("made.eval")
+    write_eval_log(read, str(made))
+    return made
+
+
+def test_steps_left_out_of_what_is_shown_are_said_to_be(repo, gg_login):
+    log = Path(run(repo))
+    calls = [{"name": "Read", "arguments": "{}"}] * 501
+    many = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": calls}], "cut": False})
+    [first] = shown(repo, str(many), "--task", "1")["tasks"]
+    assert (len(first["steps"][0]["tool_calls"]), first["steps_cut"], first["steps_recorded"]) == (500, True, True)
+    # A first step larger than a task can show is shown in part.
+    calls = [{"name": "Read", "arguments": "x" * 20_000}] * 500
+    large = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": calls}], "cut": False})
+    [first] = shown(repo, str(large), "--task", "1")["tasks"]
+    assert first["steps_cut"] is True and len(first["steps"]) == 1
+    assert first["steps"][0]["text"]["text"] == "t" and 0 < len(first["steps"][0]["tool_calls"]) < 500
+
+
+def test_the_graders_reply_without_where_it_ran(repo, gg_login):
+    gg_login.answer = lambda spec: f"A, from {Path.home()}/notes"
+    log = run(repo)
+    [first] = shown(repo, log, "--task", "1")["tasks"]
+    assert first["score"]["grader_reply"] == {"text": "A, from ~/notes", "cut": False}
+    # An explanation of nothing isn't one, and doesn't hide the reply.
+    made = recorded_log(Path(log), explanation="  ", reply="B")
+    [first] = shown(repo, str(made), "--task", "1")["tasks"]
+    assert (first["score"]["explanation"], first["score"]["grader_reply"]) == (None, {"text": "B", "cut": False})
+    assert "  Grader: B\n" in show(repo, str(made), "--task", "1").output

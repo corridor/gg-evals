@@ -819,6 +819,7 @@ async function show() {
             : [{ role: 'assistant', text: text(answer), tool_calls: [] }]),
         ],
         steps_cut: false,
+        steps_recorded: false,
       };
     });
   if (task !== undefined && tasks.length === 0) {

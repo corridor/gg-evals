@@ -4,7 +4,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
-import type { CatalogEntry, RunProgress, RunResult, TaskTranscript } from '../src/shared/api';
+import type {
+  CatalogEntry,
+  RunProgress,
+  RunResult,
+  TaskStep,
+  TaskTranscript,
+} from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
@@ -848,6 +854,7 @@ describe("a run's tasks", () => {
       },
     ],
     stepsCut: true,
+    stepsRecorded: false,
   };
 
   it('shows the question, answer, expected answer, grade and reason, as plain text only', () => {
@@ -889,6 +896,27 @@ describe("a run's tasks", () => {
     expect(new Set(labels).size).toBe(labels.length);
   });
 
+  it('says when steps were dropped as they were recorded, even if none are left', () => {
+    const html = renderToStaticMarkup(
+      createElement(Transcript, { task: { ...task, steps: [], stepsRecorded: true } }),
+    );
+    expect(text(html)).toContain(
+      "Some of the agent's steps aren't here. Past its limits, gg-eval didn't keep them.",
+    );
+    expect(text(html)).not.toContain('The log has them all.');
+    const long = { ...task.steps[1], text: t('x'.repeat(20), true) } as TaskStep;
+    const cut = renderToStaticMarkup(
+      createElement(Transcript, { task: { ...task, steps: [long], stepsRecorded: true } }),
+    );
+    expect(text(cut)).toContain('Cut at 20,000 characters when it was kept.');
+  });
+
+  it("shows the grader's reply where its reason is empty", () => {
+    const score = { value: t('I'), answer: t('3'), explanation: t(' '), graderReply: t('B') };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: { ...task, score } }));
+    expect(text(html)).toContain("Grader's reply B");
+  });
+
   it("shows the grader's reply where it gives no reason", () => {
     const reason = renderToStaticMarkup(createElement(Transcript, { task }));
     expect(text(reason)).not.toContain("Grader's reply");
@@ -907,6 +935,7 @@ describe("a run's tasks", () => {
       error: t('bot failed: no key'),
       tokens: [],
       steps: [],
+      stepsCut: false,
     };
     const html = renderToStaticMarkup(createElement(Transcript, { task: failed }));
     expect(text(html)).toContain("Agent's answer No answer.");
@@ -955,6 +984,7 @@ describe("a task's row, opened", () => {
             },
           ],
           stepsCut: false,
+          stepsRecorded: false,
         },
       }),
     );
