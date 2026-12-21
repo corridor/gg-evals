@@ -96,7 +96,20 @@ jobs:
           rm -f "$certificate"
 
       - name: Build
-        run: npx electron-forge make --arch ${{ matrix.arch }}
+        shell: bash
+        # Making the macOS dmg sometimes fails in hdiutil. Only there is it tried again, from a clean out/make.
+        run: |
+          attempts=1
+          if [ "${{ matrix.platform }}" = darwin ]; then attempts=3; fi
+          for attempt in $(seq 1 "$attempts"); do
+            if npx electron-forge make --arch ${{ matrix.arch }}; then exit 0; fi
+            if [ "$attempt" -lt "$attempts" ]; then
+              echo "::warning::make failed (attempt $attempt of $attempts), trying again"
+              rm -rf out/make
+              sleep 10
+            fi
+          done
+          exit 1
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}

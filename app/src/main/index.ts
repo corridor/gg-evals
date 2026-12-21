@@ -20,6 +20,7 @@ import { resolveEngine } from './engine-command';
 import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
 import { dockTemplate, LINKS, type MenuContext, menuTemplate, windowTitle } from './menu';
 import { RepoStore } from './repos';
+import { addLoginEnv, readLoginEnv } from './shell-env';
 import { placeWindow, readSaved, type Saved, SIZE, writeSaved } from './window-place';
 
 const mac = process.platform === 'darwin';
@@ -308,9 +309,19 @@ void app.whenReady().then(() => {
 
   const store = new RepoStore(path.join(app.getPath('userData'), 'settings.json'));
   repos = store;
+  // Read in the background; a run that starts before it finishes just doesn't have these.
+  let loginEnv: Record<string, string> = {};
+  void readLoginEnv({
+    shell: process.env.SHELL,
+    platform: process.platform,
+    fromTerminal: Boolean(process.stdout.isTTY || process.stdin.isTTY),
+    log: (line) => console.log(line),
+  }).then((found) => {
+    loginEnv = found;
+  });
   const engine = () =>
     resolveEngine({
-      env: process.env,
+      env: addLoginEnv(process.env, loginEnv, process.platform),
       packaged: app.isPackaged,
       appPath: app.getAppPath(),
       resourcesPath: process.resourcesPath,
