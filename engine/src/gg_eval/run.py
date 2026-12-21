@@ -22,7 +22,7 @@ from inspect_ai.event import ModelEvent
 from inspect_ai.hooks import Hooks, SampleEnd, SampleEvent, TaskStart, hooks
 from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
 from inspect_ai.model import ModelOutput, ModelUsage, get_model
-from inspect_ai.scorer import CORRECT, INCORRECT
+from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, grouped, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
 
@@ -139,9 +139,38 @@ def _bfcl_multi_turn(_grader: str | None) -> Task:
     level = loader.level
     loader.setLevel(logging.ERROR)
     try:
-        return bfcl(categories=list(BFCL_MULTI_TURN))
+        task = bfcl(categories=list(BFCL_MULTI_TURN))
     finally:
         loader.setLevel(level)
+    # Inspect Evals' solver and backends, and BFCL's own checker in the place of Inspect Evals' scorer, which checks the
+    # state once, after the last turn. BFCL's checks it after each turn, as the leaderboard's scores were made.
+    return task_with(task, scorer=bfcl_checked())
+
+
+@scorer(metrics=[accuracy(), stderr(), grouped(accuracy(), "category_name", name_template="{group_name}_acc")])
+def bfcl_checked() -> Scorer:
+    """BFCL's multi-turn checker, on the calls the agent made in each turn, as Inspect Evals' solver records them."""
+    from gg_eval.bfcl_checker import check
+
+    async def score(state: TaskState, target: Target) -> Score:
+        from inspect_evals.bfcl.backends import create_instances
+
+        said = state.metadata
+
+        def backends() -> dict[str, Any]:
+            return create_instances(said["involved_classes"], said["initial_config"], said.get("long_context", False))
+
+        turns = said.get("model_execution_calls", [])
+        checked = check(turns, said["raw_ground_truth"], backends(), backends())
+        calls = [[_call_text(call) for call in turn] for turn in turns]
+        return Score(value=1 if checked["valid"] else 0, answer=str(calls), explanation=checked.get("error_message"))
+
+    return score
+
+
+def _call_text(call: dict[str, Any]) -> str:
+    arguments = ", ".join(f"{name}={value!r}" for name, value in call.get("arguments", {}).items())
+    return f"{call['function']}({arguments})"
 
 
 def _bfcl_grade(value: Any) -> str | None:
@@ -262,6 +291,8 @@ class Result:
         """What every task would take at this run's rate, or None when there is nothing to go by."""
         if self.errors or not 0 < self.graded < self.eval_tasks:
             return None
+        if self.grader_tokens is None and self.agent_tokens is None and self.user_tokens is None:
+            return None
         tokens = (self.grader_tokens or 0) + (self.agent_tokens or 0) + (self.user_tokens or 0)
         return round(tokens / self.graded * self.eval_tasks)
 
@@ -333,12 +364,13 @@ def run(
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
-    if runner.customer:
-        user_model = _check_customer(e, user_model)
-    elif user_model is not None:
+    if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
+        # Whether the agent can run it at all first, before what the customer needs.
         _check_tools(e, runner, agent, grader)
+        if runner.customer:
+            user_model = _check_customer(e, user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = agent_model(agent.name, agent.with_tools_launch(repo))
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
@@ -695,7 +727,7 @@ def _result(
         calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.tools else []
         customer = [call for call in calls if call.role == "user"]
         tally.add(s, customer[-1] if customer else None)
-        if runner.customer and not s.events:
+        if runner.tools and not s.events:
             # A log written before the tokens were read from each call, or written some other way.
             agent_usage = None if s.store.get(UNREPORTED) else s.model_usage.get(log.eval.model)
             user_tokens = _added(user_tokens, [s.role_usage.get("user")])

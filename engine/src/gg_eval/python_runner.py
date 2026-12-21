@@ -289,12 +289,25 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
 
     # Where the conversation is kept, which a graph built again with other tools carries on from.
     saver = InMemorySaver()
-    # The graph built with the tools the agent has now, last.
+    # The graph built with the tools the agent has now, and what it opened, such as a factory's context.
     graphs = []
 
+    async def close() -> None:
+        if graphs:
+            await graphs.pop()[0].aclose()
+
+    stack.push_async_callback(close)
+
     async def retool(specs: list) -> None:
-        graph = make([langchain_tool(spec) for spec in specs], start["system"])
-        graphs.append(await opened(stack, graph, remember=True, saver=saver))
+        # The graph before is closed first, so that what it held can be opened again by the next.
+        await close()
+        own = contextlib.AsyncExitStack()
+        try:
+            graph = make([langchain_tool(spec) for spec in specs], start["system"])
+            graphs.append((own, await opened(own, graph, remember=True, saver=saver)))
+        except BaseException:
+            await own.aclose()
+            raise
 
     await retool(start["tools"])
     # One conversation, so one thread, and each turn sends only the customer's new message.
@@ -302,7 +315,7 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
 
     async def turn(text: str):
         usage = usage_counter()
-        state = await graphs[-1].ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
+        state = await graphs[-1][1].ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
         return reply_of(state, tools=True), total(usage.calls)
 
     return turn, retool

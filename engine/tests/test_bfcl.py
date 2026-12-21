@@ -88,14 +88,32 @@ TASKS = [
     made_up_task("multi_turn_base_0", "multi_turn_base", [["Add 3."]], [["add(amount=5)"]]),
 ]
 
+# Tasks that Inspect Evals' own scorer, which checks the state once at the end, would grade right, and BFCL's checker,
+# which checks after each turn, grades wrong.
+WRONG_ALONG_THE_WAY = [
+    # The count is 5 after the first turn, where it should be 2, though it ends at 0 as it should.
+    made_up_task(
+        "multi_turn_base_1",
+        "multi_turn_base",
+        [["Add 2 and 3."], ["Reset the count."]],
+        [["add(amount=2)"], ["reset()"]],
+    ),
+    # No call in the second turn, which expects one, though the state and the results it expects are there.
+    made_up_task(
+        "multi_turn_base_2",
+        "multi_turn_base",
+        [["Add 2."], ["Add nothing more."]],
+        [["add(amount=2)"], ["add(amount=0)"]],
+    ),
+]
+
 
 def made_up_eval(_grader) -> Task:
-    from inspect_evals.bfcl.bfcl import bfcl_scorer, bfcl_solver
+    from inspect_evals.bfcl.bfcl import bfcl_solver
 
-    # The eval's own solver and scorer, with tasks in the order it sorts them in.
-    return Task(
-        dataset=MemoryDataset(sorted(TASKS, key=lambda s: str(s.id))), solver=bfcl_solver(), scorer=bfcl_scorer()
-    )
+    # The eval's own solver, and gg-eval's scorer, which is BFCL's checker, with tasks in the order the eval sorts them.
+    tasks = sorted(TASKS, key=lambda s: str(s.id))
+    return Task(dataset=MemoryDataset(tasks), solver=bfcl_solver(), scorer=run_module.bfcl_checked())
 
 
 @pytest.fixture(autouse=True)
@@ -117,6 +135,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 class Counter(BaseChatModel):
     names: list = []
+    reports: bool = True
 
     @property
     def _llm_type(self):
@@ -128,22 +147,31 @@ class Counter(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         last = messages[-1]
         said = [m.text for m in messages if m.type == "human"]
-        if last.type == "tool":
+        asked = max(n for n, m in enumerate(messages) if m.type == "human")
+        text = messages[asked].text
+        done = sum(m.type == "tool" for m in messages[asked:])
+        # One call at a time, so that their results come in a known order.
+        todo = [("add", {"amount": int(n)}) for n in re.findall(r"\\d+", text)] if text.startswith("Add") else []
+        if ("reset" in text.lower() or "updated" in text) and "reset" in self.names:
+            todo.append(("reset", {}))
+        if done < len(todo):
+            name, args = todo[done]
+            message = AIMessage("", tool_calls=[{"id": f"call_{len(messages)}", "name": name, "args": args}])
+        elif done:
             message = AIMessage(f"Done: {last.text}. You have said {len(said)} things.")
-        elif number := re.search(r"Add (\\d+)", last.text):
-            call = {"id": f"call_{len(messages)}", "name": "add", "args": {"amount": int(number[1])}}
-            message = AIMessage("", tool_calls=[call])
-        elif "reset" not in self.names:
+        elif "reset" in text.lower():
             message = AIMessage("I have no tool to reset with.")
         else:
-            message = AIMessage("", tool_calls=[{"id": f"call_{len(messages)}", "name": "reset", "args": {}}])
-        message.usage_metadata = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+            message = AIMessage("Nothing to do.")
+        if self.reports:
+            message.usage_metadata = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
         return ChatResult(generations=[ChatGeneration(message=message)])
 """
 
 GRAPH = """
 import json
 import pathlib
+from contextlib import contextmanager
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from counter import Counter
@@ -152,9 +180,9 @@ def note(tools, system_prompt):
     with open("built", "a", encoding="utf-8") as f:
         f.write(json.dumps({"tools": [t.name for t in tools], "system": system_prompt}) + "\\n")
 
-def with_tools(tools, system_prompt):
+def with_tools(tools, system_prompt, reports=True):
     note(tools, system_prompt)
-    model = Counter().bind_tools(tools)
+    model = Counter(reports=reports).bind_tools(tools)
 
     def agent(state):
         system = [("system", system_prompt)] if system_prompt else []
@@ -169,6 +197,18 @@ def with_tools(tools, system_prompt):
         .add_edge("tools", "agent")
         .compile()
     )
+
+def unreported(tools, system_prompt):
+    return with_tools(tools, system_prompt, reports=False)
+
+@contextmanager
+def locking(tools, system_prompt):
+    # Holds a lock for as long as the graph is open, which another graph can't take until then.
+    import fcntl, os
+
+    with open(f"lock-{os.getpid()}", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield with_tools(tools, system_prompt)
 
 def fails_once(tools, system_prompt):
     graph = with_tools(tools, system_prompt)
@@ -226,6 +266,8 @@ def repo(tmp_path, started):
     (tmp_path / "gg-eval.yaml").write_text(f"""agents:
   - {{name: graph, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:with_tools', {python}}}
   - {{name: fails_once, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:fails_once', {python}}}
+  - {{name: unreported, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:unreported', {python}}}
+  - {{name: locking, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:locking', {python}}}
   - {{name: deep, type: langgraph, graph: 'deep.py:with_tools', with_tools: 'deep:with_tools', {python}}}
   - {{name: plain, type: python, entry: 'plain:make_chat', with_tools: 'plain:make_chat', {python}}}
   - {{name: claude, type: claude-code, model: claude-test}}
@@ -282,6 +324,10 @@ def test_what_is_said_after_a_run(repo):
     assert "Checked by the eval itself.\n" in result.output
     assert "Tokens: agent 84\n" in result.output
     assert "The multi-turn part of BFCL" in result.output
+    # What differs from the leaderboard's runs, next to the score.
+    assert "graded with BFCL's own checker after each turn" in result.output
+    assert "the leaderboard stops a model after 20 steps in a turn" in result.output
+    assert "a dict in Python's form where BFCL writes JSON" in result.output
     assert "Graded by" not in result.output and "customer" not in result.output
 
 
@@ -440,7 +486,9 @@ def test_the_eval_is_the_leaderboards_four_multi_turn_categories(monkeypatch):
     import importlib
 
     asked = []
-    monkeypatch.setattr(importlib.import_module("inspect_evals.bfcl.bfcl"), "bfcl", lambda **kw: asked.append(kw))
+    monkeypatch.setattr(
+        importlib.import_module("inspect_evals.bfcl.bfcl"), "bfcl", lambda **kw: asked.append(kw) or Task()
+    )
     run_module._bfcl_multi_turn(None)
     runner = run_module.TASKS["bfcl_multi_turn"]
     assert asked == [
@@ -450,11 +498,24 @@ def test_the_eval_is_the_leaderboards_four_multi_turn_categories(monkeypatch):
 
 
 COUNT = """
+import importlib
 import json
+import types
 from collections import Counter
-from inspect_evals.bfcl.bfcl import DATASET_LOCATION, FUNC_SOURCE_LOCATION
 
-if not (DATASET_LOCATION / "BFCL_v4_multi_turn_base.json").exists() or not FUNC_SOURCE_LOCATION.exists():
+bfcl = importlib.import_module("inspect_evals.bfcl.bfcl")
+
+def refuse(*args, **kwargs):
+    # Not an Exception, which the eval would catch, and then delete its cache.
+    raise SystemExit("It would have downloaded the eval's tasks or deleted them.")
+
+bfcl.download_github_directory = bfcl.download_func_source = refuse
+bfcl.shutil = types.SimpleNamespace(rmtree=refuse)
+# The files whose absence makes the eval download its tasks, and those of these categories.
+needed = [bfcl.DATASET_LOCATION / "BFCL_v4_simple_python.json", bfcl.FUNC_SOURCE_LOCATION]
+needed += [bfcl.DATASET_LOCATION / f"BFCL_v4_{c}.json" for c in ("multi_turn_base", "multi_turn_miss_func")]
+needed += [bfcl.DATASET_LOCATION / f"BFCL_v4_{c}.json" for c in ("multi_turn_miss_param", "multi_turn_long_context")]
+if not all(path.exists() for path in needed):
     print("null")
 else:
     from gg_eval.run import _bfcl_multi_turn
@@ -463,22 +524,116 @@ else:
 """
 
 
-def test_the_eval_has_200_tasks_in_each_category():
-    """With the eval's own tasks, where they have been downloaded already, as the eval does on its first run.
+def counted(cache: str | None = None) -> dict | None:
+    """The eval's tasks by category, in a Python of its own, or None where they haven't all been downloaded.
 
-    In a Python of its own: Inspect Evals finds its cache when it is first imported, which in these tests is in a
-    folder made for them.
+    Inspect Evals finds its cache when it is first imported, which in these tests is in a folder made for them. This
+    never downloads the tasks, or deletes them.
     """
     import os
     import subprocess
 
+    env = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "INSPECT_EVALS_CACHE_DIR")}
+    if cache is not None:
+        env["INSPECT_EVALS_CACHE_DIR"] = cache
+    done = subprocess.run([sys.executable, "-c", COUNT], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def test_the_eval_has_200_tasks_in_each_category():
+    """With the eval's own tasks, where they have been downloaded already, as the eval does on its first run."""
     from gg_eval.catalog import load_catalog
 
-    env = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "INSPECT_EVALS_CACHE_DIR")}
-    done = subprocess.run([sys.executable, "-c", COUNT], env=env, capture_output=True, text=True, check=True)
-    counts = json.loads(done.stdout.splitlines()[-1])
+    counts = counted()
     if counts is None:
         pytest.skip("The eval's tasks haven't been downloaded.")
     [e] = [e for e in load_catalog() if e.id == "bfcl_multi_turn"]
     assert counts == {category: 200 for category in run_module.BFCL_MULTI_TURN}
     assert sum(counts.values()) == e.tasks == 800
+
+
+def test_counting_the_tasks_leaves_a_partial_download_alone(tmp_path):
+    """The eval downloads its tasks again when one file is missing, and deletes them all if that fails."""
+    folder = tmp_path / "BFCL"
+    (folder / "func_source_code").mkdir(parents=True)
+    for category in run_module.BFCL_MULTI_TURN:
+        (folder / f"BFCL_v4_{category}.json").write_text("", encoding="utf-8")
+    assert counted(str(tmp_path)) is None
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        ["func_source_code", *(f"BFCL_v4_{c}.json" for c in run_module.BFCL_MULTI_TURN)]
+    )
+
+
+def test_bfcls_checker_grades_each_turn(repo, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", WRONG_ALONG_THE_WAY)
+    run = json_run(repo, "graph", "--limit", "2")
+    assert (run["scores"], run["errors"]) == ({"correct": 0, "incorrect": 2}, [])
+    by_id = samples(run["log"])
+    assert by_id["multi_turn_base_1"].scores["bfcl_checked"].explanation == (
+        "Model instance for Tally does not match the state with ground truth instance."
+    )
+    assert by_id["multi_turn_base_2"].scores["bfcl_checked"].explanation == "Model response list is empty for turn 1"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks")
+def test_a_graph_is_closed_before_it_is_built_again(repo, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", TASKS[:1])
+    run = json_run(repo, "locking", "--limit", "1")
+    assert (run["scores"], run["errors"]) == ({"correct": 1, "incorrect": 0}, [])
+
+
+def test_tokens_that_the_agent_doesnt_report_are_unknown(repo):
+    run = json_run(repo, "unreported", "--limit", "2")
+    assert (run["agent_tokens"], run["full_run_tokens"]) == (None, None)
+    listed = CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"])
+    assert [(r["agent_tokens"], r["full_run_tokens"]) for r in json.loads(listed.stdout)] == [(None, None)]
+
+
+def call(name: str, **arguments) -> dict:
+    return {"function": name, "arguments": arguments}
+
+
+def checked(agent_turns: list[list[dict]], expected_turns: list[list[str]]) -> dict:
+    from gg_eval.bfcl_checker import check
+
+    return check(agent_turns, expected_turns, {"Tally": Tally()}, {"Tally": Tally()})
+
+
+def test_the_checker_passes_calls_made_a_turn_early():
+    # The second turn's call, made in the first, gave the result that the second turn expects, as BFCL allows.
+    assert checked([[call("add", amount=2)], [call("add", amount=0)]], [["add(amount=2)"], ["add(amount=0)"]]) == {
+        "valid": True
+    }
+
+
+def test_the_checker_runs_the_calls_of_a_turn_that_expects_none():
+    # The agent should have found it couldn't do what was asked, and its call is still run, so the next turn's state
+    # is off by it.
+    result = checked([[call("add", amount=1)], [call("add", amount=2)]], [[], ["add(amount=2)"]])
+    assert result["error_type"] == "multi_turn:instance_state_mismatch"
+    assert result["details"]["differences"] == {"count": {"model": "3", "ground_truth": "2"}}
+
+
+def test_the_checker_compares_results_as_bfcl_writes_them():
+    from gg_eval.bfcl_checker import _execute
+
+    assert _execute(["add(amount=2)", "nothing()", "reset(x=1)"], {"Tally": Tally()}) == [
+        '{"count": 2}',
+        "Error during execution: name 'nothing' is not defined",
+        "Error during execution: Tally.reset() got an unexpected keyword argument 'x'",
+    ]
+
+
+def test_the_checker_fails_an_agent_that_stopped_early():
+    result = checked([[call("add", amount=2)]], [["add(amount=2)"], ["reset()"]])
+    assert result["error_type"] == "multi_turn:force_terminated"
+
+
+def test_the_checker_runs_no_more_than_a_call():
+    from gg_eval.bfcl_checker import _execute
+
+    tally = Tally()
+    [result] = _execute([None], {"Tally": tally})
+    assert result.startswith("Error during execution: ") and tally.count == 0
+    assert checked([[{"function": "add", "arguments": {"amount=0)or(1": 2}}]], [["add(amount=2)"]])["valid"] is False

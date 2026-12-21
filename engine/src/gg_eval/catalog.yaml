@@ -292,8 +292,8 @@
   tasks: 800
   kind: tools
   tags: [tool-calling]
-  note: "The multi-turn part of BFCL, scored as the leaderboard's multi-turn column: its four multi-turn categories of 200 tasks each, without multi_turn_composite. BFCL's overall score also counts single-turn and agentic categories, which this doesn't run. The tasks are those of gorilla at commit dac44e7a."
-  published_note: "The leaderboard stops a model after 20 steps in a turn, where gg-eval gives each turn 10 minutes. These scores were made with BFCL's own runner, and gg-eval runs Inspect Evals' port of it."
+  note: "The multi-turn part of BFCL: its four multi-turn categories of 200 tasks each, without multi_turn_composite, graded with BFCL's own checker after each turn, as the leaderboard's multi-turn column is. BFCL's overall score also counts single-turn and agentic categories, which this doesn't run. Unlike the leaderboard's runs, the agent has 10 minutes for each turn, where the leaderboard stops a model after 20 steps in a turn, and it gets each tool's result as Inspect Evals' port of BFCL writes it, a dict in Python's form where BFCL writes JSON. The tasks are those of gorilla at commit dac44e7a."
+  published_note: "These scores were made with BFCL's own runner, where gg-eval runs the tasks with Inspect Evals' port of it and grades them with BFCL's own checker. What differs is said after each run."
   published:
     - who: xLAM-2-70b-fc-r
       score: 0.7738

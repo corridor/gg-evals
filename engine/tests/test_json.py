@@ -714,6 +714,25 @@ def test_a_task_with_an_error_but_no_message_is_an_error(tmp_path):
     assert (listed["graded"], listed["errors"]) == (0, ["A task failed without saying why."])
 
 
+def test_tokens_of_a_bfcl_log_without_events(tmp_path):
+    """Read from the task's summary, as for tau2-bench, for an eval that has neither a grader nor a customer."""
+    usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
+    sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
+    metadata = {"agent": {"name": "bot"}}
+    written_log(
+        tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample | {"model_usage": {"gg-agent/bot": usage}}]
+    )
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert (listed["scores"], listed["agent_tokens"], listed["full_run_tokens"]) == (
+        {"correct": 1, "incorrect": 0},
+        10,
+        8000,
+    )
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample])
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert (listed["agent_tokens"], listed["grader_tokens"], listed["full_run_tokens"]) == (None, None, None)
+
+
 def test_tokens_of_a_tau2_log_without_events(tmp_path):
     usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
     sample = {
