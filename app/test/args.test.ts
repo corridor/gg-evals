@@ -6,6 +6,7 @@ import {
   InvalidArgument,
   plainName,
   shareOptions,
+  shareToken,
   taskCount,
   taskKey,
 } from '../src/main/args';
@@ -270,5 +271,22 @@ describe('shareOptions', () => {
       { repository: true, more: false },
     ])
       expect(() => shareOptions(bad)).toThrow(InvalidArgument);
+  });
+});
+
+describe('shareToken', () => {
+  it('takes only a token as the main process makes them', () => {
+    const token = `${'A'.repeat(30)}-_`;
+    expect(shareToken(token)).toBe(token);
+    for (const bad of [
+      null,
+      7,
+      '',
+      'A'.repeat(31),
+      'A'.repeat(33),
+      `${'A'.repeat(31)}/`,
+      { token },
+    ])
+      expect(() => shareToken(bad)).toThrow(InvalidArgument);
   });
 });

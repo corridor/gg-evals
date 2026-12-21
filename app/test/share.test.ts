@@ -2,30 +2,33 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   escapeHtml,
+  plainName,
+  publishedModel,
   SHARE_CSP,
   SHARE_STYLE,
   type SharedRun,
+  SharePages,
   scriptJson,
   sharedRun,
   shareFileName,
   shareHtml,
 } from '../src/main/share';
 import type { CatalogEntry, RunResult } from '../src/shared/api';
-import { contentSecurityPolicy } from '../vite.renderer.config.mjs';
+import { contentSecurityPolicy, styleHash } from '../vite.renderer.config.mjs';
 
 const repo = '/Users/alice-secret/code/acme-secret-repo';
 
 /** A run with something to hide in every field that mustn't go in the file. */
 const result: RunResult = {
   evalId: 'simpleqa_verified',
-  agent: 'research </script><script>alert(1)</script> "bot" \'é\' 漢字',
+  agent: 'research',
   when: '2026-12-20T10:00:00-08:00',
   scores: [
-    { name: 'correct', count: 3 },
+    { name: 'correct', count: 4 },
     { name: 'incorrect', count: 1 },
     { name: 'not_attempted', count: 1 },
   ],
-  graded: 5,
+  graded: 6,
   likely: [0.23, 0.88],
   errors: [
     'Task 9 failed: sk-ant-SECRET-KEY in /Users/alice-secret/code/acme-secret-repo/agent.py',
@@ -48,6 +51,8 @@ const result: RunResult = {
     { id: '795', outcome: 'correct', epoch: null },
     { id: '184', outcome: 'correct', epoch: null },
     { id: '9', outcome: 'error', epoch: null },
+    { id: 'what-is-the-capital-of-france', outcome: 'not_graded', epoch: null },
+    { id: 'What is the capital of France?', outcome: 'correct', epoch: null },
   ],
   agentType: 'langgraph',
   agentModel: null,
@@ -71,7 +76,7 @@ const entry: CatalogEntry = {
   note: null,
   published: [
     {
-      who: 'A model & co',
+      who: 'A model & co </script><script>alert(1)</script> "q" \'é\' 漢字',
       score: 0.721,
       setup: 'with search',
       source: 'https://example.com/leaderboard?a=1&b=2',
@@ -89,6 +94,8 @@ const entry: CatalogEntry = {
   ],
   publishedNote: 'Compare with care.',
 };
+
+const notALink = entry.published[1] ?? entry.published[0] ?? (undefined as never);
 
 const shared = (repository = false) => sharedRun(result, entry, '0.2.0', repo, { repository });
 const page = (repository = false) => shareHtml(shared(repository));
@@ -140,6 +147,17 @@ function wellFormed(html: string): string[] {
   return problems;
 }
 
+/** Each value in the data, with where it is. */
+function leaves(value: unknown, at = ''): [string, string | number][] {
+  if (value === null) return [];
+  if (typeof value === 'string' || typeof value === 'number') return [[at, value]];
+  if (Array.isArray(value)) return value.flatMap((v, i) => leaves(v, `${at}[${String(i)}]`));
+  return Object.entries(value as object).flatMap(([k, v]) => leaves(v, `${at}.${k}`));
+}
+
+/** The page without its data: what a person reads, and the links they can follow. */
+const shown = (html: string) => html.slice(html.indexOf('<body>'), html.indexOf('<script'));
+
 describe('a shared result', () => {
   it('is a well-formed page', () => {
     expect(wellFormed(page())).toEqual([]);
@@ -156,7 +174,6 @@ describe('a shared result', () => {
     expect(policies).toEqual([
       `<meta http-equiv="Content-Security-Policy" content="${SHARE_CSP}">`,
     ]);
-    // Before anything that could load: right after the charset.
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<style>'));
     expect(html.match(/<script\b[^>]*>/g)).toEqual([
       '<script type="application/json" id="gg-eval-result">',
@@ -168,12 +185,9 @@ describe('a shared result', () => {
   it('escapes every value, and the data reads back as it was', () => {
     const html = page();
     expect(html).not.toContain('<script>alert(1)');
-    expect(html).not.toContain('<b>x</b>');
     expect(html).toContain(
-      'research &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; &quot;bot&quot; &#39;é&#39; 漢字',
+      'A model &amp; co &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &#39;é&#39; 漢字',
     );
-    expect(html).toContain('<code>&lt;b&gt;x&lt;/b&gt;</code>');
-    expect(html).toContain('A model &amp; co');
     expect(html).toContain('href="https://example.com/leaderboard?a=1&amp;b=2"');
     // Only an https source is a link.
     expect(html).not.toContain('href="javascript');
@@ -190,6 +204,19 @@ describe('a shared result', () => {
     );
   });
 
+  it('holds as data only what the page shows', () => {
+    for (const html of [page(), page(true)]) {
+      const data = leaves(embedded(html));
+      expect(data.length).toBeGreaterThan(40);
+      const missing = data.filter(([, v]) =>
+        typeof v === 'number'
+          ? !shown(html).includes(v.toLocaleString('en-US'))
+          : !shown(html).includes(escapeHtml(v)),
+      );
+      expect(missing).toEqual([]);
+    }
+  });
+
   it("holds nothing it shouldn't: no paths or errors, and no repository unless asked", () => {
     for (const html of [page(), page(true)]) {
       for (const secret of [
@@ -202,15 +229,152 @@ describe('a shared result', () => {
         'Task 9 failed',
       ])
         expect(html).not.toContain(secret);
-      // Not the tokens or the catalog's note on the run, which aren't on the list either.
       expect(html).not.toContain('5678');
       expect(html).not.toContain('A note from the catalog.');
+      // A task's id that is a question isn't shared.
+      expect(html).not.toContain('capital of France?');
+      expect(html).not.toContain('&lt;b&gt;');
     }
     expect(page()).not.toContain('acme-secret-repo');
     expect(shared().repository).toBeNull();
-    // Asked for, the folder's name and no more.
     expect(shared(true).repository).toBe('acme-secret-repo');
     expect(page(true)).toContain('<dt>Repository</dt><dd>acme-secret-repo</dd>');
+  });
+
+  it('shares a model, agent or version name only when it is a plain published one', () => {
+    for (const ok of [
+      'openai/gpt-4.1-2025-04-14',
+      'gg-login/claude-sonnet-5-5',
+      'hf/meta-llama/Llama-3.1-8B',
+      'ollama/llama3:8b',
+    ])
+      expect(publishedModel(ok)).toBe(ok);
+    for (const bad of [
+      'vllm//Users/test-person/checkpoint',
+      'vllm/Users/test-person',
+      'vllm/home/ckpt',
+      '/Users/test-person/model',
+      'vllm/C:/x',
+      'openai/',
+      'openai//gpt',
+      'openai/gpt 4',
+      'OpenAI/gpt-4',
+      'a/b/c/d',
+      'vllm/../x',
+      'vllm/~/x',
+      'C:\\Users\\me\\model',
+      'gpt-4',
+    ])
+      expect(publishedModel(bad)).toBeNull();
+    expect(plainName('research')).toBe('research');
+    for (const bad of ['research bot', '../x', '/Users/x', 'a/b', '', 'x'.repeat(65), 'home'])
+      expect(plainName(bad)).toBeNull();
+
+    const odd = sharedRun(
+      {
+        ...result,
+        agent: 'my agent in /Users/test-person',
+        agentType: '/Users/test-person/agent.py',
+        agentModel: 'vllm//Users/test-person/checkpoint',
+        grader: 'vllm//Users/test-person/checkpoint',
+        userModel: 'local/home/test-person',
+        evalVersion: '/Users/test-person',
+        ggEvalVersion: '0.1.0 from /Users/test-person',
+      },
+      { ...entry, publishedGrader: 'vllm//Users/test-person/x', publishedUserModel: 'vllm/home/y' },
+      '/Users/test-person/engine',
+      repo,
+      { repository: false },
+    );
+    expect(odd.agent).toEqual({ name: 'an agent', type: null, model: 'a local model' });
+    expect([odd.grader, odd.customer, odd.eval.version, odd.ggEval.ran, odd.ggEval.made]).toEqual([
+      'a custom grader',
+      'a local model',
+      null,
+      null,
+      null,
+    ]);
+    expect(odd.published[0]).toMatchObject({
+      grader: 'a custom grader',
+      customer: 'a local model',
+    });
+    for (const html of [shareHtml(odd), JSON.stringify(odd)])
+      expect(html).not.toContain('test-person');
+    // Claude Code names its model alone.
+    expect(
+      sharedRun({ ...result, agentModel: 'claude-sonnet-5-5' }, entry, null, repo, {
+        repository: false,
+      }).agent.model,
+    ).toBe('claude-sonnet-5-5');
+  });
+
+  it('gives each published score its own grader or customer, unless its setup says', () => {
+    const tau: CatalogEntry = {
+      ...entry,
+      publishedGrader: null,
+      publishedUserModel: 'openai/gpt-4.1-2025-04-14',
+      published: [
+        {
+          ...notALink,
+          who: 'Qwen',
+          setup: 'tasks 1.0.1; customer GPT-5.2; run by Sierra',
+        },
+        { ...notALink, who: 'Old', setup: 'from the paper' },
+      ],
+    };
+    const run = sharedRun(
+      { ...result, grader: null, userModel: 'openai/gpt-4.1-2025-04-14' },
+      tau,
+      null,
+      repo,
+      {
+        repository: false,
+      },
+    );
+    expect(run.published.map((p) => [p.who, p.customer, p.grader])).toEqual([
+      ['Qwen', null, null],
+      ['Old', 'openai/gpt-4.1-2025-04-14', null],
+    ]);
+    const html = shareHtml(run);
+    expect(html).toContain('<td>tasks 1.0.1; customer GPT-5.2; run by Sierra</td>');
+    expect(html).toContain('<td>from the paper; customer openai/gpt-4.1-2025-04-14</td>');
+    expect(html).not.toContain('Published results were');
+    // With no published scores, none of their setup goes in.
+    const none = sharedRun(result, { ...tau, published: [] }, null, repo, { repository: false });
+    expect([none.published, none.publishedNote]).toEqual([[], null]);
+  });
+
+  it('rounds as the app does: half to even, and published scores to a tenth', () => {
+    const run = sharedRun(
+      {
+        ...result,
+        scores: [
+          { name: 'correct', count: 5 },
+          { name: 'incorrect', count: 3 },
+        ],
+        graded: 8,
+      },
+      { ...entry, published: [{ ...notALink, score: 0.006 }] },
+      null,
+      repo,
+      { repository: false },
+    );
+    expect(run.score).toBe('62%');
+    expect(run.published[0]?.score).toBe('0.6%');
+  });
+
+  it('counts every task, those not graded too', () => {
+    const run = shared();
+    expect(run.counts).toEqual({ correct: 4, wrong: 1, notAttempted: 1, failed: 1, notGraded: 1 });
+    expect(run.tasks.ran).toBe(8);
+    expect(text(page())).toContain('Not graded 1');
+    expect(
+      run.counts.correct +
+        run.counts.wrong +
+        (run.counts.notAttempted ?? 0) +
+        run.counts.failed +
+        (run.counts.notGraded ?? 0),
+    ).toBe(run.tasks.ran);
   });
 
   it('has what the list says: the eval, the agent, the score, the published scores and each task', () => {
@@ -219,46 +383,82 @@ describe('a shared result', () => {
       id: 'simpleqa_verified',
       title: 'SimpleQA Verified',
       version: '1-A',
-      tasks: 1000,
     });
-    expect(run.agent.type).toBe('langgraph');
-    expect(run.counts).toEqual({ correct: 3, incorrect: 1, notAttempted: 1, failed: 1 });
-    expect(run.ran).toBe(6);
+    expect(run.agent).toEqual({ name: 'research', type: 'langgraph', model: null });
     expect(run.ggEval).toEqual({ ran: '0.1.0', made: '0.2.0' });
-    expect(run.published.map((p) => p.who)).toEqual(['A model & co', 'Not a link']);
-    const text = page()
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ');
-    for (const said of [
-      'SimpleQA Verified, version 1-A',
-      '(langgraph)',
+    expect(run.outcomes?.map((t) => t.id)).toEqual([
+      '17',
+      null,
+      '406',
+      '795',
+      '184',
+      '9',
+      'what-is-the-capital-of-france',
+      null,
+    ]);
+    const said = text(page());
+    for (const part of [
+      'SimpleQA Verified (simpleqa_verified), version 1-A',
+      'research (langgraph)',
       'gg-login/claude-sonnet-5-5',
-      '20 December 2026, 6 of the eval&#39;s 1,000 tasks',
-      '60%',
-      '3 of 5 graded tasks correct',
+      "2026-12-20, 8 of the eval's 1,000 tasks",
+      '67%',
+      '4 of 6 graded tasks correct',
       'Likely 23% to 88% on the whole eval',
-      'Correct 3',
+      'Correct 4',
       'Wrong 1',
       'Not attempted 1',
       'Failed 1',
       'Published scores',
-      '72%',
+      '72.1%',
+      'with search; graded by openai/gpt-4.1-2025-04-14',
       'read 2026-11-01',
-      'Tasks (6)',
+      'Tasks (8)',
       '17 correct',
+      'id not shared wrong',
       '9 failed',
       'Version 0.1.0',
-      'Made with gg-eval 0.2.0.',
+      'Made with gg-eval 0.2.0, file format 1.',
     ])
-      expect(text).toContain(said);
+      expect(said).toContain(part);
   });
 
   it('is named for the agent, the eval and the day, in plain characters', () => {
-    expect(shareFileName(shared())).toBe(
-      'research-script-script-alert-1-script-bot-e-simpleqa_verified-2026-12-20.html',
-    );
-    const plain = { ...shared(), agent: { name: '../../x', type: null, model: null } };
-    expect(shareFileName(plain)).toBe('x-simpleqa_verified-2026-12-20.html');
+    expect(shareFileName(shared())).toBe('research-simpleqa_verified-2026-12-20.html');
+    const named = (name: string) =>
+      shareFileName({ ...shared(), agent: { name, type: null, model: null } });
+    expect(named('..')).toBe('run-simpleqa_verified-2026-12-20.html');
+  });
+
+  it("doesn't suggest a name Windows keeps for a device", () => {
+    const named = (name: string) =>
+      shareFileName({ ...shared(), agent: { name, type: null, model: null } });
+    for (const device of [
+      'CON.bot',
+      'aux.dev',
+      'nul.x',
+      'COM1.test',
+      'lpt9.a',
+      'COM¹.test',
+      'LPT³.x',
+      'PRN.1',
+    ])
+      expect(named(device)).toMatch(/^gg-eval-/);
+    for (const fine of ['CON', 'console.x', 'COM10.x', 'auxiliary.y', 'research'])
+      expect(named(fine)).not.toMatch(/^gg-eval-/);
+  });
+
+  it("draws in the app's preview, whose window allows its stylesheet and no other inline style", () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(page())?.[1] ?? '';
+    expect(style).toBe(SHARE_STYLE);
+    const hash = `'sha256-${createHash('sha256').update(style).digest('base64')}'`;
+    const styles = contentSecurityPolicy(false)
+      .split('; ')
+      .find((d) => d.startsWith('style-src'));
+    expect(styles).toBe(`style-src 'self' ${hash}`);
+    // As HTML reads it, CRLF as LF.
+    expect(styleHash(SHARE_STYLE.replaceAll('\n', '\r\n'))).toBe(hash);
+    expect(SHARE_STYLE).not.toContain('\r');
   });
 
   it('names the model that played the customer, for an eval with no grader', () => {
@@ -279,7 +479,7 @@ describe('a shared result', () => {
     expect(html).toContain('<dt>Customer played by</dt><dd>gg-login/claude-sonnet-5-5</dd>');
     expect(html).toContain('<dt>Model</dt><dd>claude-opus-5-5</dd>');
     expect(html).not.toContain('<dt>Grader</dt>');
-    expect(html).toContain('<p>Made with gg-eval. ');
+    expect(html).toContain('<p>Made with gg-eval, file format 1. ');
   });
 
   it('says what it can of a run from before the details were recorded', () => {
@@ -302,16 +502,42 @@ describe('a shared result', () => {
     expect(html).toContain('<dd>Version not recorded</dd>');
     expect(html).not.toContain('Published scores');
     expect(html).not.toContain('Tasks (');
-    expect(old.ran).toBe(6);
-  });
-
-  it("draws in the app's preview, whose window allows its stylesheet and no other inline style", () => {
-    const style = /<style>([\s\S]*?)<\/style>/.exec(page())?.[1] ?? '';
-    expect(style).toBe(SHARE_STYLE);
-    const hash = `'sha256-${createHash('sha256').update(style).digest('base64')}'`;
-    const styles = contentSecurityPolicy(false)
-      .split('; ')
-      .find((d) => d.startsWith('style-src'));
-    expect(styles).toBe(`style-src 'self' ${hash}`);
+    expect(old.tasks.ran).toBe(7);
+    expect(old.counts.notGraded).toBeNull();
   });
 });
+
+describe('previews kept for Save', () => {
+  it('give back the page as it was made, under a token that lasts ten minutes', () => {
+    let now = 1_000;
+    const pages = new SharePages(() => now);
+    const token = pages.keep({ html: 'a', fileName: 'a.html' });
+    expect(token).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(pages.get(token)).toEqual({ html: 'a', fileName: 'a.html' });
+    expect(pages.get('x'.repeat(32))).toBeNull();
+    now += SharePages.LASTS_MS + 1;
+    expect(pages.get(token)).toBeNull();
+  });
+
+  it('keep only the last few, and a dropped one is gone', () => {
+    const pages = new SharePages();
+    const tokens = Array.from({ length: SharePages.MOST + 1 }, (_, i) =>
+      pages.keep({ html: String(i), fileName: 'x.html' }),
+    );
+    expect(pages.get(tokens[0] ?? '')).toBeNull();
+    const last = tokens.at(-1) ?? '';
+    expect(pages.get(last)?.html).toBe(String(SharePages.MOST));
+    pages.drop(last);
+    expect(pages.get(last)).toBeNull();
+    expect(new Set(tokens).size).toBe(tokens.length);
+  });
+});
+
+/** The page's text, as a person reads it. */
+function text(html: string): string {
+  return shown(html)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ');
+}

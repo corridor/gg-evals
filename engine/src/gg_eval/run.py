@@ -209,8 +209,10 @@ MOST_LOG_BYTES = 200_000_000
 
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
-# run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list.
-RESULT_FORMAT = 2
+# run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
+# type and model and the versions, which a format 2 result is listed without. An engine from before format 3 reads the
+# log instead, as it does for any result it can't take.
+RESULT_FORMAT = 3
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to

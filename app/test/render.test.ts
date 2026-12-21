@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { sharedRun } from '../src/main/share';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
@@ -19,6 +20,7 @@ let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
 let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
+let shareControls: typeof import('../src/renderer/ShareDialog').shareControls;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -30,7 +32,7 @@ beforeAll(async () => {
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
-  ({ ShareDialog } = await import('../src/renderer/ShareDialog'));
+  ({ ShareDialog, shareControls } = await import('../src/renderer/ShareDialog'));
 });
 
 const tau2: RunResult = {
@@ -986,8 +988,36 @@ describe('sharing a result', () => {
       "Never in it: the questions, the agent's answers and steps",
     ])
       expect(text(html)).toContain(said);
-    expect(html).toMatch(/<input type="checkbox"\/>/);
+    // Off, and held while the first preview is made.
+    expect(html).toMatch(/<input type="checkbox" disabled=""\/>/);
     expect(html).not.toContain('/Users/me');
     expect(html).toContain('aria-labelledby="share-title"');
+  });
+
+  it('names the repository in the list as the file would', () => {
+    const odd = '/Users/me/private-client\\public';
+    const html = renderToStaticMarkup(
+      createElement(ShareDialog, { result: tau2, repo: odd, onClose: () => {} }),
+    );
+    const named = sharedRun(tau2, null, null, odd, { repository: true }).repository;
+    expect(named).toBe('public');
+    expect(text(html)).toContain(`The repository's name, ${named ?? ''}`);
+  });
+
+  it('holds the choices and Save while a preview is made or a page saved, and saves a page once', () => {
+    const preview = { ok: true as const, value: { token: 't', html: '', fileName: 'x.html' } };
+    expect(shareControls('loading', null)).toEqual({ choose: false, save: false });
+    expect(shareControls(preview, null)).toEqual({ choose: true, save: true });
+    expect(shareControls(preview, 'loading')).toEqual({ choose: false, save: false });
+    // Cancelled, it can be saved again; saved, a new choice makes a new one.
+    expect(shareControls(preview, { ok: true, value: null })).toEqual({ choose: true, save: true });
+    expect(shareControls(preview, { ok: true, value: 'x.html' })).toEqual({
+      choose: true,
+      save: false,
+    });
+    expect(shareControls({ ok: false, reason: 'engine', error: 'x' }, null)).toEqual({
+      choose: true,
+      save: false,
+    });
   });
 });

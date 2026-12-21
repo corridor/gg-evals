@@ -1,41 +1,109 @@
-import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { folderName, percent, share } from '../renderer/format';
+import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
 // The app's Corridor colours, light and dark, with system fonts: the app's own would take more than the rest of the
 // file. The window's policy allows this stylesheet by its hash, for the preview: see vite.renderer.config.mts.
 import shareCss from './share.css?raw';
 
 /**
- * A run's result as a file to give to someone: one page of HTML that holds everything it shows, and the same as JSON
- * for a later version of the app to read. Built here from what the engine said, never from the window.
+ * A run's result as a file to give to someone: one page of HTML, and the same data as JSON for a later version of the
+ * app to read. Built here from what the engine said, never from the window.
  *
- * What goes in is picked field by field. Nothing from the run's log is: not the questions, the answers or the steps,
- * and not the errors, which can quote them. Nor any path, or the repository's name unless the person asks for it.
+ * The data is what the page shows, value for value, and nothing else. Nothing from the run's log goes in: not the
+ * questions, the answers or the steps, and not the errors, which can quote them. Nor any path, or the repository's
+ * name unless the person asks for it. A name that could hold a path or a person's name, as a local model's can, is
+ * shared only when it looks like a published one.
  */
 export interface SharedRun {
   kind: 'gg-eval result';
   format: 1;
-  eval: { id: string; title: string; version: string | null; tasks: number };
+  eval: { id: string; title: string; version: string | null };
   agent: { name: string; type: string | null; model: string | null };
+  /** Null when the eval checks the work itself. */
   grader: string | null;
   customer: string | null;
-  /** When the run started, in ISO 8601, as the engine gave it. */
-  when: string;
-  /** Tasks that ran. */
-  ran: number;
-  graded: number;
-  counts: { correct: number; incorrect: number; notAttempted: number | null; failed: number };
-  likely: [number, number] | null;
-  published: { who: string; score: number; setup: string; source: string; readOn: string }[];
-  publishedGrader: string | null;
-  publishedCustomer: string | null;
+  /** The day the run started, YYYY-MM-DD. */
+  day: string;
+  tasks: { ran: number; inEval: number; graded: number };
+  score: string | null;
+  likely: [string, string] | null;
+  counts: {
+    correct: number;
+    wrong: number;
+    notAttempted: number | null;
+    failed: number;
+    notGraded: number | null;
+  };
+  published: {
+    who: string;
+    score: string;
+    setup: string;
+    /** The eval's published grader or customer, for a row whose setup doesn't name its own. */
+    grader: string | null;
+    customer: string | null;
+    source: string;
+    readOn: string;
+  }[];
   publishedNote: string | null;
-  tasks: { id: string; outcome: TaskOutcomeName; epoch: number | null }[] | null;
+  /** Each task's id, or null for one that isn't a plain id, and how it ended. */
+  outcomes: { id: string | null; outcome: string; epoch: number | null }[] | null;
   ggEval: { ran: string | null; made: string | null };
   repository: string | null;
 }
 
 const countOf = (result: RunResult, name: string): number =>
   result.scores.find((s) => s.name === name)?.count ?? 0;
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+const MODEL_ID =
+  /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*(\/[A-Za-z0-9][A-Za-z0-9._:-]*)?$/;
+/** Folders that start a path on one system or another, which name no provider or model. */
+const PATH_START = new Set([
+  'users',
+  'home',
+  'root',
+  'tmp',
+  'private',
+  'var',
+  'mnt',
+  'volumes',
+  'media',
+  'opt',
+]);
+
+const pathless = (part: string): boolean =>
+  !PATH_START.has(part.toLowerCase()) && !part.endsWith(':') && !part.includes('..');
+
+/** A short plain name, such as an agent's or a task's id: letters, digits and . _ : -, or null. */
+export function plainName(text: string | null, most = 64): string | null {
+  return text !== null && text.length <= most && NAME.test(text) && pathless(text) ? text : null;
+}
+
+/** A model's id as models are published, a provider and a model, such as openai/gpt-4.1, or null. */
+export function publishedModel(text: string | null): string | null {
+  return text !== null &&
+    text.length <= 120 &&
+    MODEL_ID.test(text) &&
+    text.split('/').every(pathless)
+    ? text
+    : null;
+}
+
+/** The model an agent was set up with, which Claude Code names alone, such as claude-sonnet-5-5. */
+const agentModel = (text: string | null): string | null =>
+  publishedModel(text) ??
+  (text !== null && /^[a-z][a-z0-9.-]{0,63}$/.test(text) && pathless(text) ? text : null);
+
+const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);
+
+const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
+  correct: 'correct',
+  incorrect: 'wrong',
+  not_attempted: 'not attempted',
+  error: 'failed',
+  not_graded: 'not graded',
+};
 
 export function sharedRun(
   result: RunResult,
@@ -44,44 +112,64 @@ export function sharedRun(
   repo: string,
   options: ShareOptions,
 ): SharedRun {
-  const notAttempted = result.scores.some((s) => s.name === 'not_attempted')
-    ? countOf(result, 'not_attempted')
-    : null;
+  const named = (text: string | null, otherwise: string) =>
+    text === null ? null : (publishedModel(text) ?? otherwise);
+  const correct = share(result);
+  const notGraded = result.tasks?.filter((t) => t.outcome === 'not_graded').length ?? 0;
+  const publishedGrader = named(entry?.publishedGrader ?? null, 'a custom grader');
+  const publishedCustomer = named(entry?.publishedUserModel ?? null, 'a local model');
+  const published = (entry?.published ?? []).map((p) => ({
+    who: p.who,
+    score: publishedPercent(p.score),
+    setup: p.setup,
+    grader: /\bgrade[dr]\b/i.test(p.setup) ? null : publishedGrader,
+    customer: /\bcustomer\b/i.test(p.setup) ? null : publishedCustomer,
+    source: p.source,
+    readOn: p.readOn,
+  }));
   return {
     kind: 'gg-eval result',
     format: 1,
     eval: {
-      id: result.evalId,
-      title: entry?.title ?? result.evalId,
-      version: result.evalVersion,
-      tasks: result.evalTasks,
+      id: plainName(entry?.id ?? result.evalId) ?? 'an eval',
+      title: entry?.title ?? plainName(result.evalId) ?? 'an eval',
+      version: plainName(result.evalVersion, 32),
     },
-    agent: { name: result.agent, type: result.agentType, model: result.agentModel },
-    grader: result.grader,
-    customer: result.userModel,
-    when: result.when,
-    ran: result.tasks?.length ?? result.graded + result.errors.length,
-    graded: result.graded,
+    agent: {
+      name: plainName(result.agent) ?? 'an agent',
+      type:
+        result.agentType !== null && AGENT_TYPES.has(result.agentType) ? result.agentType : null,
+      model: result.agentModel === null ? null : (agentModel(result.agentModel) ?? 'a local model'),
+    },
+    grader: named(result.grader, 'a custom grader'),
+    customer: named(result.userModel, 'a local model'),
+    day: day(result.when),
+    tasks: {
+      ran: result.tasks?.length ?? result.graded + result.errors.length,
+      inEval: result.evalTasks,
+      graded: result.graded,
+    },
+    score: correct === null ? null : percent(correct),
+    likely: result.likely && [percent(result.likely[0]), percent(result.likely[1])],
     counts: {
       correct: countOf(result, 'correct'),
-      incorrect: countOf(result, 'incorrect'),
-      notAttempted,
+      wrong: countOf(result, 'incorrect'),
+      notAttempted: result.scores.some((s) => s.name === 'not_attempted')
+        ? countOf(result, 'not_attempted')
+        : null,
       failed: result.errors.length,
+      notGraded: notGraded > 0 ? notGraded : null,
     },
-    likely: result.likely,
-    published: (entry?.published ?? []).map((p) => ({
-      who: p.who,
-      score: p.score,
-      setup: p.setup,
-      source: p.source,
-      readOn: p.readOn,
-    })),
-    publishedGrader: result.publishedGrader,
-    publishedCustomer: result.publishedUserModel,
-    publishedNote: entry?.publishedNote ?? null,
-    tasks: result.tasks?.map((t) => ({ id: t.id, outcome: t.outcome, epoch: t.epoch })) ?? null,
-    ggEval: { ran: result.ggEvalVersion, made: engineVersion },
-    repository: options.repository ? path.basename(repo) : null,
+    published,
+    publishedNote: published.length > 0 ? (entry?.publishedNote ?? null) : null,
+    outcomes:
+      result.tasks?.map((t) => ({
+        id: plainName(t.id),
+        outcome: OUTCOME_NAMES[t.outcome],
+        epoch: t.epoch,
+      })) ?? null,
+    ggEval: { ran: plainName(result.ggEvalVersion, 32), made: plainName(engineVersion, 32) },
+    repository: options.repository ? folderName(repo) : null,
   };
 }
 
@@ -108,10 +196,14 @@ export function scriptJson(value: unknown): string {
     .replaceAll('\u2029', '\\u2029');
 }
 
-export const SHARE_STYLE = shareCss.trim();
+/** As HTML reads a stylesheet, with its line ends as LF, so the window's hash of it holds on a CRLF checkout too. */
+export const SHARE_STYLE = shareCss.replace(/\r\n?/g, '\n').trim();
 
 /** The page's policy: nothing loads, from anywhere, and nothing runs. Only its own styles apply. */
 export const SHARE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+
+// Names Windows keeps for devices, with or without an extension, digits as superscripts too.
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
 
 /** The name the Save dialog suggests: agent, eval and the day it ran, in characters any system takes. */
 export function shareFileName(run: SharedRun): string {
@@ -119,65 +211,40 @@ export function shareFileName(run: SharedRun): string {
     text
       .normalize('NFKD')
       .replace(/[^A-Za-z0-9._-]+/g, '-')
-      .replace(/^[-.]+|-+$/g, '')
+      .replace(/^[-.]+|[-.]+$/g, '')
       .slice(0, 60) || 'run';
-  return `${part(run.agent.name)}-${part(run.eval.id)}-${part(day(run.when))}.html`;
+  const name = `${part(run.agent.name)}-${part(run.eval.id)}-${part(run.day)}.html`;
+  const stem = name.split('.')[0] ?? name;
+  return WINDOWS_DEVICE.test(stem.trim()) ? `gg-eval-${name}` : name;
 }
 
 /** The day the run started, where it ran: the date part of the time the engine gave. */
-const day = (when: string): string => (/^\d{4}-\d{2}-\d{2}/.exec(when)?.[0] ?? when).slice(0, 10);
+const day = (when: string): string => /^\d{4}-\d{2}-\d{2}/.exec(when)?.[0] ?? 'unknown';
 
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
-function longDay(when: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(when);
-  if (!m) return when;
-  return `${String(Number(m[3]))} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
-}
-
-const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
-  correct: 'correct',
-  incorrect: 'wrong',
-  not_attempted: 'not attempted',
-  error: 'failed',
-  not_graded: 'not graded',
-};
-
-const percent = (share: number): string => `${String(Math.round(share * 100))}%`;
 const count = (n: number): string => n.toLocaleString('en-US');
 
-/** The page. Every value from the run goes through `escapeHtml`, or `scriptJson` for the data. */
+/** The page. Every value goes through `escapeHtml`, or `scriptJson` for the data, which is the same values. */
 export function shareHtml(run: SharedRun): string {
   const h = escapeHtml;
-  const share = run.graded > 0 ? run.counts.correct / run.graded : null;
   const facts: [string, string | null][] = [
-    ['Eval', `${run.eval.title}${run.eval.version ? `, version ${run.eval.version}` : ''}`],
+    [
+      'Eval',
+      `${run.eval.title} (${run.eval.id})${run.eval.version ? `, version ${run.eval.version}` : ''}`,
+    ],
     ['Agent', `${run.agent.name}${run.agent.type ? ` (${run.agent.type})` : ''}`],
     ['Model', run.agent.model],
     ['Grader', run.grader ?? (run.customer ? null : 'The eval checks the work itself')],
     ['Customer played by', run.customer],
-    ['Ran', `${longDay(run.when)}, ${count(run.ran)} of the eval's ${count(run.eval.tasks)} tasks`],
+    ['Ran', `${run.day}, ${count(run.tasks.ran)} of the eval's ${count(run.tasks.inEval)} tasks`],
     ['Repository', run.repository],
     ['gg-eval', run.ggEval.ran ? `Version ${run.ggEval.ran}` : 'Version not recorded'],
   ];
   const counts: [string, string, number | null][] = [
     ['correct', 'Correct', run.counts.correct],
-    ['incorrect', 'Wrong', run.counts.incorrect],
+    ['incorrect', 'Wrong', run.counts.wrong],
     ['not_attempted', 'Not attempted', run.counts.notAttempted],
     ['error', 'Failed', run.counts.failed],
+    ['not_graded', 'Not graded', run.counts.notGraded],
   ];
   const title = `${run.agent.name} on ${run.eval.title}`;
   const lines = [
@@ -194,16 +261,16 @@ export function shareHtml(run: SharedRun): string {
     '<body>',
     '<main>',
     '<header>',
-    '<p class="kicker">gg-eval result</p>',
+    `<p class="kicker">${h(run.kind)}</p>`,
     `<h1>${h(title)}</h1>`,
-    `<p class="muted">${h(longDay(run.when))}</p>`,
+    `<p class="muted">${h(run.day)}</p>`,
     '</header>',
     '<section class="score" aria-label="Score">',
-    share === null
-      ? '<p class="big">No graded tasks</p>'
-      : `<p class="big">${percent(share)}</p><p>${h(count(run.counts.correct))} of ${h(count(run.graded))} graded tasks correct</p>`,
+    run.score === null
+      ? '<p class="big">No score</p>'
+      : `<p class="big">${h(run.score)}</p><p>${h(count(run.counts.correct))} of ${h(count(run.tasks.graded))} graded tasks correct</p>`,
     run.likely
-      ? `<p class="muted">Likely ${percent(run.likely[0])} to ${percent(run.likely[1])} on the whole eval</p>`
+      ? `<p class="muted">Likely ${h(run.likely[0])} to ${h(run.likely[1])} on the whole eval</p>`
       : '',
     '<ul class="counts">',
     ...counts
@@ -223,9 +290,9 @@ export function shareHtml(run: SharedRun): string {
     '</dl>',
     '</section>',
     ...published(run),
-    ...tasks(run),
+    ...outcomes(run),
     '<footer>',
-    `<p>Made with gg-eval${run.ggEval.made ? ` ${h(run.ggEval.made)}` : ''}. This file holds the run's scores and how each task ended. It holds nothing that the agent was asked or said.</p>`,
+    `<p>Made with gg-eval${run.ggEval.made ? ` ${h(run.ggEval.made)}` : ''}, file format ${String(run.format)}. This file holds the run's scores and how each task ended, and the same as data for gg-eval to read. It holds nothing that the agent was asked or said.</p>`,
     '</footer>',
     '</main>',
     `<script type="application/json" id="gg-eval-result">${scriptJson(run)}</script>`,
@@ -239,21 +306,20 @@ export function shareHtml(run: SharedRun): string {
 function published(run: SharedRun): string[] {
   if (run.published.length === 0) return [];
   const h = escapeHtml;
-  const setup = [
-    run.publishedGrader ? `graded by ${run.publishedGrader}` : null,
-    run.publishedCustomer ? `with ${run.publishedCustomer} as the customer` : null,
-  ].filter((s) => s !== null);
+  const setup = (p: SharedRun['published'][number]) =>
+    [p.setup, p.grader && `graded by ${p.grader}`, p.customer && `customer ${p.customer}`]
+      .filter(Boolean)
+      .join('; ');
   return [
     '<section aria-labelledby="published">',
     '<h2 id="published">Published scores</h2>',
-    setup.length > 0 ? `<p class="muted">Published results were ${h(setup.join(', '))}.</p>` : '',
     run.publishedNote ? `<p class="muted">${h(run.publishedNote)}</p>` : '',
     '<table>',
     '<thead><tr><th scope="col">Who</th><th scope="col" class="num">Score</th><th scope="col">Setup</th><th scope="col">Source</th></tr></thead>',
     '<tbody>',
     ...run.published.map(
       (p) =>
-        `<tr><td>${h(p.who)}</td><td class="num">${percent(p.score)}</td><td>${h(p.setup)}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
+        `<tr><td>${h(p.who)}</td><td class="num">${h(p.score)}</td><td>${h(setup(p))}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
     ),
     '</tbody>',
     '</table>',
@@ -266,30 +332,81 @@ function source(url: string): string {
   const h = escapeHtml;
   try {
     const u = new URL(url);
-    if (u.protocol === 'https:') return `<a href="${h(u.href)}" rel="noreferrer">${h(u.host)}</a>`;
+    if (u.protocol === 'https:' && u.href === url)
+      return `<a href="${h(url)}" rel="noreferrer">${h(u.host)}</a>`;
   } catch {
     // Shown as text below.
   }
   return h(url);
 }
 
-function tasks(run: SharedRun): string[] {
-  if (run.tasks === null) return [];
+function outcomes(run: SharedRun): string[] {
+  if (run.outcomes === null) return [];
   const h = escapeHtml;
-  const epochs = run.tasks.some((t) => t.epoch !== null);
+  const epochs = run.outcomes.some((t) => t.epoch !== null);
   return [
     '<section aria-labelledby="tasks">',
-    `<h2 id="tasks">Tasks (${h(count(run.tasks.length))})</h2>`,
+    `<h2 id="tasks">Tasks (${h(count(run.outcomes.length))})</h2>`,
     '<p class="muted">By their ids in the eval, so the same tasks can be found in another run.</p>',
     '<table class="tasks">',
-    `<thead><tr><th scope="col">Task</th>${epochs ? '<th scope="col">Epoch</th>' : ''}<th scope="col">Outcome</th></tr></thead>`,
+    `<thead><tr><th scope="col">Task</th>${epochs ? '<th scope="col" class="num">Epoch</th>' : ''}<th scope="col">Outcome</th></tr></thead>`,
     '<tbody>',
-    ...run.tasks.map(
+    ...run.outcomes.map(
       (t) =>
-        `<tr><td><code>${h(t.id)}</code></td>${epochs ? `<td class="num">${h(String(t.epoch ?? 1))}</td>` : ''}<td><span class="dot ${t.outcome}"></span>${OUTCOME_NAMES[t.outcome]}</td></tr>`,
+        `<tr><td>${t.id === null ? '<span class="muted">id not shared</span>' : `<code>${h(t.id)}</code>`}</td>${epochs ? `<td class="num">${t.epoch === null ? '' : h(count(t.epoch))}</td>` : ''}<td><span class="dot ${OUTCOME_KEYS[t.outcome] ?? ''}"></span>${h(t.outcome)}</td></tr>`,
     ),
     '</tbody>',
     '</table>',
     '</section>',
   ];
+}
+
+const OUTCOME_KEYS: Record<string, string> = Object.fromEntries(
+  Object.entries(OUTCOME_NAMES).map(([key, name]) => [name, key]),
+);
+
+/** A page made for a preview, kept for Save to write as it was shown. */
+export interface SharePage {
+  html: string;
+  fileName: string;
+}
+
+/**
+ * Previews, each under a random token, so that Save writes the bytes the person saw and not a page made again. A
+ * token lasts ten minutes, and only the last few are kept.
+ */
+export class SharePages {
+  static readonly LASTS_MS = 10 * 60_000;
+  static readonly MOST = 4;
+  private readonly pages = new Map<string, SharePage & { made: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  keep(page: SharePage): string {
+    this.prune();
+    while (this.pages.size >= SharePages.MOST) {
+      const oldest = this.pages.keys().next().value;
+      if (oldest === undefined) break;
+      this.pages.delete(oldest);
+    }
+    const token = randomBytes(24).toString('base64url');
+    this.pages.set(token, { ...page, made: this.now() });
+    return token;
+  }
+
+  get(token: string): SharePage | null {
+    this.prune();
+    const page = this.pages.get(token);
+    return page ? { html: page.html, fileName: page.fileName } : null;
+  }
+
+  drop(token: string): void {
+    this.pages.delete(token);
+  }
+
+  private prune(): void {
+    const now = this.now();
+    for (const [token, page] of this.pages)
+      if (now - page.made > SharePages.LASTS_MS || now < page.made) this.pages.delete(token);
+  }
 }

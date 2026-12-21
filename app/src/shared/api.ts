@@ -141,8 +141,12 @@ export interface ShareOptions {
   repository: boolean;
 }
 
-/** A shared result as it will be saved: the whole page, and the name the Save dialog suggests. */
+/**
+ * A shared result as it will be saved: the whole page, the name the Save dialog suggests, and the token that saves
+ * this page as it is.
+ */
 export interface SharePreview {
+  token: string;
   html: string;
   fileName: string;
 }
@@ -252,10 +256,10 @@ export interface GgEvalApi {
   /** The page that sharing a run would save, built in the main process from the engine's own results. */
   sharePreview(repo: string, log: string, options: ShareOptions): Promise<Outcome<SharePreview>>;
   /**
-   * Builds the same page again and saves it where the person picks in the Save dialog. Resolves to the saved file's
-   * name, or null when they cancel.
+   * Saves a preview's page, byte for byte, where the person picks in the Save dialog. Resolves to the saved file's
+   * name, or null when they cancel. A saved preview's token is spent.
    */
-  shareSave(repo: string, log: string, options: ShareOptions): Promise<Outcome<string | null>>;
+  shareSave(token: string): Promise<Outcome<string | null>>;
   /** Stops the finds, suggestions and result reads still running for a repository the person left. */
   leaveRepo(repo: string): Promise<void>;
   cancelRun(): Promise<void>;

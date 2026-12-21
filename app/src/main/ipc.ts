@@ -14,7 +14,7 @@ import {
 import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { parseWindowState, type WindowState } from '../shared/window';
-import { engineArgs, httpsUrl, InvalidArgument, shareOptions } from './args';
+import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
@@ -29,7 +29,7 @@ import {
 import { ProgressReader } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
-import { sharedRun, shareFileName, shareHtml } from './share';
+import { SharePages, sharedRun, shareFileName, shareHtml } from './share';
 
 export interface IpcContext {
   engine: () => EngineCommand;
@@ -324,9 +324,10 @@ export function registerIpc(ctx: IpcContext): void {
 
   /**
    * A run's result as a page to share, built from what the engine says of the run now, and never from the window,
-   * which sends only which run and what the person chose to put in.
+   * which sends only which run and what the person chose to put in. Kept under a token for Save.
    */
-  const sharePage = (repo: unknown, log: unknown, options: unknown) =>
+  const pages = new SharePages();
+  handle(CHANNELS.sharePreview, (repo, log, options) =>
     inRepo(repo, async (r): Promise<Outcome<SharePreview>> => {
       let chosen: ReturnType<typeof shareOptions>;
       try {
@@ -357,18 +358,28 @@ export function registerIpc(ctx: IpcContext): void {
       if (!catalog.ok) return catalog;
       const entry = catalog.value.find((e) => e.id === result.evalId) ?? null;
       const run = sharedRun(result, entry, status.ok ? status.value.version : null, r, chosen);
-      return { ok: true, value: { html: shareHtml(run), fileName: shareFileName(run) } };
-    });
+      const page = { html: shareHtml(run), fileName: shareFileName(run) };
+      return { ok: true, value: { token: pages.keep(page), ...page } };
+    }),
+  );
 
-  handle(CHANNELS.sharePreview, sharePage);
-
-  // Written only where the Save dialog says.
-  handle(CHANNELS.shareSave, async (repo, log, options): Promise<Outcome<string | null>> => {
-    const page = await sharePage(repo, log, options);
-    if (!page.ok) return page;
+  // The page as it was shown, written only where the Save dialog says.
+  handle(CHANNELS.shareSave, async (token): Promise<Outcome<string | null>> => {
+    let kept: string;
+    try {
+      kept = shareToken(token);
+    } catch (err) {
+      return failure(err);
+    }
+    const page = pages.get(kept);
+    if (page === null)
+      return refuse(
+        'invalid',
+        'This preview is more than ten minutes old. Close it and share again.',
+      );
     const dialogOptions = {
       title: 'Save the result',
-      defaultPath: path.join(app.getPath('downloads'), page.value.fileName),
+      defaultPath: path.join(app.getPath('downloads'), page.fileName),
       filters: [{ name: 'Web page', extensions: ['html'] }],
       properties: ['createDirectory' as const, 'showOverwriteConfirmation' as const],
     };
@@ -378,11 +389,12 @@ export function registerIpc(ctx: IpcContext): void {
       : await dialog.showSaveDialog(dialogOptions);
     if (picked.canceled || !picked.filePath) return { ok: true, value: null };
     try {
-      await fs.writeFile(picked.filePath, page.value.html, 'utf8');
+      await fs.writeFile(picked.filePath, page.html, 'utf8');
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       return { ok: false, reason: 'engine', error: `gg-eval couldn't save the file: ${why}` };
     }
+    pages.drop(kept);
     return { ok: true, value: path.basename(picked.filePath) };
   });
 

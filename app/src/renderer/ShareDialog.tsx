@@ -18,7 +18,7 @@ export const ALWAYS_SHARED = [
 ] as const;
 
 export const NEVER_SHARED =
-  "Never in it: the questions, the agent's answers and steps, error messages, file paths, or your name.";
+  "Never in it: the questions, the agent's answers and steps, error messages, file paths, local models' names, or your name.";
 
 /** The button that opens the dialog, and the dialog: what goes in, the page itself, and saving it. */
 export function ShareButton({ result, repo }: { result: RunResult; repo: string }) {
@@ -48,6 +48,19 @@ export function ShareButton({ result, repo }: { result: RunResult; repo: string 
 }
 
 type Loaded<T> = Outcome<T> | 'loading';
+
+/**
+ * While a preview is being made or a page saved, nothing can change: a save writes the page shown, and the choices
+ * stay the ones it was made with. A saved preview can't be saved again; changing a choice makes a new one.
+ */
+export function shareControls(
+  preview: Loaded<SharePreview>,
+  saved: Loaded<string | null> | null,
+): { choose: boolean; save: boolean } {
+  const busy = preview === 'loading' || saved === 'loading';
+  const spent = saved !== null && saved !== 'loading' && saved.ok && saved.value !== null;
+  return { choose: !busy, save: !busy && preview.ok && !spent };
+}
 
 /** Exported for the tests. */
 export function ShareDialog({
@@ -81,9 +94,11 @@ export function ShareDialog({
     };
   }, [repo, result.log, options]);
 
+  const can = shareControls(preview, saved);
   const save = () => {
+    if (preview === 'loading' || !preview.ok) return;
     setSaved('loading');
-    void api.shareSave(repo, result.log, options).then(setSaved);
+    void api.shareSave(preview.value.token).then(setSaved);
   };
 
   return (
@@ -122,6 +137,7 @@ export function ShareDialog({
             <input
               type="checkbox"
               checked={options.repository}
+              disabled={!can.choose}
               onChange={(e) => {
                 setOptions({ ...options, repository: e.currentTarget.checked });
               }}
@@ -154,12 +170,7 @@ export function ShareDialog({
         <button type="button" className="pill" onClick={() => dialog.current?.close()}>
           Close
         </button>
-        <button
-          type="button"
-          className="go"
-          disabled={preview === 'loading' || !preview.ok || saved === 'loading'}
-          onClick={save}
-        >
+        <button type="button" className="go" disabled={!can.save} onClick={save}>
           Save…
         </button>
       </footer>

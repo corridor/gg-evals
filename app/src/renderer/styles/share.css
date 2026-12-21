@@ -105,6 +105,10 @@
   cursor: pointer;
 }
 
+.share-option:has(input:disabled) {
+  cursor: progress;
+}
+
 .share-option input {
   width: 16px;
   height: 16px;

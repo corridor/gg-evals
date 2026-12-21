@@ -339,37 +339,50 @@ describe('sharing a run', () => {
     );
   });
 
-  it('saves the same page, only where the Save dialog says', async () => {
-    const run = await first();
-    const preview = await invoke(CHANNELS.sharePreview, repo, run.log, { repository: false });
+  async function previewed(log: string, repository: boolean) {
+    const preview = await invoke(CHANNELS.sharePreview, repo, log, { repository });
     if (!preview.ok) throw new Error(preview.error);
+    return preview.value as { token: string; html: string };
+  }
+
+  it('saves the page that was shown, byte for byte, only where the Save dialog says', async () => {
+    const run = await first();
+    const shown = await previewed(run.log, true);
+    // A later preview, and an engine that no longer answers, change nothing: Save reads nothing again.
+    await previewed(run.log, false);
+    env = { ...env, FAKE_ENGINE_MODE: 'fail' };
     saveAs.path = null;
-    expect(await invoke(CHANNELS.shareSave, repo, run.log, { repository: false })).toEqual({
-      ok: true,
-      value: null,
-    });
+    expect(await invoke(CHANNELS.shareSave, shown.token)).toEqual({ ok: true, value: null });
     const file = path.join(dir, 'shared.html');
     expect(fs.existsSync(file)).toBe(false);
     saveAs.path = file;
-    expect(await invoke(CHANNELS.shareSave, repo, run.log, { repository: false })).toEqual({
+    expect(await invoke(CHANNELS.shareSave, shown.token)).toEqual({
       ok: true,
       value: 'shared.html',
     });
-    expect(fs.readFileSync(file, 'utf8')).toBe((preview.value as { html: string }).html);
+    expect(fs.readFileSync(file, 'utf8')).toBe(shown.html);
+    expect(shown.html).toContain('<dt>Repository</dt>');
+    // Spent once saved.
+    saveAs.opened = 0;
+    expect(await invoke(CHANNELS.shareSave, shown.token)).toMatchObject({ reason: 'invalid' });
+    expect(saveAs.opened).toBe(0);
   });
 
-  it("refuses a run it wasn't given, or choices it doesn't have, before the Save dialog opens", async () => {
+  it("refuses a run it wasn't given, choices it doesn't have, or a token it didn't make, before the Save dialog opens", async () => {
     const run = await first();
     saveAs.opened = 0;
     for (const options of [null, {}, { repository: 'yes' }, { repository: false, path: '/x' }, []])
-      for (const channel of [CHANNELS.sharePreview, CHANNELS.shareSave])
-        expect(await invoke(channel, repo, run.log, options)).toMatchObject({ reason: 'invalid' });
+      expect(await invoke(CHANNELS.sharePreview, repo, run.log, options)).toMatchObject({
+        reason: 'invalid',
+      });
     const elsewhere = path.join(repo, '.gg-eval', 'logs', 'made-up.eval');
     fs.writeFileSync(elsewhere, '');
     for (const log of [elsewhere, 7, path.join(dir, 'x.eval')])
-      expect(await invoke(CHANNELS.shareSave, repo, log, { repository: false })).toMatchObject({
+      expect(await invoke(CHANNELS.sharePreview, repo, log, { repository: false })).toMatchObject({
         reason: 'invalid',
       });
+    for (const token of [null, 7, '', 'x'.repeat(32), '../'.repeat(11), { token: 'x' }])
+      expect(await invoke(CHANNELS.shareSave, token)).toMatchObject({ reason: 'invalid' });
     expect(saveAs.opened).toBe(0);
   });
 });
