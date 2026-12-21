@@ -35,6 +35,8 @@ describe("a run's log", () => {
     fs.mkdirSync(path.join(logs, 'deeper'));
     fs.writeFileSync(path.join(logs, 'deeper', 'run.eval'), '');
     fs.symlinkSync(outside, path.join(logs, 'link.eval'));
+    fs.symlinkSync(path.join(logs, 'deeper'), path.join(logs, 'sub'));
+    fs.writeFileSync(path.join(logs, 'run.eval'), '');
     for (const file of [
       outside,
       path.join(logs, 'notes.txt'),
@@ -42,6 +44,7 @@ describe("a run's log", () => {
       path.join(logs, 'link.eval'),
       path.join(logs, 'missing.eval'),
       path.join(logs, '..', '..', '..', 'run.eval'),
+      `${logs}/sub/../run.eval`,
       'repo/.gg-eval/logs/run.eval',
       7,
     ])

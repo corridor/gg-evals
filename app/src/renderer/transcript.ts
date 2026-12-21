@@ -1,4 +1,4 @@
-import type { StepRole, TaskOutcome, TaskTranscript } from '../shared/api';
+import type { Outcome, RunTranscript, StepRole, TaskOutcome, TaskTranscript } from '../shared/api';
 
 /** A run's first tasks show at once; the rest open from a button. */
 export const FIRST_TASKS = 20;
@@ -6,6 +6,7 @@ export const FIRST_TASKS = 20;
 const ROLE_NAMES: Record<StepRole, string> = {
   system: 'System',
   user: 'User',
+  customer: 'Customer',
   assistant: 'Agent',
   tool: 'Tool',
 };
@@ -39,3 +40,46 @@ export function tokensLine(tokens: TaskTranscript['tokens']): string | null {
 /** Whether a text is long enough to scroll in its box, which then takes the keyboard's focus to be scrolled. */
 export const scrolls = (text: string): boolean =>
   text.length > 1200 || text.split('\n').length > 14;
+
+/** A read of the log: going on, or done. */
+export type Loaded<T> = Outcome<T> | 'loading';
+
+/** What has been read of a run's log: the run, and each task the run had too much to send with the others. */
+export interface Reads {
+  run: Loaded<RunTranscript> | null;
+  alone: Record<string, Loaded<RunTranscript>>;
+}
+
+/** A task's key among a run's: its id and epoch. */
+export const keyOf = (t: Pick<TaskOutcome, 'id' | 'epoch'>): string =>
+  `${t.id}\u0000${String(t.epoch ?? 1)}`;
+
+/**
+ * The reads to start for the rows that are open: the run's, once, and then each open task's that was left out of
+ * it. A read that failed isn't started again until its row is opened again or it is asked for.
+ */
+export function readsToStart(
+  reads: Reads,
+  open: readonly string[],
+): { run: boolean; alone: string[] } {
+  if (open.length === 0) return { run: false, alone: [] };
+  const run = reads.run;
+  if (run === null) return { run: true, alone: [] };
+  if (run === 'loading' || !run.ok) return { run: false, alone: [] };
+  const leftOut = new Set(run.value.tasks.filter((t) => t.leftOut).map(keyOf));
+  return { run: false, alone: open.filter((k) => leftOut.has(k) && reads.alone[k] === undefined) };
+}
+
+/** The reads as they are, but with a failed read of the run, or of the task, forgotten, so it is tried again. */
+export function retried(reads: Reads, key: string): Reads {
+  const failed = (r: Loaded<RunTranscript> | null | undefined) =>
+    r != null && r !== 'loading' && !r.ok;
+  const alone = { ...reads.alone };
+  if (failed(alone[key])) delete alone[key];
+  return { run: failed(reads.run) ? null : reads.run, alone };
+}
+
+/** What a task's row shows: its read, which is the run's unless the run left the task out. */
+export function readOf(reads: Reads, key: string): Loaded<RunTranscript> | null {
+  return reads.alone[key] ?? reads.run;
+}

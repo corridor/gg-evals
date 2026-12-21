@@ -134,7 +134,8 @@ export interface LogText {
   cut: boolean;
 }
 
-export const STEP_ROLES = ['system', 'user', 'assistant', 'tool'] as const;
+/** Who said each message, from the agent's side. In an eval with a customer, the customer is the user. */
+export const STEP_ROLES = ['system', 'user', 'customer', 'assistant', 'tool'] as const;
 export type StepRole = (typeof STEP_ROLES)[number];
 
 /** One message of a task, as the log has it. */

@@ -393,10 +393,13 @@ def show(
         raise typer.Exit(1) from None
     if as_json:
         return _print_json(run)
+    # A run of more than one epoch has each task more than once.
+    epochs = any(t["epoch"] != 1 for t in run["tasks"])
     for t in run["tasks"]:
-        typer.echo(f"Task {t['id']}" + (f", epoch {t['epoch']}" if t["epoch"] > 1 else "") + f": {t['outcome']}")
+        name = _shown(t["id"])
+        typer.echo(f"Task {name}" + (f", epoch {t['epoch']}" if epochs else "") + f": {t['outcome']}")
         if t["left_out"]:
-            typer.echo(f"  Too much to show with the others. `--task {t['id']}` shows it.\n")
+            typer.echo(f"  Too much to show with the others. `--task {shlex.quote(name)}` shows it.\n")
             continue
         score = t["score"] or {}
         for name, text in (

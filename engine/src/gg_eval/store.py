@@ -1,7 +1,10 @@
 """Where gg-eval keeps what it writes in a user's repository."""
 
+import os
+import stat
 from contextlib import suppress
 from pathlib import Path
+from typing import BinaryIO
 
 FOLDER = ".gg-eval"
 
@@ -30,3 +33,25 @@ def folder(repo: Path, name: str) -> Path:
         except OSError as err:
             raise StoreError(f"gg-eval can't write to {part.relative_to(repo).as_posix()}: {err.strerror}.") from None
     return top / name
+
+
+def open_file(file: Path) -> BinaryIO:
+    """A file, opened to read, that is the one that was there when it was looked at, and not a link.
+
+    A repository can come from anyone, and a file checked first and opened after could be swapped for a link in
+    between, to have gg-eval read something else. Raises OSError for a link, or for anything but a file.
+    """
+    seen = file.lstat()
+    if not stat.S_ISREG(seen.st_mode):
+        raise OSError(f"{file.name} isn't a file.")
+    # O_NOFOLLOW, where there is one, turns down a link put there since. Windows has none, and the file it opened
+    # is checked to be the one that was looked at.
+    fd = os.open(file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (seen.st_dev, seen.st_ino):
+            raise OSError(f"{file.name} changed as it was opened.")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise

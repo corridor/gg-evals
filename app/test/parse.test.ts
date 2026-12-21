@@ -353,6 +353,7 @@ describe('parseShow', () => {
         tool_calls: [{ name: 'calculate', arguments: t('{"x": 1}') }],
       },
       { role: 'tool', text: t('2'), tool: 'calculate', error: null },
+      { role: 'customer', text: t('Thanks.') },
     ],
     steps_cut: false,
   };
@@ -373,6 +374,7 @@ describe('parseShow', () => {
       ['user', 0, null],
       ['assistant', 1, null],
       ['tool', 0, 'calculate'],
+      ['customer', 0, null],
     ]);
     expect(one?.score).toEqual({ value: t('C'), answer: t('2'), explanation: null });
   });
@@ -396,5 +398,8 @@ describe('parseShow', () => {
     expect(bad({ outcome: 'great' })).toThrow(ShapeError);
     expect(bad({ tokens: { x: -1 } })).toThrow(ShapeError);
     expect(bad({ left_out: 'no' })).toThrow(ShapeError);
+    const models = Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`m${String(n)}`, 1]));
+    expect(bad({ tokens: models })).toThrow(ShapeError);
+    expect(bad({ tokens: { ['m'.repeat(201)]: 1 } })).toThrow(ShapeError);
   });
 });

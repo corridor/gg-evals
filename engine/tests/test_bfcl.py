@@ -864,3 +864,21 @@ def test_the_checker_finds_the_methods_of_a_backend_loaded_as_the_eval_loads_the
         '{"tags": ["b"]}',
         '{"tags": ["b", "c"]}',
     ]
+
+
+def test_show_has_each_turn_with_the_agents_calls_and_their_results(repo):
+    log = json_run(repo, "graph", "--limit", "2")["log"]
+    result = CliRunner().invoke(app, ["show", log, "--repo", str(repo), "--task", "multi_turn_miss_func_0", "--json"])
+    assert result.exit_code == 0, result.output
+    [task] = json.loads(result.stdout)["tasks"]
+    assert (task["outcome"], task["input"]["text"]) == ("correct", "Add 2.")
+    assert task["answer"]["text"] == "Done: {'count': 0}. You have said 3 things."
+    steps = [(s["role"], [c["name"] for c in s.get("tool_calls", [])], s.get("tool")) for s in task["steps"]]
+    turns = [s["text"]["text"] for s in task["steps"] if s["role"] == "user"]
+    # The last is the eval's note on the tool it added.
+    assert (len(turns), turns[:2]) == (3, ["Add 2.", "Reset the count."])
+    assert steps.count(("assistant", ["add"], None)) == 1
+    assert steps.count(("assistant", ["reset"], None)) == 1
+    [added] = [s for s in task["steps"] if s.get("tool") == "add"]
+    assert added["text"]["text"] == "{'count': 2}"
+    assert steps[-1] == ("assistant", [], None)

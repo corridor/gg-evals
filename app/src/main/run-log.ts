@@ -10,6 +10,8 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
  */
 export function isRunLog(repo: string, file: unknown): file is string {
   if (typeof file !== 'string' || !path.isAbsolute(file) || CONTROL.test(file)) return false;
+  // No `..`: the system takes one after a link as the link's target's parent, and the path's text says otherwise.
+  if (file.split(/[\\/]/).includes('..')) return false;
   if (!['.eval', '.json'].includes(path.extname(file))) return false;
   const top = path.join(repo, '.gg-eval');
   const folder = path.join(top, 'logs');

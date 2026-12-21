@@ -17,6 +17,7 @@ let LoginGuide: typeof import('../src/renderer/LoginGuide').LoginGuide;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
+let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -27,7 +28,7 @@ beforeAll(async () => {
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
-  ({ Transcript } = await import('../src/renderer/RunTasks'));
+  ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
 });
 
 const tau2: RunResult = {
@@ -795,7 +796,9 @@ describe("a run's tasks", () => {
     expect(html.match(/<details class="task-row">/g)).toHaveLength(3);
     expect(html.match(/<summary>/g)).toHaveLength(3);
     expect(text(html)).toContain('task-1 wrong');
-    expect(text(html)).toContain("Reading the run's log…");
+    // A closed row's task isn't in the page: a run of a thousand tasks would put each in it.
+    expect(text(html)).not.toContain("Reading the run's log…");
+    expect(html).not.toContain('task-body');
     expect(text(html)).toContain('Show in folder');
   });
 
@@ -877,8 +880,13 @@ describe("a run's tasks", () => {
     expect(text(steps)).toContain('The task had more messages than the app shows.');
     // A long text scrolls in a box that the keyboard can reach.
     expect(steps).toContain(
-      '<section class="log-box" aria-label="Text from the log" tabindex="0">',
+      '<section class="log-box" aria-label="Step 3, Tool, task 7" tabindex="0">',
     );
+    // Each scrolling box is named for what it holds, and no two alike.
+    const labels = [...html.matchAll(/<section class="log-box" aria-label="([^"]*)"/g)].map(
+      (m) => m[1],
+    );
+    expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("says when the task didn't answer, and why it failed", () => {
@@ -896,5 +904,51 @@ describe("a run's tasks", () => {
     expect(text(html)).toContain('Error bot failed: no key');
     expect(text(html)).not.toContain('Tokens');
     expect(html).not.toContain('task-steps');
+  });
+});
+
+describe("a task's row, opened", () => {
+  const task = { id: '7', outcome: 'correct' as const, epoch: null };
+
+  it('offers to try again after a read that failed', () => {
+    const html = renderToStaticMarkup(
+      createElement(TaskBody, {
+        task,
+        read: { ok: false, reason: 'engine', error: 'The engine took too long.' },
+        onRetry: () => undefined,
+      }),
+    );
+    expect(text(html)).toContain('The engine took too long.');
+    expect(text(html)).toContain('Try again');
+  });
+
+  it('calls a customer the customer', () => {
+    const html = renderToStaticMarkup(
+      createElement(Transcript, {
+        task: {
+          id: '0',
+          epoch: 1,
+          outcome: 'correct',
+          leftOut: false,
+          input: { text: 'Hi.', cut: false },
+          answer: { text: 'Hello.', cut: false },
+          target: null,
+          score: null,
+          error: null,
+          tokens: [],
+          steps: [
+            {
+              role: 'customer',
+              text: { text: 'Hi.', cut: false },
+              toolCalls: [],
+              tool: null,
+              error: null,
+            },
+          ],
+          stepsCut: false,
+        },
+      }),
+    );
+    expect(text(html)).toContain('Customer Hi.');
   });
 });

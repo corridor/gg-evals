@@ -1,19 +1,31 @@
 import json
+import os
+import shutil
 import sys
+import zipfile
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
-from inspect_ai.log import read_eval_log, write_eval_log
-from inspect_ai.model import ChatMessageAssistant, ChatMessageTool, ChatMessageUser
+from inspect_ai.log import EvalLog, read_eval_log, write_eval_log
+from inspect_ai.model import (
+    ChatMessageAssistant,
+    ChatMessageTool,
+    ChatMessageUser,
+    ModelOutput,
+    ModelUsage,
+    get_model,
+)
 from inspect_ai.tool import ToolCall, ToolCallError
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
 from gg_eval import run as run_module
 from gg_eval import show as show_module
+from gg_eval import store
 from gg_eval.cli import app
 
 
@@ -125,6 +137,9 @@ def test_only_logs_of_this_repositorys_runs(repo, gg_login, tmp_path_factory):
     link = log.parent / "link.eval"
     link.symlink_to(copy)
     assert show(repo, link.name).exit_code == 1
+    (log.parent / "inner").mkdir()
+    (log.parent / "sub").symlink_to(log.parent / "inner")
+    assert show(repo, str(log.parent / "sub" / ".." / log.name)).exit_code == 1
 
 
 def test_not_a_log(repo, gg_login):
@@ -198,3 +213,183 @@ def test_shown_as_text(repo, gg_login):
     result = show(repo, run(repo), "--task", "1")
     assert result.exit_code == 0, result.output
     assert "Task 1: correct\n  Question: What is 1 plus 1?\n  Answer: 2\n  Expected: 2\n" in result.output
+
+
+def rewritten(log: Path, name: str, change: Callable[[EvalLog], None]) -> Path:
+    """A copy of the run's log, beside it, changed."""
+    read = read_eval_log(str(log))
+    change(read)
+    made = log.with_name(name)
+    write_eval_log(read, str(made))
+    return made
+
+
+def test_tau2_bench_shows_the_agents_side_of_the_conversation(tmp_path):
+    from inspect_ai import eval as inspect_eval
+    from inspect_evals.tau2.tau2 import tau2_retail
+
+    # Made up for this test: the eval's own tasks must not be in this repository.
+    tasks = tmp_path / "tasks.json"
+    scenario = {"actions": [], "communicate_info": [], "nl_assertions": []}
+    tasks.write_text(
+        json.dumps(
+            [{"id": "0", "user_scenario": {"instructions": "Find your account."}, "evaluation_criteria": scenario}]
+        )
+    )
+    agent = get_model(
+        "mockllm/model",
+        custom_outputs=[
+            ModelOutput.for_tool_call("mockllm/model", "find_user_id_by_email", {"email": "someone@example.com"}),
+            ModelOutput.from_content("mockllm/model", "I looked you up."),
+        ],
+    )
+    customer = get_model(
+        "mockllm/model",
+        custom_outputs=[
+            ModelOutput.from_content("mockllm/model", "Hi, my email is someone@example.com."),
+            ModelOutput.from_content("mockllm/model", "###STOP###"),
+        ],
+    )
+    [log] = inspect_eval(
+        tau2_retail(shuffle=False, tasks_file_override=str(tasks)),
+        model=agent,
+        model_roles={"user": customer},
+        log_dir=str(store.folder(tmp_path, "logs")),
+        display="none",
+        metadata={"eval": "tau2_retail", "agent": {"name": "bot"}},
+    )
+    [task] = shown(tmp_path, log.location)["tasks"]
+    assert task["outcome"] == "correct"
+    assert task["input"]["text"] == "Hi, my email is someone@example.com."
+    assert task["answer"]["text"] == "I looked you up."
+    steps = task["steps"]
+    # The eval's policy, given to the agent, and not the customer's instructions.
+    assert steps[0]["role"] == "system"
+    assert "customer service agent" in steps[0]["text"]["text"]
+    assert [(s["role"], [c["name"] for c in s.get("tool_calls", [])], s.get("tool")) for s in steps[1:]] == [
+        ("customer", [], None),
+        ("assistant", ["find_user_id_by_email"], None),
+        ("tool", [], "find_user_id_by_email"),
+        ("assistant", [], None),
+    ]
+    assert "###STOP###" not in json.dumps(task)
+    # The eval's database, in the task's store, stays in the log.
+    assert "StoredAgentState" not in json.dumps(task)
+    assert "users" not in {s["text"]["text"] for s in steps if s["text"]}
+
+
+def test_a_log_larger_than_results_reads_is_shown_a_task_at_a_time(repo, gg_login, monkeypatch):
+    log = Path(run(repo))
+    monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1000)
+    assert [t["id"] for t in shown(repo, log.name)["tasks"]] == ["2", "3", "1"]
+    # One task is read without the others, which here can't be read at all.
+    broken = log.with_name("broken-task.eval")
+    with zipfile.ZipFile(log) as old, zipfile.ZipFile(broken, "w") as new:
+        for item in old.infolist():
+            new.writestr(item, b"junk" if item.filename == "samples/2_epoch_1.json" else old.read(item))
+    assert shown(repo, broken.name, "--task", "1")["tasks"][0]["answer"]["text"] == "2"
+    assert "broken-task.eval can't be read as a log." in show(repo, broken.name).output
+
+
+def test_tasks_are_named_as_results_names_them(repo, gg_login):
+    long = "q\t" + "x" * 250
+
+    def rename(log: EvalLog) -> None:
+        assert log.samples
+        sample = next(s for s in log.samples if s.id == 1)
+        sample.id = long
+        log.eval.dataset.sample_ids = [long if i == 1 else i for i in log.eval.dataset.sample_ids or []]
+
+    made = rewritten(Path(run(repo)), "renamed.eval", rename)
+    listed = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).output)
+    [from_results] = [r for r in listed if r["log"] == str(made)]
+    assert [t["id"] for t in shown(repo, made.name)["tasks"]] == [t["id"] for t in from_results["tasks"]]
+    assert long in [t["id"] for t in shown(repo, made.name)["tasks"]]
+    assert shown(repo, made.name, "--task", long)["tasks"][0]["id"] == long
+    # On a terminal, with what could change its display taken out.
+    assert "Task q?xxx" in show(repo, made.name).output
+
+
+def test_each_epoch_is_named_in_a_run_of_more_than_one(repo, gg_login):
+    def twice(log: EvalLog) -> None:
+        assert log.samples
+        log.samples += [s.model_copy(update={"epoch": 2}) for s in log.samples]
+
+    output = show(repo, rewritten(Path(run(repo)), "twice.eval", twice).name).output
+    assert "Task 2, epoch 1: correct" in output
+    assert "Task 2, epoch 2: correct" in output
+
+
+def test_a_log_swapped_for_a_link_after_it_was_checked_isnt_read(repo, gg_login, monkeypatch, tmp_path_factory):
+    log = Path(run(repo))
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "other.eval"
+    shutil.copy(steps_log(repo, log), elsewhere)
+    check = show_module.log_file
+
+    def swapped(repo: Path, given: str) -> Path:
+        file = check(repo, given)
+        file.unlink()
+        file.symlink_to(elsewhere)
+        return file
+
+    monkeypatch.setattr(show_module, "log_file", swapped)
+    result = show(repo, log.name)
+    assert result.exit_code == 1
+    assert "The answer matches." not in result.output
+
+
+def test_a_file_swapped_as_it_is_opened_isnt_read(tmp_path, monkeypatch):
+    file, other = tmp_path / "a.eval", tmp_path / "b.eval"
+    file.write_bytes(b"checked")
+    other.write_bytes(b"swapped")
+    with store.open_file(file) as f:
+        assert f.read() == b"checked"
+    opened = os.open
+
+    def swapping(path, *args, **kwargs):
+        os.replace(other, file)
+        return opened(path, *args, **kwargs)
+
+    monkeypatch.setattr(store.os, "open", swapping)
+    with pytest.raises(OSError):
+        store.open_file(file)
+    monkeypatch.undo()
+    link = tmp_path / "link.eval"
+    link.symlink_to(file)
+    with pytest.raises(OSError):
+        store.open_file(link)
+
+
+def test_a_logs_name_is_shown_without_what_could_change_a_terminal(repo, gg_login):
+    run(repo)
+    (repo / ".gg-eval/logs/bad\x1b[2J.eval").write_bytes(b"not a zip")
+    result = show(repo, "bad\x1b[2J.eval")
+    assert result.exit_code == 1
+    assert "\x1b" not in result.output
+    assert "bad?[2J.eval can't be read as a log." in result.output
+
+
+def test_an_agent_named_otherwise_than_gg_eval_names_it(repo, gg_login):
+    def unnamed(log: EvalLog) -> None:
+        assert log.eval.metadata
+        log.eval.metadata["agent"] = "bot"
+
+    found = shown(repo, rewritten(Path(run(repo)), "unnamed.eval", unnamed).name)
+    assert (found["agent"], len(found["tasks"])) == (None, 3)
+
+
+def test_a_tasks_models_are_capped(repo, gg_login):
+    def many(log: EvalLog) -> None:
+        assert log.samples
+        for s in log.samples:
+            s.model_usage = {f"provider/{n}-" + "m" * 300: ModelUsage(total_tokens=n) for n in range(30)}
+
+    tokens = shown(repo, rewritten(Path(run(repo)), "many.eval", many).name)["tasks"][0]["tokens"]
+    assert len(tokens) == show_module.MOST_MODELS
+    assert all(len(name) <= show_module.MOST_NAME for name in tokens)
+
+
+def test_a_task_larger_than_any_is_not_read(repo, gg_login, monkeypatch):
+    log = run(repo)
+    monkeypatch.setattr(show_module, "MOST_TASK_BYTES", 100)
+    assert "can't be read as a log." in show(repo, log).output

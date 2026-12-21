@@ -61,7 +61,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
         </summary>
         <Facts result={result} />
       </details>
-      {repo && <RunTasks result={result} repo={repo} />}
+      {repo && <RunTasks key={result.log} result={result} repo={repo} />}
     </div>
   );
 }

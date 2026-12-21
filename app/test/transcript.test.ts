@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { folderButton, roleName, sameTask, scrolls, tokensLine } from '../src/renderer/transcript';
+import {
+  folderButton,
+  keyOf,
+  type Reads,
+  readOf,
+  readsToStart,
+  retried,
+  roleName,
+  sameTask,
+  scrolls,
+  tokensLine,
+} from '../src/renderer/transcript';
+import type { RunTranscript, TaskTranscript } from '../src/shared/api';
 
 describe('the transcript helpers', () => {
   it("name the button after each system's file manager", () => {
@@ -13,12 +25,9 @@ describe('the transcript helpers', () => {
   });
 
   it('name who said each message', () => {
-    expect(['system', 'user', 'assistant', 'tool'].map((r) => roleName(r as never))).toEqual([
-      'System',
-      'User',
-      'Agent',
-      'Tool',
-    ]);
+    expect(
+      ['system', 'user', 'customer', 'assistant', 'tool'].map((r) => roleName(r as never)),
+    ).toEqual(['System', 'User', 'Customer', 'Agent', 'Tool']);
   });
 
   it('match a task by its id and epoch, the first when there is one', () => {
@@ -35,5 +44,69 @@ describe('the transcript helpers', () => {
     expect(scrolls('short')).toBe(false);
     expect(scrolls('x'.repeat(1201))).toBe(true);
     expect(scrolls('x\n'.repeat(15))).toBe(true);
+  });
+});
+
+describe("reading a run's log", () => {
+  const task = (id: string, leftOut: boolean): TaskTranscript => ({
+    id,
+    epoch: 1,
+    outcome: 'correct',
+    leftOut,
+    input: null,
+    answer: null,
+    target: null,
+    score: null,
+    error: null,
+    tokens: [],
+    steps: [],
+    stepsCut: false,
+  });
+  const run: RunTranscript = {
+    log: '/r/.gg-eval/logs/a.eval',
+    evalId: 'simpleqa_verified',
+    agent: 'bot',
+    tasks: [task('1', false), task('9', true)],
+  };
+  const read = { ok: true as const, value: run };
+  const failed = { ok: false as const, reason: 'busy' as const, error: 'Busy.' };
+  const one = keyOf({ id: '1', epoch: 1 });
+  const nine = keyOf({ id: '9', epoch: null });
+
+  it('reads the run once a row opens, and nothing while none is open', () => {
+    expect(readsToStart({ run: null, alone: {} }, [])).toEqual({ run: false, alone: [] });
+    expect(readsToStart({ run: null, alone: {} }, [one])).toEqual({ run: true, alone: [] });
+    expect(readsToStart({ run: 'loading', alone: {} }, [one, nine])).toEqual({
+      run: false,
+      alone: [],
+    });
+  });
+
+  it('reads a task left out of the run once the run is read, if its row opened first', () => {
+    expect(readsToStart({ run: read, alone: {} }, [nine, one])).toEqual({
+      run: false,
+      alone: [nine],
+    });
+    expect(readsToStart({ run: read, alone: { [nine]: 'loading' } }, [nine])).toEqual({
+      run: false,
+      alone: [],
+    });
+  });
+
+  it('reads again what failed only when asked to', () => {
+    const reads: Reads = { run: failed, alone: {} };
+    expect(readsToStart(reads, [one])).toEqual({ run: false, alone: [] });
+    expect(readsToStart(retried(reads, one), [one])).toEqual({ run: true, alone: [] });
+    const alone: Reads = { run: read, alone: { [nine]: failed } };
+    expect(readsToStart(alone, [nine]).alone).toEqual([]);
+    expect(readsToStart(retried(alone, nine), [nine]).alone).toEqual([nine]);
+    // What was read is kept.
+    expect(retried({ run: read, alone: {} }, one).run).toBe(read);
+  });
+
+  it('shows a task left out of the run from its own read', () => {
+    const alone = { ok: true as const, value: { ...run, tasks: [task('9', false)] } };
+    expect(readOf({ run: read, alone: { [nine]: alone } }, nine)).toBe(alone);
+    expect(readOf({ run: read, alone: {} }, one)).toBe(read);
   });
 });

@@ -279,10 +279,12 @@ export function parseRun(doc: unknown, at = ''): RunResult {
 export const parseResults = (doc: unknown): RunResult[] =>
   list((v, at) => parseRun(v, at))(doc, 'results');
 
-// As the engine cuts them: a text at most this long, and a task at most this many messages.
+// As the engine cuts them: a text at most this long, a task at most this many messages, and the models whose tokens
+// it counts at most this many.
 const MAX_LOG_TEXT = 20_000;
 const MAX_STEPS = 500;
 const MAX_NAME = 200;
+const MAX_MODELS = 20;
 
 function logText(v: unknown, at: string): LogText {
   const o = object(v, at);
@@ -343,6 +345,8 @@ function transcript(v: unknown, at: string): TaskTranscript {
   }
   const score = o.score === null || o.score === undefined ? null : object(o.score, `${at}.score`);
   const tokens = object(o.tokens, `${at}.tokens`);
+  if (Object.keys(tokens).length > MAX_MODELS)
+    fail(`${at}.tokens`, `at most ${String(MAX_MODELS)} models`);
   if (Array.isArray(o.steps) && o.steps.length > MAX_STEPS)
     fail(`${at}.steps`, `at most ${String(MAX_STEPS)} messages`);
   if (typeof o.steps_cut !== 'boolean') fail(`${at}.steps_cut`, 'true or false');

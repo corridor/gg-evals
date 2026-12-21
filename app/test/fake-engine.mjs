@@ -749,6 +749,12 @@ async function run() {
 // unless one is asked for alone, as the engine does for a run too large to send at once.
 async function show() {
   await sleep(Number(env.FAKE_SHOW_DELAY_MS ?? 300));
+  // Fails the first time, when it has a file to say that it has: the app's row offers to try again.
+  if (env.FAKE_SHOW_FAIL_ONCE && !fs.existsSync(env.FAKE_SHOW_FAIL_ONCE)) {
+    fs.writeFileSync(env.FAKE_SHOW_FAIL_ONCE, '');
+    process.stderr.write("The run's log is busy. Try again.\n");
+    process.exit(1);
+  }
   const log = positional[0];
   const r = [...state().runs, ...history].find((x) => x.log === log);
   if (!r) {
@@ -796,7 +802,7 @@ async function show() {
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
         steps: [
           {
-            role: 'user',
+            role: r.eval.startsWith('tau2_') ? 'customer' : 'user',
             text: text(`In what year did the made-up town of Example open its first library?`),
           },
           {

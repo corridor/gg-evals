@@ -1,18 +1,22 @@
-import { useState } from 'react';
-import type {
-  LogText,
-  Outcome,
-  RunResult,
-  RunTranscript,
-  TaskOutcome,
-  TaskTranscript,
-} from '../shared/api';
+import { useEffect, useState } from 'react';
+import type { LogText, RunResult, RunTranscript, TaskOutcome, TaskTranscript } from '../shared/api';
 import { outcomeName } from './history';
 import { ChevronIcon } from './icons';
-import { FIRST_TASKS, roleName, sameTask, scrolls, taskKeyOf, tokensLine } from './transcript';
+import {
+  FIRST_TASKS,
+  keyOf,
+  type Loaded,
+  type Reads,
+  readOf,
+  readsToStart,
+  retried,
+  roleName,
+  sameTask,
+  scrolls,
+  taskKeyOf,
+  tokensLine,
+} from './transcript';
 import { api, Failure, formatCount } from './ui';
-
-type Loaded<T> = Outcome<T> | 'loading';
 
 /**
  * Each task of a run, opening to what it asked, what the agent answered and how it was graded, read from the run's
@@ -20,28 +24,35 @@ type Loaded<T> = Outcome<T> | 'loading';
  */
 export function RunTasks({ result, repo }: { result: RunResult; repo: string }) {
   const tasks = result.tasks ?? [];
+  const log = result.log;
   const [all, setAll] = useState(false);
-  const [run, setRun] = useState<Loaded<RunTranscript> | null>(null);
-  // Tasks the run had too much to send with the others, each read alone.
-  const [alone, setAlone] = useState<Record<string, Loaded<RunTranscript>>>({});
-  if (tasks.length === 0) return null;
+  const [reads, setReads] = useState<Reads>({ run: null, alone: {} });
+  // The rows that are open, which are the only ones whose tasks are in the page.
+  const [open, setOpen] = useState<string[]>([]);
 
-  const keyOf = (t: Pick<TaskOutcome, 'id' | 'epoch'>) => `${t.id}\u0000${String(t.epoch ?? 1)}`;
-  const opened = (t: TaskOutcome) => {
-    if (run === null) {
-      setRun('loading');
-      void api.showRun(repo, result.log, null).then(setRun);
-      return;
-    }
-    const found = run !== 'loading' && run.ok ? run.value.tasks.find((x) => sameTask(x, t)) : null;
-    if (found?.leftOut && alone[keyOf(t)] === undefined) {
-      setAlone((a) => ({ ...a, [keyOf(t)]: 'loading' }));
-      void api.showRun(repo, result.log, taskKeyOf(t)).then((outcome) => {
-        setAlone((a) => ({ ...a, [keyOf(t)]: outcome }));
+  useEffect(() => {
+    const start = readsToStart(reads, open);
+    if (start.run) {
+      setReads((r) => ({ ...r, run: 'loading' }));
+      void api.showRun(repo, log, null).then((outcome) => {
+        setReads((r) => ({ ...r, run: outcome }));
       });
     }
-  };
+    for (const k of start.alone) {
+      const t = tasks.find((x) => keyOf(x) === k);
+      if (!t) continue;
+      setReads((r) => ({ ...r, alone: { ...r.alone, [k]: 'loading' } }));
+      void api.showRun(repo, log, taskKeyOf(t)).then((outcome) => {
+        setReads((r) => ({ ...r, alone: { ...r.alone, [k]: outcome } }));
+      });
+    }
+  }, [reads, open, repo, log, tasks]);
+
+  if (tasks.length === 0) return null;
   const shown = all ? tasks : tasks.slice(0, FIRST_TASKS);
+  const again = (k: string) => {
+    setReads((r) => retried(r, k));
+  };
 
   return (
     <section className="run-tasks" aria-labelledby="run-tasks-title">
@@ -49,24 +60,40 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
         Tasks
       </h2>
       <ul className="task-rows">
-        {shown.map((t) => (
-          <li key={keyOf(t)} className="task-item">
-            <details
-              className="task-row"
-              onToggle={(e) => {
-                if (e.currentTarget.open) opened(t);
-              }}
-            >
-              <summary>
-                <code className="task-id">{t.id}</code>
-                {t.epoch !== null && <span className="muted">epoch {t.epoch}</span>}
-                <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
-                <ChevronIcon />
-              </summary>
-              <TaskBody task={t} run={alone[keyOf(t)] ?? run} />
-            </details>
-          </li>
-        ))}
+        {shown.map((t) => {
+          const k = keyOf(t);
+          return (
+            <li key={k} className="task-item">
+              <details
+                className="task-row"
+                onToggle={(e) => {
+                  const isOpen = e.currentTarget.open;
+                  setOpen((o) =>
+                    isOpen ? (o.includes(k) ? o : [...o, k]) : o.filter((x) => x !== k),
+                  );
+                  // Opened again after a read that failed, it is read again.
+                  if (isOpen) again(k);
+                }}
+              >
+                <summary>
+                  <code className="task-id">{t.id}</code>
+                  {t.epoch !== null && <span className="muted">epoch {t.epoch}</span>}
+                  <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
+                  <ChevronIcon />
+                </summary>
+                {open.includes(k) && (
+                  <TaskBody
+                    task={t}
+                    read={readOf(reads, k)}
+                    onRetry={() => {
+                      again(k);
+                    }}
+                  />
+                )}
+              </details>
+            </li>
+          );
+        })}
       </ul>
       {tasks.length > FIRST_TASKS && (
         <button
@@ -74,6 +101,10 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
           className="text-button task-rows-more"
           aria-expanded={all}
           onClick={() => {
+            if (all) {
+              const first = new Set(tasks.slice(0, FIRST_TASKS).map(keyOf));
+              setOpen((o) => o.filter((k) => first.has(k)));
+            }
             setAll(!all);
           }}
         >
@@ -84,20 +115,32 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
   );
 }
 
-function TaskBody({ task, run }: { task: TaskOutcome; run: Loaded<RunTranscript> | null }) {
-  if (run === null || run === 'loading')
+/** A task's row, opened: its read, how that went, or the task. Exported for the tests. */
+export function TaskBody({
+  task,
+  read,
+  onRetry,
+}: {
+  task: TaskOutcome;
+  read: Loaded<RunTranscript> | null;
+  onRetry: () => void;
+}) {
+  if (read === null || read === 'loading')
     return (
       <p className="task-body muted" role="status">
         Reading the run&apos;s log…
       </p>
     );
-  if (!run.ok)
+  if (!read.ok)
     return (
       <div className="task-body">
-        <Failure outcome={run} />
+        <Failure outcome={read} />
+        <button type="button" className="pill" onClick={onRetry}>
+          Try again
+        </button>
       </div>
     );
-  const t = run.value.tasks.find((x) => sameTask(x, task));
+  const t = read.value.tasks.find((x) => sameTask(x, task));
   if (!t) return <p className="task-body muted">The run&apos;s log doesn&apos;t have this task.</p>;
   if (t.leftOut)
     return (
@@ -116,15 +159,19 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
       <dl className="facts task-facts">
         <dt>Question</dt>
         <dd>
-          <Plain text={t.input} none="The log has no question." />
+          <Plain text={t.input} label={`Question, task ${t.id}`} none="The log has no question." />
         </dd>
         <dt>Agent&apos;s answer</dt>
         <dd>
-          <Plain text={t.answer} none="No answer." />
+          <Plain text={t.answer} label={`Agent's answer, task ${t.id}`} none="No answer." />
         </dd>
         <dt>Expected</dt>
         <dd>
-          <Plain text={t.target} none="The log has no expected answer." />
+          <Plain
+            text={t.target}
+            label={`Expected answer, task ${t.id}`}
+            none="The log has no expected answer."
+          />
         </dd>
         <dt>Grade</dt>
         <dd>
@@ -134,7 +181,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           <>
             <dt>Grader&apos;s reason</dt>
             <dd>
-              <Plain text={t.score.explanation} />
+              <Plain text={t.score.explanation} label={`Grader's reason, task ${t.id}`} />
             </dd>
           </>
         )}
@@ -142,7 +189,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           <>
             <dt>Error</dt>
             <dd>
-              <Plain text={t.error} />
+              <Plain text={t.error} label={`Error, task ${t.id}`} />
             </dd>
           </>
         )}
@@ -168,20 +215,30 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                   {roleName(s.role)}
                   {s.tool && <code> {s.tool}</code>}
                 </p>
-                {s.text && s.text.text.trim() !== '' && <Plain text={s.text} />}
+                {s.text && s.text.text.trim() !== '' && (
+                  <Plain
+                    text={s.text}
+                    label={`Step ${String(i + 1)}, ${roleName(s.role)}, task ${t.id}`}
+                  />
+                )}
                 {s.toolCalls.map((c, j) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: the calls never change order.
                   <div key={j} className="tool-call">
                     <p className="log-step-who">
                       Calls <code>{c.name}</code>
                     </p>
-                    {c.arguments && <Plain text={c.arguments} />}
+                    {c.arguments && (
+                      <Plain
+                        text={c.arguments}
+                        label={`Step ${String(i + 1)}, arguments of ${c.name}, task ${t.id}`}
+                      />
+                    )}
                   </div>
                 ))}
                 {s.error && (
                   <div className="tool-error">
                     <p className="log-step-who">Failed</p>
-                    <Plain text={s.error} />
+                    <Plain text={s.error} label={`Step ${String(i + 1)}, error, task ${t.id}`} />
                   </div>
                 )}
               </li>
@@ -199,7 +256,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
 }
 
 /** Text from the log, as it is: never markup, and links aren't made clickable. Long text scrolls in its box. */
-function Plain({ text, none }: { text: LogText | null; none?: string }) {
+function Plain({ text, label, none }: { text: LogText | null; label: string; none?: string }) {
   if (text === null || text.text.trim() === '') return <span className="muted">{none ?? ''}</span>;
   const pre = <pre className="plain log-text">{text.text}</pre>;
   return (
@@ -207,7 +264,7 @@ function Plain({ text, none }: { text: LogText | null; none?: string }) {
       {scrolls(text.text) ? (
         // A box that scrolls takes the keyboard's focus, so that it can be scrolled without a mouse.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to be reachable by keyboard.
-        <section className="log-box" aria-label="Text from the log" tabIndex={0}>
+        <section className="log-box" aria-label={label} tabIndex={0}>
           {pre}
         </section>
       ) : (

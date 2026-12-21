@@ -1,22 +1,26 @@
 """A run's tasks as its log has them: the question, the agent's answer, the grade, and the messages in between.
 
 Only the tasks' messages, scores, output, error and token counts are read out of the log. Its events and the calls
-to models, which carry each request as it was sent, stay in it.
+to models, which carry each request as it was sent, stay in it, as does the rest of each task's store.
 """
 
 import json
-from contextlib import suppress
+import zipfile
+import zlib
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from inspect_ai.event import ModelEvent
 from inspect_ai.log import EvalLog, EvalSample
-from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, Content
+from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ChatMessageUser, Content
 from inspect_ai.scorer import Score
+from pydantic import TypeAdapter
 
 from gg_eval import store
 from gg_eval.catalog import load_catalog
-from gg_eval.run import TASKS, _plain_text, _read, _Tally
+from gg_eval.run import MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
 """Characters of any one text, such as an answer or a message, past which the rest is cut."""
@@ -26,6 +30,15 @@ MOST_TASK_CHARS = 1_000_000
 MOST_CHARS = 4_000_000
 """About as much as the tasks of a run take together, past which the rest are listed without what they said."""
 MOST_NAME = 200
+MOST_MODELS = 20
+MOST_TASK_BYTES = MOST_LOG_BYTES
+"""One task's part of a log, unpacked. A tau2-bench task's is about 18 MB, most of it the eval's database."""
+
+# What is read of each task. The rest, its events and its store most of all, is left in the log.
+_KEPT = ("id", "epoch", "input", "target", "messages", "output", "scores", "error", "model_usage", "attachments")
+_MESSAGES = TypeAdapter(list[ChatMessage])
+
+type Key = tuple[str, int]
 
 
 class ShowError(Exception):
@@ -38,7 +51,8 @@ def log_file(repo: Path, log: str) -> Path:
     file = Path(log) if Path(log).is_absolute() else folder / log
     not_a_run = ShowError(f"{_plain_text(log, lines=False)[:300]} isn't the log of a run in this repository.")
     # A repository from someone else could have a link here, to have gg-eval read somewhere else.
-    if (repo / store.FOLDER).is_symlink() or folder.is_symlink() or not folder.is_dir():
+    # Nor a `..`, which the system takes, after a link, as the link's target's parent.
+    if (repo / store.FOLDER).is_symlink() or folder.is_symlink() or not folder.is_dir() or ".." in file.parts:
         raise not_a_run
     try:
         inside = file.parent.resolve() == folder.resolve()
@@ -50,61 +64,168 @@ def log_file(repo: Path, log: str) -> Path:
 
 
 def show(repo: Path, log: str, task: str | None = None, epoch: int | None = None) -> dict:
-    """The run's tasks, each with what it said, or only the one task asked for, in each of its epochs or in one."""
-    file = log_file(repo, log)
-    read: EvalLog | None = None
-    # A log can be from another version of Inspect, cut short, or not a log at all.
-    with suppress(Exception):
-        read = _read(file, resolve_attachments=True, exclude_fields={"store"})
-    if read is None:
-        raise ShowError(f"{file.name} can't be read as a log.")
-    said = read.eval.metadata or {}
-    eval_id = str(said.get("eval") or read.eval.task.rpartition("/")[2])
-    agent = (said.get("agent") or {}).get("name")
-    if eval_id not in TASKS or not any(e.id == eval_id for e in load_catalog()):
-        raise ShowError(f"{file.name} isn't a run of an eval that gg-eval has.")
-    runner = TASKS[eval_id]
+    """The run's tasks, each with what it said, or only the one task asked for, in each of its epochs or in one.
 
-    samples = [s for s in read.samples or [] if _wanted(s, task, epoch)]
-    if task is not None and not samples:
+    The log is read a task at a time, so that a run of many large tasks takes about one task's memory.
+    """
+    file = log_file(repo, log)
+    name = _plain_text(file.name, lines=False)
+    try:
+        with _opened(file) as (header, keys, read):
+            return _show(file, header, keys, read, task, epoch)
+    except ShowError:
+        raise
+    # A log can be from another version of Inspect, cut short, or not a log at all.
+    except Exception:
+        raise ShowError(f"{name} can't be read as a log.") from None
+
+
+def _show(
+    file: Path,
+    header: EvalLog,
+    keys: list[Key],
+    read: Callable[[Key], dict],
+    task: str | None,
+    epoch: int | None,
+) -> dict:
+    said = header.eval.metadata or {}
+    eval_id = str(said.get("eval") or header.eval.task.rpartition("/")[2])
+    agent = said.get("agent")
+    agent_name = agent.get("name") if isinstance(agent, dict) else None
+    if eval_id not in TASKS or not any(e.id == eval_id for e in load_catalog()):
+        raise ShowError(f"{_plain_text(file.name, lines=False)} isn't a run of an eval that gg-eval has.")
+    runner = TASKS[eval_id]
+    wanted = [(i, e) for i, e in keys if (task is None or i == task) and (epoch is None or e == epoch)]
+    if task is not None and not wanted:
         which = f" in epoch {epoch}" if epoch is not None else ""
         raise ShowError(f"The run has no task {_plain_text(task, lines=False)[:MOST_NAME]}{which}.")
-    tally = _Tally(runner)
-    for s in samples:
-        calls = [e for e in s.events if isinstance(e, ModelEvent) and e.role == "user"] if runner.customer else []
-        tally.add(s, calls[-1] if calls else None)
-    place = {str(id_): n for n, id_ in enumerate(read.eval.dataset.sample_ids or [])}
-    samples.sort(key=lambda s: (s.epoch, place.get(str(s.id), len(place)), str(s.id)))
+    place = {str(id_): n for n, id_ in enumerate(header.eval.dataset.sample_ids or [])}
+    wanted.sort(key=lambda k: (k[1], place.get(k[0], len(place)), k[0]))
+    # tau2-bench's customer is the conversation that Inspect keeps as the task's; the agent's is in the store.
+    conversation = f"StoredAgentState:{eval_id.removeprefix('tau2_').capitalize()}Agent:messages"
 
     left = MOST_CHARS if task is None else MOST_TASK_CHARS
     tasks = []
-    for s in samples:
-        outcome = tally.ended[s.id, s.epoch].outcome
-        about = {"id": _name(str(s.id)), "epoch": s.epoch, "outcome": outcome}
+    for key in wanted:
+        s, customer, messages = _sample(read(key), conversation if runner.customer else None)
+        tally = _Tally(runner)
+        tally.add(s, customer)
+        about = {"id": key[0], "epoch": key[1], "outcome": tally.ended[s.id, s.epoch].outcome}
         if left <= 0:
             tasks.append({**about, "left_out": True})
             continue
-        shown = {**about, **_task(s, min(left, MOST_TASK_CHARS)), "left_out": False}
+        shown = {**about, **_task(s, messages, runner.customer, min(left, MOST_TASK_CHARS)), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
         "log": str(file),
         "eval": eval_id,
-        "agent": _name(agent) if isinstance(agent, str) else None,
+        "agent": _name(agent_name) if isinstance(agent_name, str) else None,
         "tasks": tasks,
     }
 
 
-def _wanted(s: EvalSample, task: str | None, epoch: int | None) -> bool:
-    return (task is None or str(s.id) == task) and (epoch is None or s.epoch == epoch)
+@contextmanager
+def _opened(file: Path) -> Generator[tuple[EvalLog, list[Key], Callable[[Key], dict]]]:
+    """The log's header, its tasks' ids and epochs, and a way to read each task, one at a time."""
+    from inspect_ai._util.constants import get_deserializing_context
+    from inspect_ai.log._recorders.eval import _read_header, _sample_key
+
+    with store.open_file(file) as f:
+        if file.suffix == ".eval":
+            # With the zip reader that `results` measures logs with, on the file that was checked.
+            with zipfile.ZipFile(f) as parts:
+                members = {}
+                for name in parts.namelist():
+                    if (k := _sample_key(name)) is not None:
+                        members[k.sample_id, k.epoch] = name
+
+                def read(k: Key) -> dict:
+                    return json.loads(_unpacked(parts, members[k]))
+
+                yield _read_header(parts, str(file)), list(members), read
+            return
+        data = f.read(MOST_LOG_BYTES + 1)
+        if len(data) > MOST_LOG_BYTES:
+            raise ShowError(f"{_plain_text(file.name, lines=False)} is larger than any log of a run.")
+        whole = json.loads(data)
+        samples = {(str(s["id"]), int(s["epoch"])): s for s in whole.pop("samples", None) or []}
+        whole.pop("reductions", None)
+        yield EvalLog.model_validate(whole, context=get_deserializing_context()), list(samples), samples.__getitem__
 
 
-def _task(s: EvalSample, budget: int) -> dict:
+def _unpacked(parts: zipfile.ZipFile, member: str) -> bytearray:
+    """A part of the log, unpacked, as Inspect's `read_zip_member_bounded` does it, but into one buffer of the size
+    that the log gives for it, which it can't go past. On macOS, a buffer that grows as it fills leaves memory that
+    the next task's can't use, and a run's tasks would take as much as all of them together.
+    """
+    from inspect_ai._util.compression import PieceDecompressor
+    from inspect_ai._util.zip_common import ZipCompressionMethod
+
+    info = parts.getinfo(member)
+    if info.file_size > MOST_TASK_BYTES or parts.fp is None:
+        raise ValueError(f"{member} is larger than any task's.")
+    out = bytearray(info.file_size)
+    at = 0
+
+    def sink(piece: bytes) -> None:
+        nonlocal at
+        if at + len(piece) > len(out):
+            raise ValueError(f"{member} is larger than the log says.")
+        out[at : at + len(piece)] = piece
+        at += len(piece)
+
+    fp = parts.fp
+    fp.seek(info.header_offset)
+    local = fp.read(30)
+    if len(local) != 30 or local[:4] != b"PK\x03\x04":
+        raise zipfile.BadZipFile(f"Bad local file header for {member}")
+    start = info.header_offset + 30 + int.from_bytes(local[26:28], "little") + int.from_bytes(local[28:30], "little")
+    # Inside the archive, before its list of parts: the sizes it gives can be made up.
+    if start + info.compress_size > parts.start_dir:
+        raise zipfile.BadZipFile(f"Overlapped entries: {member}")
+    fp.seek(start)
+    unpacking = PieceDecompressor(ZipCompressionMethod(info.compress_type), sink)
+    left = info.compress_size
+    while left > 0 and (chunk := fp.read(min(left, 1 << 20))):
+        left -= len(chunk)
+        unpacking.write(chunk)
+    unpacking.finish()
+    if at != info.file_size or zlib.crc32(out) != info.CRC:
+        raise zipfile.BadZipFile(f"Bad size or CRC-32 for {member}")
+    return out
+
+
+def _sample(data: dict, conversation: str | None) -> tuple[EvalSample, ModelEvent | None, list[ChatMessage]]:
+    """A task as far as it is shown, its customer's last call in an eval with one, and the agent's conversation."""
+    from inspect_ai._util.constants import get_deserializing_context
+    from inspect_ai.log import resolve_sample_attachments
+
+    context = get_deserializing_context()
+    s = EvalSample.model_validate({k: data[k] for k in _KEPT if k in data}, context=context)
+    s = resolve_sample_attachments(s, "core")
+    if conversation is None:
+        return s, None, s.messages
+    calls = [e for e in data.get("events") or [] if e.get("event") == "model" and e.get("role") == "user"]
+    customer = ModelEvent.model_validate(calls[-1], context=context) if calls else None
+    stored = (data.get("store") or {}).get(conversation)
+    return s, customer, _MESSAGES.validate_python(stored, context=context) if isinstance(stored, list) else []
+
+
+def _task(s: EvalSample, messages: list[ChatMessage], customer: bool, budget: int) -> dict:
     score = next(iter(s.scores.values()), None) if s.scores else None
-    answer = s.output.completion if s.output.choices else _last_reply(s.messages)
+    if customer:
+        # From the agent's side: the customer's first message, and the agent's last reply to them.
+        asked = [m for m in messages if isinstance(m, ChatMessageUser)]
+        question = _content(asked[0].content) if asked else None
+        answer = _last_reply(messages)
+    else:
+        # An eval of many turns, as BFCL's are, starts with none, and has its first in the messages.
+        question = s.input if isinstance(s.input, str) else _last_question(s.input) or _last_question(messages[:1])
+        answer = s.output.completion if s.output.choices else _last_reply(messages)
     steps, cut = [], False
-    for n, message in enumerate(s.messages):
-        step = _step(message)
+    for n, message in enumerate(messages):
+        step = _step(message, customer)
         size = len(json.dumps(step))
         if n >= MOST_STEPS or size > budget:
             cut = True
@@ -112,7 +233,7 @@ def _task(s: EvalSample, budget: int) -> dict:
         budget -= size
         steps.append(step)
     return {
-        "input": _text(s.input if isinstance(s.input, str) else _last_question(s.input)),
+        "input": _text(question),
         "answer": _text(answer),
         "target": _text(s.target if isinstance(s.target, str) else "\n".join(s.target)),
         "score": _score(score) if score is not None else None,
@@ -147,12 +268,14 @@ def _last_question(messages: list[ChatMessage]) -> str:
 
 
 def _last_reply(messages: list[ChatMessage]) -> str | None:
-    replies = [m for m in messages if m.role == "assistant"]
-    return _content(replies[-1].content) if replies else None
+    replies = [_content(m.content) for m in messages if m.role == "assistant"]
+    said = [r for r in replies if r.strip()]
+    return said[-1] if said else (replies[-1] if replies else None)
 
 
-def _step(message: ChatMessage) -> dict:
-    step: dict[str, Any] = {"role": message.role, "text": _text(_content(message.content))}
+def _step(message: ChatMessage, customer: bool) -> dict:
+    role = "customer" if customer and message.role == "user" else message.role
+    step: dict[str, Any] = {"role": role, "text": _text(_content(message.content))}
     if isinstance(message, ChatMessageAssistant):
         step["tool_calls"] = [
             {"name": _name(call.function), "arguments": _text(json.dumps(call.arguments, ensure_ascii=False))}
@@ -176,8 +299,11 @@ def _score(score: Score) -> dict:
 
 def _tokens(s: EvalSample) -> dict[str, int]:
     """Each model's tokens for the task: those Inspect called itself, and the agent's answer, when it reports them."""
-    tokens = {_name(model): usage.total_tokens for model, usage in s.model_usage.items()}
+    used = {model: usage.total_tokens for model, usage in s.model_usage.items()}
     usage = s.output.usage
-    if usage is not None and s.output.model and s.output.model not in s.model_usage:
-        tokens[_name(s.output.model)] = usage.total_tokens
+    if usage is not None and s.output.model and s.output.model not in used:
+        used[s.output.model] = usage.total_tokens
+    tokens: dict[str, int] = {}
+    for model, total in list(used.items())[:MOST_MODELS]:
+        tokens[_name(model)] = tokens.get(_name(model), 0) + total
     return tokens
