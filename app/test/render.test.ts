@@ -686,6 +686,11 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(menuStart(false, start)).toBeNull();
   });
 
+  it("doesn't wait for gg-login for a run that doesn't need it", () => {
+    // τ²-bench checks the work itself.
+    expect(startEnabled(card({ evalId: 'tau2_retail', running: false, clis: [] }))).toBe(true);
+  });
+
   it('holds Start while gg-login is needed and not ready', () => {
     expect(startEnabled(card({ evalId: 'simpleqa_verified', running: false, clis: [] }))).toBe(
       false,
