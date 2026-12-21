@@ -312,12 +312,18 @@ class ClaudeCodeAgent(BaseModel):
 Agent = Annotated[PythonAgent | LangGraphAgent | ClaudeCodeAgent, Field(discriminator="type")]
 
 
-def cant_take_tools(agent: Agent) -> str | None:
-    """Why an agent can't be handed an eval's own tools, or None if it can."""
+def cant_take_tools(agent: Agent, *, added: bool = False) -> str | None:
+    """Why an agent can't be handed an eval's own tools, or None if it can. With `added`, the eval adds more part-way
+    through a conversation."""
     if isinstance(agent, ClaudeCodeAgent):
         return "A Claude Code agent can't be given an eval's tools."
     if agent.with_tools is None:
         return NEEDS_WITH_TOOLS.format(name=agent.name)
+    if added and isinstance(agent, PythonAgent):
+        return (
+            "This eval adds tools part-way through a conversation, and a `type: python` agent can't take them, since"
+            " its reply function keeps the conversation itself. A LangGraph graph can."
+        )
     return None
 
 

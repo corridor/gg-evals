@@ -99,7 +99,7 @@ def test_a_link_out_of_the_repository_is_not_read(tmp_path):
 def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, gg_login):
     gg_login.answer = lambda spec: answer(
         ("tau2_retail", "It follows a refund policy."),
-        ("bfcl", "It calls tools."),
+        ("agent_bench_os", "It uses a shell."),
         ("simpleqa_verified", "It answers questions."),
     )
     result = gg_eval(repo, "support")
@@ -111,7 +111,7 @@ def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, gg_login):
         "These fit too, but can't be run:\n"
         "  τ²-bench retail: It follows a refund policy. (support needs `with_tools` in gg-eval.yaml: a function that"
         " builds it with an eval's tools)\n"
-        "  BFCL: It calls tools. (gg-eval can't run it yet)\n"
+        "  AgentBench OS: It uses a shell. (gg-eval can't run it yet)\n"
     ) in result.stdout
     assert "Suggested by gg-login/claude-sonnet-5-5, which read shop/bot.py, " in result.stderr
     [run] = gg_login.runs

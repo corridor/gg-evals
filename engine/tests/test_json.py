@@ -69,7 +69,7 @@ def test_catalog_carries_published_scores():
         "also": "F1 55.6, which the paper ranks by",
     }
     assert by_id["tau2_banking"]["published"] == [] and by_id["tau2_banking"]["published_note"] is None
-    assert by_id["bfcl"]["published"] == []
+    assert by_id["agent_bench_os"]["published"] == []
     assert all(e["published_note"] for e in by_id.values() if e["published"])
 
 
@@ -96,7 +96,7 @@ def test_catalog():
     }
     assert by_id["tau2_retail"]["cant_run"] is None
     assert by_id["tau2_retail"]["published_user_model"] == "openai/gpt-4.1-2025-04-14"
-    assert by_id["bfcl"]["cant_run"] == "gg-eval can't run it yet"
+    assert by_id["agent_bench_os"]["cant_run"] == "gg-eval can't run it yet"
 
 
 def test_find(repo):
@@ -113,7 +113,7 @@ def test_find(repo):
 def test_suggest(repo, gg_login):
     said = {
         "profile": "Adds numbers.",
-        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("bfcl", "tau2_retail")],
+        "suggestions": [{"eval": e, "reason": "Fits."} for e in ("agent_bench_os", "tau2_retail")],
     }
     gg_login.answer = lambda spec: json.dumps(
         said | {"suggestions": [*said["suggestions"][:1], {"eval": "simpleqa_verified", "reason": "Fits."}]}
@@ -124,7 +124,12 @@ def test_suggest(repo, gg_login):
         "model": "gg-login/claude-sonnet-5-5",
         "read": ["bot.py"],
         "suggestions": [
-            {"eval": "bfcl", "title": "BFCL", "reason": "Fits.", "cant_run": "gg-eval can't run it yet"},
+            {
+                "eval": "agent_bench_os",
+                "title": "AgentBench OS",
+                "reason": "Fits.",
+                "cant_run": "gg-eval can't run it yet",
+            },
             {"eval": "simpleqa_verified", "title": "SimpleQA Verified", "reason": "Fits.", "cant_run": None},
         ],
     }
@@ -684,7 +689,15 @@ def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
 
 
 def written_log(
-    repo: Path, task: str, model: str, metadata: dict, samples: list[dict], *, epochs: int = 1, **more
+    repo: Path,
+    task: str,
+    model: str,
+    metadata: dict,
+    samples: list[dict],
+    *,
+    epochs: int = 1,
+    scorers: list[str] | None = None,
+    **more,
 ) -> None:
     from inspect_ai.log import EvalLog, write_eval_log
 
@@ -698,6 +711,8 @@ def written_log(
         "config": {"epochs": epochs},
         "dataset": {"sample_ids": sorted({s["id"] for s in samples})},
     }
+    if scorers is not None:
+        spec["scorers"] = [{"name": name} for name in scorers]
     write_eval_log(EvalLog(status="success", eval=spec, samples=samples, **more), str(log))
 
 
@@ -708,6 +723,24 @@ def test_a_task_with_an_error_but_no_message_is_an_error(tmp_path):
     written_log(tmp_path, "simpleqa_verified", "test/m", metadata, [sample | {"error": error}])
     [listed] = printed("results", "--repo", str(tmp_path))
     assert (listed["graded"], listed["errors"]) == (0, ["A task failed without saying why."])
+
+
+def test_tokens_of_a_bfcl_log_without_events(tmp_path):
+    """Read from the task's summary, as for tau2-bench, for an eval that has neither a grader nor a customer."""
+    usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
+    sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
+    metadata = {"agent": {"name": "bot"}}
+    used = [sample | {"model_usage": {"gg-agent/bot": usage}}]
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, used, scorers=["gg_eval/bfcl_checked"])
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert (listed["scores"], listed["agent_tokens"], listed["full_run_tokens"]) == (
+        {"correct": 1, "incorrect": 0},
+        10,
+        8000,
+    )
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample], scorers=["bfcl_checked"])
+    [listed] = printed("results", "--repo", str(tmp_path))
+    assert (listed["agent_tokens"], listed["grader_tokens"], listed["full_run_tokens"]) == (None, None, None)
 
 
 def test_tokens_of_a_tau2_log_without_events(tmp_path):
@@ -763,3 +796,11 @@ def test_the_likely_range_ends_exactly_at_none_and_all():
         assert low == 0.0 and high == pytest.approx(3.8416 / (n + 3.8416))
         low, high = likely(n, n) or (None, None)
         assert high == 1.0 and low == pytest.approx(n / (n + 3.8416))
+
+
+@pytest.mark.parametrize("scorers", [None, ["bfcl_scorer"], ["bfcl_scorer", "bfcl_checked"], ["bfcl_checked", "x"]])
+def test_a_bfcl_log_graded_by_another_scorer_or_more_isnt_listed(tmp_path, scorers):
+    """Its grades are read from the first score, which would be another scorer's."""
+    sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", {"agent": {"name": "bot"}}, [sample], scorers=scorers)
+    assert printed("results", "--repo", str(tmp_path)) == []

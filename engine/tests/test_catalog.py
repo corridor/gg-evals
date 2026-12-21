@@ -150,5 +150,13 @@ def test_published_scores_sit_under_evals_that_exist():
         "tau2_retail",
         "tau2_airline",
         "tau2_telecom",
+        "bfcl_multi_turn",
         "terminal_bench_2_1",
     }
+
+
+def test_every_published_bfcl_score_is_from_the_multi_turn_column_of_one_leaderboard():
+    """Correct over graded is the multi-turn column, its four categories having 200 tasks each."""
+    published = next(e for e in load_catalog() if e.id == "bfcl_multi_turn").published
+    assert published and all("BFCL V4 leaderboard of 2025-12-16" in p.setup for p in published)
+    assert all(str(p.source).endswith("/2025-12-16/score/data_multi_turn.csv") for p in published)

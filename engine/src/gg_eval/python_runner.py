@@ -10,6 +10,7 @@ For a conversation with an eval's tools (kinds `langgraph-tools` and `python-too
 the two sides send each other JSON, one message to a line:
 
     gg-eval to agent: {"type": "start", "system": str, "tools": [{"name", "description", "parameters"}]}
+                      {"type": "tools", "tools": [{"name", "description", "parameters"}]}
                       {"type": "user", "text": str}
                       {"type": "tool_result", "id": str, "content": str}
                       {"type": "end"}
@@ -17,6 +18,12 @@ the two sides send each other JSON, one message to a line:
                       {"type": "reply", "text": str, "usage": dict | None}
                       {"type": "error", "message": str}
                       {"type": "ended"}
+
+`system` is "" for an eval that has no system prompt, such as BFCL multi-turn. "tools" comes only from an eval that
+changes the agent's tools part-way through a conversation, as BFCL multi-turn adds some. It comes just before a "user"
+message, and holds every tool the agent has from then on. A LangGraph agent is built again with them, in the same
+conversation. A plain Python agent's reply function keeps the conversation itself, so it can't be, and gg-eval doesn't
+run such an eval on one.
 
 Once the agent has ended, as after "end", it says "ended" and waits for gg-eval to stop it, with anything it started.
 """
@@ -108,10 +115,11 @@ async def ask_graph(target, question: str):
     return reply_of(state), total(usage.calls)
 
 
-async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool):
+async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool, saver=None):
     """The graph that a graph factory made, ready to invoke.
 
-    With `remember`, it keeps the conversation between invocations, in memory.
+    With `remember`, it keeps the conversation between invocations, in memory: in `saver` if it is given, which a graph
+    built again can carry on from.
     """
     if inspect.isawaitable(graph):
         graph = await graph
@@ -129,7 +137,7 @@ async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool):
         from langgraph.checkpoint.memory import InMemorySaver
 
         # Eval questions don't belong in the database where the agent keeps its real conversations.
-        graph.checkpointer = InMemorySaver()
+        graph.checkpointer = saver or InMemorySaver()
     return graph
 
 
@@ -244,10 +252,13 @@ async def converse(kind: str, entry: str, engine: Engine) -> None:
         make = load(entry)
         async with contextlib.AsyncExitStack() as stack:
             if kind == "langgraph":
-                turn = await graph_turns(stack, make, start, engine)
+                turn, retool = await graph_turns(stack, make, start, engine)
             else:
-                turn = await function_turns(make, start, engine)
-            while (message := await engine.inbox.get())["type"] == "user":
+                turn, retool = await function_turns(make, start, engine)
+            while (message := await engine.inbox.get())["type"] in ("user", "tools"):
+                if message["type"] == "tools":
+                    await retool(message["tools"])
+                    continue
                 text, usage = await turn(message["text"])
                 engine.send({"type": "reply", "text": text, "usage": usage})
     except BaseException:
@@ -274,17 +285,42 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
             args_schema=spec["parameters"],
         )
 
-    graph = make([langchain_tool(spec) for spec in start["tools"]], start["system"])
-    graph = await opened(stack, graph, remember=True)
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    # Where the conversation is kept, which a graph built again with other tools carries on from.
+    saver = InMemorySaver()
+    # The graph built with the tools the agent has now, and what it opened, such as a factory's context.
+    graphs = []
+
+    async def close(*failed) -> bool:
+        # With the error that ended the conversation, if one did, as a factory's context manager would have it.
+        if not graphs:
+            return False
+        return bool(await graphs.pop()[0].__aexit__(*failed))
+
+    stack.push_async_exit(close)
+
+    async def retool(specs: list) -> None:
+        # The graph before is closed first, so that what it held can be opened again by the next.
+        await close(None, None, None)
+        own = contextlib.AsyncExitStack()
+        try:
+            graph = make([langchain_tool(spec) for spec in specs], start["system"])
+            graphs.append((own, await opened(own, graph, remember=True, saver=saver)))
+        except BaseException as e:
+            await own.__aexit__(type(e), e, e.__traceback__)
+            raise
+
+    await retool(start["tools"])
     # One conversation, so one thread, and each turn sends only the customer's new message.
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
     async def turn(text: str):
         usage = usage_counter()
-        state = await graph.ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
+        state = await graphs[-1][1].ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
         return reply_of(state, tools=True), total(usage.calls)
 
-    return turn
+    return turn, retool
 
 
 class Tool:
@@ -330,7 +366,10 @@ async def function_turns(make, start: dict, engine: Engine):
             raise TypeError(f"The agent returned {type(answer).__name__}, not text")
         return answer, None
 
-    return turn
+    async def retool(specs: list) -> None:
+        raise RuntimeError("A plain Python agent can't be given other tools part-way through a conversation.")
+
+    return turn, retool
 
 
 # Agents that start worker processes make Python load this file again in each one.

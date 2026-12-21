@@ -516,6 +516,25 @@ def test_an_agent_that_cant_take_the_tools(repo, started, agent, why):
     assert started == []
 
 
+@pytest.mark.parametrize(
+    ("agent", "args", "why"),
+    [
+        ("claude", [], "hands the agent its own tools. A Claude Code agent can't be given an eval's tools."),
+        ("no-tools", [], "hands the agent its own tools. no-tools needs `with_tools` in gg-eval.yaml"),
+        ("with_tools", ["--grader", "mockllm/model"], "without a grader. Leave out --grader."),
+        ("claude", ["--user-model", "customer/one-turn"], "A Claude Code agent can't be given an eval's tools."),
+    ],
+)
+def test_the_agent_and_grader_are_checked_before_the_customer(repo, monkeypatch, started, agent, args, why):
+    """So that nobody sets up a customer's API key for a run that can't start anyway."""
+    looked_up = []
+    monkeypatch.setattr(run_module, "_check_model", lambda name, does: looked_up.append(name))
+    result = gg_eval(repo, agent, *args)
+    assert result.exit_code == 1 and why in result.output
+    assert "--user-model PROVIDER/MODEL" not in result.output
+    assert looked_up == [] and started == []
+
+
 def test_there_is_no_grader_to_choose(repo):
     result = gg_eval(repo, "with_tools", "--user-model", "customer/one-turn", "--grader", "mockllm/model")
     assert result.exit_code == 1 and "without a grader. Leave out --grader." in result.output

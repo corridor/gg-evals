@@ -258,7 +258,7 @@ def cant_run(e: Eval, agent: Agent | None = None) -> str | None:
         return e.blocked
     if e.id not in TASKS:
         return "gg-eval can't run it yet"
-    if agent is not None and TASKS[e.id].customer and (problem := cant_take_tools(agent)):
+    if agent is not None and TASKS[e.id].tools and (problem := cant_take_tools(agent, added=TASKS[e.id].adds_tools)):
         return problem.rstrip(".")
     return None
 
