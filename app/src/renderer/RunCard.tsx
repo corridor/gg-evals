@@ -8,6 +8,7 @@ import { announcement, fractionDone, type Progress, progressText, STARTING } fro
 import { Filled, Question } from './Question';
 import { RunDetails } from './RunDetails';
 import type { SessionRun } from './recent';
+import { ShareButton } from './ShareDialog';
 import { Tally, Tiles } from './Tiles';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Failure, formatCount, Message } from './ui';
@@ -120,6 +121,9 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             <button type="button" className="pill" onClick={onOther}>
               Other evals
             </button>
+            {result && (run?.repo ?? openRepo) && (
+              <ShareButton result={result} repo={run?.repo ?? openRepo ?? ''} />
+            )}
             {more && (
               <button type="button" className="go" onClick={onMore}>
                 {more === 'all'

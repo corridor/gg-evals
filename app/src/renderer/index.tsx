@@ -13,6 +13,7 @@ import './styles/run.css';
 import './styles/evals.css';
 import './styles/pages.css';
 import './styles/results.css';
+import './styles/share.css';
 import './styles/agents.css';
 import { startTheme } from './theme';
 

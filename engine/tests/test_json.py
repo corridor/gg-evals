@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -170,6 +171,11 @@ def test_run(repo, gg_login, monkeypatch):
         "full_run_tokens": 15000,
         "eval_tasks": 1000,
         "log": result["log"],
+        # As the run's log has them. A made-up eval has no version.
+        "agent_type": "python",
+        "agent_model": None,
+        "eval_version": None,
+        "gg_eval_version": version("gg-eval"),
     }
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
     # By the tasks' own ids, as text, and without an epoch, as the run has one.
@@ -260,7 +266,8 @@ def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_logi
     log.eval.task = "inspect_evals/simpleqa_verified"
     write_eval_log(log, run["log"])
     from_before_results_were_kept(repo)
-    assert printed("results", "--repo", str(repo)) == [run]
+    # Nor which gg-eval ran it.
+    assert printed("results", "--repo", str(repo)) == [{**run, "gg_eval_version": None}]
 
 
 def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login, monkeypatch):
@@ -335,7 +342,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, gg_login, monkeypatch):
     run, kept = kept_result(repo, gg_login, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 2,
+        "format": 3,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -375,7 +382,7 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 3),
+        ("format", 4),
         ("format", True),
         ("tasks", None),
         ("tasks", []),
@@ -402,6 +409,16 @@ def test_a_kept_result_that_cant_be_trusted_is_read_from_its_log(repo, gg_login,
     read = logs_read(monkeypatch)
     assert printed("results", "--repo", str(repo)) == [run]
     assert read == [Path(run["log"]).name]
+
+
+def test_a_result_kept_before_the_versions_were_is_listed_without_them(repo, gg_login, monkeypatch):
+    run, kept = kept_result(repo, gg_login, monkeypatch)
+    data = json.loads(kept.read_text(encoding="utf-8"))
+    new = ("agent_type", "agent_model", "eval_version", "gg_eval_version")
+    kept.write_text(json.dumps({k: v for k, v in data.items() if k not in new} | {"format": 2}), encoding="utf-8")
+    read = logs_read(monkeypatch)
+    assert printed("results", "--repo", str(repo)) == [run | dict.fromkeys(new)]
+    assert read == []
 
 
 def test_a_task_kept_twice_is_read_from_the_log(repo, gg_login, monkeypatch):

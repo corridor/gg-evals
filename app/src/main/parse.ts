@@ -273,6 +273,11 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     evalTasks: count(o.eval_tasks, f('eval_tasks')),
     log: text(o.log, f('log')),
     tasks: taskOutcomes(o.tasks, f('tasks')),
+    // Missing from an older engine.
+    agentType: optionalText(o.agent_type, f('agent_type')),
+    agentModel: optionalText(o.agent_model, f('agent_model')),
+    evalVersion: optionalText(o.eval_version, f('eval_version')),
+    ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
   };
 }
 

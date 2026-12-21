@@ -50,6 +50,10 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
     fullRunTokens: null,
     tasks: null,
     evalTasks: 1000,
+    agentType: null,
+    agentModel: null,
+    evalVersion: null,
+    ggEvalVersion: null,
     log: '/l',
   };
 }

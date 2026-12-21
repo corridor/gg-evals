@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { sharedRun } from '../src/main/share';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
@@ -18,6 +19,8 @@ let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
+let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
+let shareControls: typeof import('../src/renderer/ShareDialog').shareControls;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -29,6 +32,7 @@ beforeAll(async () => {
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
+  ({ ShareDialog, shareControls } = await import('../src/renderer/ShareDialog'));
 });
 
 const tau2: RunResult = {
@@ -53,6 +57,10 @@ const tau2: RunResult = {
   fullRunTokens: 4773522,
   tasks: null,
   evalTasks: 114,
+  agentType: null,
+  agentModel: null,
+  evalVersion: null,
+  ggEvalVersion: null,
   log: '/repo/.gg-eval/logs/x.eval',
 };
 
@@ -950,5 +958,66 @@ describe("a task's row, opened", () => {
       }),
     );
     expect(text(html)).toContain('Customer Hi.');
+  });
+});
+
+describe('sharing a result', () => {
+  it('is offered for a finished run, and not while one runs', () => {
+    const html = renderToStaticMarkup(
+      createElement(RunCard, {
+        run: null,
+        result: tau2,
+        entry,
+        openRepo: '/Users/me/my-repo',
+        onAgain: () => {},
+        onMore: () => {},
+        onOther: () => {},
+      }),
+    );
+    expect(text(html)).toContain('Share…');
+  });
+
+  it('lists what goes in, with the repository left out until it is ticked', () => {
+    const html = renderToStaticMarkup(
+      createElement(ShareDialog, { result: tau2, repo: '/Users/me/my-repo', onClose: () => {} }),
+    );
+    for (const said of [
+      "The eval's name and version",
+      "Each task's id and how it ended",
+      "The repository's name, my-repo",
+      "Never in it: the questions, the agent's answers and steps",
+    ])
+      expect(text(html)).toContain(said);
+    // Off, and held while the first preview is made.
+    expect(html).toMatch(/<input type="checkbox" disabled=""\/>/);
+    expect(html).not.toContain('/Users/me');
+    expect(html).toContain('aria-labelledby="share-title"');
+  });
+
+  it('names the repository in the list as the file would', () => {
+    const odd = '/Users/me/private-client\\public';
+    const html = renderToStaticMarkup(
+      createElement(ShareDialog, { result: tau2, repo: odd, onClose: () => {} }),
+    );
+    const named = sharedRun(tau2, null, null, odd, { repository: true }).repository;
+    expect(named).toBe('public');
+    expect(text(html)).toContain(`The repository's name, ${named ?? ''}`);
+  });
+
+  it('holds the choices and Save while a preview is made or a page saved', () => {
+    const preview = { ok: true as const, value: { token: 't', html: '', fileName: 'x.html' } };
+    expect(shareControls('loading', null)).toEqual({ choose: false, save: false });
+    expect(shareControls(preview, null)).toEqual({ choose: true, save: true });
+    expect(shareControls(preview, 'loading')).toEqual({ choose: false, save: false });
+    // With the new preview made after a save, cancelled or not.
+    expect(shareControls(preview, { ok: true, value: null })).toEqual({ choose: true, save: true });
+    expect(shareControls(preview, { ok: true, value: 'x.html' })).toEqual({
+      choose: true,
+      save: true,
+    });
+    expect(shareControls({ ok: false, reason: 'engine', error: 'x' }, null)).toEqual({
+      choose: true,
+      save: false,
+    });
   });
 });

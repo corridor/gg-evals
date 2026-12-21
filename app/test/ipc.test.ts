@@ -11,6 +11,13 @@ import type { WindowState } from '../src/shared/window';
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
 const shown = vi.hoisted(() => [] as string[]);
+/** Where the Save dialog says to save, or null when the person cancels it; and each time it opened. */
+const saveAs = vi.hoisted(() => ({
+  path: null as string | null,
+  opened: 0,
+  /** While set, the dialog stays open until it settles. */
+  open: null as Promise<void> | null,
+}));
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -20,7 +27,18 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getFocusedWindow: () => null },
   clipboard: { writeText: () => Promise.resolve() },
-  dialog: {},
+  app: { getPath: () => '/nowhere/Downloads' },
+  dialog: {
+    showSaveDialog: async (options: { defaultPath: string }) => {
+      saveAs.opened += 1;
+      expect(options.defaultPath.startsWith('/nowhere/Downloads/')).toBe(true);
+      const chosen = saveAs.path;
+      await saveAs.open;
+      return chosen === null
+        ? { canceled: true, filePath: '' }
+        : { canceled: false, filePath: chosen };
+    },
+  },
   shell: {
     showItemInFolder: (file: string) => {
       shown.push(file);
@@ -374,5 +392,115 @@ describe("a run's log", () => {
     await invoke(CHANNELS.showLog, path.join(dir, 'x.eval'));
     await invoke(CHANNELS.showLog, first.log);
     expect(shown).toEqual([first.log]);
+  });
+});
+
+describe('sharing a run', () => {
+  async function first() {
+    const outcome = await invoke(CHANNELS.results, repo);
+    if (!outcome.ok) throw new Error(outcome.error);
+    const runs = outcome.value as { log: string; agent: string }[];
+    fs.mkdirSync(path.join(repo, '.gg-eval', 'logs'), { recursive: true });
+    for (const r of runs) fs.writeFileSync(r.log, '');
+    const run = runs[0];
+    if (!run) throw new Error('no runs');
+    return run;
+  }
+
+  it("builds the page from the engine's results, with the repository's name only when asked", async () => {
+    const run = await first();
+    const preview = await invoke(CHANNELS.sharePreview, repo, run.log, { repository: false });
+    if (!preview.ok) throw new Error(preview.error);
+    const { html, fileName } = preview.value as { html: string; fileName: string };
+    expect(html.startsWith('<!doctype html>')).toBe(true);
+    expect(html).toContain(`<h1>${run.agent} on `);
+    expect(fileName).toMatch(new RegExp(`^${run.agent}-[a-z0-9_]+-\\d{4}-\\d{2}-\\d{2}\\.html$`));
+    // Nothing of where it ran, or of what the tasks said.
+    expect(html).not.toContain(dir);
+    expect(html).not.toContain('.gg-eval');
+    expect(html).not.toContain('<dt>Repository</dt>');
+    const named = await invoke(CHANNELS.sharePreview, repo, run.log, { repository: true });
+    expect(named.ok && (named.value as { html: string }).html).toContain(
+      '<dt>Repository</dt><dd>repo</dd>',
+    );
+  });
+
+  async function previewed(log: string, repository: boolean) {
+    const preview = await invoke(CHANNELS.sharePreview, repo, log, { repository });
+    if (!preview.ok) throw new Error(preview.error);
+    return preview.value as { token: string; html: string };
+  }
+
+  it('saves the page that was shown, byte for byte, only where the Save dialog says', async () => {
+    const run = await first();
+    const shown = await previewed(run.log, true);
+    // A later preview, and an engine that no longer answers, change nothing: Save reads nothing again.
+    await previewed(run.log, false);
+    env = { ...env, FAKE_ENGINE_MODE: 'fail' };
+    const file = path.join(dir, 'shared.html');
+    saveAs.path = file;
+    expect(await invoke(CHANNELS.shareSave, shown.token)).toEqual({
+      ok: true,
+      value: 'shared.html',
+    });
+    expect(fs.readFileSync(file, 'utf8')).toBe(shown.html);
+    expect(shown.html).toContain('<dt>Repository</dt>');
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('spends a token when its Save dialog opens, saved or not', async () => {
+    const run = await first();
+    const { token } = await previewed(run.log, false);
+    saveAs.path = null;
+    expect(await invoke(CHANNELS.shareSave, token)).toEqual({ ok: true, value: null });
+    saveAs.opened = 0;
+    saveAs.path = path.join(dir, 'again.html');
+    expect(await invoke(CHANNELS.shareSave, token)).toMatchObject({ reason: 'invalid' });
+    expect(saveAs.opened).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'again.html'))).toBe(false);
+  });
+
+  it('opens one Save dialog at a time, and a token saves once however it is asked', async () => {
+    const run = await first();
+    const one = await previewed(run.log, false);
+    const two = await previewed(run.log, true);
+    let close = () => {};
+    saveAs.open = new Promise((done) => {
+      close = done;
+    });
+    saveAs.path = path.join(dir, 'one.html');
+    saveAs.opened = 0;
+    const saving = invoke(CHANNELS.shareSave, one.token);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await invoke(CHANNELS.shareSave, two.token)).toMatchObject({ reason: 'busy' });
+    expect(await invoke(CHANNELS.shareSave, one.token)).toMatchObject({ reason: 'busy' });
+    close();
+    saveAs.open = null;
+    expect(await saving).toEqual({ ok: true, value: 'one.html' });
+    expect(saveAs.opened).toBe(1);
+    // The one that waited saves after, and the first can't again.
+    expect(await invoke(CHANNELS.shareSave, one.token)).toMatchObject({ reason: 'invalid' });
+    saveAs.path = path.join(dir, 'two.html');
+    expect(await invoke(CHANNELS.shareSave, two.token)).toEqual({ ok: true, value: 'two.html' });
+    expect(fs.readFileSync(path.join(dir, 'one.html'), 'utf8')).toBe(one.html);
+    expect(fs.readFileSync(path.join(dir, 'two.html'), 'utf8')).toBe(two.html);
+  });
+
+  it("refuses a run it wasn't given, choices it doesn't have, or a token it didn't make, before the Save dialog opens", async () => {
+    const run = await first();
+    saveAs.opened = 0;
+    for (const options of [null, {}, { repository: 'yes' }, { repository: false, path: '/x' }, []])
+      expect(await invoke(CHANNELS.sharePreview, repo, run.log, options)).toMatchObject({
+        reason: 'invalid',
+      });
+    const elsewhere = path.join(repo, '.gg-eval', 'logs', 'made-up.eval');
+    fs.writeFileSync(elsewhere, '');
+    for (const log of [elsewhere, 7, path.join(dir, 'x.eval')])
+      expect(await invoke(CHANNELS.sharePreview, repo, log, { repository: false })).toMatchObject({
+        reason: 'invalid',
+      });
+    for (const token of [null, 7, '', 'x'.repeat(32), '../'.repeat(11), { token: 'x' }])
+      expect(await invoke(CHANNELS.shareSave, token)).toMatchObject({ reason: 'invalid' });
+    expect(saveAs.opened).toBe(0);
   });
 });

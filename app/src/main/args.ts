@@ -3,11 +3,30 @@ import {
   customerModelProblem,
   graderModelProblem,
   MAX_TASKS,
+  type ShareOptions,
   type TaskCount,
   type TaskKey,
 } from '../shared/api';
 
 export class InvalidArgument extends Error {}
+
+/** A preview's token, as the main process made it. */
+export function shareToken(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(value))
+    throw new InvalidArgument('That is not a preview this app made.');
+  return value;
+}
+
+/** What the person chose to put in a shared result: only the known choices, each true or false. */
+export function shareOptions(value: unknown): ShareOptions {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new InvalidArgument('The choices for sharing are missing.');
+  const keys = Object.keys(value);
+  const o = value as Record<string, unknown>;
+  if (keys.length !== 1 || typeof o.repository !== 'boolean')
+    throw new InvalidArgument('The choices for sharing are not the ones the app has.');
+  return { repository: o.repository };
+}
 
 const MAX_NAME = 200;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
