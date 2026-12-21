@@ -167,6 +167,7 @@ export function parseFind(doc: unknown): FindResult {
     found: list(foundAgent)(o.new, 'new'),
     outOfReach: list(outOfReach, true)(o.out_of_reach, 'out_of_reach'),
     problems: textsOrNone(o.problems, 'problems'),
+    skipped: textsOrNone(o.skipped, 'skipped'),
   };
 }
 

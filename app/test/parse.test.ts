@@ -301,7 +301,9 @@ describe('parseFind', () => {
       new: [{ name: 'b', type: 'claude-code', about: 'y' }],
       out_of_reach: [{ file: 'f.py', line: 3, why: 'in a class' }],
       problems: ['p'],
+      skipped: ['icloud'],
     });
+    expect(f.skipped).toEqual(['icloud']);
     expect(f.found[0]?.name).toBe('b');
     expect(f.listed[0]?.about).toBeNull();
     expect(f.outOfReach[0]?.line).toBe(3);
@@ -309,6 +311,7 @@ describe('parseFind', () => {
 
   it('refuses the wrong shape', () => {
     expect(() => parseFind({ listed: 'research' })).toThrow(ShapeError);
+    expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
   });
 });
 

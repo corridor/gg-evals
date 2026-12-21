@@ -27,3 +27,25 @@ def test_arguments_are_taken_as_given(tmp_path, monkeypatch, capsys):
         assert stopped.value.code == 1
         said = capsys.readouterr().err
         assert name in said and "not-to-be-shown" not in said
+
+
+def test_an_unexpected_error_is_one_line(monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise RuntimeError("it broke")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.delenv("GG_EVAL_DEBUG", raising=False)
+    with pytest.raises(SystemExit) as stopped:
+        cli.start()
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err == "Something went wrong: RuntimeError: it broke\n"
+
+
+def test_debug_keeps_the_traceback(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("it broke")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.setenv("GG_EVAL_DEBUG", "1")
+    with pytest.raises(RuntimeError):
+        cli.start()

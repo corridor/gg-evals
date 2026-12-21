@@ -106,6 +106,7 @@ def test_find(repo):
         "new": [{"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
+        "skipped": [],
     }
 
 
