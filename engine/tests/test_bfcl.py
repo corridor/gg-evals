@@ -210,14 +210,19 @@ class Counter(BaseChatModel):
 GRAPH = """
 import json
 import pathlib
+import uuid
 from contextlib import contextmanager
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from counter import Counter
 
 def note(tools, system_prompt):
-    with open("built", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"tools": [t.name for t in tools], "system": system_prompt}) + "\\n")
+    # A file of its own for each build. The tasks' agents build at once, and on Windows, two processes appending to one
+    # file can write at the same place, so that one line is lost.
+    folder = pathlib.Path("built")
+    folder.mkdir(exist_ok=True)
+    built = {"tools": [t.name for t in tools], "system": system_prompt}
+    (folder / f"{uuid.uuid4().hex}.json").write_text(json.dumps(built), encoding="utf-8")
 
 def with_tools(tools, system_prompt, reports=True):
     note(tools, system_prompt)
@@ -350,7 +355,7 @@ def test_an_agent_is_given_the_tools_the_eval_adds_and_keeps_its_conversation(re
     assert by_id == {"multi_turn_miss_func_0": "correct", "multi_turn_base_0": "incorrect"}
     # For the task that holds reset back, built with the tools of the start and again when reset was added, and for
     # the other, once with both. With no system prompt, as the eval has none.
-    built = (repo / "built").read_text(encoding="utf-8").splitlines()
+    built = [file.read_text(encoding="utf-8") for file in (repo / "built").iterdir()]
     assert Counter(built) == Counter(
         json.dumps({"tools": tools, "system": ""}) for tools in (["add"], ["add", "reset"], ["add", "reset"])
     )
