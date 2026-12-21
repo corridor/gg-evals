@@ -179,7 +179,7 @@ describe('a shared result', () => {
       `<meta http-equiv="Content-Security-Policy" content="${SHARE_CSP}">`,
     ]);
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<style>'));
-    expect(html.match(/<script\b[^>]*>/g)).toEqual([
+    expect(html.match(/<script\b[^>]*>/gi)).toEqual([
       '<script type="application/json" id="gg-eval-result">',
     ]);
     for (const loads of ['<link', '<img', '<iframe', 'src=', 'url(', '@import', '@font-face'])
