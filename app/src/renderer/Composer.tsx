@@ -68,6 +68,10 @@ export interface ComposerProps {
   onCanStart?: (start: (() => void) | null) => void;
 }
 
+/** What the menu bar hears: the way to start while the card's Start is enabled, else null. */
+export const menuStart = (canStart: boolean, start: () => void): (() => void) | null =>
+  canStart ? start : null;
+
 /** The question with its blanks, and the card that fills them in and starts the run. */
 export function Composer(props: ComposerProps) {
   const { agents, catalog, choice, onChoice, draft, onDraft, status, running } = props;
@@ -108,9 +112,10 @@ export function Composer(props: ComposerProps) {
   const latest = useRef(start);
   latest.current = start;
   const { onCanStart } = props;
+  // The menu bar's Start is the card's: there exactly when the card's button is enabled.
   useEffect(() => {
-    onCanStart?.(ready ? () => latest.current() : null);
-  }, [ready, onCanStart]);
+    onCanStart?.(menuStart(canStart, () => latest.current()));
+  }, [canStart, onCanStart]);
   useEffect(
     () => () => {
       onCanStart?.(null);

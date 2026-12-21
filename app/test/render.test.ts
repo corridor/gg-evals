@@ -14,6 +14,8 @@ let CompareView: typeof import('../src/renderer/CompareView').CompareView;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 let LoginGuide: typeof import('../src/renderer/LoginGuide').LoginGuide;
+let Composer: typeof import('../src/renderer/Composer').Composer;
+let menuStart: typeof import('../src/renderer/Composer').menuStart;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -21,6 +23,7 @@ beforeAll(async () => {
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
   ({ CompareView } = await import('../src/renderer/CompareView'));
   ({ LoginGuide } = await import('../src/renderer/LoginGuide'));
+  ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
 });
@@ -616,5 +619,82 @@ describe('LoginGuide', () => {
 
   it('says gg-login stopped when it was running earlier', () => {
     expect(text(guide(false, [], { stopped: true }))).toContain('gg-login stopped');
+  });
+});
+
+describe("the Run card's Start and the menu bar's", () => {
+  const qa: CatalogEntry = {
+    ...entry,
+    id: 'simpleqa_verified',
+    title: 'SimpleQA Verified',
+    kind: 'question',
+    publishedGrader: 'openai/gpt-4.1-2025-04-14',
+    publishedUserModel: null,
+  };
+  const status = (running: boolean, clis: string[]) => ({
+    ok: true as const,
+    value: { version: '1', ggLogin: { running, clis, start: 'node x' } },
+  });
+  const card = (o: { evalId: string; running: boolean; clis: string[]; agent?: string | null }) =>
+    renderToStaticMarkup(
+      createElement(Composer, {
+        starting: false,
+        repo: '/repo',
+        recent: ['/repo'],
+        onOpenRepo: () => {},
+        onChooseRepo: () => {},
+        found: null,
+        finding: false,
+        onFindAgain: () => {},
+        onAdd: () => Promise.resolve(null),
+        onAgents: () => {},
+        agents: [
+          { name: 'research', hint: 'python', type: 'python' },
+          { name: 'support', hint: 'python', type: 'python' },
+        ],
+        catalog: { ok: true, value: [entry, qa] },
+        onReloadCatalog: () => {},
+        choice: { agent: o.agent === undefined ? 'support' : o.agent, evalId: o.evalId },
+        onChoice: () => {},
+        draft: { tasks: 5, customers: {}, graders: {} },
+        onDraft: () => {},
+        results: [],
+        suggestions: null,
+        asking: false,
+        onSuggest: () => {},
+        status: status(o.running, o.clis),
+        checking: false,
+        onCheck: () => {},
+        onPoll: () => Promise.resolve(),
+        loginStopped: false,
+        running: false,
+        onShowRunning: () => {},
+        onStart: () => {},
+        onCanStart: () => {},
+      } as never),
+    );
+  const startEnabled = (html: string) => {
+    expect(html).toContain('<button type="submit" class="go"');
+    return !/<button type="submit" class="go" disabled=""/.test(html);
+  };
+
+  it('gives the menu the way to start exactly when the card can start', () => {
+    const start = () => {};
+    expect(menuStart(true, start)).toBe(start);
+    expect(menuStart(false, start)).toBeNull();
+  });
+
+  it('holds Start while gg-login is needed and not ready', () => {
+    expect(startEnabled(card({ evalId: 'simpleqa_verified', running: false, clis: [] }))).toBe(
+      false,
+    );
+    expect(
+      startEnabled(card({ evalId: 'simpleqa_verified', running: true, clis: ['claude'] })),
+    ).toBe(true);
+    expect(
+      startEnabled(
+        card({ evalId: 'simpleqa_verified', running: true, clis: ['claude'], agent: null }),
+      ),
+    ).toBe(false);
   });
 });
