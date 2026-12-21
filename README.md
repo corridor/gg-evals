@@ -2,33 +2,19 @@
 
 Run public benchmarks on your own agents and see how they compare with published results.
 
-gg-eval is a desktop app. You open the folder your agents live in, and it finds them and lists the evals that fit. You pick one and run it on as many tasks as you like. The app shows your score beside the scores others have published for the same eval, and lets you open each task to see what your agent did. It runs on your own computer, with your own Claude Code or Codex subscription or your own API keys.
+gg-eval is a desktop app. Open the folder your agents live in, pick an eval and run it. Your score shows beside the published ones, and you can open each task to see what your agent did. Everything runs on your computer, on your own Claude Code or Codex subscription or your own API keys.
 
 ## Getting the app
 
-Download the build for your system from [GitHub Releases](https://github.com/corridor/gg-evals/releases):
-
-- macOS: a `.dmg`, for Apple silicon or for Intel
-- Windows: a `Setup.exe`
-- Linux: a `.deb`
-
-You need [uv](https://docs.astral.sh/uv/) installed. The app doesn't include it, and says where to get it if it can't find it. The first launch sets up the engine, once.
-
-The builds aren't signed yet, so your system will warn you before it opens one.
-
-- **macOS:** try to open the app once. Then go to System Settings › Privacy & Security, scroll down to the message about gg-eval, click Open Anyway and enter your password. You only need to do this the first time.
-- **Windows:** SmartScreen may say it protected your PC. Click More info, then Run anyway.
+Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases): a `.dmg` for macOS (Apple silicon or Intel), a `Setup.exe` for Windows, or a `.deb` for Linux.
 
 ## Using it
 
-1. Open your project's folder.
-2. gg-eval looks through it for your agents: LangGraph graphs, Deep Agents and Claude Code. It only reads files and never runs your code. Python agents that it can't find go in a `gg-eval.yaml` at the top of the folder, which the app saves your agents to as well. See [Command line](#command-line) for its format.
-3. Pick an eval from the catalog. You can search it and filter it by kind. Each one shows what it tests and the scores published for it.
-4. Choose how many tasks to run: 5, 20, 100 or all of them. A first look runs the same 5 tasks every time, so two agents are compared on the same ones.
-5. Run it. The app shows how many tasks are done and how many were right.
-6. See the score next to the published ones, with the range the score on the whole eval is likely in. A score from 5 tasks is a rough number, and the range says so. Next to each published score is how it was run, since setups differ from yours.
-7. Open each task to see what it asked, what the agent answered, what was expected and how it was graded. For evals where the agent uses tools, you can follow its messages and tool calls.
-8. Compare runs: one agent's runs over time, or two runs side by side, with the tasks where they differ.
+1. Open your project's folder. gg-eval finds the LangGraph graphs, Deep Agents and Claude Code setups in it, without running your code. Other Python agents go in a `gg-eval.yaml` (see [below](#gg-evalyaml)).
+2. Pick an eval and how many tasks to run: 5, 20, 100 or all.
+3. Run it, and see your score next to the published ones, with the range the full eval's score is likely in.
+4. Open a task to see what was asked, what the agent answered and how it was graded.
+5. Compare runs, over time or side by side.
 
 ## The evals
 
@@ -42,59 +28,42 @@ The builds aren't signed yet, so your system will warn you before it opens one.
 | τ-Knowledge banking                                                           | Customer service for a bank, with the policy spread over many documents     |    97 | LangGraph, Deep Agents, Python              | MIT        |
 | BFCL multi-turn                                                               | Requests over several turns to tools that keep state                        |   800 | LangGraph, Deep Agents                      | Apache-2.0 |
 
-Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published scores, but gg-eval can't run them yet.
+Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published scores, but can't be run yet.
 
-An eval runs exactly as published. You can change the agent, and nothing about the eval. What still differs from a published run, such as the grader or the model that plays the customer, is said next to the score. gg-eval only lists an eval after a person has checked that both its code and its data have an open license. The catalog records each license and where it was found. Datasets are never copied into this repository. See [Adding an eval](CONTRIBUTING.md#adding-an-eval). Each eval keeps its own license.
+Evals run exactly as published: only the agent changes. Anything that still differs from a published run, such as the grader, is said next to the score. An eval is only listed once its code and data are checked to have open licenses, and each keeps its own. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).
 
 ## gg-login
 
-Grading, suggestions and Claude Code agents need a model. [gg-login](https://github.com/corridor/gg-login) lets gg-eval use the Claude Code or Codex you are already signed in to, so they run on your own subscription. It runs on your computer, and gg-eval talks to it at `127.0.0.1`.
-
-The app walks you through it when a run needs it. You need Node.js 18 or later, and Claude Code or Codex installed and signed in. Then start gg-login in a terminal and leave it open:
+Grading and Claude Code agents need a model. [gg-login](https://github.com/corridor/gg-login) lets gg-eval use the Claude Code or Codex you're signed in to, on your own subscription. The app tells you when a run needs it and notices when it's running. Start it with Node.js 18 or later:
 
 ```sh
 npx -y github:corridor/gg-login
 ```
 
-The app notices on its own when gg-login is running and which of Claude Code and Codex it found. Evals that check the work themselves, the τ²-bench ones and BFCL multi-turn, don't need it, and a run of one can start without it.
-
-You can use API keys instead:
-
-- For grading, set `OPENAI_API_KEY` and name the grader on the Run screen. To compare with published scores, use the one they used, which the app names for each eval: for SimpleQA Verified and BrowseComp, `openai/gpt-4.1-2025-04-14`. An API key also uses far fewer tokens than Claude Code, which adds its own long prompt to every call: about 25,000 tokens in our first run.
-- For the customer in τ²-bench, name a model you have an API key for. The published results used GPT-4.1. gg-login can't play the customer.
-- Your own agent uses whatever keys and settings its code does. gg-eval runs it with your environment variables.
-
-Claude Code agents always go through gg-login.
+The τ²-bench evals and BFCL multi-turn check the work themselves and don't need it. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
 
 ## Costs and privacy
 
-A run costs what your agent's model, the grader and the simulated customer cost on your subscription or API keys. gg-eval doesn't add to it. After a run it shows the tokens used and about how many the whole eval would take, so you can judge a bigger run before you start it. `type: python` agents don't report theirs yet.
-
-Nothing is sent to Corridor. The app has no analytics and sends nothing itself; it runs the engine on your computer and shows what comes back. The engine downloads an eval's tasks from where the eval is published, and sends your agent's questions to the models you set up. When you ask which evals fit an agent, it sends that agent's file, the files of your repository that it imports and the nearest README, up to about 60,000 characters, to the model you chose, and lists which. Logs and results stay in your repository, in `.gg-eval/`, which git ignores.
+A run costs what your agent, the grader and the customer use on your subscription or keys; the app shows the tokens after each run. Nothing is sent to Corridor and the app has no analytics. Logs and results stay in your repository's `.gg-eval/`, which git ignores.
 
 ## Command line
 
-The app runs the command line in `engine/` to do each step, and you can run it yourself to script them. You need [uv](https://docs.astral.sh/uv/).
+The app runs the command line in `engine/`, and you can run it yourself with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 git clone https://github.com/corridor/gg-evals
 cd gg-evals/engine
-uv run gg-eval catalog
-```
-
-`catalog` lists each eval with how an agent plugs into it and its licenses. A `question` eval asks a question and reads the answer, a `tools` eval hands the agent tools and a policy to follow, and a `container` eval has the agent work on files and a shell inside a container. Some evals carry published scores, each with its source and the date it was read; `catalog --json` lists them.
-
-```sh
-uv run gg-eval find --repo path/to/your/repo      # find agents
+uv run gg-eval catalog                                             # the evals, their licenses and published scores
+uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
 uv run gg-eval suggest research --repo path/to/your/repo           # which evals fit
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
-uv run gg-eval results --repo path/to/your/repo   # runs so far, newest first
-uv run gg-eval show LOG [--task ID]               # what each task asked and how it was graded
-uv run gg-eval status                             # whether gg-login is running
+uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
+uv run gg-eval show LOG [--task ID]                                # what each task asked and how it was graded
+uv run gg-eval status                                              # whether gg-login is running
 ```
 
-`run` does 5 tasks unless you pass `--limit` or `--full`. `status`, `catalog`, `find`, `suggest`, `run`, `results` and `show` each take `--json`, which prints one line of JSON for another program to read; errors stay plain text on standard error. `run` also takes `--progress`, which says how the run is going as each task ends, on standard error. With `--json` as well, standard output is a line of JSON for each event: a `start`, a `task` as each one ends, and last a `result`.
+`run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
 
 ### Finding agents
 
@@ -182,11 +151,11 @@ What differs from the published runs is said next to the score. For τ²-bench, 
 
 ### Logs
 
-Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Inspect](https://inspect.aisi.org.uk/) logs, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them. Each run's result is kept in `.gg-eval/results`, beside its log.
+Logs are [Inspect](https://inspect.aisi.org.uk/) logs in `.gg-eval/logs`, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them too.
 
 ## Building from source and contributing
 
-To run the app from source, package it or point it at another engine, see [app/README.md](app/README.md). For the checks to run before a commit and how to add an eval, see [CONTRIBUTING.md](CONTRIBUTING.md).
+See [app/README.md](app/README.md) for the app and [CONTRIBUTING.md](CONTRIBUTING.md) for checks and adding an eval.
 
 ## License
 
