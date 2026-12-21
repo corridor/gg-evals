@@ -602,8 +602,7 @@ function check(evalId, agent, userModel, grader) {
         `${grader} isn't the name of a model, which is PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.`,
       );
     // gg-login grades unless a grader is named, and runs a Claude Code agent, each with the CLI it needs.
-    const START =
-      'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+    const START = 'npx -y github:corridor/gg-login';
     const connected = () => {
       if (ggLogin() === 'off')
         refuse(
@@ -762,8 +761,7 @@ async function answer() {
             'claude',
             'codex',
           ],
-          start:
-            'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -',
+          start: 'npx -y github:corridor/gg-login',
         },
       });
     case 'catalog':

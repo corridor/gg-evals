@@ -67,7 +67,7 @@ export function LoginGuide({
         talks to it at 127.0.0.1.
       </p>
       <ol className="login-steps">
-        <Step n={1} state={steps.node} title="Node.js 20 or later">
+        <Step n={1} state={steps.node} title="Node.js 18 or later">
           gg-login runs on Node.js. <LinkButton href={NODE_URL}>Get Node.js</LinkButton>
         </Step>
         <Step
