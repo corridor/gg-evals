@@ -52,6 +52,9 @@ MOST_PRINTED_BYTES = 50_000
 
 # Kept in each task's store, which Inspect writes to the log.
 RUNNER = "gg-eval:runner"
+# Each turn's tool calls, as the agent made them, each {"function": name, "arguments": dict}: those that the eval turned
+# down as well, and with arguments that the eval's tools can't change since.
+CALLS = "gg-eval:calls"
 
 
 @dataclass
@@ -170,6 +173,7 @@ class AgentModel(ModelAPI):
                 messages.append({"type": "tools", "tools": specs})
                 runner.tools = specs
             messages.append({"type": "user", "text": "\n\n".join(said)})
+            store().set(CALLS, [*store().get(CALLS, []), []])
         try:
             event = await _apart(self._exchange(runner, messages))
         except TimeoutError:
@@ -180,6 +184,9 @@ class AgentModel(ModelAPI):
         runner.seen = len(input) + 1
         match event.get("type"):
             case "tool_call":
+                *turns, calls = store().get(CALLS, [[]])
+                made = {"function": event["name"], "arguments": json.loads(json.dumps(event["arguments"]))}
+                store().set(CALLS, [*turns, [*calls, made]])
                 return ModelOutput.for_tool_call(
                     self.model_name, event["name"], event["arguments"], tool_call_id=event["id"]
                 )

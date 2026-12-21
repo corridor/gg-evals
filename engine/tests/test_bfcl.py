@@ -37,6 +37,24 @@ class Tally:
         return {"count": self.count}
 
 
+class Notes:
+    """Made up for these tests, as BFCL's TwitterAPI is: it keeps the tags it is given, and adds to them in place."""
+
+    def __init__(self):
+        self.notes = {}
+
+    def _load_scenario(self, config, long_context=False):
+        self.notes = {}
+
+    def write(self, title: str, tags: list[str] = []) -> dict:  # noqa: B006, as TwitterAPI's post_tweet has it.
+        self.notes[title] = tags
+        return {"title": title}
+
+    def tag(self, title: str, tag: str) -> dict:
+        self.notes[title].append(tag)
+        return {"status": "Tagged"}
+
+
 def doc(name: str, description: str, properties: dict | None = None) -> dict:
     """A function's doc, as BFCL gives it."""
     return {
@@ -48,6 +66,19 @@ def doc(name: str, description: str, properties: dict | None = None) -> dict:
 
 ADD = doc("add", "Adds to the count.", {"amount": {"type": "integer", "description": "How much to add."}})
 RESET = doc("reset", "Sets the count to zero.")
+WRITE = doc(
+    "write",
+    "Writes a note.",
+    {"title": {"type": "string", "description": "Its title."}, "tags": {"type": "array", "description": "Its tags."}},
+)
+TAG = doc(
+    "tag",
+    "Tags a note.",
+    {
+        "title": {"type": "string", "description": "The note's title."},
+        "tag": {"type": "string", "description": "A tag."},
+    },
+)
 
 
 def made_up_task(task_id: str, category: str, turns: list[list[str]], truth: list[list[str]], **more) -> Sample:
@@ -58,12 +89,12 @@ def made_up_task(task_id: str, category: str, turns: list[list[str]], truth: lis
         target=str(truth),
         metadata={
             # The docs of the tools it has from the start. Those it holds back come with the turn that adds them.
-            "tools": [ADD] if more.get("missed") else [ADD, RESET],
+            "tools": more.get("tools") or ([ADD] if more.get("missed") else [ADD, RESET]),
             "missed_function": more.get("missed", {}),
             "missed_function_docs": more.get("missed_docs", {}),
             "excluded_function": [],
-            "initial_config": {"Tally": {"count": 0}},
-            "involved_classes": ["Tally"],
+            "initial_config": {more.get("backend", "Tally"): {"count": 0}},
+            "involved_classes": [more.get("backend", "Tally")],
             "turns": [[{"role": "user", "content": text} for text in turn] for turn in turns],
             "raw_ground_truth": truth,
             "category_name": category,
@@ -122,7 +153,7 @@ def eval_and_backend(monkeypatch):
 
     runner = replace(run_module.TASKS["bfcl_multi_turn"], task=made_up_eval)
     monkeypatch.setitem(run_module.TASKS, "bfcl_multi_turn", runner)
-    monkeypatch.setitem(loader._state, "loaded_classes", {"Tally": Tally})
+    monkeypatch.setitem(loader._state, "loaded_classes", {"Tally": Tally, "Notes": Notes})
 
 
 # A chat model that adds and resets as it's asked to, with the tools it has, and says what it saw. Each call reports
@@ -154,6 +185,13 @@ class Counter(BaseChatModel):
         todo = [("add", {"amount": int(n)}) for n in re.findall(r"\\d+", text)] if text.startswith("Add") else []
         if ("reset" in text.lower() or "updated" in text) and "reset" in self.names:
             todo.append(("reset", {}))
+        if text == "Add.":
+            # Without the amount, which the tool needs.
+            todo = [("add", {})]
+        if written := re.fullmatch(r"Write (\w+)(?: tagged (\w+))?\.", text):
+            todo = [("write", {"title": written[1], **({"tags": [written[2]]} if written[2] else {})})]
+        if tagged := re.fullmatch(r"Tag (\w+) with (\w+)\.", text):
+            todo = [("tag", {"title": tagged[1], "tag": tagged[2]})]
         if done < len(todo):
             name, args = todo[done]
             message = AIMessage("", tool_calls=[{"id": f"call_{len(messages)}", "name": name, "args": args}])
@@ -209,6 +247,17 @@ def locking(tools, system_prompt):
     with open(f"lock-{os.getpid()}", "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield with_tools(tools, system_prompt)
+
+@contextmanager
+def keeping(tools, system_prompt):
+    # Keeps what the agent did if its conversation went well, and drops it if it failed.
+    try:
+        yield fails_once(tools, system_prompt)
+    except BaseException:
+        pathlib.Path("decision").write_text("drop", encoding="utf-8")
+        raise
+    else:
+        pathlib.Path("decision").write_text("keep", encoding="utf-8")
 
 def fails_once(tools, system_prompt):
     graph = with_tools(tools, system_prompt)
@@ -267,6 +316,7 @@ def repo(tmp_path, started):
   - {{name: graph, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:with_tools', {python}}}
   - {{name: fails_once, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:fails_once', {python}}}
   - {{name: unreported, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:unreported', {python}}}
+  - {{name: keeping, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:keeping', {python}}}
   - {{name: locking, type: langgraph, graph: 'graph.py:with_tools', with_tools: 'graph.py:locking', {python}}}
   - {{name: deep, type: langgraph, graph: 'deep.py:with_tools', with_tools: 'deep:with_tools', {python}}}
   - {{name: plain, type: python, entry: 'plain:make_chat', with_tools: 'plain:make_chat', {python}}}
@@ -637,3 +687,104 @@ def test_the_checker_runs_no_more_than_a_call():
     [result] = _execute([None], {"Tally": tally})
     assert result.startswith("Error during execution: ") and tally.count == 0
     assert checked([[{"function": "add", "arguments": {"amount=0)or(1": 2}}]], [["add(amount=2)"]])["valid"] is False
+
+
+def test_the_checker_runs_only_the_instances_methods(tmp_path, monkeypatch):
+    from gg_eval.bfcl_checker import _execute
+
+    monkeypatch.chdir(tmp_path)
+    tally = Tally()
+    assert _execute(["open(file='made', mode='w')", "print(sep='')"], {"Tally": tally}) == [
+        "Error during execution: name 'open' is not defined",
+        "Error during execution: name 'print' is not defined",
+    ]
+    assert not (tmp_path / "made").exists()
+    assert checked([[{"function": "__import__('os').getcwd", "arguments": {}}]], [["add(amount=2)"]])["valid"] is False
+
+
+NOTES = [WRITE, TAG]
+
+
+def test_calls_are_checked_as_the_agent_made_them(repo, monkeypatch):
+    """Not with what a backend has made of their arguments since, as TwitterAPI adds to a tweet's mentions."""
+    task = made_up_task(
+        "multi_turn_base_0",
+        "multi_turn_base",
+        [["Write a tagged x."], ["Tag a with y."]],
+        [["write(title='a',tags=['x'])"], ["tag(title='a',tag='y')"]],
+        tools=NOTES,
+        backend="Notes",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", [task])
+    run = json_run(repo, "graph", "--limit", "1")
+    assert (run["scores"], run["errors"]) == ({"correct": 1, "incorrect": 0}, [])
+
+
+def test_a_call_that_the_eval_turned_down_counts(repo, monkeypatch):
+    """BFCL counts every call a model makes, and runs it, where Inspect Evals' solver keeps only those it ran."""
+    task = made_up_task(
+        "multi_turn_base_0", "multi_turn_base", [["Add 2."], ["Add."]], [["add(amount=2)"], ["add(amount=0)"]]
+    )
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", [task])
+    run = json_run(repo, "graph", "--limit", "1")
+    # The second turn's call failed, and the result it expects, a count of 2, came from the first.
+    assert (run["scores"], run["errors"]) == ({"correct": 1, "incorrect": 0}, [])
+    calls = samples(run["log"])["multi_turn_base_0"].store["gg-eval:calls"]
+    assert calls == [[{"function": "add", "arguments": {"amount": 2}}], [{"function": "add", "arguments": {}}]]
+
+
+def scored(turns: list[list[dict]], truth: list[list[str]]):
+    """The grade that gg-eval's scorer gives the calls, for a task of Notes."""
+    from inspect_ai.model import ModelName
+    from inspect_ai.scorer import Target
+    from inspect_ai.solver import TaskState
+
+    from gg_eval.agent_model import CALLS
+
+    task = made_up_task("multi_turn_base_0", "multi_turn_base", [[]] * len(truth), truth, tools=NOTES, backend="Notes")
+    state = TaskState(ModelName("gg-agent/a"), task.id or 0, 1, "", [], metadata=task.metadata)
+    state.store.set(CALLS, turns)
+    score = asyncio.run(run_module.bfcl_checked()(state, Target("")))
+    assert score is not None
+    return score.value
+
+
+def test_a_task_doesnt_see_what_another_did_to_a_default():
+    """Each note written without tags is given its own list, where BFCL's TwitterAPI shares one between all tasks."""
+    wrote = [[call("write", title="a")], [call("tag", title="a", tag="y")]]
+    assert scored(wrote, [["write(title='a')"], ["tag(title='a',tag='y')"]]) == 1
+    # Tags given, as none, where the expected call leaves them out.
+    assert scored([[call("write", title="b", tags=[])]], [["write(title='b')"]]) == 1
+    assert Notes().write.__defaults__ == ([],)
+
+
+def test_a_graph_that_failed_is_closed_as_having_failed(repo, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", [TASKS[1]])
+    run = json_run(repo, "keeping", "--limit", "1")
+    assert [task["outcome"] for task in run["tasks"]] == ["error"]
+    assert (repo / "decision").read_text(encoding="utf-8") == "drop"
+
+
+def test_a_run_graded_otherwise_isnt_listed(repo, monkeypatch, tmp_path):
+    """Such as one graded with Inspect Evals' own scorer, which checks the state only once, at the end."""
+    import shutil
+
+    from inspect_ai.log import read_eval_log
+    from inspect_evals.bfcl.bfcl import bfcl_scorer
+
+    monkeypatch.setattr(sys.modules[__name__], "TASKS", WRONG_ALONG_THE_WAY[:1])
+    with monkeypatch.context() as patched:
+        patched.setattr(run_module, "bfcl_checked", bfcl_scorer)
+        before = json_run(repo, "graph", "--limit", "1")
+    now = json_run(repo, "graph", "--limit", "1")
+    assert (before["scores"]["correct"], now["scores"]["correct"]) == (1, 0)
+    for run, listed in ((before, False), (now, True)):
+        other = tmp_path / str(listed) / ".gg-eval" / "logs"
+        other.mkdir(parents=True)
+        shutil.copy(run["log"], other)
+        assert len(run_module.results(tmp_path / str(listed))) == listed
+    # With the metrics of the eval's own scorer.
+    results = read_eval_log(now["log"]).results
+    assert results is not None
+    metrics = results.scores[0].metrics
+    assert {"accuracy", "stderr", "multi_turn_base_acc", "multi_turn_base_sterr"} <= set(metrics)

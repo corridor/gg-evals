@@ -292,21 +292,23 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
     # The graph built with the tools the agent has now, and what it opened, such as a factory's context.
     graphs = []
 
-    async def close() -> None:
-        if graphs:
-            await graphs.pop()[0].aclose()
+    async def close(*failed) -> bool:
+        # With the error that ended the conversation, if one did, as a factory's context manager would have it.
+        if not graphs:
+            return False
+        return bool(await graphs.pop()[0].__aexit__(*failed))
 
-    stack.push_async_callback(close)
+    stack.push_async_exit(close)
 
     async def retool(specs: list) -> None:
         # The graph before is closed first, so that what it held can be opened again by the next.
-        await close()
+        await close(None, None, None)
         own = contextlib.AsyncExitStack()
         try:
             graph = make([langchain_tool(spec) for spec in specs], start["system"])
             graphs.append((own, await opened(own, graph, remember=True, saver=saver)))
-        except BaseException:
-            await own.aclose()
+        except BaseException as e:
+            await own.__aexit__(type(e), e, e.__traceback__)
             raise
 
     await retool(start["tools"])

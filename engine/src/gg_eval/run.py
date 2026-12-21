@@ -27,7 +27,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
 
 from gg_eval import gg_login, store
-from gg_eval.agent_model import agent_model
+from gg_eval.agent_model import CALLS, agent_model
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 
@@ -59,6 +59,8 @@ class Runner:
     """Whether a model plays a customer, who talks with the agent while it uses the eval's tools."""
     adds_tools: bool = False
     """Whether the eval adds tools part-way through a conversation."""
+    scorer: str | None = None
+    """The scorer gg-eval grades it with, where that isn't the eval's own. A run graded with another isn't listed."""
 
 
 def _simpleqa_verified(_grader: str | None) -> Task:
@@ -147,10 +149,17 @@ def _bfcl_multi_turn(_grader: str | None) -> Task:
     return task_with(task, scorer=bfcl_checked())
 
 
-@scorer(metrics=[accuracy(), stderr(), grouped(accuracy(), "category_name", name_template="{group_name}_acc")])
+@scorer(
+    metrics=[
+        accuracy(),
+        stderr(),
+        grouped(accuracy(), "category_name", name_template="{group_name}_acc"),
+        grouped(stderr(), "category_name", name_template="{group_name}_sterr"),
+    ]
+)
 def bfcl_checked() -> Scorer:
-    """BFCL's multi-turn checker, on the calls the agent made in each turn, as Inspect Evals' solver records them."""
-    from gg_eval.bfcl_checker import check
+    """BFCL's multi-turn checker, on the calls the agent made in each turn, with the metrics of the eval's scorer."""
+    from gg_eval.bfcl_checker import check, with_own_defaults
 
     async def score(state: TaskState, target: Target) -> Score:
         from inspect_evals.bfcl.backends import create_instances
@@ -158,9 +167,12 @@ def bfcl_checked() -> Scorer:
         said = state.metadata
 
         def backends() -> dict[str, Any]:
-            return create_instances(said["involved_classes"], said["initial_config"], said.get("long_context", False))
+            made = create_instances(said["involved_classes"], said["initial_config"], said.get("long_context", False))
+            return with_own_defaults(made)
 
-        turns = said.get("model_execution_calls", [])
+        # As the agent made them, as BFCL takes a model's calls. The eval's solver keeps only the calls it ran, with
+        # the arguments it passed them, which a backend can change later, as TwitterAPI does a tweet's mentions.
+        turns = state.store.get(CALLS, [])
         checked = check(turns, said["raw_ground_truth"], backends(), backends())
         calls = [[_call_text(call) for call in turn] for turn in turns]
         return Score(value=1 if checked["valid"] else 0, answer=str(calls), explanation=checked.get("error_message"))
@@ -187,7 +199,7 @@ TASKS = {
         f"tau2_{d}": Runner(_tau2(d), _tau2_grade, tools=True, customer=True)
         for d in ("retail", "airline", "telecom", "banking")
     },
-    "bfcl_multi_turn": Runner(_bfcl_multi_turn, _bfcl_grade, tools=True, adds_tools=True),
+    "bfcl_multi_turn": Runner(_bfcl_multi_turn, _bfcl_grade, tools=True, adds_tools=True, scorer="bfcl_checked"),
 }
 
 # For the logs of runs made before results were kept beside them. The logs of a full run of the largest question eval
@@ -494,6 +506,10 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     if not (e and log.status == "success" and isinstance(name, str)):
         return None
     if not _checked_as_it_is(TASKS[e.id], grader, user_model):
+        return None
+    # Inspect records the scorers. A log that doesn't say was written some other way.
+    scorer = TASKS[e.id].scorer
+    if scorer and log.eval.scorers is not None and scorer not in [s.name.rpartition("/")[2] for s in log.eval.scorers]:
         return None
     return _result(log, log.samples or [], e, grader, name, str(file), user_model)
 
