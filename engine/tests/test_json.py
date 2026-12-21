@@ -47,7 +47,7 @@ def test_status(gg_login):
     status = printed("status")
     assert isinstance(status, dict) and set(status) == {"version", "gg_login"}
     assert status["gg_login"] == {"running": True, "clis": ["claude"], "start": status["gg_login"]["start"]}
-    assert "gg-login" in status["gg_login"]["start"]
+    assert status["gg_login"]["start"] == "npx -y github:corridor/gg-login"
 
 
 def test_status_without_gg_login(monkeypatch):

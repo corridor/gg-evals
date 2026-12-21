@@ -14,7 +14,8 @@ import httpx
 from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput, ModelUsage, modelapi
 from inspect_ai.tool import ToolChoice, ToolInfo
 
-START = "curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -"
+# Straight from gg-login's repository until gg-login is on npm; then it becomes `npx gg-login`.
+START = "npx -y github:corridor/gg-login"
 HEADERS = {"x-gg-login-client": "gg-eval"}
 RUN_TIMEOUT_S = 600
 BUSY_WAIT_S = 2.0

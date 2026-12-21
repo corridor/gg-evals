@@ -570,8 +570,7 @@ describe('CompareView task by task', () => {
 });
 
 describe('LoginGuide', () => {
-  const start =
-    'curl -fsSL https://ggskills.genguardx.ai/gg-login.mjs | node --input-type=module -';
+  const start = 'npx -y github:corridor/gg-login';
   const guide = (
     running: boolean,
     clis: string[],
@@ -598,6 +597,7 @@ describe('LoginGuide', () => {
     expect(text(html)).toContain(start);
     expect(text(html)).toContain('Copy command');
     expect(text(html)).toContain('Get Node.js');
+    expect(text(html)).toContain('Node.js 18 or later');
     expect(text(html)).toContain('Looks again every few seconds.');
     expect(marks(html)).toEqual(['check', 'check', 'now', 'later']);
   });
