@@ -384,10 +384,6 @@
   vertical-align: 1px;
 }
 
-.login-stopped strong {
-  color: var(--ink);
-}
-
 .login-stopped + .view {
   padding-top: 24px;
 }

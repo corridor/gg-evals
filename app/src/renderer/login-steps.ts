@@ -86,3 +86,25 @@ export function poll(check: () => Promise<unknown>, { hidden, onShow }: PollOpti
     off();
   };
 }
+
+/**
+ * What to say once gg-login, ready earlier in the session, isn't: that it stopped only when it is no longer running.
+ * Null while it is ready. `recheck` when what to do is look again rather than set gg-login up.
+ */
+export function lostText(status: Outcome<Status>): { say: string; recheck: boolean } | null {
+  const kept = "What you've chosen is kept.";
+  if (!status.ok)
+    return {
+      say: `The engine didn't answer when the app checked on gg-login. ${kept}`,
+      recheck: true,
+    };
+  const login = status.value.ggLogin;
+  if (!login.running)
+    return { say: `gg-login stopped, so evals can't run or be suggested. ${kept}`, recheck: false };
+  if (login.clis.length === 0)
+    return {
+      say: `gg-login is running but can't find Claude Code or Codex any more, so evals can't run or be suggested. ${kept}`,
+      recheck: false,
+    };
+  return null;
+}

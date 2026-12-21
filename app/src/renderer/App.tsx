@@ -15,7 +15,7 @@ import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
 import { partnerOf } from './history';
-import { readyFrom } from './login-steps';
+import { lostText, readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
 import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
@@ -133,22 +133,25 @@ export function App() {
   const checkQuietly = () => checkStatus(true);
   const ready = readyFrom(status);
 
-  // gg-login stopping after it was ready is said where the person is, until it is ready again.
-  const [loginStopped, setLoginStopped] = useState(false);
+  // gg-login going away after it was ready is said where the person is, until it is ready again.
+  const [loginLost, setLoginLost] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
-    if (ready) setLoginStopped(false);
-    else if (wasReady.current) setLoginStopped(true);
+    if (ready) setLoginLost(false);
+    else if (wasReady.current) setLoginLost(true);
     wasReady.current = ready;
   }, [ready]);
+  const lost = loginLost && status ? lostText(status) : null;
+  const loginStopped = loginLost && status?.ok === true && !status.value.ggLogin.running;
   // Coming back to the window, from a terminal perhaps, is when gg-login may have been stopped.
-  const readyNow = useRef(ready);
-  readyNow.current = ready;
+  // And, once it has gone, whether it is back.
+  const lookAgain = useRef<boolean | null>(ready);
+  lookAgain.current = ready || loginLost;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
   useEffect(() => {
     const back = () => {
-      if (readyNow.current) void checkStatus(true);
+      if (lookAgain.current === true) void checkStatus(true);
     };
     window.addEventListener('focus', back);
     return () => {
@@ -508,20 +511,19 @@ export function App() {
             <Loading>Setting up the engine. This happens once.</Loading>
           </div>
         )}
-        {loginStopped && !(section === 'run' && shown === null) && (
+        {lost && !(section === 'run' && shown === null) && (
           <div className="login-stopped" role="status">
-            <p>
-              <strong>gg-login stopped,</strong> so evals can&apos;t run or be suggested. What
-              you&apos;ve chosen is kept.
-            </p>
+            <p>{lost.say}</p>
             <button
               type="button"
               className="pill"
+              disabled={lost.recheck && checking}
               onClick={() => {
-                compose({});
+                if (lost.recheck) void checkStatus();
+                else compose({});
               }}
             >
-              How to start it
+              {lost.recheck ? 'Check again' : loginStopped ? 'How to start it' : 'What to do'}
             </button>
           </div>
         )}

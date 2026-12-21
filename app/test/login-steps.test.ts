@@ -3,6 +3,7 @@ import {
   cliNames,
   FIRST_POLL_MS,
   loginSteps,
+  lostText,
   nextPoll,
   poll,
   readyFrom,
@@ -144,5 +145,33 @@ describe('poll', () => {
     poll(check, watch().options);
     await vi.advanceTimersByTimeAsync(FIRST_POLL_MS + nextPoll(FIRST_POLL_MS));
     expect(check).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('lostText', () => {
+  const ok = (running: boolean, clis: string[]) => ({
+    ok: true as const,
+    value: { version: '1', ggLogin: login(running, clis) },
+  });
+
+  it('says gg-login stopped only when it is no longer running', () => {
+    expect(lostText(ok(false, []))?.say).toMatch(/^gg-login stopped/);
+  });
+
+  it('says gg-login lost its CLI when it runs without one', () => {
+    const lost = lostText(ok(true, []));
+    expect(lost?.say).toMatch(/can't find Claude Code or Codex/);
+    expect(lost?.say).not.toMatch(/stopped/);
+  });
+
+  it("says the engine didn't answer when the check failed", () => {
+    const lost = lostText({ ok: false, reason: 'failed', message: 'x', detail: null } as never);
+    expect(lost?.say).toMatch(/engine didn't answer/);
+    expect(lost?.say).not.toMatch(/stopped/);
+    expect(lost?.recheck).toBe(true);
+  });
+
+  it('says nothing once gg-login is ready', () => {
+    expect(lostText(ok(true, ['claude']))).toBeNull();
   });
 });
