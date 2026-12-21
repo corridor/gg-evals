@@ -312,6 +312,8 @@ describe('parseFind', () => {
   it('refuses the wrong shape', () => {
     expect(() => parseFind({ listed: 'research' })).toThrow(ShapeError);
     expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
+    expect(() => parseFind({ listed: [], new: [], skipped: null })).toThrow(ShapeError);
+    expect(parseFind({ listed: [], new: [] }).skipped).toEqual([]);
   });
 });
 

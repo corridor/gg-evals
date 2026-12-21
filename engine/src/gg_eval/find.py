@@ -66,20 +66,30 @@ class Found:
     """Folders and files that couldn't be read, relative to the repository."""
 
 
-def _too_broad(repo: Path) -> bool:
-    """Whether this is the home folder, a folder that holds it, or the top of a drive."""
-    if repo == repo.parent:
-        return True
+def _same(a: Path, b: Path) -> bool:
+    """Whether two paths are one folder, however they're spelled: another case, or a link."""
     try:
-        home = Path.home().resolve()
-    except (OSError, RuntimeError):
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
         return False
-    return repo == home or repo in home.parents
+
+
+def _too_broad(repo: Path) -> str | None:
+    """What makes this folder too much to look through: the home folder, one that holds it, or the top of a drive."""
+    try:
+        home = Path.home()
+        above = [home, *home.resolve().parents] if str(home) not in ("", ".", "~") else []
+    except (OSError, RuntimeError, KeyError):
+        above = []
+    if above and _same(repo, above[0]):
+        return "your home folder"
+    if repo == repo.parent or any(_same(repo, p) for p in above):
+        return "too much to look through"
+    return None
 
 
 def find_agents(repo: Path) -> Found:
-    if _too_broad(repo):
-        what = "your home folder" if repo == Path.home().resolve() else "too much to look through"
+    if what := _too_broad(repo):
         raise AgentError(f"That's {what}. Choose the folder of the project your agents are in.")
     found = Found(listed=load_agents(repo) if (repo / AGENTS_FILE).exists() else [])
     names = {a.name for a in found.listed}
@@ -112,8 +122,8 @@ def find_agents(repo: Path) -> Found:
         except ValidationError as err:
             found.problems.append(f"Can't read {shown}: {err.errors()[0]['msg']}")
             continue
-        except OSError as err:
-            found.problems.append(f"Can't read {shown}: {err.strerror}")
+        except OSError:
+            found.skipped.append(shown)
             continue
         for graph in config.graphs:
             entry = config.entry(graph)

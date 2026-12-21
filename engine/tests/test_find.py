@@ -741,3 +741,37 @@ def test_refuses_the_home_folder_and_what_holds_it(tmp_path, monkeypatch):
         assert "Traceback" not in result.output
     (home / "project").mkdir()
     assert CliRunner().invoke(app, ["find", "--repo", str(home / "project")]).exit_code == 0
+
+
+def test_home_is_found_through_a_link_or_another_case(tmp_path, monkeypatch):
+    home = tmp_path / "Real" / "me"
+    home.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    result = CliRunner().invoke(app, ["find", "--repo", str(link)])
+    assert result.exit_code == 1 and "home folder" in result.output
+    if (tmp_path / "REAL").exists():  # a case-insensitive filesystem
+        result = CliRunner().invoke(app, ["find", "--repo", str(tmp_path / "REAL" / "ME")])
+        assert result.exit_code == 1 and "home folder" in result.output
+
+
+def test_a_missing_home_does_not_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("no home"))))
+    write(tmp_path, {"a.py": "x = 1\n"})
+    assert find_agents(tmp_path).skipped == []
+
+
+def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
+    write(tmp_path, {"langgraph.json": "{}"})
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "langgraph.json":
+            raise OSError(11, None)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    found = find_agents(tmp_path)
+    assert found.skipped == ["langgraph.json"] and found.problems == []

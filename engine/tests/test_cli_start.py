@@ -2,6 +2,7 @@ import os
 import sys
 
 import pytest
+import typer
 import typer.core
 
 from gg_eval import cli
@@ -49,3 +50,32 @@ def test_debug_keeps_the_traceback(monkeypatch):
     monkeypatch.setenv("GG_EVAL_DEBUG", "1")
     with pytest.raises(RuntimeError):
         cli.start()
+
+
+def test_exits_and_click_errors_keep_their_own_code(monkeypatch):
+    import click
+
+    def leave(*args, **kwargs):
+        raise typer.Exit(42)
+
+    monkeypatch.setattr(cli, "app", leave)
+    with pytest.raises(typer.Exit):
+        cli.start()
+
+    def bad(*args, **kwargs):
+        raise click.UsageError("nope")
+
+    monkeypatch.setattr(cli, "app", bad)
+    with pytest.raises(click.UsageError):
+        cli.start()
+
+
+def test_a_long_message_is_one_line(monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise RuntimeError("one\ntwo\n  three")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.delenv("GG_EVAL_DEBUG", raising=False)
+    with pytest.raises(SystemExit):
+        cli.start()
+    assert capsys.readouterr().err == "Something went wrong: RuntimeError: one two three\n"

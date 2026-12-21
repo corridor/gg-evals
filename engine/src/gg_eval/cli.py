@@ -9,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
+import click
 import typer
 from pydantic import ValidationError
 
@@ -389,9 +390,12 @@ def start() -> None:
     """
     try:
         app(windows_expand_args=False)
+    except (click.ClickException, click.exceptions.Exit, click.Abort, typer.Exit, typer.Abort):
+        raise
     except Exception as err:
         # An unexpected error is one line, unless GG_EVAL_DEBUG is set, which keeps the traceback.
         if os.environ.get("GG_EVAL_DEBUG"):
             raise
-        typer.echo(f"Something went wrong: {type(err).__name__}: {err}", err=True)
+        one_line = " ".join(f"{type(err).__name__}: {err}".split())
+        typer.echo(f"Something went wrong: {one_line}", err=True)
         raise SystemExit(1) from None
