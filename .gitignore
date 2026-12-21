@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Tools run from the top of the repository, such as vitest's cache
+node_modules/
