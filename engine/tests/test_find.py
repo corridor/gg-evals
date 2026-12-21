@@ -669,3 +669,109 @@ def test_a_package_is_found_before_a_folder_of_the_same_name(tmp_path):
     write(tmp_path, files | {"langgraph.json": json.dumps(listed)})
     graphs = [a.graph for a in find_agents(tmp_path).new if isinstance(a, LangGraphAgent)]
     assert graphs == ["bot", "pkg/bot.py:agent"]
+
+
+def test_skips_a_folder_that_fails_while_it_is_listed(tmp_path, monkeypatch):
+    import errno
+
+    write(tmp_path, {"good/agent.py": "x = 1\n", "icloud/a.py": "x = 1\n"})
+    real = os.scandir
+
+    class Failing:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided")
+
+    def scandir(path):
+        return Failing() if Path(path).name == "icloud" else real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    found = find_agents(tmp_path)
+    assert found.skipped == ["icloud"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs permissions"
+)
+def test_skips_a_folder_it_may_not_read(tmp_path):
+    write(tmp_path, {"locked/a.py": "x = 1\n", "open/b.py": "x = 1\n"})
+    (tmp_path / "locked").chmod(0)
+    try:
+        found = find_agents(tmp_path)
+    finally:
+        (tmp_path / "locked").chmod(0o700)
+    assert found.skipped == ["locked"]
+
+
+def test_says_what_it_skipped(tmp_path, monkeypatch):
+    import errno
+
+    write(tmp_path, {"a/a.py": "x = 1\n"})
+    real = os.scandir
+
+    def scandir(path):
+        if Path(path).name == "a":
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided")
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    text = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert text.exit_code == 0 and "Skipped 1 folder or file it couldn't read, e.g. a." in text.output
+    as_json = CliRunner().invoke(app, ["find", "--repo", str(tmp_path), "--json"])
+    assert json.loads(as_json.stdout)["skipped"] == ["a"]
+
+
+def test_refuses_the_home_folder_and_what_holds_it(tmp_path, monkeypatch):
+    home = tmp_path / "people" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for folder in (home, home.parent, Path(home.anchor)):
+        result = CliRunner().invoke(app, ["find", "--repo", str(folder)])
+        assert result.exit_code == 1
+        assert "Choose the folder of the project your agents are in." in result.output
+        assert "Traceback" not in result.output
+    (home / "project").mkdir()
+    assert CliRunner().invoke(app, ["find", "--repo", str(home / "project")]).exit_code == 0
+
+
+def test_home_is_found_through_a_link_or_another_case(tmp_path, monkeypatch):
+    home = tmp_path / "Real" / "me"
+    home.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    result = CliRunner().invoke(app, ["find", "--repo", str(link)])
+    assert result.exit_code == 1 and "home folder" in result.output
+    if (tmp_path / "REAL").exists():  # a case-insensitive filesystem
+        result = CliRunner().invoke(app, ["find", "--repo", str(tmp_path / "REAL" / "ME")])
+        assert result.exit_code == 1 and "home folder" in result.output
+
+
+def test_a_missing_home_does_not_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("no home"))))
+    write(tmp_path, {"a.py": "x = 1\n"})
+    assert find_agents(tmp_path).skipped == []
+
+
+def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
+    write(tmp_path, {"langgraph.json": "{}"})
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "langgraph.json":
+            raise OSError(11, None)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    found = find_agents(tmp_path)
+    assert found.skipped == ["langgraph.json"] and found.problems == []

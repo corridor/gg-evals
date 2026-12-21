@@ -291,6 +291,7 @@ describe('AgentsView', () => {
               ],
               outOfReach: [],
               problems: [],
+              skipped: [],
             },
           },
           finding: false,
@@ -313,6 +314,39 @@ describe('AgentsView', () => {
     expect(shown.indexOf('research')).toBeLessThan(shown.indexOf('support'));
     expect(shown).toContain('LangGraph, research in langgraph.json');
     expect(shown).toMatch(/τ²-bench retail .*60%/);
+  });
+
+  it('says how many folders it could not read', () => {
+    const shown = text(
+      renderToStaticMarkup(
+        createElement(AgentsView, {
+          repo: '/repo',
+          found: {
+            ok: true,
+            value: {
+              listed: [],
+              found: [],
+              outOfReach: [],
+              problems: [],
+              skipped: ['icloud', 'b'],
+            },
+          },
+          finding: false,
+          results: [],
+          resultsFailed: null,
+          catalog: [],
+          open: null,
+          onOpen: () => {},
+          onFindAgain: () => {},
+          onAdd: async () => null,
+          onSuggest: () => {},
+          onRun: () => {},
+          onChoose: () => {},
+          onOpenPair: () => {},
+        }),
+      ),
+    );
+    expect(shown).toMatch(/Skipped 2 folders or files it couldn't read, e.g. icloud/);
   });
 });
 
@@ -413,6 +447,7 @@ describe('findings from the review of the screens for results', () => {
               found: [],
               outOfReach: [],
               problems: [],
+              skipped: [],
             },
           },
           finding: false,

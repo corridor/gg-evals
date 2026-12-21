@@ -58,6 +58,8 @@ export interface FindResult {
   found: FoundAgent[];
   outOfReach: OutOfReach[];
   problems: string[];
+  /** Folders and files the engine couldn't read, relative to the repository. */
+  skipped: string[];
 }
 
 export interface Suggestion {

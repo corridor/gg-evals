@@ -62,9 +62,35 @@ class Found:
     """Already in gg-eval.yaml."""
     problems: list[str] = field(default_factory=list)
     out_of_reach: list[OutOfReach] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    """Folders and files that couldn't be read, relative to the repository."""
+
+
+def _same(a: Path, b: Path) -> bool:
+    """Whether two paths are one folder, however they're spelled: another case, or a link."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
+def _too_broad(repo: Path) -> str | None:
+    """What makes this folder too much to look through: the home folder, one that holds it, or the top of a drive."""
+    try:
+        home = Path.home()
+        above = [home, *home.resolve().parents] if str(home) not in ("", ".", "~") else []
+    except (OSError, RuntimeError, KeyError):
+        above = []
+    if above and _same(repo, above[0]):
+        return "your home folder"
+    if repo == repo.parent or any(_same(repo, p) for p in above):
+        return "too much to look through"
+    return None
 
 
 def find_agents(repo: Path) -> Found:
+    if what := _too_broad(repo):
+        raise AgentError(f"That's {what}. Choose the folder of the project your agents are in.")
     found = Found(listed=load_agents(repo) if (repo / AGENTS_FILE).exists() else [])
     names = {a.name for a in found.listed}
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
@@ -74,15 +100,20 @@ def find_agents(repo: Path) -> Found:
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
-    files = list(_files(repo))
+    files = list(_files(repo, found.skipped))
 
     for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
         shown = path.relative_to(repo).as_posix()
-        if _leads_outside(repo, path):
+        try:
+            outside, is_file = _leads_outside(repo, path), path.is_file()
+        except OSError:
+            found.skipped.append(shown)
+            continue
+        if outside:
             found.problems.append(f"Didn't read {shown}: it's a link to a file outside the repository.")
             continue
-        if not path.is_file():
+        if not is_file:
             # Reading something else, such as a pipe, could wait forever.
             found.problems.append(f"Can't read {shown}: it isn't a file.")
             continue
@@ -91,8 +122,8 @@ def find_agents(repo: Path) -> Found:
         except ValidationError as err:
             found.problems.append(f"Can't read {shown}: {err.errors()[0]['msg']}")
             continue
-        except OSError as err:
-            found.problems.append(f"Can't read {shown}: {err.strerror}")
+        except OSError:
+            found.skipped.append(shown)
             continue
         for graph in config.graphs:
             entry = config.entry(graph)
@@ -124,8 +155,11 @@ def find_agents(repo: Path) -> Found:
 
     for path in (f for f in files if f.suffix == ".py"):
         # A link may lead out of the repository, to itself, or to something that isn't a file at all.
-        if not path.is_symlink() and path.resolve() not in named:
-            _read_python(repo, path, found, names, known)
+        try:
+            if not path.is_symlink() and path.resolve() not in named:
+                _read_python(repo, path, found, names, known)
+        except OSError:
+            found.skipped.append(path.relative_to(repo).as_posix())
 
     if claude_paths(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
         agent = ClaudeCodeAgent(
@@ -145,8 +179,8 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
         if not find_python.may_make_a_graph(source):
             return
         in_file = find_python.read(source)
-    except OSError as err:
-        found.problems.append(f"Can't read {shown}: {err.strerror}")
+    except OSError:
+        found.skipped.append(shown)
         return
     except RecursionError:
         found.problems.append(f"Can't read {shown}: its code is nested too deeply.")
@@ -262,7 +296,7 @@ def _has_module(repo: Path, folder: Path, name: str) -> bool:
         if not package.is_dir():
             return False
         looked_in = 0
-        for _, subfolders, files in package.walk():
+        for _, subfolders, files in _walk(package, repo, []):
             if any(file.endswith(".py") for file in files):
                 return True
             subfolders[:] = [s for s in subfolders if not s.startswith(".") and s not in SKIPPED_FOLDERS]
@@ -397,9 +431,12 @@ def add_agents(repo: Path, names: list[str]) -> None:
         raise AgentError(f"Can't write {path}: {why}. Add this to its agents yourself:\n\n{entries}") from None
 
 
-def _files(repo: Path) -> Iterator[Path]:
-    """Every langgraph.json and Python file that could belong to the repository's own agents."""
-    for folder, subfolders, files in repo.walk():
+def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
+    """Every langgraph.json and Python file that could belong to the repository's own agents.
+
+    A folder that can't be read is added to `skipped`, and the rest is still looked through.
+    """
+    for folder, subfolders, files in _walk(repo, repo, skipped):
         subfolders[:] = sorted(
             name
             for name in subfolders
@@ -412,6 +449,29 @@ def _files(repo: Path) -> Iterator[Path]:
         for name in sorted(files):
             if name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name)):
                 yield folder / name
+
+
+def _walk(top: Path, repo: Path, skipped: list[str]) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """Like `Path.walk`, but a folder that fails to open, or part way through being listed, is skipped.
+
+    `Path.walk`'s `on_error` doesn't cover errors raised while listing, such as iCloud folders that aren't downloaded.
+    """
+    try:
+        subfolders: list[str] = []
+        files: list[str] = []
+        with os.scandir(top) as entries:
+            for entry in entries:
+                try:
+                    is_folder = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    is_folder = False
+                (subfolders if is_folder else files).append(entry.name)
+    except OSError:
+        skipped.append(top.relative_to(repo).as_posix())
+        return
+    yield top, subfolders, files
+    for name in subfolders:
+        yield from _walk(top / name, repo, skipped)
 
 
 def _is_test(name: str) -> bool:

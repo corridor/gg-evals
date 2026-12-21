@@ -424,6 +424,13 @@ function OutOfReach({ result }: { result: FindResult }) {
           </ul>
         </section>
       )}
+      {result.skipped.length > 0 && (
+        <Message tone="warning">
+          Skipped {result.skipped.length}{' '}
+          {result.skipped.length === 1 ? 'folder or file' : 'folders or files'} it couldn&apos;t
+          read, e.g. <code className="path">{result.skipped[0]}</code>.
+        </Message>
+      )}
       {result.problems.length > 0 && (
         <section className="agent-group" aria-label="Problems">
           <div className="agent-group-head">

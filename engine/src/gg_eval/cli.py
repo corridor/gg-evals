@@ -9,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
+import click
 import typer
 from pydantic import ValidationError
 
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 DEFAULT_LIMIT = 5
 FIRST_LOOK = 20
 
-app = typer.Typer(no_args_is_help=True, add_completion=False)
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 
 
 def _print_version(value: bool) -> None:
@@ -115,6 +116,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
                 "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
+                "skipped": found.skipped,
             }
         )
     rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
@@ -132,6 +134,12 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             typer.echo(f"  {place:<{width}}{why}")
 
     # The results are above. What follows is advice, kept apart so that the results can be piped somewhere.
+    if found.skipped:
+        n = len(found.skipped)
+        typer.echo(
+            f"Skipped {n} folder{'s' * (n != 1)} or file{'s' * (n != 1)} it couldn't read, e.g. {found.skipped[0]}.",
+            err=True,
+        )
     for problem in found.problems:
         typer.echo(problem, err=True)
     same_repo = "" if repo == Path(".") else ", with the same --repo"
@@ -380,4 +388,14 @@ def start() -> None:
     On Windows, Click would otherwise fill in `%NAME%`, `$NAME`, `~` and `*` inside every argument, as a Unix shell
     does before a program starts. An agent's name or a folder's path would then not be the one that was asked for.
     """
-    app(windows_expand_args=False)
+    try:
+        app(windows_expand_args=False)
+    except (click.ClickException, click.exceptions.Exit, click.Abort, typer.Exit, typer.Abort):
+        raise
+    except Exception as err:
+        # An unexpected error is one line, unless GG_EVAL_DEBUG is set, which keeps the traceback.
+        if os.environ.get("GG_EVAL_DEBUG"):
+            raise
+        one_line = " ".join(f"{type(err).__name__}: {err}".split())
+        typer.echo(f"Something went wrong: {one_line}", err=True)
+        raise SystemExit(1) from None
