@@ -1,6 +1,7 @@
 """Claude Code's and Codex's answers, as gg-login passes them on."""
 
 import math
+import os
 from pathlib import Path
 
 import anyio
@@ -51,10 +52,12 @@ def test_counts_that_could_be_counts_are_added_up():
 
 
 def test_an_exit_error_has_its_folders_written_short(gg_login, monkeypatch):
-    monkeypatch.setattr(Path, "home", lambda: Path("/Users/jane"))
+    # The home folder as this system writes it: C:\\Users\\jane-style on Windows, /Users/jane elsewhere.
+    home = Path("/Users/jane")
+    monkeypatch.setattr(Path, "home", lambda: home)
     gg_login.answer = lambda spec: {
         "error": "failed",
-        "message": f"Can't read /tmp/gg-login/{spec['workspace']}/a.md or /Users/jane/b.md",
+        "message": f"Can't read /tmp/gg-login/{spec['workspace']}/a.md or {home / 'b.md'}",
     }
 
     async def asked() -> None:
@@ -62,4 +65,4 @@ def test_an_exit_error_has_its_folders_written_short(gg_login, monkeypatch):
 
     with pytest.raises(GgLoginError) as failed:
         anyio.run(asked)
-    assert str(failed.value) == "Claude Code: Can't read ./a.md or ~/b.md"
+    assert str(failed.value) == f"Claude Code: Can't read ./a.md or ~{os.sep}b.md"
