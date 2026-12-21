@@ -362,6 +362,7 @@ def test_a_file_swapped_as_it_is_opened_isnt_read(tmp_path, monkeypatch):
         store.open_file(link)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't allow control characters in file names")
 def test_a_logs_name_is_shown_without_what_could_change_a_terminal(repo, gg_login):
     run(repo)
     (repo / ".gg-eval/logs/bad\x1b[2J.eval").write_bytes(b"not a zip")
