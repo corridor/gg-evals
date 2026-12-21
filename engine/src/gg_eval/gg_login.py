@@ -15,7 +15,7 @@ import httpx
 from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput, ModelUsage, modelapi
 from inspect_ai.tool import ToolChoice, ToolInfo
 
-from gg_eval.agent_steps import Steps
+from gg_eval.agent_steps import Paths, Steps, count, folder_of
 
 # Straight from gg-login's repository until gg-login is on npm; then it becomes `npx gg-login`.
 START = "npx -y github:corridor/gg-login"
@@ -88,7 +88,7 @@ async def ask(
             async with client.stream("POST", "/run", json=spec) as response:
                 # It runs four at a time, shared with every other app that uses it.
                 if response.status_code != 429:
-                    steps = Steps(workspace, keep_steps) if keep_steps and cli == "claude" else None
+                    steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
                     return await _read(response, cli, steps)
             await anyio.sleep(BUSY_WAIT_S)
 
@@ -107,7 +107,8 @@ async def _read(response: httpx.Response, cli: str, steps: Steps | None = None) 
                 steps.add(lines[-1])
         elif message["type"] == "exit":
             if message["error"]:
-                raise GgLoginError(f"{CLIS[cli]}: {message.get('message') or message['error']}")
+                said = Paths(folder_of(lines))(str(message.get("message") or message["error"]))
+                raise GgLoginError(f"{CLIS[cli]}: {said}")
             answer = _claude_answer(lines) if cli == "claude" else _codex_answer(lines)
             if answer is None:
                 raise GgLoginError(f"{CLIS[cli]} finished without an answer")
@@ -119,16 +120,19 @@ def _claude_answer(lines: list[dict]) -> Answer | None:
     result = next((x for x in reversed(lines) if x.get("type") == "result"), {})
     if result.get("is_error") or not isinstance(result.get("result"), str):
         return None
-    reported = result.get("usage") or {}
-    sent, received = reported.get("input_tokens", 0), reported.get("output_tokens", 0)
-    read, written = reported.get("cache_read_input_tokens", 0), reported.get("cache_creation_input_tokens", 0)
-    usage = ModelUsage(
-        input_tokens=sent,
-        output_tokens=received,
-        total_tokens=sent + received + read + written,
-        input_tokens_cache_read=read,
-        input_tokens_cache_write=written,
+    counts = _counts(
+        result.get("usage"), ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     )
+    usage = None
+    if counts is not None:
+        sent, received, read, written = counts
+        usage = ModelUsage(
+            input_tokens=sent,
+            output_tokens=received,
+            total_tokens=sent + received + read + written,
+            input_tokens_cache_read=read,
+            input_tokens_cache_write=written,
+        )
     return Answer(result["result"], usage)
 
 
@@ -137,15 +141,27 @@ def _codex_answer(lines: list[dict]) -> Answer | None:
     messages = [x["text"] for x in items if x.get("type") == "agent_message"]
     if not messages:
         return None
-    reported = next((x["usage"] for x in reversed(lines) if x.get("type") == "turn.completed"), {})
-    sent, received = reported.get("input_tokens", 0), reported.get("output_tokens", 0)
-    read = reported.get("cached_input_tokens", 0)
+    reported = next((x.get("usage") for x in reversed(lines) if x.get("type") == "turn.completed"), {})
+    counts = _counts(reported, ("input_tokens", "output_tokens", "cached_input_tokens"))
+    usage = None
     # Unlike Claude Code's, the input count already includes the cached tokens.
-    usage = ModelUsage(
-        input_tokens=sent - read, output_tokens=received, total_tokens=sent + received, input_tokens_cache_read=read
-    )
+    if counts is not None and counts[2] <= counts[0]:
+        sent, received, read = counts
+        usage = ModelUsage(
+            input_tokens=sent - read, output_tokens=received, total_tokens=sent + received, input_tokens_cache_read=read
+        )
     # Codex can send several messages in a turn. The last is its answer.
     return Answer(messages[-1], usage)
+
+
+def _counts(reported: object, keys: tuple[str, ...]) -> list[int] | None:
+    """The counts of tokens the CLI reported, a missing one as 0, or None if any of them can't be a count."""
+    if reported is None:
+        reported = {}
+    if not isinstance(reported, dict):
+        return None
+    counts = [count(reported.get(key, 0)) for key in keys]
+    return None if None in counts else [n for n in counts if n is not None]
 
 
 def _decode(line: str) -> dict:

@@ -169,13 +169,12 @@ export interface TaskTranscript {
   /** Tokens each model used on the task, as far as the log knows. */
   tokens: { who: string; total: number }[];
   steps: TaskStep[];
-  /** Some of the messages were left out, as there were too many. */
+  /** Some of the messages in the log aren't shown here, as there were too many. */
   stepsCut: boolean;
-  /**
-   * The steps are what a Claude Code agent did, as gg-eval recorded them. What the recording left out, past its limits,
-   * is gone, where the messages of other agents are all in the log.
-   */
+  /** The steps are what a Claude Code agent did, as gg-eval recorded them, rather than the task's messages. */
   stepsRecorded: boolean;
+  /** Recording the steps, past its limits, left some out: the log doesn't have them. */
+  stepsNotKept: boolean;
 }
 
 export interface RunTranscript {

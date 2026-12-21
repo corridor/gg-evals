@@ -102,7 +102,7 @@ def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, gg_logi
     found = shown(repo, run(repo))
     assert set(found) == {"log", "eval", "agent", "tasks"}
     keys = {"id", "epoch", "outcome", "input", "answer", "target", "score", "error", "tokens", "steps", "steps_cut"}
-    keys |= {"steps_recorded"}
+    keys |= {"steps_recorded", "steps_not_kept"}
     assert set(found["tasks"][0]) == keys | {"left_out"}
     # The grader's request, as it was sent to gg-login, stays in the log.
     assert "x-gg-login-client" not in json.dumps(found)
@@ -617,13 +617,14 @@ def test_steps_kept_in_a_log_are_checked_before_they_are_shown():
     }
 
 
-def test_the_folder_a_claude_code_agent_ran_in_is_left_out_of_its_steps():
-    from gg_eval.agent_steps import _without
-
-    said = 'cat /tmp/x/gg-eval-1/a.md; {"path": "C:\\\\Users\\\\me\\\\gg-eval-1\\\\b.md"} gg-eval-1'
-    assert _without(said, "gg-eval-1") == 'cat ./a.md; {"path": ".\\\\b.md"} .'
-    # In time that grows with the text, however long it is.
-    assert _without("x" * 1_000_000 + "/gg-eval-1", "gg-eval-1") == "."
+def test_a_claude_code_agents_answer_is_shown_as_its_steps_are(repo, gg_login):
+    gg_login.answer = lambda spec: f"2, from /tmp/gg-login/{spec['workspace']}/sum" if asked(spec) else "A"
+    log = run(repo, "claude")
+    [first] = shown(repo, log, "--task", "1")["tasks"]
+    assert first["answer"] == {"text": "2, from ./sum", "cut": False}
+    # The scorer had the answer as the agent gave it.
+    [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
+    assert sample.output.completion.startswith("2, from /tmp/gg-login/gg-eval-")
 
 
 def recorded_log(log: Path, record: dict | None = None, explanation: str | None = None, reply: str = "") -> Path:
@@ -643,16 +644,33 @@ def recorded_log(log: Path, record: dict | None = None, explanation: str | None 
 
 def test_steps_left_out_of_what_is_shown_are_said_to_be(repo, gg_login):
     log = Path(run(repo))
-    calls = [{"name": "Read", "arguments": "{}"}] * 501
+    # A log from before the recording had its limits holds more calls, and steps, than it keeps now.
+    calls = [{"name": "Read", "arguments": "{}"}] * 51
     many = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": calls}], "cut": False})
     [first] = shown(repo, str(many), "--task", "1")["tasks"]
-    assert (len(first["steps"][0]["tool_calls"]), first["steps_cut"], first["steps_recorded"]) == (500, True, True)
+    assert (len(first["steps"][0]["tool_calls"]), first["steps_cut"], first["steps_recorded"]) == (50, True, True)
+    assert first["steps_not_kept"] is False
+    assert "    Some steps in the log aren't shown here.\n" in show(repo, str(many), "--task", "1").output
+    steps = [{"role": "tool", "tool": "x" * 101, "text": "t", "error": False}] * 501
+    many = recorded_log(log, {"steps": steps, "cut": False})
+    [first] = shown(repo, str(many), "--task", "1")["tasks"]
+    assert (len(first["steps"]), first["steps_cut"], first["steps"][0]["tool"]) == (500, True, "tool")
     # A first step larger than a task can show is shown in part.
-    calls = [{"name": "Read", "arguments": "x" * 20_000}] * 500
+    calls = [{"name": "Read", "arguments": "x" * 30_000}] * 50
     large = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": calls}], "cut": False})
     [first] = shown(repo, str(large), "--task", "1")["tasks"]
     assert first["steps_cut"] is True and len(first["steps"]) == 1
-    assert first["steps"][0]["text"]["text"] == "t" and 0 < len(first["steps"][0]["tool_calls"]) < 500
+    assert first["steps"][0]["text"]["text"] == "t" and 0 < len(first["steps"][0]["tool_calls"]) < 50
+
+
+def test_steps_that_werent_kept_are_told_apart_from_those_not_shown(repo, gg_login):
+    log = Path(run(repo))
+    cut = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": []}], "cut": True})
+    [first] = shown(repo, str(cut), "--task", "1")["tasks"]
+    assert (first["steps_cut"], first["steps_not_kept"]) == (False, True)
+    printed = show(repo, str(cut), "--task", "1").output
+    assert "    gg-eval didn't keep some of the agent's steps, past its limits.\n" in printed
+    assert "aren't shown here" not in printed
 
 
 def test_the_graders_reply_without_where_it_ran(repo, gg_login):

@@ -209,7 +209,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           </>
         )}
       </dl>
-      {(t.steps.length > 0 || t.stepsCut) && (
+      {(t.steps.length > 0 || t.stepsCut || t.stepsNotKept) && (
         <details className="disclosure task-steps">
           <summary className="pill">
             Steps ({formatCount(t.steps.length)}
@@ -224,7 +224,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                   {roleName(s.role)}
                   {s.tool && <code> {s.tool}</code>}
                 </p>
-                {s.text && s.text.text.trim() !== '' && (
+                {s.text && (s.text.cut || s.text.text.trim() !== '') && (
                   <Plain
                     text={s.text}
                     label={`Step ${String(i + 1)}, ${roleName(s.role)}, task ${t.id}`}
@@ -262,8 +262,13 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           {t.stepsCut && (
             <p className="muted">
               {t.stepsRecorded
-                ? "Some of the agent's steps aren't here. Past its limits, gg-eval didn't keep them."
+                ? "Some of the agent's steps aren't shown here. The log has them."
                 : 'The task had more messages than the app shows. The log has them all.'}
+            </p>
+          )}
+          {t.stepsNotKept && (
+            <p className="muted">
+              Past its limits, gg-eval didn&apos;t keep some of the agent&apos;s steps.
             </p>
           )}
         </details>
@@ -287,7 +292,9 @@ function Plain({
   none?: string;
   recorded?: boolean;
 }) {
-  if (text === null || text.text.trim() === '') return <span className="muted">{none ?? ''}</span>;
+  // A text cut short is shown, and said to be, even if what is left of it is blank.
+  if (text === null || (text.text.trim() === '' && !text.cut))
+    return <span className="muted">{none ?? ''}</span>;
   const pre = <pre className="plain log-text">{text.text}</pre>;
   return (
     <>

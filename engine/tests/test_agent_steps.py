@@ -1,53 +1,59 @@
 """What a Claude Code agent did, as it is recorded from its stream."""
 
-import json
 import math
 
 import pytest
 
 from gg_eval import agent_steps
-from gg_eval.agent_steps import MOST_CALLS, MOST_STEPS, MOST_TEXT, Paths, Steps
+from gg_eval.agent_steps import MOST_CALLS, MOST_NAME, MOST_STEPS, MOST_TEXT, Paths, Steps
 
-MAC = "/private/var/folders/ab/xyz/T/gg-login/gg-eval-1"
+FOLDER = "/tmp/gg-login/gg-eval-1"
 WINDOWS = "C:\\Users\\Jane Doe\\AppData\\Local\\Temp\\gg-login\\gg-eval-3"
 
 
 @pytest.mark.parametrize(
     ("said", "shown"),
     [
-        # As the system has it, or without macOS's /private.
-        (f"{MAC}/a.md", "./a.md"),
-        ("/var/folders/ab/xyz/T/gg-login/gg-eval-1/a.md", "./a.md"),
-        # In JSON, with its slashes escaped, and in a URL.
-        (json.dumps(f"{MAC}/a.md").replace("/", "\\/"), '".\\/a.md"'),
-        ("file://%2Fvar%2Ffolders%2Fab%2Fxyz%2FT%2Fgg-login%2Fgg-eval-1%2Fa.md", "file://.%2Fa.md"),
-        # The folder that holds it, and a path cut short at its start.
-        ("/var/folders/ab/xyz/T/gg-login/other.log", "../other.log"),
-        ("ls .../T/gg-login/gg-eval-1/b", "ls ./b"),
-        # The home folder, wherever it is named, and only that folder.
+        (f"{FOLDER}/a.md", "./a.md"),
+        (f"cd {FOLDER}", "cd ."),
+        (f"{FOLDER}\\a.md", ".\\a.md"),
         ("/Users/Jane Doe/notes.txt", "~/notes.txt"),
+        # Only the folder itself, not one whose name starts the same way.
+        ("/tmp/gg-login/gg-eval-1-backup/foo", "/tmp/gg-login/gg-eval-1-backup/foo"),
         ("/Users/Jane Doe2/notes.txt", "/Users/Jane Doe2/notes.txt"),
+        # Only as it is written: in JSON with its slashes escaped, it stays.
+        (f"{FOLDER}/a.md".replace("/", "\\/"), f"{FOLDER}/a.md".replace("/", "\\/")),
     ],
 )
-def test_the_folders_are_left_out_however_they_are_written(said, shown):
-    assert Paths("gg-eval-1", MAC, home="/Users/Jane Doe")(said) == shown
+def test_the_folders_are_written_short(said, shown):
+    assert Paths(FOLDER, home="/Users/Jane Doe")(said) == shown
 
 
-def test_a_folder_under_home_written_from_home():
-    paths = Paths("gg-eval-2", "/Users/jane/.gg-login/gg-eval-2", home="/Users/jane")
-    assert paths("~/.gg-login/gg-eval-2/c $HOME/.gg-login/gg-eval-2/d ${HOME}/x") == "./c ./d ${HOME}/x"
+def test_a_folder_named_like_the_start_of_another_is_left_as_it_is():
+    paths = Paths("/tmp/gg-login", home="/Users/jane")
+    assert paths("/tmp/gg-login-backup/foo /tmp/gg-login/foo /tmp/gg-login") == "/tmp/gg-login-backup/foo ./foo ."
 
 
 def test_windows_paths_with_spaces():
-    paths = Paths("gg-eval-3", WINDOWS, home="C:\\Users\\Jane Doe")
-    assert paths(json.dumps({"path": f"{WINDOWS}\\x.md"})) == json.dumps({"path": ".\\x.md"})
-    assert paths(WINDOWS.replace("\\", "/") + "/x.md") == "./x.md"
-    assert paths("C:\\Users\\Jane Doe\\Desktop and C:/Users/Jane Doe/Music") == "~\\Desktop and ~/Music"
+    paths = Paths(WINDOWS, home="C:\\Users\\Jane Doe")
+    assert paths(f"{WINDOWS}\\x.md") == ".\\x.md"
+    assert paths("C:\\Users\\Jane Doe\\Desktop and C:\\Users\\Jane Doe") == "~\\Desktop and ~"
 
 
-def steps(*lines: dict, folder: str = MAC) -> dict:
+def test_a_folder_at_the_top_is_left_as_it_is():
+    assert Paths("/", home="/")("/a /b") == "/a /b"
+
+
+def test_a_long_text_takes_little_time():
+    # As many places that start like the folder as there can be.
+    assert Paths(FOLDER, home="/Users/jane")("/tmp/gg-login/gg-eval-" * 200_000 + FOLDER) == (
+        "/tmp/gg-login/gg-eval-" * 200_000 + "."
+    )
+
+
+def steps(*lines: dict, folder: str = FOLDER) -> dict:
     kept: list[dict] = []
-    recorder = Steps("gg-eval-1", kept.append)
+    recorder = Steps(kept.append)
     recorder.add({"type": "system", "subtype": "init", "cwd": folder})
     for line in lines:
         recorder.add(line)
@@ -70,12 +76,12 @@ def call(name: object, given: object = None, id_: str = "t1") -> dict:
     return {"type": "tool_use", "id": id_, "name": name, "input": {} if given is None else given}
 
 
-def test_a_text_is_cut_after_its_paths_are_left_out():
-    # Each path, left out, is much shorter: what follows them is kept.
-    record = steps(said(text(f"{MAC}/f " * 1000)))
+def test_a_text_is_cut_after_its_paths_are_written_short():
+    # Each path, written short, is much shorter: what follows them is kept.
+    record = steps(said(text(f"{FOLDER}/f " * 1000)))
     assert record["steps"][0]["text"] == "./f " * 1000
     # And a text cut just after a path never ends in part of it.
-    long = steps(said(text("x" * (MOST_TEXT - 3) + f"{MAC}/end")))["steps"][0]["text"]
+    long = steps(said(text("x" * (MOST_TEXT - 3) + f"{FOLDER}/end")))["steps"][0]["text"]
     assert long == "x" * (MOST_TEXT - 3) + "./en"
     assert len(long) == MOST_TEXT + 1
 
@@ -83,7 +89,10 @@ def test_a_text_is_cut_after_its_paths_are_left_out():
 def test_a_tools_name_is_a_plain_name_or_tool():
     record = steps(
         said(
-            call(f"{MAC}/run", id_="a"), call("x" * 101, id_="b"), call("mcp__notes__read", id_="c"), call(3, id_="d")
+            call(f"{FOLDER}/run", id_="a"),
+            call("x" * 101, id_="b"),
+            call("mcp__notes__read", id_="c"),
+            call(3, id_="d"),
         ),
         results(
             {"type": "tool_result", "tool_use_id": "a", "content": "done"},
@@ -133,3 +142,36 @@ def test_only_counts_that_could_be_one_are_kept():
     assert (record["cost_usd"], record["usage"]) == (None, {"input_tokens": 3})
     record = steps({"type": "result", "total_cost_usd": 0.25, "usage": {"output_tokens": True}})
     assert (record["cost_usd"], record["usage"]) == (0.25, None)
+
+
+def test_a_count_too_large_for_a_float_is_dropped():
+    record = steps(
+        {"type": "result", "total_cost_usd": 10**401, "usage": {"input_tokens": 10**401, "output_tokens": 2}}
+    )
+    assert (record["cost_usd"], record["usage"]) == (None, {"output_tokens": 2})
+
+
+def test_a_folder_that_cant_be_written_as_utf_8():
+    record = steps(said(text("/tmp/\ud800/a")), folder="/tmp/\ud800")
+    assert record["steps"][0]["text"] == "./a"
+
+
+def test_the_final_answer_is_kept_with_its_folders_written_short():
+    record = steps({"type": "result", "result": f"See {FOLDER}/out.md", "usage": {}})
+    assert record["answer"] == "See ./out.md"
+    assert steps({"type": "result", "result": 3})["answer"] is None
+
+
+def test_a_long_tool_name_is_cut_as_it_is_read():
+    recorder = Steps(lambda record: None)
+    recorder.add(said(call("x" * 1_000_000, id_="i" * 1_000_000)))
+    assert [len(name) for name in recorder.tools.values()] == [len("tool")]
+    assert [len(key) for key in recorder.tools] == [MOST_NAME]
+
+
+def test_tool_names_count_towards_the_tasks_text():
+    recorder = Steps(lambda record: None)
+    recorder.add(said(call("Read", {}, id_="a")))
+    recorder.add(results({"type": "tool_result", "tool_use_id": "a", "content": "abc"}))
+    # The call's name and arguments, then the result's text and the name of its tool.
+    assert recorder.chars == len("Read") + len("{}") + len("abc") + len("Read")

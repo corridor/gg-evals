@@ -2,8 +2,7 @@
 
 Only the tasks' messages, scores, output, error and token counts are read out of the log, and from each task's store,
 tau2-bench's conversation with the agent and what a Claude Code agent did. Its events and the calls to models, which
-carry each request as it was sent, stay in it, as does the rest of each task's store. What a Claude Code agent did
-holds whatever it read and printed, such as the files it opened.
+carry each request as it was sent, stay in it, as does the rest of each task's store.
 """
 
 import json
@@ -20,8 +19,8 @@ from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool,
 from inspect_ai.scorer import Score
 from pydantic import TypeAdapter
 
-from gg_eval import store
-from gg_eval.agent_steps import AGENT_STEPS, home_and_temp
+from gg_eval import agent_steps, store
+from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
 from gg_eval.run import MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
@@ -263,13 +262,19 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         # An eval of many turns, as BFCL's are, starts with none, and has its first in the messages.
         question = s.input if isinstance(s.input, str) else _last_question(s.input) or _last_question(messages[:1])
         answer = s.output.completion if s.output.choices else _last_reply(messages)
+    # As Claude Code's steps were kept: with its folders written short. The scorer read the answer as it was.
+    if did is not None and isinstance(did.get("answer"), str):
+        answer = did["answer"]
     # A Claude Code agent's messages are only the question and its answer. What it did in between is kept apart.
     if did is not None:
-        all_steps = [_did(step) for step in did["steps"][:MOST_STEPS] if isinstance(step, dict)]
+        # A log from before the recording had its limits, or one made to, can hold more than it keeps now.
+        all_steps = [_did(step) for step in did["steps"][: agent_steps.MOST_STEPS] if isinstance(step, dict)]
         calls_cut = [step.pop("calls_cut") for step in all_steps]
-        cut = did.get("cut") is True or len(did["steps"]) > MOST_STEPS or any(calls_cut)
+        cut = len(did["steps"]) > agent_steps.MOST_STEPS or any(calls_cut)
+        not_kept = did.get("cut") is True
     else:
         all_steps, cut = [_step(message, customer) for message in messages[: MOST_STEPS + 1]], False
+        not_kept = False
     steps = []
     for n, step in enumerate(all_steps):
         if n >= MOST_STEPS:
@@ -292,9 +297,11 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "error": _text(s.error.message) if s.error is not None else None,
         "tokens": _tokens(s),
         "steps": steps,
+        # Steps the log has that aren't shown here.
         "steps_cut": cut,
-        # What a Claude Code agent did, as it was recorded: what recording cut is gone, not only left out here.
+        # What a Claude Code agent did, as it was recorded, and whether recording it, past its limits, left some out.
         "steps_recorded": did is not None,
+        "steps_not_kept": not_kept,
     }
 
 
@@ -375,7 +382,7 @@ def _did(step: dict) -> dict:
         return {
             "role": "tool",
             "text": None if failed else said(step.get("text")),
-            "tool": _name(tool) if isinstance(tool, str) else None,
+            "tool": tool_name(tool) if isinstance(tool, str) else None,
             "error": said(step.get("text")) if failed else None,
             "calls_cut": False,
         }
@@ -385,11 +392,11 @@ def _did(step: dict) -> dict:
         "role": "assistant",
         "text": said(step.get("text")),
         "tool_calls": [
-            {"name": _name(call["name"]), "arguments": said(call.get("arguments"))}
-            for call in calls[:MOST_STEPS]
+            {"name": tool_name(call["name"]), "arguments": said(call.get("arguments"))}
+            for call in calls[: agent_steps.MOST_CALLS]
             if isinstance(call, dict) and isinstance(call.get("name"), str)
         ],
-        "calls_cut": len(calls) > MOST_STEPS,
+        "calls_cut": len(calls) > agent_steps.MOST_CALLS,
     }
 
 
@@ -397,14 +404,13 @@ def _score(score: Score) -> dict:
     value = score.value
     shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     explanation = score.explanation if score.explanation and score.explanation.strip() else None
-    # SimpleQA's grader gives no reason, but keeps what its model replied, which says why. Written by a model that
-    # gg-login ran, so without the folders it ran in.
+    # SimpleQA's grader gives no reason, but keeps what its model replied, which says why.
     reply = (score.metadata or {}).get("grader_response") if explanation is None else None
     return {
         "value": _text(shown),
         "answer": _text(score.answer),
         "explanation": _text(explanation),
-        "grader_reply": _text(home_and_temp(reply)) if isinstance(reply, str) and reply.strip() else None,
+        "grader_reply": _text(Paths()(reply)) if isinstance(reply, str) and reply.strip() else None,
     }
 
 

@@ -62,6 +62,7 @@ describe("reading a run's log", () => {
     steps: [],
     stepsCut: false,
     stepsRecorded: false,
+    stepsNotKept: false,
   });
   const run: RunTranscript = {
     log: '/r/.gg-eval/logs/a.eval',

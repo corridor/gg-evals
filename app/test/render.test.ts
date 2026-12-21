@@ -855,6 +855,7 @@ describe("a run's tasks", () => {
     ],
     stepsCut: true,
     stepsRecorded: false,
+    stepsNotKept: false,
   };
 
   it('shows the question, answer, expected answer, grade and reason, as plain text only', () => {
@@ -897,18 +898,38 @@ describe("a run's tasks", () => {
   });
 
   it('says when steps were dropped as they were recorded, even if none are left', () => {
-    const html = renderToStaticMarkup(
-      createElement(Transcript, { task: { ...task, steps: [], stepsRecorded: true } }),
-    );
-    expect(text(html)).toContain(
-      "Some of the agent's steps aren't here. Past its limits, gg-eval didn't keep them.",
-    );
-    expect(text(html)).not.toContain('The log has them all.');
+    const dropped = {
+      ...task,
+      steps: [],
+      stepsCut: false,
+      stepsRecorded: true,
+      stepsNotKept: true,
+    };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: dropped }));
+    expect(text(html)).toContain("Past its limits, gg-eval didn't keep some of the agent's steps.");
+    expect(text(html)).not.toContain('The log has them');
+    expect(text(html)).not.toContain('shown here');
     const long = { ...task.steps[1], text: t('x'.repeat(20), true) } as TaskStep;
     const cut = renderToStaticMarkup(
       createElement(Transcript, { task: { ...task, steps: [long], stepsRecorded: true } }),
     );
     expect(text(cut)).toContain('Cut at 20,000 characters when it was kept.');
+  });
+
+  it('tells steps the log has but the app leaves out from those never kept', () => {
+    const recorded = { ...task, stepsCut: true, stepsRecorded: true, stepsNotKept: false };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: recorded }));
+    expect(text(html)).toContain("Some of the agent's steps aren't shown here. The log has them.");
+    expect(text(html)).not.toContain("didn't keep");
+  });
+
+  it('shows a step whose text was cut, and says so, even if what is left is blank', () => {
+    const blank = { ...task.steps[1], text: t(' '.repeat(20_000), true) } as TaskStep;
+    const html = renderToStaticMarkup(
+      createElement(Transcript, { task: { ...task, steps: [blank], stepsRecorded: true } }),
+    );
+    expect(html).toContain(' '.repeat(20_000));
+    expect(text(html)).toContain('Cut at 20,000 characters when it was kept.');
   });
 
   it("shows the grader's reply where its reason is empty", () => {
@@ -985,6 +1006,7 @@ describe("a task's row, opened", () => {
           ],
           stepsCut: false,
           stepsRecorded: false,
+          stepsNotKept: false,
         },
       }),
     );

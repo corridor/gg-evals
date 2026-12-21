@@ -418,12 +418,14 @@ def show(
                 more = " [cut]" if text["cut"] else ""
                 typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
         # What a Claude Code agent did, a line for each message and tool call. `--json` has all of it.
-        if t.get("steps_recorded") and (t["steps"] or t["steps_cut"]):
+        if t.get("steps_recorded") and (t["steps"] or t["steps_cut"] or t.get("steps_not_kept")):
             typer.echo("  Steps:")
             for line in (line for step in t["steps"] for line in _step_lines(step)):
                 typer.echo(f"    {line}")
             if t["steps_cut"]:
-                typer.echo("    Some steps weren't kept.")
+                typer.echo("    Some steps in the log aren't shown here.")
+            if t.get("steps_not_kept"):
+                typer.echo("    gg-eval didn't keep some of the agent's steps, past its limits.")
         typer.echo("")
 
 

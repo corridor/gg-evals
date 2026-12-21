@@ -820,6 +820,7 @@ async function show() {
         ],
         steps_cut: false,
         steps_recorded: false,
+        steps_not_kept: false,
       };
     });
   if (task !== undefined && tasks.length === 0) {
