@@ -9,6 +9,7 @@ import type { WindowState } from '../src/shared/window';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
+const shown = vi.hoisted(() => [] as string[]);
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -19,7 +20,11 @@ vi.mock('electron', () => ({
   BrowserWindow: { getFocusedWindow: () => null },
   clipboard: { writeText: () => Promise.resolve() },
   dialog: {},
-  shell: {},
+  shell: {
+    showItemInFolder: (file: string) => {
+      shown.push(file);
+    },
+  },
 }));
 
 const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc, runGoing, stopRun } = await import(
@@ -41,7 +46,10 @@ beforeAll(() => {
       env: { ...process.env, ...env },
       viaUv: false,
     }),
-    repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
+    repos: {
+      allowed: (r: unknown) => (r === repo ? repo : null),
+      list: () => [repo],
+    } as unknown as RepoStore,
     trusted: () => true,
     onWindowState: (state) => states.push(state),
   });
@@ -226,5 +234,64 @@ describe('ipc', () => {
     expect(runGoing()).toBe(false);
     expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
     await stopRun();
+  });
+});
+
+describe("a run's log", () => {
+  /** The runs `results` lists, with their logs made where the fake engine says they are. */
+  async function listed() {
+    const outcome = await invoke(CHANNELS.results, repo);
+    if (!outcome.ok) throw new Error(outcome.error);
+    const runs = outcome.value as { log: string; tasks: { id: string }[] }[];
+    fs.mkdirSync(path.join(repo, '.gg-eval', 'logs'), { recursive: true });
+    for (const r of runs) fs.writeFileSync(r.log, '');
+    return runs;
+  }
+
+  it("reads a run's tasks, or one task, from a log that results gave", async () => {
+    const [first] = await listed();
+    if (!first) throw new Error('no runs');
+    const all = await invoke(CHANNELS.showRun, repo, first.log, null);
+    expect(all).toMatchObject({ ok: true, value: { log: first.log } });
+    const id = first.tasks[0]?.id ?? '';
+    const one = await invoke(CHANNELS.showRun, repo, first.log, { id, epoch: 1 });
+    expect(one).toMatchObject({ ok: true, value: { tasks: [{ id, leftOut: false }] } });
+    expect(starts().at(-1)).toEqual([
+      'show',
+      `--repo=${repo}`,
+      '--json',
+      `--task=${id}`,
+      '--epoch=1',
+      '--',
+      first.log,
+    ]);
+  });
+
+  it("refuses a log it wasn't given, or one outside the repository's logs", async () => {
+    const [first] = await listed();
+    if (!first) throw new Error('no runs');
+    const elsewhere = path.join(dir, 'x.eval');
+    fs.writeFileSync(elsewhere, '');
+    for (const log of [elsewhere, path.join(repo, '.gg-eval', 'logs', 'made-up.eval'), 7]) {
+      expect(await invoke(CHANNELS.showRun, repo, log, null)).toMatchObject({
+        ok: false,
+        reason: 'invalid',
+      });
+    }
+    expect(await invoke(CHANNELS.showRun, repo, first.log, { id: 'x', epoch: 0 })).toMatchObject({
+      ok: false,
+      reason: 'invalid',
+    });
+    const before = starts().filter((argv) => argv[0] === 'show');
+    expect(before).toEqual([]);
+  });
+
+  it('shows only a log of a known repository in its folder', async () => {
+    const [first] = await listed();
+    if (!first) throw new Error('no runs');
+    shown.length = 0;
+    await invoke(CHANNELS.showLog, path.join(dir, 'x.eval'));
+    await invoke(CHANNELS.showLog, first.log);
+    expect(shown).toEqual([first.log]);
   });
 });

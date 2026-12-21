@@ -2,16 +2,22 @@ import {
   type CatalogEntry,
   type FindResult,
   type FoundAgent,
+  type LogText,
   type OutOfReach,
   type PublishedScore,
   type RunResult,
+  type RunTranscript,
   type Score,
+  STEP_ROLES,
   type Status,
+  type StepRole,
   type Suggestion,
   type SuggestResult,
   TASK_OUTCOMES,
   type TaskOutcome,
   type TaskOutcomeName,
+  type TaskStep,
+  type TaskTranscript,
 } from '../shared/api';
 
 // Checks the shape of the engine's JSON, so the window never gets a value of the wrong type.
@@ -272,3 +278,107 @@ export function parseRun(doc: unknown, at = ''): RunResult {
 
 export const parseResults = (doc: unknown): RunResult[] =>
   list((v, at) => parseRun(v, at))(doc, 'results');
+
+// As the engine cuts them: a text at most this long, a task at most this many messages, and the models whose tokens
+// it counts at most this many.
+const MAX_LOG_TEXT = 20_000;
+const MAX_STEPS = 500;
+const MAX_NAME = 200;
+const MAX_MODELS = 20;
+
+function logText(v: unknown, at: string): LogText {
+  const o = object(v, at);
+  const t = text(o.text, `${at}.text`);
+  if ([...t].length > MAX_LOG_TEXT)
+    fail(`${at}.text`, `at most ${String(MAX_LOG_TEXT)} characters`);
+  if (typeof o.cut !== 'boolean') fail(`${at}.cut`, 'true or false');
+  return { text: t, cut: o.cut };
+}
+
+const optionalLogText = optional(logText);
+
+function name(v: unknown, at: string): string {
+  const t = text(v, at);
+  if ([...t].length > MAX_NAME) fail(at, `at most ${String(MAX_NAME)} characters`);
+  return t;
+}
+
+function step(v: unknown, at: string): TaskStep {
+  const o = object(v, at);
+  const role = o.role;
+  if (typeof role !== 'string' || !(STEP_ROLES as readonly string[]).includes(role))
+    fail(`${at}.role`, `one of ${STEP_ROLES.join(', ')}`);
+  return {
+    role: role as StepRole,
+    text: optionalLogText(o.text, `${at}.text`),
+    toolCalls: list((c: unknown, cat: string) => {
+      const call = object(c, cat);
+      return {
+        name: name(call.name, `${cat}.name`),
+        arguments: optionalLogText(call.arguments, `${cat}.arguments`),
+      };
+    }, true)(o.tool_calls, `${at}.tool_calls`),
+    tool: optional(name)(o.tool, `${at}.tool`),
+    error: optionalLogText(o.error, `${at}.error`),
+  };
+}
+
+function transcript(v: unknown, at: string): TaskTranscript {
+  const o = object(v, at);
+  const { id, outcome, epoch } = taskOutcome(o, at);
+  if (epoch === null) fail(`${at}.epoch`, 'a whole number from 1');
+  if (typeof o.left_out !== 'boolean') fail(`${at}.left_out`, 'true or false');
+  const about = { id, epoch, outcome };
+  if (o.left_out) {
+    return {
+      ...about,
+      leftOut: true,
+      input: null,
+      answer: null,
+      target: null,
+      score: null,
+      error: null,
+      tokens: [],
+      steps: [],
+      stepsCut: false,
+    };
+  }
+  const score = o.score === null || o.score === undefined ? null : object(o.score, `${at}.score`);
+  const tokens = object(o.tokens, `${at}.tokens`);
+  if (Object.keys(tokens).length > MAX_MODELS)
+    fail(`${at}.tokens`, `at most ${String(MAX_MODELS)} models`);
+  if (Array.isArray(o.steps) && o.steps.length > MAX_STEPS)
+    fail(`${at}.steps`, `at most ${String(MAX_STEPS)} messages`);
+  if (typeof o.steps_cut !== 'boolean') fail(`${at}.steps_cut`, 'true or false');
+  return {
+    ...about,
+    leftOut: false,
+    input: optionalLogText(o.input, `${at}.input`),
+    answer: optionalLogText(o.answer, `${at}.answer`),
+    target: optionalLogText(o.target, `${at}.target`),
+    score: score && {
+      value: optionalLogText(score.value, `${at}.score.value`),
+      answer: optionalLogText(score.answer, `${at}.score.answer`),
+      explanation: optionalLogText(score.explanation, `${at}.score.explanation`),
+    },
+    error: optionalLogText(o.error, `${at}.error`),
+    tokens: Object.entries(tokens).map(([who, n]) => ({
+      who: name(who, `${at}.tokens`),
+      total: count(n, `${at}.tokens.${who}`),
+    })),
+    steps: list(step)(o.steps, `${at}.steps`),
+    stepsCut: o.steps_cut,
+  };
+}
+
+/** What `show` gives: a run's tasks as its log has them. */
+export function parseShow(doc: unknown): RunTranscript {
+  const o = object(doc, 'show');
+  if (Array.isArray(o.tasks) && o.tasks.length > MAX_TASKS) fail('tasks', "a run's tasks");
+  return {
+    log: text(o.log, 'log'),
+    evalId: text(o.eval, 'eval'),
+    agent: optionalText(o.agent, 'agent'),
+    tasks: list(transcript)(o.tasks, 'tasks'),
+  };
+}

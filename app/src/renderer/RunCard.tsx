@@ -101,7 +101,14 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             <pre className="plain">{run.outcome.warning}</pre>
           </Message>
         )}
-        {result && <RunDetails result={result} entry={entry} ran={run?.progress.done} />}
+        {result && (
+          <RunDetails
+            result={result}
+            entry={entry}
+            ran={run?.progress.done}
+            repo={run?.repo ?? openRepo}
+          />
+        )}
 
         {!live && (
           <footer className="sheet-foot">

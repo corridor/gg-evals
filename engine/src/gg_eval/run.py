@@ -589,7 +589,7 @@ def _kept(folder: Path, log: Path, evals: dict[str, Eval]) -> Result | None:
     try:
         if folder.is_symlink() or file.is_symlink() or not file.is_file():
             return None
-        with file.open("rb") as f:
+        with store.open_file(file) as f:
             data = f.read(MOST_RESULT_BYTES + 1)
         if len(data) > MOST_RESULT_BYTES:
             return None
@@ -678,7 +678,7 @@ def _read(file: Path) -> EvalLog | None:
     """A log from the folder, or None for one that would take more memory to read than any real one does."""
     from inspect_ai.log import read_eval_log
 
-    with file.open("rb") as f:
+    with store.open_file(file) as f:
         data = f.read(MOST_LOG_BYTES + 1)
     packed = file.suffix == ".eval"
     if len(data) > MOST_LOG_BYTES or (packed and _unpacks_too_big(data)):

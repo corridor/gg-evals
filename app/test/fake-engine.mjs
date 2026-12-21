@@ -744,6 +744,89 @@ async function run() {
   else print(result_);
 }
 
+// What `show` gives for one of the runs `results` lists: made-up tasks, with markup and a link that must show as
+// plain text, a long tool result that scrolls, and a cut answer. Past the eighth task, the run's tasks are left out
+// unless one is asked for alone, as the engine does for a run too large to send at once.
+async function show() {
+  await sleep(Number(env.FAKE_SHOW_DELAY_MS ?? 300));
+  // Fails the first time, when it has a file to say that it has: the app's row offers to try again.
+  if (env.FAKE_SHOW_FAIL_ONCE && !fs.existsSync(env.FAKE_SHOW_FAIL_ONCE)) {
+    fs.writeFileSync(env.FAKE_SHOW_FAIL_ONCE, '');
+    process.stderr.write("The run's log is busy. Try again.\n");
+    process.exit(1);
+  }
+  const log = positional[0];
+  const r = [...state().runs, ...history].find((x) => x.log === log);
+  if (!r) {
+    process.stderr.write(`${log} isn't the log of a run in this repository.\n`);
+    process.exit(1);
+  }
+  const task = option('task');
+  const epoch = Number(option('epoch') ?? 1);
+  const text = (t, cut = false) => ({ text: t, cut });
+  const tasks = (r.tasks ?? [])
+    .map((t, i) => ({ ...t, i }))
+    .filter((t) => task === undefined || (t.id === task && (t.epoch ?? 1) === epoch))
+    .map(({ id, outcome, epoch: e, i }) => {
+      const about = { id, epoch: e ?? 1, outcome };
+      if (task === undefined && i >= 8) return { ...about, left_out: true };
+      const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
+        outcome
+      ];
+      const found = Array.from(
+        { length: i === 0 ? 60 : 3 },
+        (_, n) =>
+          `Result ${String(n + 1)}: <b>Example</b> town library, **opened** 1902. https://example.com/${String(n)}`,
+      ).join('\n');
+      return {
+        ...about,
+        left_out: false,
+        input: text(
+          `Task ${id}: In what year did the made-up town of Example open its first library?`,
+        ),
+        answer:
+          answer === undefined
+            ? null
+            : text(i === 1 ? `${answer} ${'and more '.repeat(40)}` : answer, i === 1),
+        target: text('1902'),
+        score:
+          outcome === 'error'
+            ? null
+            : {
+                value: text(JSON.stringify({ correct: outcome === 'correct' ? 1 : 0 })),
+                answer: answer === undefined ? null : text(answer),
+                explanation:
+                  outcome === 'correct' ? text('The answer is the expected year.') : null,
+              },
+        error: outcome === 'error' ? text(`${r.agent} failed: the model returned no answer`) : null,
+        tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
+        steps: [
+          {
+            role: r.eval.startsWith('tau2_') ? 'customer' : 'user',
+            text: text(`In what year did the made-up town of Example open its first library?`),
+          },
+          {
+            role: 'assistant',
+            text: text('I will search for it.'),
+            tool_calls: [
+              { name: 'search', arguments: text('{"query": "Example town first library"}') },
+            ],
+          },
+          { role: 'tool', text: text(found), tool: 'search', error: null },
+          ...(answer === undefined
+            ? []
+            : [{ role: 'assistant', text: text(answer), tool_calls: [] }]),
+        ],
+        steps_cut: false,
+      };
+    });
+  if (task !== undefined && tasks.length === 0) {
+    process.stderr.write(`The run has no task ${task}.\n`);
+    process.exit(1);
+  }
+  return print({ log: r.log, eval: r.eval, agent: r.agent, tasks });
+}
+
 function ggLogin() {
   const file = env.FAKE_GG_LOGIN_FILE;
   if (file && fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
@@ -816,6 +899,8 @@ async function answer() {
       });
     case 'run':
       return run();
+    case 'show':
+      return show();
     default:
       process.stderr.write(`No such command: ${command}\n`);
       process.exit(2);

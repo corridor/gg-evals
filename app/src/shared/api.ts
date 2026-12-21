@@ -128,6 +128,58 @@ export interface RunResult {
   tasks: TaskOutcome[] | null;
 }
 
+/** A text from a run's log, as the engine gives it: cut to its first 20,000 characters when `cut`. */
+export interface LogText {
+  text: string;
+  cut: boolean;
+}
+
+/** Who said each message, from the agent's side. In an eval with a customer, the customer is the user. */
+export const STEP_ROLES = ['system', 'user', 'customer', 'assistant', 'tool'] as const;
+export type StepRole = (typeof STEP_ROLES)[number];
+
+/** One message of a task, as the log has it. */
+export interface TaskStep {
+  role: StepRole;
+  text: LogText | null;
+  /** The tools an assistant's message called, with their arguments as JSON. */
+  toolCalls: { name: string; arguments: LogText | null }[];
+  /** For a tool's message: which tool, and its error if it failed. */
+  tool: string | null;
+  error: LogText | null;
+}
+
+/** One task of a run as its log has it. `leftOut` when the run had too much to send it with the others. */
+export interface TaskTranscript {
+  id: string;
+  epoch: number;
+  outcome: TaskOutcomeName;
+  leftOut: boolean;
+  input: LogText | null;
+  answer: LogText | null;
+  target: LogText | null;
+  score: { value: LogText | null; answer: LogText | null; explanation: LogText | null } | null;
+  error: LogText | null;
+  /** Tokens each model used on the task, as far as the log knows. */
+  tokens: { who: string; total: number }[];
+  steps: TaskStep[];
+  /** Some of the messages were left out, as there were too many. */
+  stepsCut: boolean;
+}
+
+export interface RunTranscript {
+  log: string;
+  evalId: string;
+  agent: string | null;
+  tasks: TaskTranscript[];
+}
+
+/** A task of a run, by its id in the eval and its epoch. */
+export interface TaskKey {
+  id: string;
+  epoch: number;
+}
+
 export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 'busy';
 
 export type Outcome<T> =
@@ -176,6 +228,8 @@ export interface GgEvalApi {
   onRunProgress(listener: (progress: RunProgress) => void): () => void;
   /** Past runs in the repository, newest first. */
   results(repo: string): Promise<Outcome<RunResult[]>>;
+  /** What a run's tasks said, from its log: all of them, or only `task`. `log` is one that `results` or `run` gave. */
+  showRun(repo: string, log: string, task: TaskKey | null): Promise<Outcome<RunTranscript>>;
   /** Stops the finds, suggestions and result reads still running for a repository the person left. */
   leaveRepo(repo: string): Promise<void>;
   cancelRun(): Promise<void>;
