@@ -342,7 +342,7 @@ describe('parseShow', () => {
     input: t('What is 1 plus 1?'),
     answer: t('2'),
     target: t('2'),
-    score: { value: t('C'), answer: t('2'), explanation: null },
+    score: { value: t('C'), answer: t('2'), explanation: null, grader_reply: t('A') },
     error: null,
     tokens: { 'gg-login/claude-sonnet-5-5': 15 },
     steps: [
@@ -356,6 +356,8 @@ describe('parseShow', () => {
       { role: 'customer', text: t('Thanks.') },
     ],
     steps_cut: false,
+    steps_recorded: true,
+    steps_not_kept: true,
   };
   const doc = {
     log: '/r/.gg-eval/logs/a.eval',
@@ -376,7 +378,14 @@ describe('parseShow', () => {
       ['tool', 0, 'calculate'],
       ['customer', 0, null],
     ]);
-    expect(one?.score).toEqual({ value: t('C'), answer: t('2'), explanation: null });
+    expect(one?.stepsRecorded).toBe(true);
+    expect(one?.stepsNotKept).toBe(true);
+    expect(one?.score).toEqual({
+      value: t('C'),
+      answer: t('2'),
+      explanation: null,
+      graderReply: t('A'),
+    });
   });
 
   it('takes a task left out with only its id and outcome', () => {
@@ -398,6 +407,8 @@ describe('parseShow', () => {
     expect(bad({ outcome: 'great' })).toThrow(ShapeError);
     expect(bad({ tokens: { x: -1 } })).toThrow(ShapeError);
     expect(bad({ left_out: 'no' })).toThrow(ShapeError);
+    expect(bad({ steps_recorded: 'yes' })).toThrow(ShapeError);
+    expect(bad({ steps_not_kept: 1 })).toThrow(ShapeError);
     const models = Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`m${String(n)}`, 1]));
     expect(bad({ tokens: models })).toThrow(ShapeError);
     expect(bad({ tokens: { ['m'.repeat(201)]: 1 } })).toThrow(ShapeError);

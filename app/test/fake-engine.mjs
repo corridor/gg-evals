@@ -802,6 +802,7 @@ async function show() {
                 answer: answer === undefined ? null : text(answer),
                 explanation:
                   outcome === 'correct' ? text('The answer is the expected year.') : null,
+                grader_reply: outcome === 'correct' ? null : text('B'),
               },
         error: outcome === 'error' ? text(`${r.agent} failed: the model returned no answer`) : null,
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
@@ -823,6 +824,8 @@ async function show() {
             : [{ role: 'assistant', text: text(answer), tool_calls: [] }]),
         ],
         steps_cut: false,
+        steps_recorded: false,
+        steps_not_kept: false,
       };
     });
   if (task !== undefined && tasks.length === 0) {

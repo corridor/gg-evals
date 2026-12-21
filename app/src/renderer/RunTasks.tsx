@@ -177,13 +177,22 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
         <dd>
           <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
         </dd>
-        {t.score?.explanation && (
+        {t.score?.explanation && t.score.explanation.text.trim() !== '' ? (
           <>
             <dt>Grader&apos;s reason</dt>
             <dd>
               <Plain text={t.score.explanation} label={`Grader's reason, task ${t.id}`} />
             </dd>
           </>
+        ) : (
+          t.score?.graderReply && (
+            <>
+              <dt>Grader&apos;s reply</dt>
+              <dd>
+                <Plain text={t.score.graderReply} label={`Grader's reply, task ${t.id}`} />
+              </dd>
+            </>
+          )
         )}
         {t.error && (
           <>
@@ -200,7 +209,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           </>
         )}
       </dl>
-      {t.steps.length > 0 && (
+      {(t.steps.length > 0 || t.stepsCut || t.stepsNotKept) && (
         <details className="disclosure task-steps">
           <summary className="pill">
             Steps ({formatCount(t.steps.length)}
@@ -215,10 +224,11 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                   {roleName(s.role)}
                   {s.tool && <code> {s.tool}</code>}
                 </p>
-                {s.text && s.text.text.trim() !== '' && (
+                {s.text && (s.text.cut || s.text.text.trim() !== '') && (
                   <Plain
                     text={s.text}
                     label={`Step ${String(i + 1)}, ${roleName(s.role)}, task ${t.id}`}
+                    recorded={t.stepsRecorded}
                   />
                 )}
                 {s.toolCalls.map((c, j) => (
@@ -231,6 +241,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                       <Plain
                         text={c.arguments}
                         label={`Step ${String(i + 1)}, arguments of ${c.name}, task ${t.id}`}
+                        recorded={t.stepsRecorded}
                       />
                     )}
                   </div>
@@ -238,7 +249,11 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                 {s.error && (
                   <div className="tool-error">
                     <p className="log-step-who">Failed</p>
-                    <Plain text={s.error} label={`Step ${String(i + 1)}, error, task ${t.id}`} />
+                    <Plain
+                      text={s.error}
+                      label={`Step ${String(i + 1)}, error, task ${t.id}`}
+                      recorded={t.stepsRecorded}
+                    />
                   </div>
                 )}
               </li>
@@ -246,7 +261,14 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           </ol>
           {t.stepsCut && (
             <p className="muted">
-              The task had more messages than the app shows. The log has them all.
+              {t.stepsRecorded
+                ? "Some of the agent's steps aren't shown here. The log has them."
+                : 'The task had more messages than the app shows. The log has them all.'}
+            </p>
+          )}
+          {t.stepsNotKept && (
+            <p className="muted">
+              Past its limits, gg-eval didn&apos;t keep some of the agent&apos;s steps.
             </p>
           )}
         </details>
@@ -255,9 +277,24 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
   );
 }
 
-/** Text from the log, as it is: never markup, and links aren't made clickable. Long text scrolls in its box. */
-function Plain({ text, label, none }: { text: LogText | null; label: string; none?: string }) {
-  if (text === null || text.text.trim() === '') return <span className="muted">{none ?? ''}</span>;
+/**
+ * Text from the log, as it is: never markup, and links aren't made clickable. Long text scrolls in its box. A text
+ * that was `recorded` was cut when gg-eval kept it, and the log doesn't have the rest.
+ */
+function Plain({
+  text,
+  label,
+  none,
+  recorded = false,
+}: {
+  text: LogText | null;
+  label: string;
+  none?: string;
+  recorded?: boolean;
+}) {
+  // A text cut short is shown, and said to be, even if what is left of it is blank.
+  if (text === null || (text.text.trim() === '' && !text.cut))
+    return <span className="muted">{none ?? ''}</span>;
   const pre = <pre className="plain log-text">{text.text}</pre>;
   return (
     <>
@@ -270,7 +307,13 @@ function Plain({ text, label, none }: { text: LogText | null; label: string; non
       ) : (
         <div className="log-box">{pre}</div>
       )}
-      {text.cut && <p className="muted log-cut">Cut at 20,000 characters. The log has the rest.</p>}
+      {text.cut && (
+        <p className="muted log-cut">
+          {recorded
+            ? 'Cut at 20,000 characters when it was kept.'
+            : 'Cut at 20,000 characters. The log has the rest.'}
+        </p>
+      )}
     </>
   );
 }

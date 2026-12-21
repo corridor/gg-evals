@@ -346,6 +346,8 @@ function transcript(v: unknown, at: string): TaskTranscript {
       tokens: [],
       steps: [],
       stepsCut: false,
+      stepsRecorded: false,
+      stepsNotKept: false,
     };
   }
   const score = o.score === null || o.score === undefined ? null : object(o.score, `${at}.score`);
@@ -355,6 +357,10 @@ function transcript(v: unknown, at: string): TaskTranscript {
   if (Array.isArray(o.steps) && o.steps.length > MAX_STEPS)
     fail(`${at}.steps`, `at most ${String(MAX_STEPS)} messages`);
   if (typeof o.steps_cut !== 'boolean') fail(`${at}.steps_cut`, 'true or false');
+  if (o.steps_recorded !== undefined && typeof o.steps_recorded !== 'boolean')
+    fail(`${at}.steps_recorded`, 'true or false');
+  if (o.steps_not_kept !== undefined && typeof o.steps_not_kept !== 'boolean')
+    fail(`${at}.steps_not_kept`, 'true or false');
   return {
     ...about,
     leftOut: false,
@@ -365,6 +371,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
       value: optionalLogText(score.value, `${at}.score.value`),
       answer: optionalLogText(score.answer, `${at}.score.answer`),
       explanation: optionalLogText(score.explanation, `${at}.score.explanation`),
+      graderReply: optionalLogText(score.grader_reply, `${at}.score.grader_reply`),
     },
     error: optionalLogText(o.error, `${at}.error`),
     tokens: Object.entries(tokens).map(([who, n]) => ({
@@ -373,6 +380,8 @@ function transcript(v: unknown, at: string): TaskTranscript {
     })),
     steps: list(step)(o.steps, `${at}.steps`),
     stepsCut: o.steps_cut,
+    stepsRecorded: o.steps_recorded === true,
+    stepsNotKept: o.steps_not_kept === true,
   };
 }
 
