@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
@@ -62,6 +63,20 @@ const config: ForgeConfig = {
   hooks: {
     prePackage: () => {
       stageEngine();
+      return Promise.resolve();
+    },
+    // Packaging rewrites Info.plist and flips fuses after Electron's own ad-hoc signature, which breaks it, and macOS
+    // on Apple silicon calls an app with a broken signature damaged. Without a Developer ID, sign it again, ad hoc.
+    postPackage: (_config, { platform, outputPaths }) => {
+      if (platform === 'darwin' && process.platform === 'darwin' && !signMac)
+        for (const folder of outputPaths)
+          execFileSync(
+            'codesign',
+            ['--force', '--deep', '--sign', '-', path.join(folder, 'gg-eval.app')],
+            {
+              stdio: 'inherit',
+            },
+          );
       return Promise.resolve();
     },
   },
