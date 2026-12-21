@@ -1,6 +1,7 @@
 """BFCL multi-turn, with made-up tasks and a made-up backend, and agents that take the eval's own tools."""
 
 import asyncio
+import collections
 import json
 import sys
 import tempfile
@@ -684,9 +685,59 @@ def test_the_checker_runs_no_more_than_a_call():
     from gg_eval.bfcl_checker import _execute
 
     tally = Tally()
-    [result] = _execute([None], {"Tally": tally})
-    assert result.startswith("Error during execution: ") and tally.count == 0
+    named, written = _execute(
+        [("add", [], {"amount=0)or(1": 2}), "add(amount=__import__('os').getpid())"], {"T": tally}
+    )
+    assert named == "Error during execution: Tally.add() got an unexpected keyword argument 'amount=0)or(1'"
+    assert written.startswith("Error during execution: malformed node or string")
+    assert tally.count == 0
     assert checked([[{"function": "add", "arguments": {"amount=0)or(1": 2}}]], [["add(amount=2)"]])["valid"] is False
+
+
+class Kept(collections.UserList):
+    """A backend whose base isn't one of the backends, and has methods of its own."""
+
+    def keep(self, item: str) -> dict:
+        self.append(item)
+        return {"kept": len(self)}
+
+
+class Counted(Tally):
+    """A backend whose base is another backend's class, from the same folder."""
+
+
+def test_the_checker_runs_the_methods_of_a_backend_and_of_its_bases_among_the_backends():
+    from gg_eval.bfcl_checker import _execute
+
+    assert _execute(["keep(item='a')", "clear()", "copy()", "keep(item='b')"], {"Kept": Kept()}) == [
+        '{"kept": 1}',
+        "Error during execution: name 'clear' is not defined",
+        "Error during execution: name 'copy' is not defined",
+        '{"kept": 2}',
+    ]
+    assert _execute(["add(amount=2)", "__init__()"], {"Counted": Counted()}) == [
+        '{"count": 2}',
+        "Error during execution: name '__init__' is not defined",
+    ]
+
+
+class Defaults:
+    """With list and dict defaults taken by position only, and by name only."""
+
+    def both(self, tags=[], /, *, memo={}):  # noqa: B006
+        tags.append("t")
+        return {"tags": tags, "memo": memo}
+
+
+def test_each_instance_has_its_own_defaults_however_they_are_taken():
+    from gg_eval.bfcl_checker import with_own_defaults
+
+    first, second = (with_own_defaults({"Defaults": Defaults()})["Defaults"] for _ in range(2))
+    assert first.both() == {"tags": ["t"], "memo": {}}
+    assert first.both() == {"tags": ["t", "t"], "memo": {}}
+    assert second.both(["given"]) == {"tags": ["given", "t"], "memo": {}}
+    assert second.both() == {"tags": ["t"], "memo": {}}
+    assert Defaults.both.__defaults__ == ([],)
 
 
 def test_the_checker_runs_only_the_instances_methods(tmp_path, monkeypatch):
@@ -788,3 +839,28 @@ def test_a_run_graded_otherwise_isnt_listed(repo, monkeypatch, tmp_path):
     assert results is not None
     metrics = results.scores[0].metrics
     assert {"accuracy", "stderr", "multi_turn_base_acc", "multi_turn_base_sterr"} <= set(metrics)
+
+
+def test_the_checker_finds_the_methods_of_a_backend_loaded_as_the_eval_loads_them(tmp_path):
+    """From a file, by a module that isn't kept in sys.modules, as the eval's loader does."""
+    import importlib.util
+
+    from gg_eval.bfcl_checker import _execute, with_own_defaults
+
+    (tmp_path / "board.py").write_text(
+        "class Base:\n    def pin(self, note: str) -> dict:\n        return {'pinned': note}\n\n"
+        "class Board(Base):\n    def post(self, note: str, tags: list = []) -> dict:\n"
+        "        tags.append(note)\n        return {'tags': tags}\n",
+        encoding="utf-8",
+    )
+    spec = importlib.util.spec_from_file_location("board", tmp_path / "board.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert "board" not in sys.modules
+    board = with_own_defaults({"Board": module.Board()})
+    assert _execute(["pin(note='a')", "post(note='b')", "post(note='c')"], board) == [
+        '{"pinned": "a"}',
+        '{"tags": ["b"]}',
+        '{"tags": ["b", "c"]}',
+    ]

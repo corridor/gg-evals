@@ -507,9 +507,9 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
         return None
     if not _checked_as_it_is(TASKS[e.id], grader, user_model):
         return None
-    # Inspect records the scorers. A log that doesn't say was written some other way.
+    # Its grades are read from a task's first score, so only a log that names that scorer, and no other.
     scorer = TASKS[e.id].scorer
-    if scorer and log.eval.scorers is not None and scorer not in [s.name.rpartition("/")[2] for s in log.eval.scorers]:
+    if scorer and [s.name.rpartition("/")[2] for s in log.eval.scorers or []] != [scorer]:
         return None
     return _result(log, log.samples or [], e, grader, name, str(file), user_model)
 

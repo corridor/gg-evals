@@ -688,7 +688,15 @@ def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
 
 
 def written_log(
-    repo: Path, task: str, model: str, metadata: dict, samples: list[dict], *, epochs: int = 1, **more
+    repo: Path,
+    task: str,
+    model: str,
+    metadata: dict,
+    samples: list[dict],
+    *,
+    epochs: int = 1,
+    scorers: list[str] | None = None,
+    **more,
 ) -> None:
     from inspect_ai.log import EvalLog, write_eval_log
 
@@ -702,6 +710,8 @@ def written_log(
         "config": {"epochs": epochs},
         "dataset": {"sample_ids": sorted({s["id"] for s in samples})},
     }
+    if scorers is not None:
+        spec["scorers"] = [{"name": name} for name in scorers]
     write_eval_log(EvalLog(status="success", eval=spec, samples=samples, **more), str(log))
 
 
@@ -719,16 +729,15 @@ def test_tokens_of_a_bfcl_log_without_events(tmp_path):
     usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
     sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
     metadata = {"agent": {"name": "bot"}}
-    written_log(
-        tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample | {"model_usage": {"gg-agent/bot": usage}}]
-    )
+    used = [sample | {"model_usage": {"gg-agent/bot": usage}}]
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, used, scorers=["gg_eval/bfcl_checked"])
     [listed] = printed("results", "--repo", str(tmp_path))
     assert (listed["scores"], listed["agent_tokens"], listed["full_run_tokens"]) == (
         {"correct": 1, "incorrect": 0},
         10,
         8000,
     )
-    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample])
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", metadata, [sample], scorers=["bfcl_checked"])
     [listed] = printed("results", "--repo", str(tmp_path))
     assert (listed["agent_tokens"], listed["grader_tokens"], listed["full_run_tokens"]) == (None, None, None)
 
@@ -786,3 +795,11 @@ def test_the_likely_range_ends_exactly_at_none_and_all():
         assert low == 0.0 and high == pytest.approx(3.8416 / (n + 3.8416))
         low, high = likely(n, n) or (None, None)
         assert high == 1.0 and low == pytest.approx(n / (n + 3.8416))
+
+
+@pytest.mark.parametrize("scorers", [None, ["bfcl_scorer"], ["bfcl_scorer", "bfcl_checked"], ["bfcl_checked", "x"]])
+def test_a_bfcl_log_graded_by_another_scorer_or_more_isnt_listed(tmp_path, scorers):
+    """Its grades are read from the first score, which would be another scorer's."""
+    sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
+    written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", {"agent": {"name": "bot"}}, [sample], scorers=scorers)
+    assert printed("results", "--repo", str(tmp_path)) == []

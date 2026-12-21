@@ -7,11 +7,12 @@
 # https://github.com/ShishirPatil/gorilla/blob/dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a/LICENSE
 #
 # Changed by Corridor: the backend instances are made by the caller and passed in, where BFCL keeps them in module
-# globals; each instance has its own copy of its methods' list and dict defaults, which BFCL's share between tasks; the
-# agent's calls come as names and arguments, and are written as BFCL writes a model's calls before running them; a call
-# whose name isn't one of the instances' methods, or with an argument name that isn't a Python name, is an execution
-# error rather than code; the parts of the checker that the leaderboard's multi-turn score doesn't use are left out.
-# What is checked, and in what order, is BFCL's.
+# globals; each instance has its own copy of its methods' list and dict defaults, which BFCL's share between tasks; a
+# call is made by looking its method up and calling it with its arguments, where BFCL writes it as Python and runs that
+# with eval(), and a name that isn't a public method of a backend's own class, or of a base of it in the backends' own
+# folder, is an error, where BFCL would run a builtin of Python's too; the parts of the checker that the leaderboard's
+# multi-turn score doesn't use are left out. What is checked, and in what order, is BFCL's, and so are the results it
+# compares and the errors it writes.
 """BFCL's own check of a multi-turn task, which the leaderboard's multi-turn score is made with.
 
 After each turn whose expected calls aren't empty, the agent must have made a call in that turn, its backends must be in
@@ -25,10 +26,13 @@ import copy
 import functools
 import inspect
 import json
-import re
 import textwrap
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
+
+# A call: the function's name, and its arguments by position and by name.
+Call = tuple[str, list[Any], dict[str, Any]]
 
 # BFCL refuses to run these, whoever calls them.
 NOT_ALLOWED = ["kill", "exit", "quit", "remove", "unlink", "popen", "Popen", "run"]
@@ -54,7 +58,7 @@ def check(
         )
     all_turn_agent_results: list[str] = []
     for turn_index, expected_calls in enumerate(expected_turns):
-        agent_calls = [_as_written(call["function"], call["arguments"]) for call in agent_turns[turn_index]]
+        agent_calls: list[Call] = [(call["function"], [], call["arguments"]) for call in agent_turns[turn_index]]
         agent_results = _execute(agent_calls, agent_instances)
         expected_results = _execute(expected_calls, expected_instances)
         all_turn_agent_results.extend(agent_results)
@@ -82,43 +86,23 @@ def _invalid(message: str, error_type: str, **details: Any) -> dict[str, Any]:
     return {"valid": False, "error_message": message, "error_type": error_type, "details": details}
 
 
-def _as_written(name: str, arguments: dict[str, Any]) -> str | None:
-    """A call as BFCL writes a model's call before running it, or None for one that would run more than a call."""
-    if not (isinstance(name, str) and name.isidentifier()):
-        return None
-    if not all(isinstance(key, str) and key.isidentifier() for key in arguments):
-        return None
-    return f"{name}({','.join([f'{k}={repr(v)}' for k, v in arguments.items()])})"
-
-
-def _execute(calls: Sequence[str | None], instances: dict[str, Any]) -> list[str]:
-    """BFCL's execute_multi_turn_func_call, on the instances given."""
-    names = {f"instance_{n}": instance for n, instance in enumerate(instances.values())}
-    method_names = {}
-    for instance_name, instance in names.items():
-        for method_name, _method in inspect.getmembers(instance, predicate=inspect.ismethod):
-            if not method_name.startswith("_"):
-                method_names[method_name] = instance_name
+def _execute(calls: Sequence[str | Call], instances: dict[str, Any]) -> list[str]:
+    """BFCL's execute_multi_turn_func_call, on the instances given, for calls as BFCL writes them or as the agent made
+    them."""
+    methods = {}
+    for instance in instances.values():
+        for name in _methods(type(instance)):
+            methods[name] = instance
     results = []
     for call in calls:
         try:
-            if call is None:
-                raise ValueError("The function's name, or an argument's, is not a Python name.")
-            call = _process_method_calls(call, method_names)
-            # Before calling `eval`, make sure that the function call is safe, by its name.
-            name = call.split("(")[0] if "(" in call else call
-            if "." in name:
-                name = name.split(".")[1]
+            name, args, kwargs = _from_text(call) if isinstance(call, str) else call
             if name in NOT_ALLOWED:
                 raise Exception(f"Function call {name} is not allowed.")
-            # BFCL would run a builtin of Python's too, such as open(). The error is the one it gives for a name that
-            # is neither.
-            if name not in method_names:
+            # The error that BFCL's eval() gives for a name that is neither a method nor one of Python's.
+            if name not in methods:
                 raise NameError(f"name '{name}' is not defined")
-            # As BFCL runs them. The expected calls are the eval's own, at its pinned commit. The agent's are methods of
-            # the instances, with Python names for arguments and the repr of values that came as JSON, so each is a
-            # literal.
-            result = eval(call, {"__builtins__": __builtins__}, dict(names))
+            result = getattr(methods[name], name)(*args, **kwargs)
             if type(result) is str:
                 pass
             elif type(result) is dict:
@@ -135,16 +119,43 @@ def _execute(calls: Sequence[str | None], instances: dict[str, Any]) -> list[str
     return results
 
 
-def _process_method_calls(function_call_string: str, instance_mapping: dict[str, str]) -> str:
-    """Puts the instance's name before each method's, as `a.f(x=a.g(1))` for `f(x=g(1))`."""
+def _from_text(text: str) -> Call:
+    """An expected call, as the eval writes it, such as "sort('report.pdf')", each of whose arguments is a literal."""
+    node = ast.parse(text.strip(), mode="eval").body
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and all(k.arg for k in node.keywords)):
+        raise ValueError(f"Not a call of a function by its name: {text}")
+    return (
+        node.func.id,
+        [ast.literal_eval(arg) for arg in node.args],
+        {str(k.arg): ast.literal_eval(k.value) for k in node.keywords},
+    )
 
-    def replace_function(match: re.Match) -> str:
-        func_name = match.group(1)
-        if func_name in instance_mapping:
-            return f"{instance_mapping[func_name]}.{func_name}"
-        return func_name
 
-    return re.sub(r"\b([a-zA-Z_]\w*)\s*(?=\()", replace_function, function_call_string)
+@functools.cache
+def _methods(cls: type) -> frozenset[str]:
+    """The public methods of a backend's own class, and of its bases in the same folder, as the backends are: never
+    those of object's, or of a class from elsewhere."""
+    # Leaving out the subclass that with_own_defaults makes, whose methods are those of the class it is made from.
+    own = [c for c in cls.__mro__ if "_gg_eval_written" not in vars(c) and c is not object]
+    # Where the nearest class with methods of its own was written.
+    home = next((folder for folder in map(_folder, own) if folder), None)
+    if home is None:
+        return frozenset()
+    return frozenset(
+        name
+        for c in own
+        if _folder(c) == home
+        for name, value in vars(c).items()
+        if inspect.isfunction(value) and not name.startswith("_")
+    )
+
+
+def _folder(cls: type) -> Path | None:
+    """Where the class's methods were written. Not where its module is: the eval loads each backend's module without
+    keeping it in sys.modules."""
+    files = {value.__code__.co_filename for value in vars(cls).values() if inspect.isfunction(value)}
+    folders = {Path(file).resolve().parent for file in files}
+    return folders.pop() if len(folders) == 1 else None
 
 
 def _state_checker(agent_instances: dict[str, Any], expected_instances: dict[str, Any]) -> dict[str, Any]:
@@ -252,11 +263,14 @@ def _taking_own_defaults(name: str, function: Any, mutable: list[str]) -> Any:
     @functools.wraps(function)
     def method(self, *args, **kwargs):
         try:
-            given = signature.bind(self, *args, **kwargs).arguments
+            bound = signature.bind(self, *args, **kwargs)
         except TypeError:
             # The function's own error.
             return function(self, *args, **kwargs)
         own = self._gg_eval_defaults[name]
-        return function(self, *args, **kwargs, **{p: own[p] for p in mutable if p not in given})
+        for p in mutable:
+            bound.arguments.setdefault(p, own[p])
+        # By position or by name, as each parameter takes it.
+        return function(*bound.args, **bound.kwargs)
 
     return method
