@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { RepoStore } from '../src/main/repos';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
+import type { WindowState } from '../src/shared/window';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
@@ -21,13 +22,16 @@ vi.mock('electron', () => ({
   shell: {},
 }));
 
-const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc } = await import('../src/main/ipc');
+const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc, runGoing, stopRun } = await import(
+  '../src/main/ipc'
+);
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
 let repo: string;
 let log: string;
 let env: Record<string, string> = {};
+const states: WindowState[] = [];
 
 beforeAll(() => {
   registerIpc({
@@ -39,6 +43,7 @@ beforeAll(() => {
     }),
     repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
     trusted: () => true,
+    onWindowState: (state) => states.push(state),
   });
 });
 
@@ -194,5 +199,32 @@ describe('ipc', () => {
     expect(back).not.toBe(left);
     expect(await left).toMatchObject({ ok: false, reason: 'cancelled' });
     expect((await back).ok).toBe(true);
+  });
+
+  it('passes on what the window reports only when it has the right shape and a folder it chose', () => {
+    states.length = 0;
+    const state = {
+      canStart: true,
+      canCancel: false,
+      theme: 'dark',
+      section: 'evals',
+      folder: repo,
+    };
+    void invoke(CHANNELS.windowState, state);
+    void invoke(CHANNELS.windowState, { ...state, folder: '/etc' });
+    expect(() => invoke(CHANNELS.windowState, { ...state, section: 'settings' })).toThrow();
+    expect(() => invoke(CHANNELS.windowState, 'state')).toThrow();
+    expect(states).toEqual([state, { ...state, folder: null }]);
+  });
+
+  it('stops a running eval and waits for it, for a quit', async () => {
+    env = { FAKE_ENGINE_TASK_MS: '100' };
+    const running = window().run(repo, 'browse_comp', 'research', 50, null);
+    await new Promise((r) => setTimeout(r, 450));
+    expect(runGoing()).toBe(true);
+    await stopRun();
+    expect(runGoing()).toBe(false);
+    expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
+    await stopRun();
   });
 });

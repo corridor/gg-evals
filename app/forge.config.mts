@@ -11,6 +11,8 @@ import type { ForgeConfig } from '@electron-forge/shared-types';
 
 const engineSource = path.resolve(import.meta.dirname, '..', 'engine');
 const engineStaged = path.resolve(import.meta.dirname, '.engine-resource', 'engine');
+// Made from icon.svg by `npm run icons`. The packager adds .icns on macOS and .ico on Windows.
+const icon = path.resolve(import.meta.dirname, 'assets', 'icon', 'icon');
 
 // Only what `uv run` needs, so a local .venv or caches in engine/ never end up in the app.
 function stageEngine(): void {
@@ -40,8 +42,15 @@ const signMac =
 const config: ForgeConfig = {
   packagerConfig: {
     name: 'gg-eval',
+    icon,
+    appCopyright: 'Copyright © 2026 Corridor',
+    // gg tools live under genguardx.ai (ggskills.genguardx.ai), so the app's id follows it. Changing it
+    // after a release would make macOS treat the app as a different one.
+    appBundleId: 'ai.genguardx.gg-eval',
+    appCategoryType: 'public.app-category.developer-tools',
     asar: true,
-    extraResource: [engineStaged],
+    // icon.png is the window's icon on Linux, and the About panel's on Linux and Windows.
+    extraResource: [engineStaged, `${icon}.png`],
     ...(signMac
       ? {
           // The Developer ID certificate is in the keychain; osx-sign finds it there.
@@ -59,13 +68,25 @@ const config: ForgeConfig = {
   // Each maker runs only on the platform it supports, so one config serves all three systems.
   makers: [
     new MakerZIP({}),
-    new MakerDMG({ format: 'ULFO' }),
-    new MakerSquirrel({ setupExe: 'gg-eval-Setup.exe' }),
+    new MakerDMG({ format: 'ULFO', icon: `${icon}.icns` }),
+    new MakerSquirrel({
+      title: 'gg-eval',
+      authors: 'Corridor',
+      setupExe: 'gg-eval-Setup.exe',
+      setupIcon: `${icon}.ico`,
+      // Apps & features shows the icon from this address. It is the same file, from the repository.
+      iconUrl:
+        'https://raw.githubusercontent.com/corridor/gg-evals/master/app/assets/icon/icon.ico',
+    }),
     new MakerDeb({
       options: {
         bin: 'gg-eval',
+        productName: 'gg-eval',
+        genericName: 'Eval runner',
         maintainer: 'Corridor',
         homepage: 'https://github.com/corridor/gg-evals',
+        icon: `${icon}.png`,
+        categories: ['Development'],
       },
     }),
   ],

@@ -61,6 +61,8 @@ export interface ComposerProps {
   running: boolean;
   onShowRunning: () => void;
   onStart: (evalId: string, agent: string, tasks: TaskCount, userModel: string | null) => void;
+  /** Hears the way to start the run while it can start, and null while it can't, for the menu bar. */
+  onCanStart?: (start: (() => void) | null) => void;
 }
 
 /** The question with its blanks, and the card that fills them in and starts the run. */
@@ -98,6 +100,16 @@ export function Composer(props: ComposerProps) {
   };
   const latest = useRef(start);
   latest.current = start;
+  const { onCanStart } = props;
+  useEffect(() => {
+    onCanStart?.(ready ? () => latest.current() : null);
+  }, [ready, onCanStart]);
+  useEffect(
+    () => () => {
+      onCanStart?.(null);
+    },
+    [onCanStart],
+  );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (startsRun(e)) {

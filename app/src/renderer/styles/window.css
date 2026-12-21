@@ -1,0 +1,64 @@
+/*
+ * macOS: no title bar. The traffic lights sit at the top of the sidebar (main/index.ts places them at 20, 20), and the
+ * sidebar's header, under and around them, is where the window is dragged from. Its controls still take clicks.
+ */
+
+[data-titlebar="inset"] .sidebar {
+  padding-top: 0;
+}
+
+[data-titlebar="inset"] .brand {
+  margin: 0 -12px;
+  padding: 46px 16px 18px 20px;
+  -webkit-app-region: drag;
+}
+
+[data-titlebar="inset"] .brand :is(button, input, label, a, fieldset) {
+  -webkit-app-region: no-drag;
+}
+
+/* The top of the content is dragged from too, as a title bar would be. Popovers over it still take clicks. */
+.titlebar-drag {
+  display: none;
+}
+
+[data-titlebar="inset"] .titlebar-drag {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 248px;
+  right: 16px;
+  height: 28px;
+  -webkit-app-region: drag;
+}
+
+[data-titlebar="inset"] [popover] {
+  -webkit-app-region: no-drag;
+}
+
+/* In full screen the traffic lights are gone until the pointer reaches the top. */
+[data-titlebar="inset"][data-full-screen] .brand {
+  padding-top: 18px;
+}
+
+[data-titlebar="inset"][data-full-screen] .titlebar-drag {
+  display: none;
+}
+
+/* Open Recent named a folder that is gone. */
+.folder-gone {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 820px;
+  margin: 32px auto 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+
+.folder-gone p {
+  flex: 1;
+  margin: 0;
+}

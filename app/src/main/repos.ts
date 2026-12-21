@@ -34,6 +34,13 @@ export class RepoStore {
     return this.list();
   }
 
+  /** Forgets every folder but `keep`, the one open in the window, so what it is doing still works. */
+  clear(keep: string | null): string[] {
+    this.recent = keep !== null && this.recent.includes(keep) ? [keep] : [];
+    this.write();
+    return this.list();
+  }
+
   /** Returns the folder if it's one the person chose and it still exists, or null. */
   allowed(folder: unknown): string | null {
     if (typeof folder !== 'string') return null;

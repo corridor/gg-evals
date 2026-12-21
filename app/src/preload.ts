@@ -1,6 +1,7 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
 import type { GgEvalApi, RunProgress } from './shared/api';
 import { CHANNELS } from './shared/channels';
+import { parseCommand } from './shared/window';
 
 const api: GgEvalApi = {
   status: () => ipcRenderer.invoke(CHANNELS.status),
@@ -28,6 +29,18 @@ const api: GgEvalApi = {
   copyText: (text) => ipcRenderer.invoke(CHANNELS.copyText, text),
   openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
   showLog: (path) => ipcRenderer.invoke(CHANNELS.showLog, path),
+  // Only a command on the fixed list reaches the page.
+  onCommand: (listener) => {
+    const heard = (_event: IpcRendererEvent, message: unknown) => {
+      const command = parseCommand(message);
+      if (command) listener(command);
+    };
+    ipcRenderer.on(CHANNELS.onCommand, heard);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.onCommand, heard);
+    };
+  },
+  windowState: (state) => ipcRenderer.invoke(CHANNELS.windowState, state),
 };
 
 contextBridge.exposeInMainWorld('ggEval', api);

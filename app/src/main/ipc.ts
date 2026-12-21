@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import type { Outcome, RunProgress, RunResult } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
+import { parseWindowState, type WindowState } from '../shared/window';
 import { engineArgs, httpsUrl, InvalidArgument } from './args';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
@@ -29,6 +30,10 @@ export interface IpcContext {
   repos: RepoStore;
   /** Whether a message came from the app's own page in its own window. */
   trusted: (event: IpcMainInvokeEvent) => boolean;
+  /** Hears what the window reports for the menus, once checked. */
+  onWindowState?: (state: WindowState) => void;
+  /** Hears that the list of recent repositories changed. */
+  onReposChanged?: () => void;
 }
 
 const SHORT = 60_000;
@@ -58,6 +63,35 @@ const logs = new Set<string>();
 /** Asks every running engine to stop, as when the window closes. */
 export function stopAll(): void {
   for (const c of calls.keys()) c.cancel();
+}
+
+/** Whether an eval is running. */
+export const runGoing = (): boolean => currentRun !== null;
+
+/** Stops the running eval, if there is one, and waits until it has stopped, or `waitMs` at most. */
+export async function stopRun(waitMs = 8000): Promise<void> {
+  const run = currentRun;
+  if (!run) return;
+  run.cancel();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    run.done,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+/** Opens an https link in the browser. Anything else is ignored. */
+export async function openHttps(url: unknown): Promise<void> {
+  let href: string;
+  try {
+    href = httpsUrl(url);
+  } catch {
+    return;
+  }
+  await shell.openExternal(href);
 }
 
 /** Kills every running engine and what it started, before the app exits. */
@@ -221,7 +255,9 @@ export function registerIpc(ctx: IpcContext): void {
       : await dialog.showOpenDialog(options);
     const folder = picked.filePaths[0];
     if (picked.canceled || folder === undefined) return null;
-    return ctx.repos.remember(folder)[0] ?? null;
+    const chosen = ctx.repos.remember(folder)[0] ?? null;
+    ctx.onReposChanged?.();
+    return chosen;
   });
 
   handle(CHANNELS.find, (repo) =>
@@ -311,14 +347,14 @@ export function registerIpc(ctx: IpcContext): void {
     if (typeof text === 'string' && text.length <= 10_000) await clipboard.writeText(text);
   });
 
-  handle(CHANNELS.openLink, async (url) => {
-    let href: string;
-    try {
-      href = httpsUrl(url);
-    } catch {
-      return;
-    }
-    await shell.openExternal(href);
+  handle(CHANNELS.openLink, (url) => openHttps(url));
+
+  // A folder the window names must be one the person chose, as for every other call.
+  handle(CHANNELS.windowState, (value) => {
+    const state = parseWindowState(value);
+    if (!state) throw new Error('Refused a window state of the wrong shape.');
+    if (state.folder !== null && ctx.repos.allowed(state.folder) === null) state.folder = null;
+    ctx.onWindowState?.(state);
   });
 
   handle(CHANNELS.showLog, (file) => {

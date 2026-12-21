@@ -1,6 +1,6 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useSyncExternalStore } from 'react';
 import { MoonIcon, ScreenIcon, SunIcon } from './icons';
-import { chooseTheme, savedTheme, type ThemeChoice } from './theme';
+import { chooseTheme, currentTheme, onThemeChange, type ThemeChoice } from './theme';
 
 const CHOICES: { value: ThemeChoice; label: string; icon: () => ReactNode }[] = [
   { value: 'light', label: 'Light', icon: SunIcon },
@@ -9,7 +9,8 @@ const CHOICES: { value: ThemeChoice; label: string; icon: () => ReactNode }[] = 
 ];
 
 export function ThemeSwitch() {
-  const [choice, setChoice] = useState(savedTheme);
+  // The menu bar can choose it too.
+  const choice = useSyncExternalStore(onThemeChange, currentTheme, currentTheme);
   return (
     <fieldset className="segmented theme-switch">
       <legend className="visually-hidden">Theme</legend>
@@ -22,7 +23,6 @@ export function ThemeSwitch() {
             checked={choice === c.value}
             aria-label={c.label}
             onChange={() => {
-              setChoice(c.value);
               chooseTheme(c.value);
             }}
           />
