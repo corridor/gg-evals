@@ -817,3 +817,137 @@ button.blank.filled.other[aria-expanded="true"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* A run's tasks, each opening to what the log has of it. The log's text is model output, shown as it is. */
+
+.run-tasks {
+  margin-top: 28px;
+}
+
+.run-tasks-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.task-rows {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.task-item {
+  border-bottom: 1px solid var(--line);
+}
+
+.task-row > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.task-row > summary::-webkit-details-marker {
+  display: none;
+}
+
+.task-row > summary:hover {
+  background: var(--hover);
+}
+
+.task-row > summary .task-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row > summary .outcome {
+  margin-left: auto;
+}
+
+.task-row > summary .icon {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: transform var(--quick) var(--ease);
+}
+
+.task-row[open] > summary .icon {
+  transform: rotate(180deg);
+}
+
+.task-body {
+  padding: 4px 6px 18px;
+}
+
+.task-facts {
+  grid-template-columns: 120px minmax(0, 1fr);
+  margin: 8px 0 0;
+}
+
+.log-box pre {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+  font-size: 13.5px;
+}
+
+.log-box[tabindex] {
+  max-height: 18em;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.log-cut {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+.task-steps {
+  margin-top: 14px;
+}
+
+.log-steps {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log-step {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.log-step-assistant {
+  border-left-color: var(--mark);
+}
+
+.log-step-who {
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tool-call,
+.tool-error {
+  margin-top: 8px;
+}
+
+.task-rows-more {
+  margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-row > summary .icon {
+    transition: none;
+  }
+}

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
-import type { CatalogEntry, RunProgress, RunResult } from '../src/shared/api';
+import type { CatalogEntry, RunProgress, RunResult, TaskTranscript } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
@@ -16,6 +16,7 @@ let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 let LoginGuide: typeof import('../src/renderer/LoginGuide').LoginGuide;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
+let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
@@ -26,6 +27,7 @@ beforeAll(async () => {
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
+  ({ Transcript } = await import('../src/renderer/RunTasks'));
 });
 
 const tau2: RunResult = {
@@ -772,5 +774,127 @@ describe('the grader on the run card', () => {
   it('says nothing with the published grader, or for an eval that checks the work itself', () => {
     expect(card({ ...qa, grader: 'openai/gpt-4.1-2025-04-14' })).not.toContain("The grader isn't");
     expect(card(tau2)).not.toContain("The grader isn't");
+  });
+});
+
+describe("a run's tasks", () => {
+  const withTasks = (n: number): RunResult => ({
+    ...tau2,
+    tasks: Array.from({ length: n }, (_, i) => ({
+      id: `task-${String(i)}`,
+      outcome: i % 2 ? 'incorrect' : 'correct',
+      epoch: null,
+    })),
+  });
+
+  it('lists each task as a disclosure that opens to it, read when it first opens', () => {
+    const html = renderToStaticMarkup(
+      createElement(RunDetails, { result: withTasks(3), repo: '/repo' }),
+    );
+    expect(text(html)).toContain('Tasks');
+    expect(html.match(/<details class="task-row">/g)).toHaveLength(3);
+    expect(html.match(/<summary>/g)).toHaveLength(3);
+    expect(text(html)).toContain('task-1 wrong');
+    expect(text(html)).toContain("Reading the run's log…");
+    expect(text(html)).toContain('Show in folder');
+  });
+
+  it('shows the first 20 tasks of a long run, and the rest from a button', () => {
+    const html = renderToStaticMarkup(
+      createElement(RunDetails, { result: withTasks(25), repo: '/repo' }),
+    );
+    expect(html.match(/<details class="task-row">/g)).toHaveLength(20);
+    expect(text(html)).toContain('Show all 25 tasks');
+  });
+
+  it("has no task list for a run whose tasks weren't kept", () => {
+    const html = renderToStaticMarkup(createElement(RunDetails, { result: tau2, repo: '/repo' }));
+    expect(html).not.toContain('task-row');
+  });
+
+  const t = (s: string, cut = false) => ({ text: s, cut });
+  const task: TaskTranscript = {
+    id: '7',
+    epoch: 1,
+    outcome: 'incorrect',
+    leftOut: false,
+    input: t('What is <b>1</b> plus 1? See https://example.com'),
+    answer: t(`**3** ${'x'.repeat(20)}`, true),
+    target: t('2'),
+    score: { value: t('I'), answer: t('3'), explanation: t('3 is not 2.') },
+    error: null,
+    tokens: [
+      { who: 'gg-login/claude-sonnet-5-5', total: 26214 },
+      { who: 'bot', total: 12 },
+    ],
+    steps: [
+      { role: 'user', text: t('What is 1 plus 1?'), toolCalls: [], tool: null, error: null },
+      {
+        role: 'assistant',
+        text: t('Adding.'),
+        toolCalls: [{ name: 'calculate', arguments: t('{"expression": "1 + 1"}') }],
+        tool: null,
+        error: null,
+      },
+      {
+        role: 'tool',
+        text: t(Array.from({ length: 30 }, (_, i) => `line ${String(i)}`).join('\n')),
+        toolCalls: [],
+        tool: 'calculate',
+        error: t('It timed out.'),
+      },
+    ],
+    stepsCut: true,
+  };
+
+  it('shows the question, answer, expected answer, grade and reason, as plain text only', () => {
+    const html = renderToStaticMarkup(createElement(Transcript, { task }));
+    for (const said of [
+      'Question',
+      "Agent's answer",
+      'Expected',
+      'Grade wrong',
+      "Grader's reason 3 is not 2.",
+      'Tokens gg-login/claude-sonnet-5-5 26,214, bot 12',
+      'Cut at 20,000 characters. The log has the rest.',
+    ])
+      expect(text(html)).toContain(said);
+    // Model output never becomes markup or a link.
+    expect(html).toContain('What is &lt;b&gt;1&lt;/b&gt; plus 1?');
+    expect(html).not.toContain('<b>');
+    expect(html).not.toContain('<a ');
+    expect(html).toContain('**3**');
+  });
+
+  it('keeps the steps in a closed disclosure, with tool calls, results and errors', () => {
+    const html = renderToStaticMarkup(createElement(Transcript, { task }));
+    const steps = html.slice(html.indexOf('<details class="disclosure task-steps">'));
+    expect(steps.startsWith('<details class="disclosure task-steps">')).toBe(true);
+    expect(text(steps)).toContain('Steps (3 shown)');
+    expect(text(steps)).toContain('Calls calculate {&quot;expression&quot;: &quot;1 + 1&quot;}');
+    expect(text(steps)).toContain('Tool calculate');
+    expect(text(steps)).toContain('Failed It timed out.');
+    expect(text(steps)).toContain('The task had more messages than the app shows.');
+    // A long text scrolls in a box that the keyboard can reach.
+    expect(steps).toContain(
+      '<section class="log-box" aria-label="Text from the log" tabindex="0">',
+    );
+  });
+
+  it("says when the task didn't answer, and why it failed", () => {
+    const failed: TaskTranscript = {
+      ...task,
+      outcome: 'error',
+      answer: null,
+      score: null,
+      error: t('bot failed: no key'),
+      tokens: [],
+      steps: [],
+    };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: failed }));
+    expect(text(html)).toContain("Agent's answer No answer.");
+    expect(text(html)).toContain('Error bot failed: no key');
+    expect(text(html)).not.toContain('Tokens');
+    expect(html).not.toContain('task-steps');
   });
 });

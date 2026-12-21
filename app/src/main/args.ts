@@ -1,5 +1,11 @@
 import path from 'node:path';
-import { customerModelProblem, graderModelProblem, MAX_TASKS, type TaskCount } from '../shared/api';
+import {
+  customerModelProblem,
+  graderModelProblem,
+  MAX_TASKS,
+  type TaskCount,
+  type TaskKey,
+} from '../shared/api';
 
 export class InvalidArgument extends Error {}
 
@@ -66,6 +72,23 @@ export function graderModel(value: unknown, customer: string | null): string | n
   return value;
 }
 
+const MAX_TASK_ID = 1000;
+const MAX_EPOCH = 100_000;
+
+/** A task of a run by its id and epoch, or null for all of them. */
+export function taskKey(value: unknown): TaskKey | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new InvalidArgument('Not a task.');
+  const { id, epoch } = value as Record<string, unknown>;
+  if (Object.keys(value).some((k) => k !== 'id' && k !== 'epoch'))
+    throw new InvalidArgument('Not a task.');
+  if (typeof id !== 'string' || id === '' || [...id].length > MAX_TASK_ID || CONTROL.test(id))
+    throw new InvalidArgument("The task's id isn't plain.");
+  if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 1 || epoch > MAX_EPOCH)
+    throw new InvalidArgument("The task's epoch isn't a whole number from 1.");
+  return { id, epoch };
+}
+
 export function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new InvalidArgument('Expected true or false.');
   return value;
@@ -92,6 +115,17 @@ export const engineArgs = {
   catalog: (): string[] => ['catalog', '--json'],
   find: (repo: string): string[] => ['find', `--repo=${absolutePath(repo)}`, '--json'],
   results: (repo: string): string[] => ['results', `--repo=${absolutePath(repo)}`, '--json'],
+  show: (repo: string, log: string, task: unknown): string[] => {
+    const key = taskKey(task);
+    return [
+      'show',
+      `--repo=${absolutePath(repo)}`,
+      '--json',
+      ...(key ? [`--task=${key.id}`, `--epoch=${String(key.epoch)}`] : []),
+      '--',
+      log,
+    ];
+  },
   add: (repo: string, names: unknown): string[] => [
     'add',
     `--repo=${absolutePath(repo)}`,

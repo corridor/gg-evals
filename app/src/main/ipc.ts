@@ -19,11 +19,13 @@ import {
   parseFind,
   parseResults,
   parseRun,
+  parseShow,
   parseStatus,
   parseSuggest,
 } from './parse';
 import { ProgressReader } from './progress';
 import type { RepoStore } from './repos';
+import { isRunLog } from './run-log';
 
 export interface IpcContext {
   engine: () => EngineCommand;
@@ -300,6 +302,22 @@ export function registerIpc(ctx: IpcContext): void {
     }),
   );
 
+  // Only a log the engine named this session, in the repository's own folder of logs.
+  handle(CHANNELS.showRun, (repo, log, task) =>
+    inRepo(repo, (r) => {
+      if (typeof log !== 'string' || !logs.has(log) || !isRunLog(r, log))
+        return Promise.resolve(
+          refuse('invalid', "This run's log isn't in the repository any more."),
+        );
+      return call(ctx, () => engineArgs.show(r, log, task), {
+        parse: parseShow,
+        timeoutMs: SHORT,
+        leaves: r,
+        slot: sameQuestion,
+      });
+    }),
+  );
+
   handle(CHANNELS.leaveRepo, (repo) => {
     for (const [c, tracked] of calls) {
       if (tracked.leaves === undefined || tracked.leaves !== repo) continue;
@@ -358,6 +376,7 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(CHANNELS.showLog, (file) => {
-    if (typeof file === 'string' && logs.has(file)) shell.showItemInFolder(file);
+    if (typeof file !== 'string' || !logs.has(file)) return;
+    if (ctx.repos.list().some((r) => isRunLog(r, file))) shell.showItemInFolder(file);
   });
 }

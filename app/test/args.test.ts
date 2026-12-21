@@ -6,6 +6,7 @@ import {
   InvalidArgument,
   plainName,
   taskCount,
+  taskKey,
 } from '../src/main/args';
 
 const repo = '/Users/me/code/my repo';
@@ -214,5 +215,42 @@ describe('httpsUrl', () => {
     ]) {
       expect(() => httpsUrl(bad)).toThrow(InvalidArgument);
     }
+  });
+});
+
+describe('show', () => {
+  const log = `${repo}/.gg-eval/logs/run.eval`;
+  it("reads a run's log, or one task of it, with the log after --", () => {
+    expect(engineArgs.show(repo, log, null)).toEqual([
+      'show',
+      `--repo=${repo}`,
+      '--json',
+      '--',
+      log,
+    ]);
+    expect(engineArgs.show(repo, log, { id: '--x', epoch: 2 })).toEqual([
+      'show',
+      `--repo=${repo}`,
+      '--json',
+      '--task=--x',
+      '--epoch=2',
+      '--',
+      log,
+    ]);
+  });
+
+  it('takes a task only by a plain id and an epoch from 1', () => {
+    expect(taskKey(undefined)).toBeNull();
+    for (const bad of [
+      'x',
+      [],
+      { id: '', epoch: 1 },
+      { id: 'a\nb', epoch: 1 },
+      { id: 'x'.repeat(1001), epoch: 1 },
+      { id: 'x', epoch: 0 },
+      { id: 'x', epoch: 1.5 },
+      { id: 'x', epoch: 1, more: true },
+    ])
+      expect(() => taskKey(bad)).toThrow(InvalidArgument);
   });
 });

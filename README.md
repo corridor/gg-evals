@@ -143,7 +143,9 @@ Logs go to `.gg-eval/logs` in your repository, which git ignores. They are [Insp
 
 `gg-eval results` lists the runs so far in a repository, the newest first. Each run's result is kept in `.gg-eval/results`, beside its log. Each score comes with the range that the score on the whole eval is likely in, going by the tasks that ran, so that 3 of 5 doesn't look the same as 60 of 100.
 
-`gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest`, `run` and `results` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
+`gg-eval show LOG` shows what each task of a run asked, what the agent answered, what was expected and how it was graded, from the run's log; `--task ID` shows one. With `--json` it adds the messages between, with tool calls and their results. It leaves out the calls to models, which hold each request as it was sent.
+
+`gg-eval status` says whether gg-login is running and which of Claude Code and Codex it has found. `status`, `catalog`, `find`, `suggest`, `run`, `results` and `show` each take `--json`, which prints the result as one line of JSON for another program to read. Errors stay plain text, on standard error.
 
 `run` also takes `--progress`, which says how the run is going as each task ends, on standard error: `3 of 5 done: 2 correct, 1 wrong`. With `--json` as well, standard output is a line of JSON for each event: a `start` with how many tasks will run, a `task` with the counts so far as each one ends, and last a `result`, which is what `--json` prints alone.
 

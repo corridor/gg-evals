@@ -10,6 +10,7 @@ export const CHANNELS = {
   suggest: 'gg-eval:suggest',
   run: 'gg-eval:run',
   results: 'gg-eval:results',
+  showRun: 'gg-eval:show-run',
   leaveRepo: 'gg-eval:leave-repo',
   cancelRun: 'gg-eval:cancel-run',
   copyText: 'gg-eval:copy-text',

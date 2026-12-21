@@ -4,6 +4,7 @@ import {
   parseFind,
   parseResults,
   parseRun,
+  parseShow,
   parseStatus,
   parseSuggest,
   ShapeError,
@@ -328,5 +329,72 @@ describe('parseSuggest', () => {
       ],
     });
     expect(s.suggestions[0]?.evalId).toBe('simpleqa_verified');
+  });
+});
+
+describe('parseShow', () => {
+  const t = (text: string, cut = false) => ({ text, cut });
+  const task = {
+    id: '7',
+    epoch: 1,
+    outcome: 'correct',
+    left_out: false,
+    input: t('What is 1 plus 1?'),
+    answer: t('2'),
+    target: t('2'),
+    score: { value: t('C'), answer: t('2'), explanation: null },
+    error: null,
+    tokens: { 'gg-login/claude-sonnet-5-5': 15 },
+    steps: [
+      { role: 'user', text: t('What is 1 plus 1?') },
+      {
+        role: 'assistant',
+        text: t('Adding.'),
+        tool_calls: [{ name: 'calculate', arguments: t('{"x": 1}') }],
+      },
+      { role: 'tool', text: t('2'), tool: 'calculate', error: null },
+    ],
+    steps_cut: false,
+  };
+  const doc = {
+    log: '/r/.gg-eval/logs/a.eval',
+    eval: 'simpleqa_verified',
+    agent: 'bot',
+    tasks: [task],
+  };
+
+  it("reads each task's texts, grade and steps", () => {
+    const run = parseShow(doc);
+    expect(run.evalId).toBe('simpleqa_verified');
+    const [one] = run.tasks;
+    expect(one).toMatchObject({ id: '7', epoch: 1, outcome: 'correct', leftOut: false });
+    expect(one?.tokens).toEqual([{ who: 'gg-login/claude-sonnet-5-5', total: 15 }]);
+    expect(one?.steps.map((s) => [s.role, s.toolCalls.length, s.tool])).toEqual([
+      ['user', 0, null],
+      ['assistant', 1, null],
+      ['tool', 0, 'calculate'],
+    ]);
+    expect(one?.score).toEqual({ value: t('C'), answer: t('2'), explanation: null });
+  });
+
+  it('takes a task left out with only its id and outcome', () => {
+    const left = { id: '8', epoch: 1, outcome: 'incorrect', left_out: true };
+    expect(parseShow({ ...doc, tasks: [left] }).tasks[0]).toMatchObject({
+      id: '8',
+      leftOut: true,
+      steps: [],
+      input: null,
+    });
+  });
+
+  it('refuses what the engine never gives', () => {
+    const bad = (change: object) => () => parseShow({ ...doc, tasks: [{ ...task, ...change }] });
+    expect(bad({ input: t('x'.repeat(20_001)) })).toThrow(ShapeError);
+    expect(bad({ input: 'plain text' })).toThrow(ShapeError);
+    expect(bad({ steps: [{ role: 'grader', text: null }] })).toThrow(ShapeError);
+    expect(bad({ steps: Array(501).fill({ role: 'user', text: null }) })).toThrow(ShapeError);
+    expect(bad({ outcome: 'great' })).toThrow(ShapeError);
+    expect(bad({ tokens: { x: -1 } })).toThrow(ShapeError);
+    expect(bad({ left_out: 'no' })).toThrow(ShapeError);
   });
 });

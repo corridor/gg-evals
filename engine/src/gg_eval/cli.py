@@ -374,6 +374,44 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo("".join(f"{cell:<{width}}" for cell, width in zip(row, widths, strict=False)) + row[3])
 
 
+@app.command()
+def show(
+    log: Annotated[str, typer.Argument(help="The run's log, as `results` gives it, or its file's name.")],
+    repo: Repo = Path("."),
+    task: Annotated[str | None, typer.Option(help="Only this task, by its id in the eval.")] = None,
+    epoch: Annotated[int | None, typer.Option(min=1, help="Only this epoch of the task.")] = None,
+    as_json: Json = False,
+) -> None:
+    """Show what a run's tasks asked, what the agent answered, and how it was graded."""
+    from gg_eval.show import ShowError
+    from gg_eval.show import show as read_run
+
+    try:
+        run = read_run(repo.resolve(), log, task, epoch)
+    except ShowError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        return _print_json(run)
+    for t in run["tasks"]:
+        typer.echo(f"Task {t['id']}" + (f", epoch {t['epoch']}" if t["epoch"] > 1 else "") + f": {t['outcome']}")
+        if t["left_out"]:
+            typer.echo(f"  Too much to show with the others. `--task {t['id']}` shows it.\n")
+            continue
+        score = t["score"] or {}
+        for name, text in (
+            ("Question", t["input"]),
+            ("Answer", t["answer"]),
+            ("Expected", t["target"]),
+            ("Grader", score.get("explanation")),
+            ("Error", t["error"]),
+        ):
+            if text and text["text"].strip():
+                more = " [cut]" if text["cut"] else ""
+                typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
+        typer.echo("")
+
+
 def _score(result: "Result") -> str:
     score = f"{result.correct} of {result.graded} correct"
     if result.likely:

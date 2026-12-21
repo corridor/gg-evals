@@ -4,6 +4,8 @@ import { dateTime, likelyText, tokensText } from './format';
 import { noScoreText } from './history';
 import { ChevronIcon } from './icons';
 import { bestFirst, countWithin } from './published';
+import { RunTasks } from './RunTasks';
+import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message } from './ui';
 
 const failedTasks = (errors: string[]): string =>
@@ -19,9 +21,11 @@ interface Props {
   ran?: number;
   /** The eval's catalog entry, for its published scores. */
   entry?: CatalogEntry | null;
+  /** The repository the run is in, for reading its tasks from its log. */
+  repo?: string | null;
 }
 
-export function RunDetails({ result, hero = true, entry = null, ran = 0 }: Props) {
+export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = null }: Props) {
   const { note, errors } = result;
   if (!hero) {
     return (
@@ -57,6 +61,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0 }: Props
         </summary>
         <Facts result={result} />
       </details>
+      {repo && <RunTasks result={result} repo={repo} />}
     </div>
   );
 }
@@ -169,7 +174,7 @@ function Facts({ result: r }: { result: RunResult }) {
           <span className="log-actions">
             <CopyButton text={r.log} />
             <button type="button" className="pill" onClick={() => void api.showLog(r.log)}>
-              Show in folder
+              {folderButton(navigator.userAgent)}
             </button>
           </span>
         </dd>

@@ -674,8 +674,9 @@ def _plain_text(text: str, *, lines: bool = True) -> str:
     return "".join(c if c.isprintable() or (lines and c in "\n\t") else "?" for c in text)
 
 
-def _read(file: Path) -> EvalLog | None:
-    """A log from the folder, or None for one that would take more memory to read than any real one does."""
+def _read(file: Path, **options: Any) -> EvalLog | None:
+    """A log from the folder, or None for one that would take more memory to read than any real one does. `options`
+    go to Inspect's reader."""
     from inspect_ai.log import read_eval_log
 
     with file.open("rb") as f:
@@ -685,7 +686,7 @@ def _read(file: Path) -> EvalLog | None:
         return None
     # From the bytes that were measured, which Inspect reads with the same zip reader as the measuring used. Given
     # the path, it would use another reader, which could take a file made for the purpose to hold other parts.
-    return read_eval_log(BytesIO(data), format="eval" if packed else "json")
+    return read_eval_log(BytesIO(data), format="eval" if packed else "json", **options)
 
 
 def _unpacks_too_big(data: bytes) -> bool:
