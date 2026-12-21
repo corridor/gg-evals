@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -29,7 +28,14 @@ import {
 import { ProgressReader } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
-import { SharePages, sharedRun, shareFileName, shareHtml } from './share';
+import {
+  type SharePage,
+  SharePages,
+  sharedRun,
+  shareFileName,
+  shareHtml,
+  writeWhole,
+} from './share';
 
 export interface IpcContext {
   engine: () => EngineCommand;
@@ -327,6 +333,8 @@ export function registerIpc(ctx: IpcContext): void {
    * which sends only which run and what the person chose to put in. Kept under a token for Save.
    */
   const pages = new SharePages();
+  // One Save dialog at a time.
+  let saving = false;
   handle(CHANNELS.sharePreview, (repo, log, options) =>
     inRepo(repo, async (r): Promise<Outcome<SharePreview>> => {
       let chosen: ReturnType<typeof shareOptions>;
@@ -363,20 +371,8 @@ export function registerIpc(ctx: IpcContext): void {
     }),
   );
 
-  // The page as it was shown, written only where the Save dialog says.
-  handle(CHANNELS.shareSave, async (token): Promise<Outcome<string | null>> => {
-    let kept: string;
-    try {
-      kept = shareToken(token);
-    } catch (err) {
-      return failure(err);
-    }
-    const page = pages.get(kept);
-    if (page === null)
-      return refuse(
-        'invalid',
-        'This preview is more than ten minutes old. Close it and share again.',
-      );
+  // Written only where the Save dialog says.
+  const saveAs = async (page: SharePage): Promise<Outcome<string | null>> => {
     const dialogOptions = {
       title: 'Save the result',
       defaultPath: path.join(app.getPath('downloads'), page.fileName),
@@ -389,13 +385,33 @@ export function registerIpc(ctx: IpcContext): void {
       : await dialog.showSaveDialog(dialogOptions);
     if (picked.canceled || !picked.filePath) return { ok: true, value: null };
     try {
-      await fs.writeFile(picked.filePath, page.html, 'utf8');
+      await writeWhole(picked.filePath, page.html);
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       return { ok: false, reason: 'engine', error: `gg-eval couldn't save the file: ${why}` };
     }
-    pages.drop(kept);
     return { ok: true, value: path.basename(picked.filePath) };
+  };
+
+  // The page as it was shown.
+  handle(CHANNELS.shareSave, async (token): Promise<Outcome<string | null>> => {
+    let kept: string;
+    try {
+      kept = shareToken(token);
+    } catch (err) {
+      return failure(err);
+    }
+    if (saving) return refuse('busy', 'A Save dialog is already open.');
+    // Spent here, before the dialog opens, so that a token saves once at most.
+    const page = pages.take(kept);
+    if (page === null)
+      return refuse('invalid', 'This preview has been saved or is more than ten minutes old.');
+    saving = true;
+    try {
+      return await saveAs(page);
+    } finally {
+      saving = false;
+    }
   });
 
   handle(CHANNELS.leaveRepo, (repo) => {

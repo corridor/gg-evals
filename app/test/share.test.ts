@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   escapeHtml,
   plainName,
@@ -12,6 +15,7 @@ import {
   sharedRun,
   shareFileName,
   shareHtml,
+  writeWhole,
 } from '../src/main/share';
 import type { CatalogEntry, RunResult } from '../src/shared/api';
 import { contentSecurityPolicy, styleHash } from '../vite.renderer.config.mjs';
@@ -241,15 +245,28 @@ describe('a shared result', () => {
     expect(page(true)).toContain('<dt>Repository</dt><dd>acme-secret-repo</dd>');
   });
 
-  it('shares a model, agent or version name only when it is a plain published one', () => {
+  it('shares a model only from a hosted provider, and an agent or version name only when plain', () => {
     for (const ok of [
       'openai/gpt-4.1-2025-04-14',
       'gg-login/claude-sonnet-5-5',
-      'hf/meta-llama/Llama-3.1-8B',
-      'ollama/llama3:8b',
+      'anthropic/claude-opus-5-5',
+      'openrouter/meta-llama/llama-3.1-8b',
+      'bedrock/anthropic.claude-3:0',
+      'grok/grok-4',
     ])
       expect(publishedModel(ok)).toBe(ok);
     for (const bad of [
+      // Run where the person runs them, under names that can be theirs.
+      'vllm/alice/checkpoint',
+      'ollama/alice-personal:latest',
+      'ollama/llama3:8b',
+      'hf/meta-llama/Llama-3.1-8B',
+      'sglang/x',
+      'llama-cpp-python/x',
+      'transformer_lens/x',
+      'openai-api/acme/model',
+      'mycorp/model',
+      'openai/home/x',
       'vllm//Users/test-person/checkpoint',
       'vllm/Users/test-person',
       'vllm/home/ckpt',
@@ -281,7 +298,7 @@ describe('a shared result', () => {
         evalVersion: '/Users/test-person',
         ggEvalVersion: '0.1.0 from /Users/test-person',
       },
-      { ...entry, publishedGrader: 'vllm//Users/test-person/x', publishedUserModel: 'vllm/home/y' },
+      entry,
       '/Users/test-person/engine',
       repo,
       { repository: false },
@@ -294,21 +311,17 @@ describe('a shared result', () => {
       null,
       null,
     ]);
-    expect(odd.published[0]).toMatchObject({
-      grader: 'a custom grader',
-      customer: 'a local model',
-    });
     for (const html of [shareHtml(odd), JSON.stringify(odd)])
       expect(html).not.toContain('test-person');
-    // Claude Code names its model alone.
-    expect(
-      sharedRun({ ...result, agentModel: 'claude-sonnet-5-5' }, entry, null, repo, {
-        repository: false,
-      }).agent.model,
-    ).toBe('claude-sonnet-5-5');
+    // Claude Code names its model alone; no other model is shared that way.
+    const model = (agentModel: string) =>
+      sharedRun({ ...result, agentModel }, entry, null, repo, { repository: false }).agent.model;
+    expect(model('claude-sonnet-5-5')).toBe('claude-sonnet-5-5');
+    for (const local of ['secret-tune', 'alice', 'vllm/alice/checkpoint'])
+      expect(model(local)).toBe('a local model');
   });
 
-  it('gives each published score its own grader or customer, unless its setup says', () => {
+  it('says once whose grader or customer the published scores used, and leaves each row as written', () => {
     const tau: CatalogEntry = {
       ...entry,
       publishedGrader: null,
@@ -331,17 +344,18 @@ describe('a shared result', () => {
         repository: false,
       },
     );
-    expect(run.published.map((p) => [p.who, p.customer, p.grader])).toEqual([
-      ['Qwen', null, null],
-      ['Old', 'openai/gpt-4.1-2025-04-14', null],
-    ]);
     const html = shareHtml(run);
+    expect(html).toContain(
+      'Published results were with openai/gpt-4.1-2025-04-14 as the customer, unless a row says otherwise.',
+    );
     expect(html).toContain('<td>tasks 1.0.1; customer GPT-5.2; run by Sierra</td>');
-    expect(html).toContain('<td>from the paper; customer openai/gpt-4.1-2025-04-14</td>');
-    expect(html).not.toContain('Published results were');
+    expect(html).toContain('<td>from the paper</td>');
+    expect(shareHtml(shared())).toContain(
+      'Published results were graded by openai/gpt-4.1-2025-04-14, unless a row says otherwise.',
+    );
     // With no published scores, none of their setup goes in.
     const none = sharedRun(result, { ...tau, published: [] }, null, repo, { repository: false });
-    expect([none.published, none.publishedNote]).toEqual([[], null]);
+    expect([none.published, none.publishedCustomer, none.publishedNote]).toEqual([[], null, null]);
   });
 
   it('rounds as the app does: half to even, and published scores to a tenth', () => {
@@ -411,7 +425,7 @@ describe('a shared result', () => {
       'Failed 1',
       'Published scores',
       '72.1%',
-      'with search; graded by openai/gpt-4.1-2025-04-14',
+      'with search',
       'read 2026-11-01',
       'Tasks (8)',
       '17 correct',
@@ -508,28 +522,61 @@ describe('a shared result', () => {
 });
 
 describe('previews kept for Save', () => {
-  it('give back the page as it was made, under a token that lasts ten minutes', () => {
+  it('give back the page as it was made, once, under a token that lasts ten minutes', () => {
     let now = 1_000;
     const pages = new SharePages(() => now);
     const token = pages.keep({ html: 'a', fileName: 'a.html' });
     expect(token).toMatch(/^[A-Za-z0-9_-]{32}$/);
-    expect(pages.get(token)).toEqual({ html: 'a', fileName: 'a.html' });
-    expect(pages.get('x'.repeat(32))).toBeNull();
+    expect(pages.take(token)).toEqual({ html: 'a', fileName: 'a.html' });
+    expect(pages.take(token)).toBeNull();
+    expect(pages.take('x'.repeat(32))).toBeNull();
+    const later = pages.keep({ html: 'b', fileName: 'b.html' });
     now += SharePages.LASTS_MS + 1;
-    expect(pages.get(token)).toBeNull();
+    expect(pages.take(later)).toBeNull();
   });
 
-  it('keep only the last few, and a dropped one is gone', () => {
+  it('keep only the last few', () => {
     const pages = new SharePages();
     const tokens = Array.from({ length: SharePages.MOST + 1 }, (_, i) =>
       pages.keep({ html: String(i), fileName: 'x.html' }),
     );
-    expect(pages.get(tokens[0] ?? '')).toBeNull();
-    const last = tokens.at(-1) ?? '';
-    expect(pages.get(last)?.html).toBe(String(SharePages.MOST));
-    pages.drop(last);
-    expect(pages.get(last)).toBeNull();
+    expect(pages.take(tokens[0] ?? '')).toBeNull();
+    expect(pages.take(tokens.at(-1) ?? '')?.html).toBe(String(SharePages.MOST));
     expect(new Set(tokens).size).toBe(tokens.length);
+  });
+});
+
+describe('writing a saved page', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-share-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('replaces a file whole, and a link rather than what it points to', async () => {
+    const file = path.join(dir, 'result.html');
+    fs.writeFileSync(file, 'x'.repeat(10_000));
+    await writeWhole(file, 'new');
+    expect(fs.readFileSync(file, 'utf8')).toBe('new');
+    const elsewhere = path.join(dir, 'elsewhere.txt');
+    fs.writeFileSync(elsewhere, 'keep');
+    const link = path.join(dir, 'link.html');
+    fs.symlinkSync(elsewhere, link);
+    await writeWhole(link, 'page');
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe('keep');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(link, 'utf8')).toBe('page');
+    expect(fs.readdirSync(dir).sort()).toEqual(['elsewhere.txt', 'link.html', 'result.html']);
+  });
+
+  it('leaves nothing behind when it fails', async () => {
+    const folder = path.join(dir, 'a-folder.html');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'inside'), '');
+    await expect(writeWhole(folder, 'page')).rejects.toThrow();
+    expect(fs.readdirSync(dir)).toEqual(['a-folder.html']);
   });
 });
 

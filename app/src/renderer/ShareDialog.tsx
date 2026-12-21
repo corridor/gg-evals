@@ -51,15 +51,14 @@ type Loaded<T> = Outcome<T> | 'loading';
 
 /**
  * While a preview is being made or a page saved, nothing can change: a save writes the page shown, and the choices
- * stay the ones it was made with. A saved preview can't be saved again; changing a choice makes a new one.
+ * stay the ones it was made with. Each save spends its preview, saved or not, and a new one is made after it.
  */
 export function shareControls(
   preview: Loaded<SharePreview>,
   saved: Loaded<string | null> | null,
 ): { choose: boolean; save: boolean } {
   const busy = preview === 'loading' || saved === 'loading';
-  const spent = saved !== null && saved !== 'loading' && saved.ok && saved.value !== null;
-  return { choose: !busy, save: !busy && preview.ok && !spent };
+  return { choose: !busy, save: !busy && preview.ok };
 }
 
 /** Exported for the tests. */
@@ -85,7 +84,6 @@ export function ShareDialog({
   useEffect(() => {
     let current = true;
     setPreview('loading');
-    setSaved(null);
     void api.sharePreview(repo, result.log, options).then((outcome) => {
       if (current) setPreview(outcome);
     });
@@ -98,7 +96,11 @@ export function ShareDialog({
   const save = () => {
     if (preview === 'loading' || !preview.ok) return;
     setSaved('loading');
-    void api.shareSave(preview.value.token).then(setSaved);
+    void api.shareSave(preview.value.token).then((outcome) => {
+      setSaved(outcome);
+      // The same choices, as a new object: the save spent its preview, so a new one is made.
+      setOptions((chosen) => ({ ...chosen }));
+    });
   };
 
   return (
@@ -139,6 +141,7 @@ export function ShareDialog({
               checked={options.repository}
               disabled={!can.choose}
               onChange={(e) => {
+                setSaved(null);
                 setOptions({ ...options, repository: e.currentTarget.checked });
               }}
             />

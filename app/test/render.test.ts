@@ -1004,16 +1004,16 @@ describe('sharing a result', () => {
     expect(text(html)).toContain(`The repository's name, ${named ?? ''}`);
   });
 
-  it('holds the choices and Save while a preview is made or a page saved, and saves a page once', () => {
+  it('holds the choices and Save while a preview is made or a page saved', () => {
     const preview = { ok: true as const, value: { token: 't', html: '', fileName: 'x.html' } };
     expect(shareControls('loading', null)).toEqual({ choose: false, save: false });
     expect(shareControls(preview, null)).toEqual({ choose: true, save: true });
     expect(shareControls(preview, 'loading')).toEqual({ choose: false, save: false });
-    // Cancelled, it can be saved again; saved, a new choice makes a new one.
+    // With the new preview made after a save, cancelled or not.
     expect(shareControls(preview, { ok: true, value: null })).toEqual({ choose: true, save: true });
     expect(shareControls(preview, { ok: true, value: 'x.html' })).toEqual({
       choose: true,
-      save: false,
+      save: true,
     });
     expect(shareControls({ ok: false, reason: 'engine', error: 'x' }, null)).toEqual({
       choose: true,

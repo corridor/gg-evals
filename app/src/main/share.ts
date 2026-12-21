@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { folderName, percent, share } from '../renderer/format';
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
@@ -39,12 +41,12 @@ export interface SharedRun {
     who: string;
     score: string;
     setup: string;
-    /** The eval's published grader or customer, for a row whose setup doesn't name its own. */
-    grader: string | null;
-    customer: string | null;
     source: string;
     readOn: string;
   }[];
+  /** The grader and customer of the published scores, but for a row whose setup says otherwise. */
+  publishedGrader: string | null;
+  publishedCustomer: string | null;
   publishedNote: string | null;
   /** Each task's id, or null for one that isn't a plain id, and how it ended. */
   outcomes: { id: string | null; outcome: string; epoch: number | null }[] | null;
@@ -80,20 +82,44 @@ export function plainName(text: string | null, most = 64): string | null {
   return text !== null && text.length <= most && NAME.test(text) && pathless(text) ? text : null;
 }
 
-/** A model's id as models are published, a provider and a model, such as openai/gpt-4.1, or null. */
+/**
+ * Providers that serve models from their own API, whose model names are public. Any other, such as vllm, ollama or
+ * hf, runs a model the person has, whose name can be theirs alone.
+ */
+const HOSTED = new Set([
+  'anthropic',
+  'openai',
+  'google',
+  'vertex',
+  'bedrock',
+  'azureai',
+  'mistral',
+  'groq',
+  'together',
+  'openrouter',
+  'grok',
+  'xai',
+  'fireworks',
+  'perplexity',
+  'cloudflare',
+  'deepseek',
+  'gg-login',
+]);
+
+/** A hosted model's id, a provider and a model, such as openai/gpt-4.1, or null. */
 export function publishedModel(text: string | null): string | null {
   return text !== null &&
     text.length <= 120 &&
     MODEL_ID.test(text) &&
+    HOSTED.has(text.split('/')[0] ?? '') &&
     text.split('/').every(pathless)
     ? text
     : null;
 }
 
-/** The model an agent was set up with, which Claude Code names alone, such as claude-sonnet-5-5. */
+/** The model an agent was set up with: a hosted one, or one Claude Code names alone, such as claude-sonnet-5-5. */
 const agentModel = (text: string | null): string | null =>
-  publishedModel(text) ??
-  (text !== null && /^[a-z][a-z0-9.-]{0,63}$/.test(text) && pathless(text) ? text : null);
+  publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
 
 const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);
 
@@ -116,14 +142,11 @@ export function sharedRun(
     text === null ? null : (publishedModel(text) ?? otherwise);
   const correct = share(result);
   const notGraded = result.tasks?.filter((t) => t.outcome === 'not_graded').length ?? 0;
-  const publishedGrader = named(entry?.publishedGrader ?? null, 'a custom grader');
-  const publishedCustomer = named(entry?.publishedUserModel ?? null, 'a local model');
+  // From gg-eval's own catalog, which is public, as the published scores are.
   const published = (entry?.published ?? []).map((p) => ({
     who: p.who,
     score: publishedPercent(p.score),
     setup: p.setup,
-    grader: /\bgrade[dr]\b/i.test(p.setup) ? null : publishedGrader,
-    customer: /\bcustomer\b/i.test(p.setup) ? null : publishedCustomer,
     source: p.source,
     readOn: p.readOn,
   }));
@@ -161,6 +184,8 @@ export function sharedRun(
       notGraded: notGraded > 0 ? notGraded : null,
     },
     published,
+    publishedGrader: published.length > 0 ? (entry?.publishedGrader ?? null) : null,
+    publishedCustomer: published.length > 0 ? (entry?.publishedUserModel ?? null) : null,
     publishedNote: published.length > 0 ? (entry?.publishedNote ?? null) : null,
     outcomes:
       result.tasks?.map((t) => ({
@@ -306,20 +331,23 @@ export function shareHtml(run: SharedRun): string {
 function published(run: SharedRun): string[] {
   if (run.published.length === 0) return [];
   const h = escapeHtml;
-  const setup = (p: SharedRun['published'][number]) =>
-    [p.setup, p.grader && `graded by ${p.grader}`, p.customer && `customer ${p.customer}`]
-      .filter(Boolean)
-      .join('; ');
+  const setup = [
+    run.publishedGrader && `graded by ${run.publishedGrader}`,
+    run.publishedCustomer && `with ${run.publishedCustomer} as the customer`,
+  ].filter(Boolean);
   return [
     '<section aria-labelledby="published">',
     '<h2 id="published">Published scores</h2>',
+    setup.length > 0
+      ? `<p class="muted">Published results were ${h(setup.join(', '))}, unless a row says otherwise.</p>`
+      : '',
     run.publishedNote ? `<p class="muted">${h(run.publishedNote)}</p>` : '',
     '<table>',
     '<thead><tr><th scope="col">Who</th><th scope="col" class="num">Score</th><th scope="col">Setup</th><th scope="col">Source</th></tr></thead>',
     '<tbody>',
     ...run.published.map(
       (p) =>
-        `<tr><td>${h(p.who)}</td><td class="num">${h(p.score)}</td><td>${h(setup(p))}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
+        `<tr><td>${h(p.who)}</td><td class="num">${h(p.score)}</td><td>${h(p.setup)}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
     ),
     '</tbody>',
     '</table>',
@@ -394,19 +422,35 @@ export class SharePages {
     return token;
   }
 
-  get(token: string): SharePage | null {
+  /** The page, once: a token is spent when it is taken, whether or not the page is then saved. */
+  take(token: string): SharePage | null {
     this.prune();
     const page = this.pages.get(token);
-    return page ? { html: page.html, fileName: page.fileName } : null;
-  }
-
-  drop(token: string): void {
     this.pages.delete(token);
+    return page ? { html: page.html, fileName: page.fileName } : null;
   }
 
   private prune(): void {
     const now = this.now();
     for (const [token, page] of this.pages)
       if (now - page.made > SharePages.LASTS_MS || now < page.made) this.pages.delete(token);
+  }
+}
+
+/**
+ * Writes a file whole or not at all: into a new file beside it, then moved into its place. A file already there, or a
+ * link, is replaced, never written through.
+ */
+export async function writeWhole(file: string, text: string): Promise<void> {
+  const temp = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`,
+  );
+  try {
+    await fs.writeFile(temp, text, { encoding: 'utf8', flag: 'wx' });
+    await fs.rename(temp, file);
+  } catch (err) {
+    await fs.rm(temp, { force: true });
+    throw err;
   }
 }
