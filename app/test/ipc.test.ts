@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RepoStore } from '../src/main/repos';
+import { readLoginEnv } from '../src/main/shell-env';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 import type { WindowState } from '../src/shared/window';
@@ -36,16 +37,24 @@ let dir: string;
 let repo: string;
 let log: string;
 let env: Record<string, string> = {};
+let gate: Promise<unknown> = Promise.resolve();
+const keysSeen: (string | undefined)[] = [];
 const states: WindowState[] = [];
 
 beforeAll(() => {
   registerIpc({
-    engine: () => ({
-      file: process.execPath,
-      args: [fake],
-      env: { ...process.env, ...env },
-      viaUv: false,
-    }),
+    get ready() {
+      return gate;
+    },
+    engine: () => {
+      keysSeen.push(env.OPENAI_API_KEY);
+      return {
+        file: process.execPath,
+        args: [fake],
+        env: { ...process.env, ...env },
+        viaUv: false,
+      };
+    },
     repos: {
       allowed: (r: unknown) => (r === repo ? repo : null),
       list: () => [repo],
@@ -60,6 +69,8 @@ beforeEach(() => {
   repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
   log = path.join(dir, 'starts.log');
+  gate = Promise.resolve();
+  keysSeen.length = 0;
   env = { FAKE_ENGINE_LOG: log, FAKE_ENGINE_DELAY_MS: '1500' };
 });
 
@@ -99,6 +110,30 @@ function starts(): string[][] {
 }
 
 describe('ipc', () => {
+  it('holds engine calls until the environment is ready, then no longer', async () => {
+    const shell = path.join(dir, 'slow-sh');
+    fs.writeFileSync(
+      shell,
+      '#!/bin/sh\nsleep 0.4\nexec /usr/bin/env -i OPENAI_API_KEY="from the shell" /bin/sh -c "$2"\n',
+      { mode: 0o755 },
+    );
+    gate = readLoginEnv({ shell, platform: 'linux', fromTerminal: false, log: () => {} }).then(
+      (found) => {
+        env = { ...env, ...found };
+      },
+    );
+    const status = invoke(CHANNELS.status);
+    const run = invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(starts()).toEqual([]);
+    expect((await status).ok).toBe(true);
+    await run;
+    expect(keysSeen.length).toBeGreaterThan(0);
+    expect(keysSeen.every((k) => k === 'from the shell')).toBe(true);
+    await invoke(CHANNELS.status);
+    expect(starts().filter((argv) => argv[0] === 'status')).toHaveLength(2);
+  });
+
   it('answers a repeat of a question still being answered from the same engine', async () => {
     const first = invoke(CHANNELS.suggest, repo, 'research', false);
     const again = invoke(CHANNELS.suggest, repo, 'research', true);

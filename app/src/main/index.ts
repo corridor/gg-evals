@@ -309,9 +309,9 @@ void app.whenReady().then(() => {
 
   const store = new RepoStore(path.join(app.getPath('userData'), 'settings.json'));
   repos = store;
-  // Read in the background; a run that starts before it finishes just doesn't have these.
+  // Read in the background, capped at 5 s. An engine call made before it finishes waits for it.
   let loginEnv: Record<string, string> = {};
-  void readLoginEnv({
+  const loginRead = readLoginEnv({
     shell: process.env.SHELL,
     platform: process.platform,
     fromTerminal: Boolean(process.stdout.isTTY || process.stdin.isTTY),
@@ -330,7 +330,14 @@ void app.whenReady().then(() => {
       home: os.homedir(),
       isExecutable,
     });
-  registerIpc({ engine, repos: store, trusted, onWindowState, onReposChanged: updateMenus });
+  registerIpc({
+    engine,
+    ready: loginRead,
+    repos: store,
+    trusted,
+    onWindowState,
+    onReposChanged: updateMenus,
+  });
   updateMenus();
   createWindow();
 

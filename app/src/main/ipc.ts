@@ -29,6 +29,8 @@ import { isRunLog } from './run-log';
 
 export interface IpcContext {
   engine: () => EngineCommand;
+  /** Settles once the environment the engine is given is complete. A call that passes it waits first. */
+  ready?: Promise<unknown>;
   repos: RepoStore;
   /** Whether a message came from the app's own page in its own window. */
   trusted: (event: IpcMainInvokeEvent) => boolean;
@@ -177,9 +179,12 @@ function call<T>(
   const slot = options.slot?.(argv);
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
-  const c = start(ctx, argv, options);
-  if (!('done' in c)) return Promise.resolve(c);
-  const answer = track(c, { leaves: options.leaves, slot });
+  const answer = (async () => {
+    await ctx.ready;
+    const c = start(ctx, argv, options);
+    if (!('done' in c)) return c;
+    return track(c, { leaves: options.leaves, slot });
+  })();
   if (slot !== undefined) {
     slots.set(slot, answer);
     void answer.finally(() => {
@@ -329,6 +334,7 @@ export function registerIpc(ctx: IpcContext): void {
 
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader) =>
     inRepo(repo, async (r) => {
+      await ctx.ready;
       if (currentRun) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
       let argv: string[];
