@@ -1,5 +1,34 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { Popover, type TriggerProps } from '../src/renderer/Popover';
 import { activeIndex, matches, moveActive, placePopover } from '../src/renderer/popover-list';
+
+describe('Popover', () => {
+  it('closes with Escape from its button too, which can have the focus', () => {
+    const pressed = (key: string, open: boolean) => {
+      const change = vi.fn();
+      let props: TriggerProps | null = null;
+      const trigger = (given: TriggerProps) => {
+        props = given;
+        return null;
+      };
+      try {
+        renderToStaticMarkup(
+          createElement(Popover, { open, onOpenChange: change, trigger } as never),
+        );
+      } catch {
+        // An open panel needs a page, which there is none of here. Its button comes first.
+      }
+      const down = (props as TriggerProps | null)?.onKeyDown;
+      down?.({ key, stopPropagation: () => {} } as Parameters<TriggerProps['onKeyDown']>[0]);
+      return change.mock.calls;
+    };
+    expect(pressed('Escape', true)).toEqual([[false]]);
+    expect(pressed('Escape', false)).toEqual([]);
+    expect(pressed('Enter', true)).toEqual([]);
+  });
+});
 
 describe('moveActive', () => {
   it('moves through the rows and round the ends', () => {

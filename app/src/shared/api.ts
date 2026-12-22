@@ -11,12 +11,58 @@ export interface CliStatus {
   version: string | null;
   /** Null when the engine couldn't tell, which holds nothing back. */
   signedIn: boolean | null;
+  /** Whether a Claude or ChatGPT plan pays for it, or the API key it is signed in with. Null when it can't be told. */
+  billing: 'plan' | 'api_key' | null;
+}
+
+/** A provider that an API key pays for. Only whether the key is set is known here, never any part of it. */
+export interface KeyProvider {
+  provider: string;
+  title: string;
+  /** The variable that is used, or that holds the key when none is set. */
+  variable: string;
+  set: boolean;
+  /** Who pays with it as it is set, by what the engine knows. Null while none is. */
+  payer: Payer | null;
+  /** Why there is no key to use, in the engine's words. Null when there is. */
+  problem: string | null;
+  /** A few of its models to suggest. */
+  models: string[];
+}
+
+/** A server of models that answers on this computer, such as Ollama. */
+export interface LocalServer {
+  name: string;
+  address: string;
+  models: string[];
+  /** Why its models can't be used, or null when they can. */
+  problem: string | null;
 }
 
 export interface Status {
   version: string;
   clis: Record<CliName, CliStatus>;
+  /** Why a Claude Code agent can't run on the person's Anthropic API key, or null when it can. */
+  agentKeyProblem: string | null;
+  keys: KeyProvider[];
+  local: LocalServer[];
 }
+
+export const AGENT_ON = ['sign-in', 'api-key'] as const;
+/** What a Claude Code agent runs on: Claude Code's own sign-in, or the person's Anthropic API key. */
+export type AgentOn = (typeof AGENT_ON)[number];
+
+export const PAYERS = ['plan', 'api_key', 'local', 'elsewhere'] as const;
+/** A Claude or ChatGPT plan, an API key, no one as it runs on this computer, or a server on another one. */
+export type Payer = (typeof PAYERS)[number];
+
+/** How a run is to be made, beyond its eval, its agent and its models. */
+export interface RunHow {
+  /** Only for a Claude Code agent. Null for its sign-in, which is what the engine uses when it isn't told. */
+  agentOn: AgentOn | null;
+}
+
+export const RUN_HOW: RunHow = { agentOn: null };
 
 export interface CatalogEntry {
   id: string;
@@ -56,6 +102,8 @@ export interface FoundAgent {
   type: string;
   /** For a saved agent, the person's own description, if they wrote one. */
   about: string | null;
+  /** For a saved Claude Code agent. Another chooses its model in its own code. */
+  model: string | null;
 }
 
 export interface OutOfReach {
@@ -168,6 +216,10 @@ export interface RunResult {
   evalVersion: string | null;
   /** The version of gg-eval that ran it. */
   ggEvalVersion: string | null;
+  /** What a Claude Code agent ran on; null for another agent. */
+  agentOn: AgentOn | null;
+  /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
+  paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -297,6 +349,7 @@ export interface GgEvalApi {
     tasks: TaskCount,
     userModel: string | null,
     grader: string | null,
+    how: RunHow,
   ): Promise<Outcome<RunResult>>;
   /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
   onRunProgress(listener: (progress: RunProgress) => void): () => void;
@@ -341,10 +394,14 @@ export function cliOf(model: string): CliName | null {
 const CLI_MODEL = /^(claude-code|codex)\/[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
 
 /** What the engine grades with when no grader is named, by the CLI it finds. */
-const DEFAULT_GRADERS = ['claude-code/claude-sonnet-5-5', 'codex/gpt-6.1-terra'];
+export const DEFAULT_GRADERS: Record<CliName, string> = {
+  claude: 'claude-code/claude-sonnet-5-5',
+  codex: 'codex/gpt-6.1-terra',
+};
 
 /** Whether the engine picks this grader by itself. */
-export const isDefaultGrader = (model: string): boolean => DEFAULT_GRADERS.includes(model);
+export const isDefaultGrader = (model: string): boolean =>
+  Object.values(DEFAULT_GRADERS).includes(model);
 
 /** What a model is called now: runs from before gg-eval ran the CLIs itself have both of theirs as gg-login/MODEL. */
 export function newName(model: string): string {

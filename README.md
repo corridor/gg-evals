@@ -33,11 +33,15 @@ Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published sco
 
 Evals run exactly as published: only the agent changes. Anything that still differs from a published run, such as the grader, is said next to the score. An eval is only listed once its code and data are checked to have open licenses, and each keeps its own. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).
 
-## Claude Code and Codex
+## Models
 
-Grading and Claude Code agents need a model. gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and on the subscription you're signed in to, without passing it your API keys. The app says when a run needs one that isn't installed or signed in.
+The Run screen shows which model your agent, the grader and the customer use, and who pays for each. Three things can:
 
-The τ²-bench evals and BFCL multi-turn check the work themselves and need neither. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
+- **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it, without the settings in your home folder. It grades unless you choose another model, and runs Claude Code agents.
+- **An API key.** Set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment. A key that has its own address in that file, such as `OPENAI_BASE_URL`, isn't taken: set both in your environment.
+- **This computer.** Models from Ollama, LM Studio, vLLM or llama.cpp are listed while it runs. gg-eval looks for them only on `127.0.0.1`.
+
+The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals and BFCL multi-turn check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
 
 ## Costs and privacy
 
@@ -59,7 +63,7 @@ uv run gg-eval suggest research --repo path/to/your/repo           # which evals
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
 uv run gg-eval show LOG [--task ID]                                # what each task asked and how it was graded
-uv run gg-eval status                                              # whether Claude Code and Codex are ready
+uv run gg-eval status                                              # which models are ready: Claude Code, Codex, API keys, local
 ```
 
 `run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
@@ -94,8 +98,8 @@ agents:
 - **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
 - **Both kinds** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
-- **Claude Code agents** run on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files, and can't read the usual places for keys and sign-ins, such as `~/.ssh`. On Linux, install the packages `bubblewrap` and `socat`, which Claude Code's sandbox needs. On Windows, where it has no sandbox, a Claude Code agent can't run commands, so its score can be lower; WSL2 avoids that. `web: true` lets one search and read the web, for BrowseComp and DeepSearchQA; it can then also send what it reads to a website.
-- **Grading** uses your Claude Code, or your Codex without it, or the model you pass with `--grader`, such as `codex/gpt-6.1-terra`. gg-eval names the published grader after each run.
+- **Claude Code agents** run as Claude Code is signed in, or on your `ANTHROPIC_API_KEY` with `--agent-on api-key`. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files, and can't read the usual places for keys and sign-ins, such as `~/.ssh`. On Linux, install the packages `bubblewrap` and `socat`, which Claude Code's sandbox needs. On Windows, where it has no sandbox, a Claude Code agent can't run commands, so its score can be lower; WSL2 avoids that. `web: true` lets one search and read the web, for BrowseComp and DeepSearchQA; it can then also send what it reads to a website.
+- **Grading** uses your Claude Code, or your Codex without it, or the model you pass with `--grader`, such as `codex/gpt-6.1-terra`, `openai/gpt-6.2-sol`, `ollama/NAME` or, for another server on this computer, `openai-api/local-PORT/MODEL`. gg-eval names the published grader after each run.
 
 ### Evals that hand the agent their own tools
 

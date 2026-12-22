@@ -48,12 +48,17 @@ def printed(*args) -> Any:
 def test_status(clis):
     clis.found = ["claude", "codex"]
     clis.signed_in["codex"] = False
-    assert printed("status") == {
+    status = printed("status")
+    assert status == {
         "version": version("gg-eval"),
         "clis": {
-            "claude": {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": True},
-            "codex": {"found": True, "version": "1.2.3 (Codex)", "signed_in": False},
+            "claude": {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": True, "billing": "plan"},
+            "codex": {"found": True, "version": "1.2.3 (Codex)", "signed_in": False, "billing": None},
         },
+        # In test_models.py.
+        "agent_key_problem": status["agent_key_problem"],
+        "keys": status["keys"],
+        "local": [],
     }
     said = CliRunner().invoke(app, ["status"]).output
     assert "Claude Code: 1.2.3 (Claude Code), signed in\nCodex: 1.2.3 (Codex), not signed in\n" in said
@@ -62,7 +67,7 @@ def test_status(clis):
 
 
 def test_status_with_neither_installed():
-    nothing = {"found": False, "version": None, "signed_in": None}
+    nothing = {"found": False, "version": None, "signed_in": None, "billing": None}
     assert printed("status")["clis"] == {"claude": nothing, "codex": nothing}
     assert "Claude Code: not found\nCodex: not found\n" in CliRunner().invoke(app, ["status"]).output
 
@@ -112,7 +117,7 @@ def test_catalog():
 def test_find(repo):
     found = printed("find", "--repo", str(repo))
     assert found == {
-        "listed": [{"name": "bot", "type": "python", "about": "Adds numbers."}],
+        "listed": [{"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}],
         "new": [{"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
@@ -186,6 +191,8 @@ def test_run(repo, clis, monkeypatch):
         "agent_model": None,
         "eval_version": None,
         "gg_eval_version": version("gg-eval"),
+        "agent_on": None,
+        "paid_by": {"grader": "plan"},
     }
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
     # By the tasks' own ids, as text, and without an epoch, as the run has one.
@@ -276,8 +283,8 @@ def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, clis, m
     log.eval.task = "inspect_evals/simpleqa_verified"
     write_eval_log(log, run["log"])
     from_before_results_were_kept(repo)
-    # Nor which gg-eval ran it.
-    assert printed("results", "--repo", str(repo)) == [{**run, "gg_eval_version": None}]
+    # Nor which gg-eval ran it, or who paid.
+    assert printed("results", "--repo", str(repo)) == [{**run, "gg_eval_version": None, "paid_by": {}}]
 
 
 def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, clis, monkeypatch):
@@ -352,7 +359,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 3,
+        "format": 4,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -392,7 +399,10 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 4),
+        ("format", 5),
+        ("agent_on", "x"),
+        ("paid_by", {"agent": "x"}),
+        ("paid_by", {"other": "plan"}),
         ("format", True),
         ("tasks", None),
         ("tasks", []),

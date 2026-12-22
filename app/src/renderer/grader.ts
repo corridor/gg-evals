@@ -1,4 +1,5 @@
 import {
+  type AgentOn,
   type CatalogEntry,
   type CliName,
   cliOf,
@@ -6,25 +7,7 @@ import {
   newName,
   type Status,
 } from '../shared/api';
-import { cliNames, setUp, usableClis } from './cli-setup';
-
-/**
- * What the grader pill says: the person's own Claude Code or Codex when none is named, as the engine picks Claude Code
- * first, "published" for the grader of the published results, or else the model's own name.
- */
-export function graderLabel(
-  grader: string,
-  published: string | null,
-  status: Status | null,
-): string {
-  const name = grader.trim();
-  if (name === '') {
-    const first = status ? usableClis(status.clis).slice(0, 1) : [];
-    return `Grader: ${first.length > 0 ? cliNames(first) : 'Claude Code or Codex'}`;
-  }
-  if (name === published) return 'Grader: published';
-  return `Grader: ${name.split('/').pop() || name}`;
-}
+import { setUp } from './cli-setup';
 
 /**
  * A line for a run graded by another model than the published results were, or null. `grader` null is the engine's
@@ -48,17 +31,18 @@ export interface CliNeeds {
 }
 
 /**
- * The CLIs a run needs, as the engine checks it, or null for none. The default grader is whichever can be used; a
- * claude-code or codex grader needs its own; a Claude Code agent needs Claude Code. An eval that checks the work itself
- * needs neither, and the engine refuses Claude Code for it.
+ * The CLIs a run needs, signed in, as the engine checks it, or null for none. The default grader is whichever can be
+ * used; a claude-code or codex grader needs its own; a Claude Code agent needs Claude Code, unless it runs on an API
+ * key. An eval that checks the work itself needs neither, and the engine refuses Claude Code for it.
  */
 export function cliNeeds(
   entry: Pick<CatalogEntry, 'kind'>,
   grader: string | null,
   agentType: string | null,
+  agentOn: AgentOn | null = null,
 ): CliNeeds | null {
   if (!hasGrader(entry)) return null;
-  const clis: CliName[] = agentType === 'claude-code' ? ['claude'] : [];
+  const clis: CliName[] = agentType === 'claude-code' && agentOn !== 'api-key' ? ['claude'] : [];
   const name = grader?.trim() ?? '';
   const grading = cliOf(name);
   if (grading !== null && !clis.includes(grading)) clis.push(grading);

@@ -62,6 +62,8 @@ const result: RunResult = {
   agentModel: null,
   evalVersion: '1-A',
   ggEvalVersion: '0.1.0',
+  agentOn: null,
+  paidBy: { agent: null, grader: null, customer: null },
 };
 
 const entry: CatalogEntry = {

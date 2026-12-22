@@ -157,6 +157,16 @@ describe('engineArgs', () => {
     );
   });
 
+  it('says what a Claude Code agent runs on only when told, and takes nothing else', () => {
+    const run = (how: unknown) =>
+      engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
+    expect(run({ agentOn: 'api-key' })).toContain('--agent-on=api-key');
+    expect(run({ agentOn: null }).join(' ')).not.toContain('--agent-on');
+    expect(run(null)).toEqual(run({ agentOn: null }));
+    for (const bad of ['api-key', { agentOn: 'plan' }, { agentOn: ['api-key'] }, 7])
+      expect(() => run(bad)).toThrow(InvalidArgument);
+  });
+
   it('refuses a grader for an eval with a customer, which the engine refuses too', () => {
     expect(() =>
       engineArgs.run(repo, 'tau2_retail', 'support', 5, 'openai/gpt-4.1', 'openai/gpt-4.1'),

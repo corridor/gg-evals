@@ -47,7 +47,7 @@ export function Picker(props: Props) {
       open={open}
       onOpenChange={setOpen}
       className="picker"
-      trigger={({ ref, onClick, ...aria }) => (
+      trigger={({ ref, onClick, onKeyDown, ...aria }) => (
         <button
           {...aria}
           ref={(el) => {
@@ -61,6 +61,7 @@ export function Picker(props: Props) {
           disabled={disabled}
           onClick={onClick}
           onKeyDown={(e) => {
+            onKeyDown(e);
             if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
               e.preventDefault();
               setOpen(true);

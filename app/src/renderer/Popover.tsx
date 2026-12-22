@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
   useEffect,
@@ -14,6 +15,7 @@ export interface TriggerProps {
   ref: Ref<HTMLButtonElement>;
   'aria-expanded': boolean;
   onClick: () => void;
+  onKeyDown: (e: KeyboardEvent) => void;
 }
 
 interface Props {
@@ -80,6 +82,12 @@ export function Popover({ open, onOpenChange, trigger, children, className = '' 
         'aria-expanded': open,
         onClick: () => {
           onOpenChange(!open);
+        },
+        // The focus can be on the button while its panel is open.
+        onKeyDown: (e) => {
+          if (!open || e.key !== 'Escape') return;
+          e.stopPropagation();
+          onOpenChange(false);
         },
       })}
       {open &&

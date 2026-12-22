@@ -55,6 +55,8 @@ function run(correct: number, graded: number, over: Partial<RunResult> = {}): Ru
     agentModel: null,
     evalVersion: null,
     ggEvalVersion: null,
+    agentOn: null,
+    paidBy: { agent: null, grader: null, customer: null },
     log: `/${String(correct)}-${String(graded)}-${over.when ?? ''}-${over.agent ?? ''}`,
     ...over,
   };
@@ -161,7 +163,12 @@ describe('canRun', () => {
     entry('tau2_retail', 'tools'),
     entry('terminal_bench', 'container', 'not yet'),
   ];
-  const agent = (type: string): FoundAgent => ({ name: 'research', type, about: null });
+  const agent = (type: string): FoundAgent => ({
+    name: 'research',
+    type,
+    about: null,
+    model: null,
+  });
   const abilities = (a: FoundAgent, runs: RunResult[] = []) =>
     canRun(a, runs, catalog).map((c) => `${c.kind} ${c.ability}`);
 
@@ -239,7 +246,7 @@ describe('findings from the review of the screens for results', () => {
   it("says Claude Code can't take tools whatever ran under its name before", () => {
     const retail = { id: 'retail', kind: 'tools', cantRun: null } as CatalogEntry;
     const before = run(3, 5, { evalId: 'retail', agent: 'helper' });
-    const agent: FoundAgent = { name: 'helper', type: 'claude-code', about: null };
+    const agent: FoundAgent = { name: 'helper', type: 'claude-code', about: null, model: null };
     expect(canRun(agent, [before], [retail]).find((c) => c.kind === 'tools')?.ability).toBe('no');
   });
 

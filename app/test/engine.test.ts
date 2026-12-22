@@ -58,9 +58,19 @@ describe('callEngine', () => {
       value: {
         version: '0.1.0',
         clis: {
-          claude: { found: true, version: '2.1.354 (Claude Code)', signedIn: true },
-          codex: { found: true, version: 'codex-cli 0.179.0', signedIn: true },
+          claude: {
+            found: true,
+            version: '2.1.354 (Claude Code)',
+            signedIn: true,
+            billing: 'plan',
+          },
+          codex: { found: true, version: 'codex-cli 0.179.0', signedIn: true, billing: 'plan' },
         },
+        agentKeyProblem: expect.stringContaining("ANTHROPIC_API_KEY isn't set"),
+        keys: ['openai', 'anthropic', 'google'].map((provider) =>
+          expect.objectContaining({ provider, set: false }),
+        ),
+        local: [],
       },
     });
   });
@@ -434,8 +444,13 @@ describe('interpret', () => {
 });
 
 describe('the fake engine, refusing as the engine does', () => {
-  const run = (grader: string | null, agent: string, clis: string) => {
-    const args = engineArgs.run('/repo', 'simpleqa_verified', agent, 5, null, grader);
+  const run = (
+    grader: string | null,
+    agent: string,
+    clis: string,
+    agentOn: string | null = null,
+  ) => {
+    const args = engineArgs.run('/repo', 'simpleqa_verified', agent, 5, null, grader, { agentOn });
     return callEngine(
       engine({ FAKE_CLIS: clis, FAKE_ENGINE_STATE: path.join(dir, 'state.json') }),
       args,
@@ -451,6 +466,18 @@ describe('the fake engine, refusing as the engine does', () => {
     expect(fine.ok ? '' : fine.error).toBe('');
     const signedOut = await run(null, 'research', 'claude-out');
     expect(signedOut.ok ? '' : signedOut.error).toMatch(/Claude Code isn't signed in/);
+  });
+
+  it('refuses an API key for an agent that is not Claude Code, or that is not set', async () => {
+    const own = await run(null, 'research', 'both', 'api-key');
+    expect(own.ok ? '' : own.error).toMatch(/chooses its model in its own code/);
+    const unset = await run(null, 'claude-code', 'both', 'api-key');
+    expect(unset.ok ? '' : unset.error).toMatch(/ANTHROPIC_API_KEY isn't set/);
+    const signIn = await run(null, 'claude-code', 'both');
+    expect(signIn.ok && [signIn.value.agentOn, signIn.value.paidBy.agent]).toEqual([
+      'sign-in',
+      'plan',
+    ]);
   });
 
   it('refuses a Claude Code agent without Claude Code', async () => {

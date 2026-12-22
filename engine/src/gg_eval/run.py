@@ -26,13 +26,14 @@ from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, grouped, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import claude_codex, store
+from gg_eval import claude_codex, models, store
 from gg_eval.agent_model import CALLS, agent_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.dotenv_keys import with_reason
 from gg_eval.pinned import DatasetError
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
@@ -222,9 +223,9 @@ MOST_LOG_BYTES = 200_000_000
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
-# type and model and the versions, which a format 2 result is listed without. An engine from before format 3 reads the
-# log instead, as it does for any result it can't take.
-RESULT_FORMAT = 3
+# type and model and the versions, and format 4 what the agent ran on and who paid, which an older result is listed
+# without. An engine from before a format reads the log instead, as it does for any result it can't take.
+RESULT_FORMAT = 4
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to
@@ -273,6 +274,19 @@ class TaskOutcome(TypedDict):
     """Only for a run with more than one epoch."""
 
 
+AgentOn = Literal["sign-in", "api-key"]
+"""What a Claude Code agent runs on: Claude Code's own sign-in, or the user's ANTHROPIC_API_KEY."""
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class PaidBy(TypedDict, total=False):
+    """Who paid for each part of a run, without the parts it didn't have or that gg-eval can't tell."""
+
+    agent: models.Payer
+    grader: models.Payer
+    customer: models.Payer
+
+
 @dataclass
 class Result:
     eval: str
@@ -306,6 +320,9 @@ class Result:
     """The eval's own version, as Inspect Evals gives it."""
     gg_eval_version: str | None = None
     """The version of gg-eval that ran it. These four are None for a run from before they were recorded."""
+    agent_on: AgentOn | None = None
+    """What a Claude Code agent ran on. None for another agent, which chooses its model in its own code."""
+    paid_by: PaidBy = field(default_factory=PaidBy)
 
     @property
     def graded(self) -> int:
@@ -365,6 +382,8 @@ class Result:
             "agent_model": self.agent_model,
             "eval_version": self.eval_version,
             "gg_eval_version": self.gg_eval_version,
+            "agent_on": self.agent_on,
+            "paid_by": dict(self.paid_by),
         }
 
 
@@ -395,6 +414,7 @@ def run(
     grader: str | None,
     limit: int | None,
     user_model: str | None = None,
+    agent_on: AgentOn | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
@@ -402,10 +422,15 @@ def run(
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them.
     """
+    claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
-    claude_codex.for_agents_of(repo)
+    if isinstance(agent, ClaudeCodeAgent):
+        agent_on = agent_on or "sign-in"
+    elif agent_on:
+        raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    paid_by = PaidBy()
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -413,22 +438,29 @@ def run(
         _check_tools(e, runner, agent, grader)
         if runner.customer:
             user_model = _check_customer(e, user_model)
+            paid_by["customer"] = models.payer(user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = agent_model(agent.name, agent.with_tools_launch(repo))
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
         if isinstance(agent, ClaudeCodeAgent):
-            claude_codex.check("claude", agent.model, repo, tools=True)
+            claude_codex.check("claude", agent.model, repo, tools=True, api_key=agent_on == "api-key")
+            paid_by["agent"] = "api_key" if agent_on == "api-key" else claude_codex.billing("claude") or "plan"
         if grader is None:
             grader = _own_grader(e, repo)
         elif own := claude_codex.own_model(grader):
             claude_codex.check(*own, repo)
         else:
             _check_model(grader, "grade")
+        paid_by["grader"] = models.payer(grader)
         if isinstance(agent, ClaudeCodeAgent):
             # What it did is kept in the task's store, which neither the eval nor its grader reads.
-            ask = agent.connect(repo, keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps))
+            ask = agent.connect(
+                repo,
+                keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps),
+                api_key=agent_on == "api-key",
+            )
         else:
             ask = agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
@@ -453,6 +485,8 @@ def run(
                     "grader": grader,
                     "user_model": user_model,
                     "gg_eval": version("gg-eval"),
+                    "agent_on": agent_on,
+                    "paid_by": paid_by,
                     # Whether it could, as the log can be read on another system.
                     "agent_no_commands": isinstance(agent, ClaudeCodeAgent)
                     and not claude_codex.agents_can_run_commands(),
@@ -465,10 +499,10 @@ def run(
     except PrerequisiteError as err:
         # A grader or customer whose API key or package is missing.
         if user_model is not None:
-            raise RunError(f"{user_model} can't play the customer: {_plain(str(err.message))}") from None
+            raise RunError(f"{user_model} can't play the customer: {with_reason(_plain(str(err.message)))}") from None
         if grader is not None:
-            raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
-        raise RunError(f"{e.title} can't start: {_plain(str(err.message))}") from None
+            raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
+        raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
@@ -486,10 +520,13 @@ def _check_model(name: str, does: str) -> None:
     if name.startswith("gg-agent/"):
         raise RunError(f"gg-agent is how gg-eval gives your agent to an eval, so it can't {does}.")
     try:
+        models.prepare(name)
         get_model(name)
+    except models.ModelError as err:
+        raise RunError(f"{name} can't {does}: {err}") from None
     except PrerequisiteError as err:
         # Its API key or package is missing.
-        raise RunError(f"{name} can't {does}: {_plain(str(err.message))}") from None
+        raise RunError(f"{name} can't {does}: {with_reason(_plain(str(err.message)))}") from None
     except ValueError as err:
         raise RunError(f"{name} can't {does}: {_plain(str(err))}") from None
 
@@ -621,6 +658,8 @@ class _KeptResult(BaseModel):
     agent_model: Name | None = None
     eval_version: Name | None = None
     gg_eval_version: Name | None = None
+    agent_on: AgentOn | None = None
+    paid_by: PaidBy = Field(default_factory=PaidBy)
     log_size: Annotated[int, Field(ge=0)]
     log_mtime_ns: int
 
@@ -697,6 +736,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         agent_model=_plain_text(kept.agent_model, lines=False) if kept.agent_model else None,
         eval_version=_plain_text(kept.eval_version, lines=False) if kept.eval_version else None,
         gg_eval_version=_plain_text(kept.gg_eval_version, lines=False) if kept.gg_eval_version else None,
+        agent_on=kept.agent_on,
+        paid_by=kept.paid_by,
     )
 
 
@@ -841,8 +882,8 @@ def _had_no_commands(log: EvalLog) -> bool:
     return (log.eval.metadata or {}).get("agent_no_commands") is True
 
 
-def _recorded(log: EvalLog) -> dict[str, str | None]:
-    """What the run's log says of the agent, the eval's version and gg-eval's, each a short name or None."""
+def _recorded(log: EvalLog) -> dict[str, Any]:
+    """What the run's log says of the agent, who paid, the eval's version and gg-eval's, each a short name or None."""
     said = log.eval.metadata or {}
     given = said.get("agent")
     agent: dict = given if isinstance(given, dict) else {}
@@ -857,7 +898,17 @@ def _recorded(log: EvalLog) -> dict[str, str | None]:
         "agent_model": short(agent.get("model")),
         "eval_version": short(str(task_version)) if type(task_version) in (str, int) else None,
         "gg_eval_version": short(said.get("gg_eval")),
+        "agent_on": _as(AgentOn, said.get("agent_on")),
+        "paid_by": _as(PaidBy, said.get("paid_by")) or PaidBy(),
     }
+
+
+def _as(type_: Any, value: Any) -> Any:
+    """A value from a log if it has this type, or None."""
+    try:
+        return TypeAdapter(type_).validate_python(value)
+    except ValidationError:
+        return None
 
 
 @dataclass(frozen=True)

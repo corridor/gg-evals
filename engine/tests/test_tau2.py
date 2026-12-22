@@ -576,6 +576,8 @@ def test_run_and_results_agree(repo):
         "agent_model": None,
         "eval_version": run["eval_version"],
         "gg_eval_version": run["gg_eval_version"],
+        "agent_on": None,
+        "paid_by": {"customer": "api_key"},
     }
     # tau2-bench's own, as Inspect Evals gives it.
     assert run["eval_version"] and run["eval_version"][0].isdigit()

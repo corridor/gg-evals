@@ -5,7 +5,6 @@ import {
   againGrader,
   cliNeeds,
   clisBlock,
-  graderLabel,
   graderNote,
   guideShown,
   hasGrader,
@@ -19,27 +18,10 @@ const clis = (usable: string[]) => {
     found: usable.includes(name),
     version: null,
     signedIn: usable.includes(name) ? true : null,
+    billing: usable.includes(name) ? ('plan' as const) : null,
   });
   return { claude: one('claude'), codex: one('codex') };
 };
-const status = (usable: string[]) => ({ version: '1', clis: clis(usable) });
-
-describe('graderLabel', () => {
-  it("names the person's own CLI when no grader is named, Claude Code first as the engine picks", () => {
-    expect(graderLabel('', PUBLISHED, status(['claude', 'codex']))).toBe('Grader: Claude Code');
-    expect(graderLabel(' ', PUBLISHED, status(['codex']))).toBe('Grader: Codex');
-    expect(graderLabel('', PUBLISHED, null)).toBe('Grader: Claude Code or Codex');
-    expect(graderLabel('', PUBLISHED, status([]))).toBe('Grader: Claude Code or Codex');
-  });
-
-  it('says when the grader is the published one, and names any other', () => {
-    expect(graderLabel(PUBLISHED, PUBLISHED, null)).toBe('Grader: published');
-    expect(graderLabel('anthropic/claude-sonnet-4-5', PUBLISHED, null)).toBe(
-      'Grader: claude-sonnet-4-5',
-    );
-  });
-});
-
 describe('graderNote', () => {
   it("speaks up only when the eval has a published grader and this isn't it", () => {
     expect(graderNote(null, PUBLISHED)).toMatch(/may not compare/);
@@ -117,9 +99,14 @@ describe('cliNeeds and clisBlock', () => {
     expect(clisBlock(clis(['claude']), needs)).toBe(false);
   });
 
+  it("needs no sign-in for a Claude Code agent on the person's API key", () => {
+    expect(cliNeeds(question, PUBLISHED, 'claude-code', 'api-key')).toBeNull();
+    expect(cliNeeds(question, PUBLISHED, 'claude-code', 'sign-in')?.clis).toEqual(['claude']);
+  });
+
   it('is held back by one that is signed out, and not by one that could not tell', () => {
     const needs = cliNeeds(question, null, 'claude-code');
-    const claude = { found: true, version: null };
+    const claude = { found: true, version: null, billing: null };
     const { codex } = clis([]);
     expect(clisBlock({ claude: { ...claude, signedIn: false }, codex }, needs)).toBe(true);
     expect(clisBlock({ claude: { ...claude, signedIn: null }, codex }, needs)).toBe(false);

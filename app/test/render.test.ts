@@ -5,13 +5,14 @@ import { sharedRun } from '../src/main/share';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
-import type {
-  CatalogEntry,
-  RunProgress,
-  RunResult,
-  Status,
-  TaskStep,
-  TaskTranscript,
+import {
+  type CatalogEntry,
+  RUN_HOW,
+  type RunProgress,
+  type RunResult,
+  type Status,
+  type TaskStep,
+  type TaskTranscript,
 } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
@@ -68,6 +69,8 @@ const tau2: RunResult = {
   agentModel: null,
   evalVersion: null,
   ggEvalVersion: null,
+  agentOn: null,
+  paidBy: { agent: null, grader: null, customer: null },
   log: '/repo/.gg-eval/logs/x.eval',
 };
 
@@ -163,6 +166,7 @@ describe('RunCard', () => {
       tasks: 8,
       userModel: null,
       grader: null,
+      how: RUN_HOW,
       repo: '/repo',
       startedAt: Date.now(),
       finishedAt: null,
@@ -298,14 +302,15 @@ describe('AgentsView', () => {
           found: {
             ok: true,
             value: {
-              listed: [{ name: 'support', type: 'python', about: null }],
+              listed: [{ name: 'support', type: 'python', about: null, model: null }],
               found: [
                 {
                   name: 'research',
                   type: 'langgraph',
                   about: 'LangGraph, research in langgraph.json',
+                  model: null,
                 },
-                { name: 'claude-code', type: 'claude-code', about: null },
+                { name: 'claude-code', type: 'claude-code', about: null, model: null },
               ],
               outOfReach: [],
               problems: [],
@@ -462,7 +467,7 @@ describe('findings from the review of the screens for results', () => {
           found: {
             ok: true,
             value: {
-              listed: [{ name: 'support', type: 'python', about: null }],
+              listed: [{ name: 'support', type: 'python', about: null, model: null }],
               found: [],
               outOfReach: [],
               problems: [],
@@ -536,6 +541,7 @@ describe('findings from the review of the screens for results', () => {
       tasks: 3,
       userModel: null,
       grader: null,
+      how: RUN_HOW,
       repo: '/repo',
       startedAt: Date.now(),
       finishedAt: Date.now(),
@@ -623,11 +629,13 @@ describe('CompareView task by task', () => {
   });
 });
 
+const NO_MODELS = { agentKeyProblem: null, keys: [], local: [] };
+
 const usable = (...names: string[]) => {
   const one = (name: string) =>
     names.includes(name)
-      ? { found: true, version: '1', signedIn: true }
-      : { found: false, version: null, signedIn: null };
+      ? { found: true, version: '1', signedIn: true, billing: 'plan' as const }
+      : { found: false, version: null, signedIn: null, billing: null };
   return { claude: one('claude'), codex: one('codex') };
 };
 
@@ -638,7 +646,7 @@ describe('SetupGuide', () => {
   ) =>
     renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: { ok: true, value: { version: '0.1.0', clis } },
+        status: { ok: true, value: { ...NO_MODELS, version: '0.1.0', clis } },
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
@@ -658,7 +666,10 @@ describe('SetupGuide', () => {
   });
 
   it('says where to sign in to one that is installed', () => {
-    const html = guide({ ...usable(), codex: { found: true, version: '1', signedIn: false } });
+    const html = guide({
+      ...usable(),
+      codex: { found: true, version: '1', signedIn: false, billing: null },
+    });
     expect(marks(html)).toEqual(['done', 'now', 'later']);
     expect(text(html)).toContain('Codex installed');
     expect(html).toContain('<code>codex</code>');
@@ -667,10 +678,13 @@ describe('SetupGuide', () => {
   });
 
   it('offers the other when the one installed is signed out and either would do', () => {
-    const out = { ...usable(), claude: { found: true, version: '1', signedIn: false } };
+    const out = {
+      ...usable(),
+      claude: { found: true, version: '1', signedIn: false, billing: null },
+    };
     expect(text(guide(out))).toContain('Or get Codex instead.');
     expect(text(guide(out, { need: ['claude'] }))).not.toContain('Codex instead');
-    const both = { ...out, codex: { found: true, version: '1', signedIn: false } };
+    const both = { ...out, codex: { found: true, version: '1', signedIn: false, billing: null } };
     expect(text(guide(both))).not.toContain('instead');
   });
 
@@ -713,20 +727,20 @@ describe("the Run card's Start and the menu bar's", () => {
         onAdd: () => Promise.resolve(null),
         onAgents: () => {},
         agents: [
-          { name: 'research', hint: 'python', type: 'python' },
-          { name: 'support', hint: 'python', type: 'python' },
+          { name: 'research', hint: 'python', type: 'python', model: null },
+          { name: 'support', hint: 'python', type: 'python', model: null },
         ],
         catalog: { ok: true, value: [entry, qa] },
         onReloadCatalog: () => {},
         choice: { agent: o.agent === undefined ? 'support' : o.agent, evalId: o.evalId },
         onChoice: () => {},
-        draft: { tasks: 5, customers: {}, graders: {} },
+        draft: { tasks: 5, customers: {}, graders: {}, agentsOn: {} },
         onDraft: () => {},
         results: [],
         suggestions: null,
         asking: false,
         onSuggest: () => {},
-        status: { ok: true, value: { version: '1', clis: usable(...o.clis) } },
+        status: { ok: true, value: { ...NO_MODELS, version: '1', clis: usable(...o.clis) } },
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),

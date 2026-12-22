@@ -54,6 +54,8 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
     agentModel: null,
     evalVersion: null,
     ggEvalVersion: null,
+    agentOn: null,
+    paidBy: { agent: null, grader: null, customer: null },
     log: '/l',
   };
 }

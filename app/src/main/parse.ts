@@ -1,11 +1,15 @@
 import {
+  AGENT_ON,
   type AgentHelp,
   type CatalogEntry,
   type CliStatus,
   type FindResult,
   type FoundAgent,
+  type KeyProvider,
+  type LocalServer,
   type LogText,
   type OutOfReach,
+  PAYERS,
   type Proposal,
   type PublishedScore,
   type RunResult,
@@ -70,7 +74,43 @@ function cliStatus(v: unknown, at: string): CliStatus {
   const signedIn = o.signed_in ?? null;
   if (signedIn !== null && typeof signedIn !== 'boolean')
     fail(`${at}.signed_in`, 'true, false or null');
-  return { found: o.found, version: optionalText(o.version, `${at}.version`), signedIn };
+  return {
+    found: o.found,
+    version: optionalText(o.version, `${at}.version`),
+    signedIn,
+    billing: optional(oneOf(['plan', 'api_key'] as const))(o.billing, `${at}.billing`),
+  };
+}
+
+function oneOf<T extends string>(values: readonly T[]) {
+  return (v: unknown, at: string): T => {
+    const found = values.find((x) => x === v);
+    return found ?? fail(at, values.join(' or '));
+  };
+}
+
+function keyProvider(v: unknown, at: string): KeyProvider {
+  const o = object(v, at);
+  // Only whether the key is set: anything more that an engine said about it goes no further.
+  return {
+    provider: text(o.provider, `${at}.provider`),
+    title: text(o.title, `${at}.title`),
+    variable: text(o.variable, `${at}.variable`),
+    set: o.set === true,
+    payer: optional(oneOf(PAYERS))(o.payer, `${at}.payer`),
+    problem: optionalText(o.problem, `${at}.problem`),
+    models: textsOrNone(o.models, `${at}.models`),
+  };
+}
+
+function localServer(v: unknown, at: string): LocalServer {
+  const o = object(v, at);
+  return {
+    name: text(o.name, `${at}.name`),
+    address: text(o.address, `${at}.address`),
+    models: textsOrNone(o.models, `${at}.models`),
+    problem: optionalText(o.problem, `${at}.problem`),
+  };
 }
 
 export function parseStatus(doc: unknown): Status {
@@ -82,6 +122,9 @@ export function parseStatus(doc: unknown): Status {
       claude: cliStatus(clis.claude, 'clis.claude'),
       codex: cliStatus(clis.codex, 'clis.codex'),
     },
+    agentKeyProblem: optionalText(o.agent_key_problem, 'agent_key_problem'),
+    keys: list(keyProvider, true)(o.keys, 'keys'),
+    local: list(localServer, true)(o.local, 'local'),
   };
 }
 
@@ -164,6 +207,7 @@ function foundAgent(v: unknown, at: string): FoundAgent {
     name: text(o.name, `${at}.name`),
     type: text(o.type, `${at}.type`),
     about: optionalText(o.about, `${at}.about`),
+    model: optionalText(o.model, `${at}.model`),
   };
 }
 
@@ -318,7 +362,15 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     agentModel: optionalText(o.agent_model, f('agent_model')),
     evalVersion: optionalText(o.eval_version, f('eval_version')),
     ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
+    agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
+    paidBy: paidBy(o.paid_by, f('paid_by')),
   };
+}
+
+function paidBy(v: unknown, at: string): RunResult['paidBy'] {
+  const o = v === undefined || v === null ? {} : object(v, at);
+  const payer = (part: string) => optional(oneOf(PAYERS))(o[part], `${at}.${part}`);
+  return { agent: payer('agent'), grader: payer('grader'), customer: payer('customer') };
 }
 
 export const parseResults = (doc: unknown): RunResult[] =>

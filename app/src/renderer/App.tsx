@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  type CatalogEntry,
-  DEFAULT_TASKS,
-  type FindResult,
-  type Outcome,
-  type RunResult,
-  type Status,
-  type SuggestResult,
-  type TaskCount,
+import type {
+  CatalogEntry,
+  FindResult,
+  Outcome,
+  RunHow,
+  RunResult,
+  Status,
+  SuggestResult,
+  TaskCount,
 } from '../shared/api';
 import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
@@ -24,6 +24,7 @@ import { RunCard } from './RunCard';
 import {
   canRunAgain,
   choiceInFolder,
+  NEW_DRAFT,
   recentRuns,
   type SessionRun,
   type ShownRun,
@@ -31,7 +32,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
-import { statusLooks } from './status-look';
+import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 import { useWindowBridge } from './window-bridge';
@@ -80,7 +81,7 @@ export function App() {
   const [found, setFound] = useState<Outcome<FindResult> | null>(null);
   const [finding, setFinding] = useState(false);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
-  const [draft, setDraft] = useState<Draft>({ tasks: DEFAULT_TASKS, customers: {}, graders: {} });
+  const [draft, setDraft] = useState<Draft>(NEW_DRAFT);
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
@@ -154,20 +155,8 @@ export function App() {
     wasReady.current = ready;
   }, [ready]);
   const lost = clisLost && status ? lostText(status) : null;
-  // Coming back to the window, from a terminal perhaps, is when the person may have signed out.
-  // And, once that is so, whether they are back in.
-  const lookAgain = useRef<boolean | null>(ready);
-  lookAgain.current = ready || clisLost;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
-  useEffect(() => {
-    const back = () => {
-      if (lookAgain.current === true) void checkStatus(true);
-    };
-    window.addEventListener('focus', back);
-    return () => {
-      window.removeEventListener('focus', back);
-    };
-  }, []);
+  useEffect(() => lookOnReturn(window, () => void checkStatus(true)), []);
 
   const find = useCallback((folder: string) => {
     setFinding(true);
@@ -261,6 +250,7 @@ export function App() {
     tasks: TaskCount,
     userModel: string | null,
     grader: string | null,
+    how: RunHow,
   ) => {
     if (!repo || running) return;
     const id = nextRunId++;
@@ -271,6 +261,7 @@ export function App() {
       tasks,
       userModel,
       grader,
+      how,
       repo,
       startedAt: Date.now(),
       finishedAt: null,
@@ -282,7 +273,7 @@ export function App() {
     setShown({ id });
     setSection('run');
     void api
-      .run(repo, evalId, agentName, tasks, userModel, grader)
+      .run(repo, evalId, agentName, tasks, userModel, grader, how)
       .catch(failed)
       .then((outcome) => {
         setRuns((list) =>
@@ -400,7 +391,12 @@ export function App() {
           onAgents={() => {
             goTo('agents');
           }}
-          agents={listed.map((a) => ({ name: a.name, hint: a.about ?? a.type, type: a.type }))}
+          agents={listed.map((a) => ({
+            name: a.name,
+            hint: a.about ?? a.type,
+            type: a.type,
+            model: a.model,
+          }))}
           catalog={catalog}
           onReloadCatalog={loadCatalog}
           choice={{ agent, evalId: choice.evalId }}
@@ -434,6 +430,7 @@ export function App() {
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
     // The person's own choice: a saved result names the model the engine picked, not that it picked it.
     const grader = shownRun ? shownRun.grader : againGrader(shownResult?.grader ?? null);
+    const how = shownRun ? shownRun.how : { agentOn: shownResult?.agentOn ?? null };
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
     const entry = entries.find((e) => e.id === evalId) ?? null;
@@ -449,7 +446,12 @@ export function App() {
         entry !== null &&
         clisBlock(
           status.value.clis,
-          cliNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
+          cliNeeds(
+            entry,
+            grader,
+            listed.find((a) => a.name === agentName)?.type ?? null,
+            how.agentOn,
+          ),
         ),
       tasks,
     });
@@ -463,7 +465,7 @@ export function App() {
         onAgain={
           canRun
             ? () => {
-                startRun(evalId, agentName, tasks, userModel, grader);
+                startRun(evalId, agentName, tasks, userModel, grader, how);
               }
             : null
         }
@@ -473,6 +475,8 @@ export function App() {
             tasks: more ?? d.tasks,
             customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
             graders: { ...d.graders, [evalId]: grader ?? '' },
+            agentsOn:
+              how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
           }));
           compose({ agent: sameAgent, evalId });
         }}
