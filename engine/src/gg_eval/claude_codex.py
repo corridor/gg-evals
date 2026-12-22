@@ -18,7 +18,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import ClassVar
+from typing import ClassVar, Literal
+from urllib.parse import urlsplit
 
 import anyio
 from anyio.abc import ByteReceiveStream, Process
@@ -33,6 +34,12 @@ from gg_eval.process_guard import delete
 # for one. See dotenv_keys.py for what gg-eval takes from it.
 setattr(inspect_dotenv, "find_dotenv", lambda *_, **__: "")  # noqa: B010
 
+TOKEN, API_KEY = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"
+PLAN_TOKEN = "sk-ant-oat"
+"""How a token for a Claude plan starts, where an API key starts with sk-ant-api."""
+"""What Claude Code can sign in with from its environment: a plan's token, or a key."""
+SHORTEST_TOKEN = 8
+ANTHROPIC = "https://api.anthropic.com"
 GUARD = Path(__file__).with_name("process_guard.py")
 RUN_TIMEOUT_S = 600
 MOST_AT_ONCE = 4
@@ -146,8 +153,55 @@ def own_model(name: str) -> tuple[str, str] | None:
     return next(((key, model) for key, cli in CLIS.items() if cli.provider == provider), None)
 
 
-def check(key: str, model: str, repo: Path, *, tools: bool = False) -> None:
-    """Fails in plain words, before anything starts, if a CLI can't be run on a model, with its tools for an agent."""
+Billing = Literal["plan", "api_key"]
+"""Whether the user's Claude or ChatGPT plan pays for a CLI, or the API key that it is signed in with."""
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """What a CLI says about its sign-in, each None when it can't tell."""
+
+    signed_in: bool | None = None
+    billing: Billing | None = None
+
+
+CLAUDE_BILLING: dict[str, Billing] = {
+    "claude.ai": "plan",
+    "oauth_token": "plan",
+    "api_key": "api_key",
+    "api_key_helper": "api_key",
+}
+"""By how `claude auth status` says it is signed in."""
+_sign_ins: dict[str, SignIn] = {}
+"""What each said last, since asking takes a second."""
+
+
+def _look_at_sign_in(key: str) -> SignIn:
+    _sign_ins[key] = anyio.run(_sign_in, CLIS[key])
+    return _sign_ins[key]
+
+
+def billing(key: str) -> Billing | None:
+    return (_sign_ins.get(key) or _look_at_sign_in(key)).billing
+
+
+def api_key_problem() -> str | None:
+    """Why Claude Code can't run an agent on the user's own Anthropic API key, or None if it can."""
+    if not os.environ.get(API_KEY, "").strip():
+        return f"{API_KEY} isn't set."
+    if os.environ[API_KEY].strip().startswith(PLAN_TOKEN):
+        return f"{API_KEY} holds a sign-in to a Claude plan, not an API key."
+    # A key goes with the address it is for, and Claude Code is only given the key.
+    if urlsplit(os.environ.get("ANTHROPIC_BASE_URL", "") or ANTHROPIC).netloc != urlsplit(ANTHROPIC).netloc:
+        return f"ANTHROPIC_BASE_URL is set to another address, so {API_KEY} may not be a key for Anthropic's own."
+    return None
+
+
+def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: bool = False) -> None:
+    """Fails in plain words, before anything starts, if a CLI can't be run on a model.
+
+    With `tools` for an agent under test, and with `api_key` on the user's Anthropic API key and not their sign-in.
+    """
     cli = CLIS[key]
     _check_model(model)
     _check_temp_folder(repo)
@@ -155,7 +209,10 @@ def check(key: str, model: str, repo: Path, *, tools: bool = False) -> None:
         raise CliError(_missing(cli.title))
     if tools and key == "claude" and PLATFORM == "linux" and not all(map(_on_path, SANDBOX_NEEDS)):
         raise CliError(_no_sandbox())
-    if anyio.run(_signed_in, cli) is False:
+    if api_key:
+        if problem := api_key_problem():
+            raise CliError(f"The agent can't run on your API key: {problem}")
+    elif _look_at_sign_in(key).signed_in is False:
         raise CliError(_signed_out(cli))
 
 
@@ -164,7 +221,7 @@ def first_usable(repo: Path) -> str:
     _check_temp_folder(repo)
     found = [key for key, cli in CLIS.items() if _find(cli)]
     for key in found:
-        if anyio.run(_signed_in, CLIS[key]) is not False:
+        if _look_at_sign_in(key).signed_in is not False:
             return key
     raise CliError(_signed_out(CLIS[found[0]]) if found else _missing("Claude Code or Codex"))
 
@@ -205,21 +262,26 @@ def _check_temp_folder(repo: Path) -> None:
 
 
 def look() -> dict[str, dict]:
-    """Whether each CLI is installed, its version, and whether it says it is signed in, or None if it can't tell."""
+    """Whether each CLI is installed, its version, whether it says it is signed in, or None if it can't tell, and what
+    pays for it: see SignIn."""
 
     async def all_of_them() -> dict[str, dict]:
         looks: dict[str, dict] = {key: {"found": _find(cli) is not None} for key, cli in CLIS.items()}
         for seen in looks.values():
-            seen.update(version=None, signed_in=None)
+            seen.update(version=None, signed_in=None, billing=None)
 
-        async def ask(key: str, what: str, question: Callable) -> None:
-            looks[key][what] = await question(CLIS[key])
+        async def version(key: str) -> None:
+            looks[key]["version"] = await _version(CLIS[key])
+
+        async def sign_in(key: str) -> None:
+            said = await _sign_in(CLIS[key])
+            looks[key].update(signed_in=said.signed_in, billing=said.billing)
 
         async with anyio.create_task_group() as asking:
             for key in CLIS:
                 if looks[key]["found"]:
-                    asking.start_soon(ask, key, "version", _version)
-                    asking.start_soon(ask, key, "signed_in", _signed_in)
+                    asking.start_soon(version, key)
+                    asking.start_soon(sign_in, key)
         return looks
 
     return anyio.run(all_of_them)
@@ -231,33 +293,38 @@ async def _version(cli: Cli) -> str | None:
     return line if ended.code == 0 and line and line.isprintable() else None
 
 
-async def _signed_in(cli: Cli) -> bool | None:
+async def _sign_in(cli: Cli) -> SignIn:
     # A version from before the command would take it for a prompt, and run it. Help is free in every version, and only
     # its usage line shows that the command is there: an error can repeat what it was asked.
     question = " ".join((cli.command, *cli.status))
     ended, help_ = await _asked(cli, [*cli.status, "--help"])
     usage = re.compile(rf"\s*usage: {re.escape(question)}(\s|$)", re.IGNORECASE)
     if ended.code != 0 or not any(usage.match(line) for line in help_.splitlines()):
-        return None
+        return SignIn()
     # What it says can name the user's account, so it is only looked at here, and never shown or logged.
     ended, said = await _asked(cli, [*cli.status])
     if cli is CLIS["claude"]:
         with suppress(ValueError):
             told = json.loads(said)
             if isinstance(told, dict) and isinstance(told.get("loggedIn"), bool):
-                return told["loggedIn"]
-        return None
-    if ended.code == 0:
-        return True
-    # It ends the same way for other errors, which can have these words in them.
+                method = told.get("authMethod")
+                return SignIn(told["loggedIn"], CLAUDE_BILLING.get(str(method)) if told["loggedIn"] else None)
+        return SignIn()
     lines = [line.strip().lower() for line in (said + "\n" + ended.stderr).splitlines()]
-    return False if ended.code == 1 and "not logged in" in lines else None
+    if ended.code == 0:
+        if "logged in using chatgpt" in lines:
+            return SignIn(True, "plan")
+        # It shows part of the key after these words.
+        by_key = any(line.startswith(("api key configured", "logged in using an api key")) for line in lines)
+        return SignIn(True, "api_key" if by_key else None)
+    # It ends the same way for other errors, which can have these words in them.
+    return SignIn(False) if ended.code == 1 and "not logged in" in lines else SignIn()
 
 
 async def _asked(cli: Cli, args: list[str]) -> tuple["_Ended", str]:
     lines: list[bytes] = []
     try:
-        ended = await _run(cli, args, lines.append, seconds=LOOK_TIMEOUT_S)
+        ended = await _run(cli, args, lines.append, env=environment(cli), seconds=LOOK_TIMEOUT_S)
     except (CliError, OSError):
         return _Ended(None), ""
     return ended, b"\n".join(lines).decode("utf-8", errors="replace")
@@ -277,11 +344,12 @@ async def ask(
     tools: bool = False,
     web: bool = False,
     copy_of: Path | None = None,
+    api_key: bool = False,
     keep_steps: Callable[[dict], None] | None = None,
 ) -> Answer:
     """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder.
     Without, it reads the prompt and answers. `web` lets it search the web too. `programs` are the names of the `files`
-    that can be run.
+    that can be run. With `api_key`, Claude Code runs on the user's Anthropic API key and not on their sign-in.
 
     With `copy_of`, the files are a copy of some of that repository's, which Claude Code can read and search, and it can
     do nothing else. Codex can't be asked for that: it reads files by running commands, which can read any file.
@@ -318,10 +386,12 @@ async def ask(
     while not _slots.acquire(blocking=False):
         await anyio.sleep(0.1)
     try:
+        env = environment(CLIS[cli], api_key=api_key)
         ended = await _run(
             CLIS[cli],
             args,
             hear,
+            env=env,
             prompt=prompt,
             files=files,
             programs=programs,
@@ -403,7 +473,7 @@ def _claude_settings(tools: bool, copy_of: Path | None = None) -> str:
                 # Claude Code runs one of these before each command, to set up its shell.
                 "allowRead": [f"{moved[0] if os.path.isabs(moved[0]) else '~/.claude'}/shell-snapshots"],
             },
-            "credentials": {"envVars": [{"name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny"}]},
+            "credentials": {"envVars": [{"name": name, "mode": "deny"} for name in (TOKEN, API_KEY)]},
         },
     }
     # Written so that a shell on Windows, which runs a .cmd file, finds nothing in a folder's name to act on.
@@ -451,11 +521,13 @@ def _failure_message(line: dict) -> str | None:
 
 
 def _without_token(raw: bytes) -> bytes:
-    """A line of a CLI's output without the user's sign-in token, which would be kept with the answer and the steps."""
-    name = "CLAUDE_CODE_OAUTH_TOKEN"
-    token = os.environ.get(name, "")
-    for form in {token, json.dumps(token)[1:-1]} - {""}:
-        raw = raw.replace(form.encode("utf-8", errors="replace"), f"[{name}]".encode())
+    """A line of a CLI's output without what it signs in with, which would be kept with the answer and the steps."""
+    for name in (TOKEN, API_KEY):
+        # A shorter one is no key, and could be in any text.
+        if len(token := os.environ.get(name, "")) < SHORTEST_TOKEN:
+            continue
+        for form in {token, json.dumps(token)[1:-1]}:
+            raw = raw.replace(form.encode("utf-8", errors="replace"), f"[{name}]".encode())
     return raw
 
 
@@ -490,6 +562,7 @@ async def _run(
     args: list[str],
     hear: Callable[[bytes], None],
     *,
+    env: dict[str, str],
     seconds: float,
     prompt: str = "",
     files: dict[str, bytes] | None = None,
@@ -509,7 +582,6 @@ async def _run(
     folder = Path(tempfile.mkdtemp(prefix=FOLDER_PREFIX)).resolve()
     try:
         _write(folder, files or {}, programs, some_will_do)
-        env = environment(cli)
         job = {"command": _command_line(path, args), "folder": str(folder), "env": env, "prompt": prompt}
         guard = await anyio.open_process([sys.executable, "-I", str(GUARD)], env=env, start_new_session=True)
         assert guard.stdin and guard.stdout and guard.stderr
@@ -579,9 +651,14 @@ async def _read_end(stream: ByteReceiveStream, kept: bytearray) -> None:
         del kept[:-MOST_STDERR_BYTES]
 
 
-def environment(cli: Cli) -> dict[str, str]:
-    """The environment that a CLI runs in. Anything else it should get has to be added here by name."""
+def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
+    """The environment that a CLI runs in. Anything else it should get has to be added here by name.
+
+    With `api_key`, for Claude Code, the user's Anthropic API key in place of their sign-in.
+    """
     names = PASSED_ON | cli.passed_on | (PASSED_ON_WINDOWS if sys.platform == "win32" else set())
+    if api_key:
+        names = (names | {API_KEY}) - {TOKEN}
     env = {name: value for name, value in os.environ.items() if name in names}
     return env | {"PATH": os.pathsep.join(_folders())}
 

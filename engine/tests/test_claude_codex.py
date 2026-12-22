@@ -73,10 +73,6 @@ def asked(prompt: str = "Q", *, cli: str = "claude", model: str = CLAUDE, **more
     return anyio.run(once)
 
 
-def left_in_temp() -> set[str]:
-    return {name for name in os.listdir(tempfile.gettempdir()) if name.startswith(claude_codex.FOLDER_PREFIX)}
-
-
 def gone(pids: list[int], seconds: float = 10) -> bool:
     """Whether every process has ended, given a while to."""
     end = time.monotonic() + seconds
@@ -97,10 +93,15 @@ def _zombie(pid: int) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def nothing_is_left():
-    before = left_in_temp()
-    yield
-    assert left_in_temp() <= before
+def nothing_is_left(monkeypatch, tmp_path_factory):
+    # A folder for temporary files of its own, as another run of the tests may be going on.
+    temp = str(tmp_path_factory.mktemp("temp"))
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", temp)
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            patch.setenv(name, temp)
+        yield
+        assert [name for name in os.listdir(temp) if name.startswith(claude_codex.FOLDER_PREFIX)] == []
 
 
 def settings_of(run: dict) -> dict:
@@ -217,7 +218,8 @@ def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, mo
     ]
     # Which sets up the shell of each command.
     assert sandbox["filesystem"]["allowRead"] == ["~/.claude/shell-snapshots"]
-    assert sandbox["credentials"] == {"envVars": [{"name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny"}]}
+    denied = [{"name": name, "mode": "deny"} for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")]
+    assert sandbox["credentials"] == {"envVars": denied}
 
 
 def test_claude_codes_agent_is_kept_from_credentials_kept_elsewhere(clis, monkeypatch, tmp_path):
@@ -765,7 +767,8 @@ def test_a_version_that_cant_say_if_it_is_signed_in_isnt_asked(clis, monkeypatch
         return {"out": "Usage: claude [options] [prompt]\n"} if seen["args"][-1] == "--help" else told(seen)
 
     monkeypatch.setattr(clis, "told", old)
-    assert claude_codex.look()["claude"] == {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": None}
+    seen = {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": None, "billing": None}
+    assert claude_codex.look()["claude"] == seen
     assert ["auth", "status"] not in asked_for
 
 

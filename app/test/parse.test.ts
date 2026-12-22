@@ -191,10 +191,54 @@ describe('parseStatus', () => {
     expect(parseStatus({ version: '0.1.0', clis: { claude, codex } })).toEqual({
       version: '0.1.0',
       clis: {
-        claude: { found: true, version: '2.1.354 (Claude Code)', signedIn: true },
-        codex: { found: false, version: null, signedIn: null },
+        claude: {
+          found: true,
+          version: '2.1.354 (Claude Code)',
+          signedIn: true,
+          billing: null,
+        },
+        codex: { found: false, version: null, signedIn: null, billing: null },
       },
+      agentKeyProblem: null,
+      keys: [],
+      local: [],
     });
+  });
+
+  it('reads who pays, which keys are set and what runs on this computer, and nothing more of a key', () => {
+    const status = parseStatus({
+      version: '0.1.0',
+      clis: { claude: { ...claude, billing: 'api_key' }, codex },
+      agent_key_problem: "ANTHROPIC_API_KEY isn't set.",
+      keys: [
+        {
+          provider: 'openai',
+          title: 'OpenAI',
+          variable: 'OPENAI_API_KEY',
+          set: true,
+          models: ['openai/gpt-6.2-sol'],
+          value: 'made-up-key',
+        },
+      ],
+      local: [
+        { name: 'Ollama', address: '127.0.0.1:11434', models: ['ollama/qwen4:8b'], problem: null },
+      ],
+    });
+    expect(status.clis.claude.billing).toBe('api_key');
+    expect(status.agentKeyProblem).toBe("ANTHROPIC_API_KEY isn't set.");
+    expect(status.keys).toEqual([
+      {
+        provider: 'openai',
+        title: 'OpenAI',
+        variable: 'OPENAI_API_KEY',
+        set: true,
+        models: ['openai/gpt-6.2-sol'],
+      },
+    ]);
+    expect(status.local[0]?.models).toEqual(['ollama/qwen4:8b']);
+    expect(() =>
+      parseStatus({ version: '1', clis: { claude: { ...claude, billing: 'free' }, codex } }),
+    ).toThrow(/clis.claude.billing/);
   });
 
   it('refuses a status without either, or with a sign-in that is neither yes, no nor unknown', () => {
@@ -306,7 +350,7 @@ describe('parseCatalog', () => {
 describe('parseFind', () => {
   it('reads listed, new, out of reach and problems', () => {
     const f = parseFind({
-      listed: [{ name: 'a', type: 'langgraph', about: null }],
+      listed: [{ name: 'a', type: 'langgraph', about: null, model: null }],
       new: [{ name: 'b', type: 'claude-code', about: 'y' }],
       out_of_reach: [{ file: 'f.py', line: 3, why: 'in a class' }],
       problems: ['p'],
@@ -339,7 +383,7 @@ describe('parsePropose', () => {
   const said = {
     id: 'ab'.repeat(32),
     reason: 'It answers.',
-    agents: [{ name: 'support', type: 'python', about: null }],
+    agents: [{ name: 'support', type: 'python', about: null, model: null }],
     addition: 'agents: []\n',
     file: { path: 'gg_eval_agent.py', text: 'x = 1\n' },
     left_out: true,
@@ -485,5 +529,24 @@ describe("what a run's log recorded", () => {
       null,
     ]);
     expect(() => parseRun({ ...run, agent_type: 7 })).toThrow(ShapeError);
+  });
+
+  it('reads what the agent ran on and who paid, or null from an engine that gives neither', () => {
+    const paid = parseRun({
+      ...run,
+      agent_on: 'api-key',
+      paid_by: { agent: 'api_key', grader: 'local' },
+    });
+    expect([paid.agentOn, paid.paidBy]).toEqual([
+      'api-key',
+      { agent: 'api_key', grader: 'local', customer: null },
+    ]);
+    const older = parseRun(run);
+    expect([older.agentOn, older.paidBy]).toEqual([
+      null,
+      { agent: null, grader: null, customer: null },
+    ]);
+    expect(() => parseRun({ ...run, agent_on: 'x' })).toThrow(ShapeError);
+    expect(() => parseRun({ ...run, paid_by: { agent: 'x' } })).toThrow(ShapeError);
   });
 });

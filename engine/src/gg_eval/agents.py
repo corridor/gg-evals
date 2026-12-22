@@ -307,7 +307,7 @@ class ClaudeCodeAgent(BaseModel):
     web: bool = Field(default=False, description="Allow web search and fetch")
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
-    def connect(self, repo: Path, keep_steps: Callable[[dict], None] | None = None) -> Ask:
+    def connect(self, repo: Path, keep_steps: Callable[[dict], None] | None = None, *, api_key: bool = False) -> Ask:
         """With `keep_steps`, given what the agent does on the way to each answer, as claude_codex.ask gives it."""
         files = claude_files(repo)
         # Such as the scripts of its skills.
@@ -322,6 +322,7 @@ class ClaudeCodeAgent(BaseModel):
                 programs=programs,
                 tools=True,
                 web=self.web,
+                api_key=api_key,
                 keep_steps=keep_steps,
             )
 

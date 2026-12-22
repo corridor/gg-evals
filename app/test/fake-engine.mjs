@@ -20,7 +20,9 @@
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
-// FAKE_OPENAI_KEY=1: run as if OPENAI_API_KEY were set, so an OpenAI grader can be used
+// FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
+// FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
+// FAKE_LOCAL=1: Ollama runs on this computer with two models
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -475,6 +477,7 @@ function result({
   // A result kept before the engine kept each task's outcome.
   keptBefore = false,
   grader = null,
+  agentOn = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -514,6 +517,13 @@ function result({
           ),
     eval_tasks,
     // As the run's log has them; none for a result kept before they were recorded.
+    agent_on: agentOn,
+    paid_by: {
+      ...(agentOn === null ? {} : { agent: agentOn === 'api-key' ? 'api_key' : 'plan' }),
+      ...(customer
+        ? { customer: 'api_key' }
+        : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
+    },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
     agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
@@ -598,7 +608,7 @@ function refuse(message, code = 1) {
 }
 
 // What `run` refuses before it starts, in the engine's words.
-function check(evalId, agent, userModel, grader) {
+function check(evalId, agent, userModel, grader, agentOn) {
   const e = evalOf(evalId);
   if (!e) refuse(`No eval called ${evalId}. \`gg-eval catalog\` lists them.`);
   if (e.cant_run) refuse(`gg-eval can't run ${e.title} yet.`);
@@ -620,7 +630,10 @@ function check(evalId, agent, userModel, grader) {
           `${names[cli]} isn't signed in. Run \`${cli}\` in a terminal and sign in, then try again.`,
         );
     };
-    if (agent === 'claude-code') need('claude');
+    if (agentOn !== undefined && agent !== 'claude-code')
+      refuse(`${agent} chooses its model in its own code. Leave out --agent-on.`);
+    if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1') refuse(NO_ANTHROPIC_KEY);
+    if (agent === 'claude-code' && agentOn !== 'api-key') need('claude');
     if (grader === undefined && !seen.claude.found && !seen.codex.found)
       refuse("gg-eval can't find Claude Code or Codex. Install one, sign in, then try again.");
     if (grader === undefined && !seen.claude.signed_in && !seen.codex.signed_in)
@@ -680,7 +693,8 @@ async function run() {
   const agent = option('agent');
   const userModel = option('user-model');
   const grader = option('grader');
-  check(evalId, agent, userModel, grader);
+  const agentOn = option('agent-on');
+  check(evalId, agent, userModel, grader, agentOn);
   const progress = options.includes('--progress') && options.includes('--json');
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
@@ -744,6 +758,7 @@ async function run() {
     errors,
     userModel: userModel ?? null,
     grader,
+    agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -844,8 +859,13 @@ function clis() {
   const [which, out] = said.split('-');
   const one = (name, version) =>
     which === name || which === 'both'
-      ? { found: true, version, signed_in: out === undefined }
-      : { found: false, version: null, signed_in: null };
+      ? {
+          found: true,
+          version,
+          signed_in: out === undefined,
+          billing: out === undefined ? (env.FAKE_BILLING === 'key' ? 'api_key' : 'plan') : null,
+        }
+      : { found: false, version: null, signed_in: null, billing: null };
   return {
     claude: one('claude', '2.1.354 (Claude Code)'),
     codex: one('codex', 'codex-cli 0.179.0'),
@@ -889,10 +909,49 @@ const NO_AGENT = {
   left_out: false,
 };
 
+const NO_ANTHROPIC_KEY =
+  "ANTHROPIC_API_KEY isn't set. Set it to your Anthropic API key, then run again.";
+
+const OLLAMA = {
+  name: 'Ollama',
+  address: '127.0.0.1:11434',
+  models: ['ollama/qwen4:8b', 'ollama/gemma4:latest'],
+  problem: null,
+};
+
+function keys() {
+  const key = (provider, title, variable, set, models) => ({
+    provider,
+    title,
+    variable,
+    set,
+    models: models.map((m) => `${provider}/${m}`),
+  });
+  return [
+    key('openai', 'OpenAI', 'OPENAI_API_KEY', env.FAKE_OPENAI_KEY === '1', [
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6-luna',
+    ]),
+    key('anthropic', 'Anthropic', 'ANTHROPIC_API_KEY', env.FAKE_ANTHROPIC_KEY === '1', [
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+    ]),
+    key('google', 'Google', 'GOOGLE_API_KEY', false, ['gemini-4-carbon', 'gemini-4-neon']),
+  ];
+}
+
 async function answer() {
   switch (command) {
     case 'status':
-      return print({ version: '0.1.0', clis: clis() });
+      return print({
+        version: '0.1.0',
+        clis: clis(),
+        agent_key_problem: env.FAKE_ANTHROPIC_KEY === '1' ? null : NO_ANTHROPIC_KEY,
+        keys: keys(),
+        local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
+      });
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
@@ -906,7 +965,11 @@ async function answer() {
         // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
         listed: found
           .filter((a) => names.has(a.name))
-          .map((a) => ({ ...a, about: saidAbout[a.name] ?? null })),
+          .map((a) => ({
+            ...a,
+            about: saidAbout[a.name] ?? null,
+            model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
+          })),
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [
           {

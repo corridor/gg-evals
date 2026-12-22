@@ -1,8 +1,12 @@
 import path from 'node:path';
 import {
+  AGENT_ON,
+  type AgentOn,
   customerModelProblem,
   graderModelProblem,
   MAX_TASKS,
+  RUN_HOW,
+  type RunHow,
   type ShareOptions,
   type TaskCount,
   type TaskKey,
@@ -98,6 +102,16 @@ export function graderModel(value: unknown, customer: string | null): string | n
   return value;
 }
 
+/** How the run is to be made, each part one that the engine knows. */
+export function runHow(value: unknown): RunHow {
+  if (value === null || value === undefined) return RUN_HOW;
+  if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
+  const { agentOn = null } = value as Record<string, unknown>;
+  if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
+    throw new InvalidArgument("The agent can't run on that.");
+  return { agentOn: agentOn as AgentOn | null };
+}
+
 const MAX_TASK_ID = 1000;
 const MAX_EPOCH = 100_000;
 
@@ -186,10 +200,12 @@ export const engineArgs = {
     tasks: unknown,
     userModel: unknown = null,
     grader: unknown = null,
+    how: unknown = null,
   ): string[] => {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
+    const { agentOn } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -197,6 +213,7 @@ export const engineArgs = {
       count === 'all' ? '--full' : `--limit=${String(count)}`,
       ...(customer === null ? [] : [`--user-model=${customer}`]),
       ...(grading === null ? [] : [`--grader=${grading}`]),
+      ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
       '--json',
       '--progress',
       '--',

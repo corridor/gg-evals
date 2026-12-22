@@ -389,81 +389,172 @@ button.blank:active {
   background: var(--mark);
 }
 
-.popover.model-pick {
-  padding: 16px;
+/* What each part of the run is done with, and who pays. */
+
+.models {
+  margin: 0 12px 4px;
+  padding: 14px 16px 6px;
+  border-radius: 16px;
+  background: var(--sunken);
 }
 
-.popover.model-pick label {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.model-about {
-  min-height: 3em;
-  color: var(--ink-3);
-}
-
-.model-about.field-problem {
-  margin-bottom: 8px;
-  color: var(--problem);
-  font-size: inherit;
-}
-
-.popover.model-pick input {
-  width: 100%;
-}
-
-.popover.model-pick input::placeholder {
-  color: var(--ink-3);
-  opacity: 1;
-}
-
-.popover.model-pick input {
-  margin: 2px 0 10px;
-}
-
-.published-model {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: transparent;
+.models-title {
+  margin: 0;
   color: var(--ink-3);
   font-size: 12.5px;
-  text-align: left;
-  transition: background var(--quick) var(--ease);
-}
-
-.published-model code {
-  color: var(--ink);
-}
-
-.published-model:hover {
-  background: color-mix(in oklab, var(--ink) 6%, var(--raised));
-}
-
-.published-model[aria-pressed="true"] {
-  border-color: var(--mark-edge);
-  box-shadow: inset 0 0 0 1px var(--mark-edge);
-}
-
-.model-choices {
-  display: grid;
-  gap: 6px;
-}
-
-.model-choice-name {
-  color: var(--ink);
   font-weight: 500;
 }
 
-.grader-note {
-  margin: 0;
-  padding: 0 28px 14px;
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 0;
+}
+
+.model-row + .model-row {
+  border-top: 1px solid var(--line);
+}
+
+.model-part {
+  width: 72px;
+  flex-shrink: 0;
   color: var(--ink-3);
-  font-size: 13px;
+}
+
+.model-said {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-said p {
+  margin: 0;
+}
+
+.model-said strong {
+  font-weight: 600;
+}
+
+.model-pays {
+  color: var(--ink-2);
+}
+
+.model-said .model-note {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.model-said .model-problem {
+  color: var(--problem);
+  font-size: 12.5px;
+}
+
+.popover.model-pick {
+  width: 400px;
+  padding: 10px;
+}
+
+.model-group + .model-group,
+.model-typed {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.model-group h3 {
+  margin: 0;
+  padding: 2px 8px 4px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.model-choice {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.model-choice:hover:not([aria-disabled="true"]) {
+  background: color-mix(in oklab, var(--ink) 8%, var(--raised));
+}
+
+.model-choice[aria-disabled="true"] {
+  cursor: default;
+}
+
+.model-tick {
+  width: 16px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.model-choice-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-choice-name {
+  font-weight: 500;
+}
+
+.model-choice[aria-disabled="true"] .model-choice-name {
+  color: var(--ink-3);
+}
+
+.model-choice-about {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.model-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--mark-soft);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.model-none {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.model-group .model-none {
+  padding: 2px 8px 8px;
+}
+
+.model-typed {
+  padding: 10px 8px 4px;
+}
+
+.model-typed label {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.model-typed-row {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.model-typed-row input {
+  flex: 1;
 }
 
 /* The chosen eval. */
@@ -471,7 +562,6 @@ button.blank:active {
 .chosen {
   display: flex;
   flex-direction: column;
-  min-height: calc(var(--rows) + 130px);
   padding: 28px 28px 22px;
   animation: arrive var(--slow) var(--ease);
 }

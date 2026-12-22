@@ -1,0 +1,266 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  agentChoices,
+  agentRow,
+  type ModelGroup,
+  modelGroups,
+  modelRow,
+  paidWords,
+} from '../src/renderer/models';
+import type { CatalogEntry, CliStatus, Status } from '../src/shared/api';
+
+const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
+const IN: CliStatus = { found: true, version: '1', signedIn: true, billing: 'plan' };
+const ABSENT: CliStatus = { found: false, version: null, signedIn: null, billing: null };
+const key = (provider: string, title: string, variable: string, set: boolean) => ({
+  provider,
+  title,
+  variable,
+  set,
+  models: [`${provider}/one`, `${provider}/two`],
+});
+const status = (more: Partial<Status> = {}, openai = false): Status => ({
+  version: '1',
+  clis: { claude: IN, codex: ABSENT },
+  agentKeyProblem: "ANTHROPIC_API_KEY isn't set.",
+  keys: [
+    key('openai', 'OpenAI', 'OPENAI_API_KEY', openai),
+    key('anthropic', 'Anthropic', 'ANTHROPIC_API_KEY', false),
+  ],
+  local: [],
+  ...more,
+});
+const OLLAMA = {
+  name: 'Ollama',
+  address: '127.0.0.1:11434',
+  models: ['ollama/qwen4:8b', 'ollama/gemma4:latest'],
+  problem: null,
+};
+
+describe('modelRow', () => {
+  it("is the engine's own choice of grader until one is named", () => {
+    expect(modelRow('grader', '', status())).toEqual({
+      name: 'claude-sonnet-5-5',
+      pays: 'your Claude plan',
+      problem: null,
+    });
+    const codex = status({ clis: { claude: { ...IN, signedIn: false }, codex: IN } });
+    expect(modelRow('grader', '', codex).pays).toBe('your ChatGPT plan');
+    const none = modelRow('grader', '', status({ clis: { claude: ABSENT, codex: ABSENT } }));
+    expect(none.problem).toMatch(/Neither can be used/);
+    expect(modelRow('grader', '', null)).toEqual({
+      name: 'Claude Code or Codex',
+      pays: null,
+      problem: null,
+    });
+  });
+
+  it('says so when a CLI is signed in with an API key, or might be', () => {
+    const billed = (billing: CliStatus['billing']) =>
+      modelRow('grader', '', status({ clis: { claude: { ...IN, billing }, codex: ABSENT } })).pays;
+    expect(billed('api_key')).toBe('the API key that Claude Code is signed in with');
+    expect(billed(null)).toBe('your Claude plan, if that is how it is signed in');
+  });
+
+  it('needs the key of the provider named', () => {
+    expect(modelRow('grader', PUBLISHED, status({}, true))).toEqual({
+      name: 'gpt-4.1-2025-04-14',
+      pays: 'your OpenAI API key',
+      problem: null,
+    });
+    expect(modelRow('grader', PUBLISHED, status()).problem).toBe("OPENAI_API_KEY isn't set.");
+    // One that gg-eval doesn't know is the engine's to check.
+    expect(modelRow('grader', 'mistral/large', status())).toEqual({
+      name: 'large',
+      pays: 'your API key for mistral',
+      problem: null,
+    });
+    expect(modelRow('grader', 'openai-api/acme/m', status()).pays).toBe('your API key for acme');
+  });
+
+  it('knows a model on this computer from one on another', () => {
+    const here = status({ local: [OLLAMA] });
+    const free = { pays: 'this computer, at no cost', problem: null };
+    expect(modelRow('grader', 'ollama/qwen4:8b', here)).toEqual({ name: 'qwen4:8b', ...free });
+    expect(modelRow('grader', 'ollama/gemma4', here)).toEqual({ name: 'gemma4', ...free });
+    expect(modelRow('grader', 'ollama/llama9', here).problem).toMatch(/doesn't have llama9/);
+    expect(modelRow('grader', 'ollama/glm-6:cloud', here).pays).toMatch(/Ollama's own servers/);
+    expect(modelRow('grader', 'ollama/qwen4:8b', status()).problem).toBe("Ollama isn't running.");
+    expect(modelRow('customer', 'openai-api/local-9000/org/m', status())).toEqual({
+      name: 'org/m',
+      ...free,
+    });
+    const elsewhere = status({ local: [{ ...OLLAMA, problem: 'Set to another computer.' }] });
+    expect(modelRow('grader', 'ollama/qwen4:8b', elsewhere).pays).toBe('another computer');
+  });
+
+  it("says what is wrong with a name that can't be used", () => {
+    expect(modelRow('customer', 'claude-code/claude-sonnet-5-5', status()).problem).not.toBeNull();
+    expect(modelRow('customer', '', status()).problem).not.toBeNull();
+    expect(modelRow('grader', 'gpt', status()).problem).not.toBeNull();
+  });
+});
+
+describe('agentRow', () => {
+  const claude = { type: 'claude-code', model: 'claude-sonnet-5-5' };
+
+  it('is on the sign-in or on the API key', () => {
+    expect(agentRow(claude, 'sign-in', status())).toEqual({
+      name: 'claude-sonnet-5-5',
+      pays: 'your Claude plan',
+      problem: null,
+    });
+    const on = (s: Status) => agentRow(claude, 'api-key', s);
+    expect(on(status())).toEqual({
+      name: 'claude-sonnet-5-5',
+      pays: 'your Anthropic API key',
+      problem: "ANTHROPIC_API_KEY isn't set.",
+    });
+    // Which needs no sign-in, but does need Claude Code.
+    const signedOut = { claude: { ...IN, signedIn: false }, codex: ABSENT };
+    expect(on(status({ agentKeyProblem: null, clis: signedOut })).problem).toBeNull();
+    const absent = { claude: ABSENT, codex: ABSENT };
+    expect(on(status({ agentKeyProblem: null, clis: absent })).problem).toMatch(/isn't installed/);
+  });
+
+  it('is in its own code for any other agent', () => {
+    for (const type of ['langgraph', 'python'])
+      expect(agentRow({ type, model: null }, null, status()).name).toBe('Chosen in its own code');
+  });
+
+  it("shows the choices it can't have with the reason", () => {
+    expect(agentChoices(status()).map((c) => [c.value, c.problem])).toEqual([
+      ['sign-in', null],
+      ['api-key', "ANTHROPIC_API_KEY isn't set."],
+      ['local', "Anthropic doesn't support Claude Code with other companies' models."],
+    ]);
+  });
+});
+
+describe('modelGroups', () => {
+  const shown = (groups: ModelGroup[]) =>
+    groups.map((g) => [g.title, g.choices.map((c) => [c.value, c.problem === null])]);
+
+  it('groups what can be used by who pays, and shows what cannot', () => {
+    const groups = modelGroups('grader', PUBLISHED, status({ local: [OLLAMA] }, true));
+    expect(shown(groups)).toEqual([
+      [
+        'Your subscription',
+        [
+          ['claude-code/claude-sonnet-5-5', true],
+          ['codex/gpt-6.1-terra', false],
+        ],
+      ],
+      [
+        'API key',
+        [
+          [PUBLISHED, true],
+          ['openai/one', true],
+          ['openai/two', true],
+          ['anthropic/', false],
+        ],
+      ],
+      [
+        'This computer',
+        [
+          ['ollama/qwen4:8b', true],
+          ['ollama/gemma4:latest', true],
+        ],
+      ],
+    ]);
+    const recommended = groups.flatMap((g) => g.choices).filter((c) => c.recommended);
+    expect(recommended.map((c) => c.value)).toEqual([PUBLISHED]);
+  });
+
+  it('gives the reason for each that cannot be used now', () => {
+    const groups = modelGroups('grader', PUBLISHED, status());
+    const problems = groups.flatMap((g) => g.choices).map((c) => c.problem);
+    expect(problems).toEqual([
+      null,
+      "Codex isn't installed.",
+      "OPENAI_API_KEY isn't set.",
+      "ANTHROPIC_API_KEY isn't set.",
+    ]);
+    expect(groups.at(-1)?.empty).toMatch(/was found running/);
+  });
+
+  it('puts a CLI that is signed in with an API key with the API keys', () => {
+    const byKey = { claude: { ...IN, billing: 'api_key' as const }, codex: IN };
+    const [subscription, keys] = modelGroups('grader', PUBLISHED, status({ clis: byKey }));
+    expect(subscription?.choices.map((c) => c.value)).toEqual(['codex/gpt-6.1-terra']);
+    expect(keys?.choices[0]?.value).toBe('claude-code/claude-sonnet-5-5');
+  });
+
+  it("doesn't offer Claude Code or Codex for a customer", () => {
+    const [first] = modelGroups('customer', PUBLISHED, status());
+    expect(first?.choices.every((c) => c.problem !== null)).toBe(true);
+  });
+});
+
+describe('paidWords', () => {
+  it('says who paid for a finished run', () => {
+    expect(paidWords('plan', 'claude-code/x')).toBe('on your Claude plan');
+    expect(paidWords('plan', 'codex/x')).toBe('on your ChatGPT plan');
+    expect(paidWords('api_key', 'codex/x')).toBe('on the API key that Codex was signed in with');
+    expect(paidWords('api_key', PUBLISHED)).toBe('on an API key');
+    expect(paidWords('local', 'ollama/x')).toBe('on this computer');
+    expect(paidWords(null, PUBLISHED)).toBeNull();
+  });
+});
+
+describe('the Models section', () => {
+  let ModelsSection: typeof import('../src/renderer/ModelsSection').ModelsSection;
+  let ModelChoices: typeof import('../src/renderer/ModelPicker').ModelChoices;
+  beforeAll(async () => {
+    (globalThis as { window?: unknown }).window = { ggEval: {} };
+    ({ ModelsSection } = await import('../src/renderer/ModelsSection'));
+    ({ ModelChoices } = await import('../src/renderer/ModelPicker'));
+  });
+  const section = (entry: Partial<CatalogEntry>, agent: { type: string; model: string | null }) =>
+    renderToStaticMarkup(
+      createElement(ModelsSection, {
+        entry: { kind: 'question', publishedUserModel: null, publishedGrader: PUBLISHED, ...entry },
+        agent,
+        agentOn: agent.type === 'claude-code' ? 'sign-in' : null,
+        grader: '',
+        customer: PUBLISHED,
+        status: status(),
+        onAgentOn: () => {},
+        onGrader: () => {},
+        onCustomer: () => {},
+      } as never),
+    );
+  const parts = (html: string) => [...html.matchAll(/class="model-part">(\w+)</g)].map((m) => m[1]);
+
+  it('has a row for each part that the eval has', () => {
+    const python = { type: 'python', model: null };
+    expect(parts(section({}, python))).toEqual(['Agent', 'Grader']);
+    const tools = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null };
+    expect(parts(section(tools, python))).toEqual(['Agent', 'Customer']);
+    expect(parts(section({ ...tools, publishedUserModel: null }, python))).toEqual(['Agent']);
+  });
+
+  it('offers a choice for the agent only when it is a Claude Code agent', () => {
+    const change = 'Change the agent';
+    expect(section({}, { type: 'claude-code', model: 'm' })).toContain(change);
+    expect(section({}, { type: 'langgraph', model: null })).not.toContain(change);
+  });
+
+  it("keeps what can't be used where it can be read, and picks nothing with it", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelChoices, {
+        name: 'grader',
+        groups: modelGroups('grader', PUBLISHED, status()),
+        selected: 'claude-code/claude-sonnet-5-5',
+        onPick: vi.fn(),
+        check: () => null,
+      }),
+    );
+    expect(html).toContain('OPENAI_API_KEY isn&#x27;t set.');
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).not.toContain(' disabled=""><span class="model-tick"');
+  });
+});

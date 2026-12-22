@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from gg_eval import claude_codex
+from gg_eval import claude_codex, models
 from gg_eval.agents import (
     LANGGRAPH_FILE,
     Agent,
@@ -124,6 +124,11 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
             model = _own_model(repo)
         elif own:
             claude_codex.check(*own, repo)
+        else:
+            try:
+                models.prepare(model)
+            except models.ModelError as err:
+                raise SuggestError(str(err)) from None
         text = _ask(model, prompt)
         answer = _parse(text)
         # Keeping it only saves asking again, so it doesn't matter if it can't be kept.

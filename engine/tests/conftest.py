@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import socketserver
 import sys
 import threading
@@ -22,6 +23,8 @@ class FakeClis:
         self.children: list[int] = []
         """The process ids of what the runs started."""
         self.signed_in: dict[str, bool] = {"claude": True, "codex": True}
+        self.by_key: set[str] = set()
+        """Those signed in with an API key, not a plan."""
         self.answer = lambda spec: "A"
         # Claude Code's lines before its result, as stream-json gives them: its messages and tool calls.
         self.steps = lambda spec: []
@@ -51,10 +54,14 @@ class FakeClis:
         if args[-1] == "--help":
             return {"out": f"Usage: {name} {' '.join(args[:-1])} [options]\n"}
         if args == ["auth", "status"]:
-            said = {"loggedIn": self.signed_in[name], "email": "jane@example.com"}
+            method = "api_key" if name in self.by_key else "claude.ai"
+            said = {"loggedIn": self.signed_in[name], "authMethod": method, "email": "jane@example.com"}
             return {"out": json.dumps(said, indent=2), "code": 0 if self.signed_in[name] else 1}
         if args == ["login", "status"]:
-            return {} if self.signed_in[name] else {"stderr": "Not logged in\n", "code": 1}
+            if not self.signed_in[name]:
+                return {"stderr": "Not logged in\n", "code": 1}
+            by_key = "API key configured - sk-ma***e-up\nAuthentication is checked when you send a request.\n"
+            return {"stderr": by_key if name in self.by_key else "Logged in using ChatGPT\n"}
         spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
         self.runs.append(spec)
         answer = self.answer(spec)
@@ -132,10 +139,20 @@ def own_environment():
 def no_real_clis(monkeypatch):
     """No test may start the real ones, which would spend the user's subscription."""
     monkeypatch.setattr("gg_eval.claude_codex._repo", None)
+    monkeypatch.setattr("gg_eval.claude_codex._sign_ins", {})
     names = [name + ending for name in TITLES for ending in ("", ".exe", ".cmd", ".bat")]
     folders = os.environ["PATH"].split(os.pathsep)
     kept = [folder for folder in folders if not any(os.path.exists(os.path.join(folder, name)) for name in names)]
     monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+@pytest.fixture(autouse=True)
+def no_real_servers(monkeypatch):
+    """Nor may one ask what serves models on the computer that it runs on."""
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        monkeypatch.setattr("gg_eval.models.OLLAMA_PORT", unused.getsockname()[1])
+    monkeypatch.setattr("gg_eval.models.OTHER_SERVERS", {})
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from contextlib import nullcontext, redirect_stdout, suppress
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import click
 import typer
@@ -57,14 +57,22 @@ def status(
     ] = None,
     as_json: Json = False,
 ) -> None:
-    """Show whether Claude Code and Codex are installed and signed in."""
-    from gg_eval import claude_codex
+    """Show which models can be used: Claude Code and Codex, the API keys that are set, and models on this computer."""
+    from gg_eval import claude_codex, models
 
     if repo:
         claude_codex.for_agents_of(repo)
     looks = claude_codex.look()
     if as_json:
-        return _print_json({"version": version("gg-eval"), "clis": looks})
+        return _print_json(
+            {
+                "version": version("gg-eval"),
+                "clis": looks,
+                "agent_key_problem": claude_codex.api_key_problem(),
+                "keys": models.keys(),
+                "local": models.local_servers(),
+            }
+        )
     typer.echo(f"gg-eval {version('gg-eval')}")
     for key, seen in looks.items():
         title = claude_codex.CLIS[key].title
@@ -72,7 +80,15 @@ def status(
             typer.echo(f"{title}: not found")
             continue
         signed_in = {True: "signed in", False: "not signed in", None: "couldn't tell if it's signed in"}
-        typer.echo(f"{title}: {', '.join(filter(None, (seen['version'], signed_in[seen['signed_in']])))}")
+        said = signed_in[seen["signed_in"]] + (" with an API key" if seen["billing"] == "api_key" else "")
+        typer.echo(f"{title}: {', '.join(filter(None, (seen['version'], said)))}")
+    for key in models.keys():
+        typer.echo(f"{key['title']}: {key['variable']} is {'set' if key['set'] else 'not set'}")
+    servers = models.local_servers()
+    for server in servers:
+        typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")
+    if not servers:
+        typer.echo("On this computer: no Ollama or other server of models found")
 
 
 @app.command()
@@ -120,7 +136,10 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     if as_json:
         return _print_json(
             {
-                "listed": [{"name": a.name, "type": a.type, "about": a.about} for a in found.listed],
+                "listed": [
+                    {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
+                    for a in found.listed
+                ],
                 "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
@@ -340,6 +359,13 @@ def run(
             help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
         ),
     ] = None,
+    agent_on: Annotated[
+        Literal["sign-in", "api-key"] | None,
+        typer.Option(
+            help="What a Claude Code agent runs on: sign-in, which is Claude Code's own and usually your Claude plan,"
+            " or api-key, which is your ANTHROPIC_API_KEY. sign-in if not given."
+        ),
+    ] = None,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
     as_json: Json = False,
 ) -> None:
@@ -365,6 +391,7 @@ def run(
                 grader=grader,
                 limit=None if full else limit or DEFAULT_LIMIT,
                 user_model=user_model,
+                agent_on=agent_on,
                 progress=tell,
             )
     except (AgentError, CliError, RunError, StoreError, ValidationError) as err:

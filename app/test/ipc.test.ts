@@ -385,7 +385,7 @@ describe('ipc', () => {
 
   it('stops a running eval and waits for it, for a quit', async () => {
     env = { FAKE_ENGINE_TASK_MS: '100' };
-    const running = window().run(repo, 'browse_comp', 'research', 50, null);
+    const running = window().run(repo, 'browse_comp', 'research', 50, null, null);
     await new Promise((r) => setTimeout(r, 450));
     expect(runGoing()).toBe(true);
     await stopRun();

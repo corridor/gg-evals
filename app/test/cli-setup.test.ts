@@ -10,13 +10,13 @@ import {
 } from '../src/renderer/cli-setup';
 import type { CliStatus, Outcome, Status } from '../src/shared/api';
 
-const ABSENT: CliStatus = { found: false, version: null, signedIn: null };
-const IN: CliStatus = { found: true, version: '1', signedIn: true };
+const ABSENT: CliStatus = { found: false, version: null, signedIn: null, billing: null };
+const IN: CliStatus = { found: true, version: '1', signedIn: true, billing: 'plan' };
 const OUT: CliStatus = { ...IN, signedIn: false };
 const UNKNOWN: CliStatus = { ...IN, signedIn: null };
 const ok = (claude: CliStatus, codex: CliStatus): Outcome<Status> => ({
   ok: true,
-  value: { version: '1', clis: { claude, codex } },
+  value: { version: '1', clis: { claude, codex }, agentKeyProblem: null, keys: [], local: [] },
 });
 
 describe('setupSteps', () => {

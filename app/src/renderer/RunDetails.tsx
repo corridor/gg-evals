@@ -1,8 +1,9 @@
-import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
+import { type CatalogEntry, FIRST_LOOK, type Payer, type RunResult } from '../shared/api';
 import { Field } from './Field';
 import { dateTime, likelyText, tokensText } from './format';
 import { noScoreText } from './history';
 import { ChevronIcon } from './icons';
+import { paidWords } from './models';
 import { bestFirst, countWithin } from './published';
 import { RunTasks } from './RunTasks';
 import { folderButton } from './transcript';
@@ -112,6 +113,18 @@ function Facts({ result: r }: { result: RunResult }) {
       <dl className="facts">
         <dt>Started</dt>
         <dd>{dateTime(r.when)}</dd>
+        {r.agentOn !== null && (
+          <>
+            <dt>Agent</dt>
+            <dd>
+              {r.agentModel && <code>{r.agentModel}</code>}
+              <Paid
+                by={r.paidBy.agent}
+                model={r.agentOn === 'sign-in' ? `claude-code/${r.agentModel ?? ''}` : null}
+              />
+            </dd>
+          </>
+        )}
         {r.grader === null ? (
           <>
             <dt>Grading</dt>
@@ -122,6 +135,7 @@ function Facts({ result: r }: { result: RunResult }) {
             <dt>Grader</dt>
             <dd>
               <code>{r.grader}</code>
+              <Paid by={r.paidBy.grader} model={r.grader} />
             </dd>
           </>
         )}
@@ -142,6 +156,7 @@ function Facts({ result: r }: { result: RunResult }) {
             <dt>Customer model</dt>
             <dd>
               <code>{r.userModel}</code>
+              <Paid by={r.paidBy.customer} model={r.userModel} />
             </dd>
           </>
         )}
@@ -181,6 +196,11 @@ function Facts({ result: r }: { result: RunResult }) {
       </dl>
     </div>
   );
+}
+
+function Paid({ by, model }: { by: Payer | null; model: string | null }) {
+  const words = paidWords(by, model);
+  return words && <span className="muted"> {words}</span>;
 }
 
 function Failures({ errors }: { errors: string[] }) {

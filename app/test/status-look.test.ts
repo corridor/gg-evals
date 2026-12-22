@@ -3,8 +3,17 @@ import { statusLooks } from '../src/renderer/status-look';
 import type { Outcome, Status } from '../src/shared/api';
 
 const answer = (version: string): Outcome<Status> => {
-  const none = { found: false, version: null, signedIn: null };
-  return { ok: true, value: { version, clis: { claude: none, codex: none } } };
+  const none = { found: false, version: null, signedIn: null, billing: null };
+  return {
+    ok: true,
+    value: {
+      version,
+      clis: { claude: none, codex: none },
+      agentKeyProblem: null,
+      keys: [],
+      local: [],
+    },
+  };
 };
 
 describe('statusLooks', () => {

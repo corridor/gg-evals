@@ -24,11 +24,17 @@ const none: FindResult = {
   skipped: [],
   help: { prompt: 'Find it.', example: 'agents:\n  - name: mine\n' },
 };
-const some = { ...none, found: [{ name: 'other', type: 'langgraph', about: null }] };
+const some = { ...none, found: [{ name: 'other', type: 'langgraph', about: null, model: null }] };
 
 const status = (claude: boolean, codex: boolean, signedIn = true): AddHelpState['status'] => {
-  const one = (found: boolean): Status['clis']['claude'] => ({ found, version: null, signedIn });
-  return { ok: true, value: { version: '1', clis: { claude: one(claude), codex: one(codex) } } };
+  const one = (found: boolean): Status['clis']['claude'] => ({
+    found,
+    version: null,
+    signedIn,
+    billing: null,
+  });
+  const clis = { claude: one(claude), codex: one(codex) };
+  return { ok: true, value: { version: '1', clis, agentKeyProblem: null, keys: [], local: [] } };
 };
 
 const nothing = () => {};
@@ -81,7 +87,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
 const proposal: Proposal = {
   id: 'ab'.repeat(32),
   reason: 'Bot answers customers.',
-  agents: [{ name: 'support', type: 'python', about: null }],
+  agents: [{ name: 'support', type: 'python', about: null, model: null }],
   addition: 'agents:\n  - name: support\n',
   file: { path: 'gg_eval_agent.py', text: 'def answer(question): ...\n' },
   leftOut: false,

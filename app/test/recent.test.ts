@@ -9,7 +9,7 @@ import {
   shownAfter,
   shownFor,
 } from '../src/renderer/recent';
-import { type CatalogEntry, DEFAULT_TASKS, type RunResult } from '../src/shared/api';
+import { type CatalogEntry, DEFAULT_TASKS, RUN_HOW, type RunResult } from '../src/shared/api';
 
 const result = (log: string, when: string): RunResult =>
   ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
@@ -21,6 +21,7 @@ const session = (id: number, startedAt: string, outcome: SessionRun['outcome']):
   tasks: 5,
   userModel: null,
   grader: null,
+  how: RUN_HOW,
   repo: '/repo',
   startedAt: Date.parse(startedAt),
   finishedAt: null,
@@ -112,12 +113,17 @@ describe('running a shown run again', () => {
 
 describe('opening another folder', () => {
   const choice = { agent: 'support', evalId: 'retail' };
-  const draft = { tasks: 'all' as const, customers: { retail: 'anthropic/custom' }, graders: {} };
+  const draft = {
+    tasks: 'all' as const,
+    customers: { retail: 'anthropic/custom' },
+    graders: {},
+    agentsOn: {},
+  };
 
   it('starts the composer afresh', () => {
     expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
       choice: { agent: null, evalId: null },
-      draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {} },
+      draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {}, agentsOn: {} },
     });
   });
 

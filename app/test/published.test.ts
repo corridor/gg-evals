@@ -156,6 +156,8 @@ describe('tokensText', () => {
     agentModel: null,
     evalVersion: null,
     ggEvalVersion: null,
+    agentOn: null,
+    paidBy: { agent: null, grader: null, customer: null },
     log: '/l',
     ...more,
   });

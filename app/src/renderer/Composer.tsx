@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  type AgentOn,
   type CatalogEntry,
-  customerModelProblem,
   type FindResult,
-  graderModelProblem,
-  MAX_MODEL_NAME,
   MAX_TASKS,
   type Outcome,
+  type RunHow,
   type RunResult,
   type Status,
   type SuggestResult,
@@ -18,10 +17,10 @@ import { cliNames, readyFrom, setUp } from './cli-setup';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
-import { cliNeeds, clisBlock, graderLabel, graderNote, guideShown, hasGrader } from './grader';
-import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
+import { cliNeeds, clisBlock, guideShown, hasGrader } from './grader';
+import { ArrowIcon, CloseIcon } from './icons';
+import { ModelsSection, modelRows } from './ModelsSection';
 import { Picker, type PickerItem } from './Picker';
-import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
@@ -35,6 +34,8 @@ export interface Draft {
   customers: Record<string, string>;
   /** What the person chose to grade each eval; empty, or until then, for the engine's own choice. */
   graders: Record<string, string>;
+  /** What each Claude Code agent runs on; until the person chooses, its sign-in. */
+  agentsOn: Record<string, AgentOn>;
 }
 
 export interface ComposerProps {
@@ -49,7 +50,7 @@ export interface ComposerProps {
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
-  agents: { name: string; hint: string; type: string }[];
+  agents: { name: string; hint: string; type: string; model: string | null }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;
   choice: RunChoice;
@@ -74,6 +75,7 @@ export interface ComposerProps {
     tasks: TaskCount,
     userModel: string | null,
     grader: string | null,
+    how: RunHow,
   ) => void;
   /** Hears the way to start the run while it can start, and null while it can't, for the menu bar. */
   onCanStart?: (start: (() => void) | null) => void;
@@ -100,18 +102,19 @@ export function Composer(props: ComposerProps) {
   // An eval has a customer when the catalog names the model that played it in the published results.
   const published = entry?.publishedUserModel ?? null;
   const customer = entry ? (draft.customers[entry.id] ?? published ?? '').trim() : '';
-  const customerProblem = published === null ? null : customerModelProblem(customer);
   // The engine's own choice of grader unless one is named.
   const grader = entry && hasGrader(entry) ? (draft.graders[entry.id] ?? '').trim() : '';
-  const graderProblem = grader === '' ? null : graderModelProblem(grader);
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
   const ready = readyFrom(status);
   const down = ready === false;
-  const agentType = agents.find((a) => a.name === choice.agent)?.type ?? null;
+  const agent = agents.find((a) => a.name === choice.agent) ?? null;
+  const agentOn = agent?.type === 'claude-code' ? (draft.agentsOn[agent.name] ?? 'sign-in') : null;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
-    entry === null ? { any: true, clis: [] } : cliNeeds(entry, grader || null, agentType);
+    entry === null
+      ? { any: true, clis: [] }
+      : cliNeeds(entry, grader || null, agent?.type ?? null, agentOn);
   const clis = status?.ok ? status.value.clis : null;
   const fits = clis !== null && setUp(clis, needs?.clis);
   // Once the guide has been up, it stays to show the last step done, until it is put away.
@@ -122,13 +125,17 @@ export function Composer(props: ComposerProps) {
     status !== null &&
     guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
 
+  const models = { agent, agentOn, grader, customer, status: status?.ok ? status.value : null };
+  const rows = entry && modelRows({ entry, ...models });
+
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
-  else if (customerProblem) waiting = 'The customer model needs a look';
-  else if (graderProblem) waiting = 'The grader needs a look';
   else if (clis !== null && clisBlock(clis, needs))
     waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
+  else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
+  else if (rows?.grader?.problem) waiting = 'The grader needs a look';
+  else if (rows?.customer?.problem) waiting = 'The customer model needs a look';
   const canStart = waiting === null && !running;
 
   const start = () => {
@@ -139,6 +146,7 @@ export function Composer(props: ComposerProps) {
         tasks,
         published === null ? null : customer,
         grader === '' ? null : grader,
+        { agentOn },
       );
   };
   const latest = useRef(start);
@@ -295,10 +303,19 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             )}
-            {entry && hasGrader(entry) && (
-              <GraderNote
-                grader={grader === '' ? null : grader}
-                published={entry.publishedGrader}
+            {entry && (
+              <ModelsSection
+                entry={entry}
+                {...models}
+                onAgentOn={(on) => {
+                  if (agent) onDraft({ agentsOn: { ...draft.agentsOn, [agent.name]: on } });
+                }}
+                onGrader={(model) => {
+                  onDraft({ graders: { ...draft.graders, [entry.id]: model } });
+                }}
+                onCustomer={(model) => {
+                  onDraft({ customers: { ...draft.customers, [entry.id]: model } });
+                }}
               />
             )}
             <footer className="sheet-foot" ref={foot}>
@@ -309,27 +326,6 @@ export function Composer(props: ComposerProps) {
                   onDraft({ tasks: next });
                 }}
               />
-              {entry && hasGrader(entry) && (
-                <GraderPill
-                  model={draft.graders[entry.id] ?? ''}
-                  published={entry.publishedGrader}
-                  status={status?.ok ? status.value : null}
-                  problem={graderProblem}
-                  onChange={(model) => {
-                    onDraft({ graders: { ...draft.graders, [entry.id]: model } });
-                  }}
-                />
-              )}
-              {entry && published !== null && (
-                <CustomerPill
-                  model={draft.customers[entry.id] ?? published}
-                  published={published}
-                  problem={customerProblem}
-                  onChange={(model) => {
-                    onDraft({ customers: { ...draft.customers, [entry.id]: model } });
-                  }}
-                />
-              )}
               <span className="sheet-wait" id="start-wait">
                 {running ? (
                   <button type="button" className="text-button" onClick={props.onShowRunning}>
@@ -518,188 +514,5 @@ function CustomTasks({
         </p>
       )}
     </div>
-  );
-}
-
-function GraderNote({ grader, published }: { grader: string | null; published: string | null }) {
-  const note = graderNote(grader, published);
-  return note && <p className="grader-note">{note}</p>;
-}
-
-/** The model that grades the answers, for an eval without a customer: the engine's own choice, or one named. */
-function GraderPill({
-  model,
-  published,
-  status,
-  problem,
-  onChange,
-}: {
-  model: string;
-  published: string | null;
-  status: Status | null;
-  problem: string | null;
-  onChange: (model: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (open) field.current?.select();
-  }, [open]);
-  const name = model.trim();
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      className="model-pick"
-      trigger={({ ref, ...rest }) => (
-        <button
-          {...rest}
-          ref={ref}
-          type="button"
-          className={`pill${problem ? ' pill-problem' : ''}`}
-          aria-haspopup="dialog"
-        >
-          <span className="picker-label">{graderLabel(model, published, status)}</span>
-          <ChevronIcon />
-        </button>
-      )}
-    >
-      <label htmlFor="run-grader">Grader model</label>
-      <p
-        id="run-grader-about"
-        className={`model-about${problem ? ' field-problem' : ''}`}
-        role="status"
-      >
-        {problem ??
-          'A model grades each answer. Leave this empty for your Claude Code or Codex, or name one you have an API key for.'}
-      </p>
-      <input
-        ref={field}
-        id="run-grader"
-        type="text"
-        value={model}
-        placeholder="Your Claude Code or Codex"
-        maxLength={MAX_MODEL_NAME}
-        spellCheck={false}
-        autoComplete="off"
-        aria-describedby="run-grader-about"
-        aria-invalid={problem !== null}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.metaKey || e.ctrlKey) return;
-          e.preventDefault();
-          if (problem === null) setOpen(false);
-        }}
-      />
-      <div className="model-choices">
-        <button
-          type="button"
-          className="published-model"
-          aria-pressed={name === ''}
-          onClick={() => {
-            onChange('');
-          }}
-        >
-          <span className="model-choice-name">Your Claude Code or Codex</span>
-          <span>on your subscription</span>
-        </button>
-        {published !== null && (
-          <button
-            type="button"
-            className="published-model"
-            aria-pressed={name === published}
-            onClick={() => {
-              onChange(published);
-            }}
-          >
-            <code>{published}</code>
-            <span>the published results&apos; grader, on your API key for it</span>
-          </button>
-        )}
-      </div>
-    </Popover>
-  );
-}
-
-/** The model that plays the customer, for an eval that has one. */
-function CustomerPill({
-  model,
-  published,
-  problem,
-  onChange,
-}: {
-  model: string;
-  published: string;
-  problem: string | null;
-  onChange: (model: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (open) field.current?.select();
-  }, [open]);
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      className="model-pick"
-      trigger={({ ref, ...rest }) => (
-        <button
-          {...rest}
-          ref={ref}
-          type="button"
-          className={`pill${problem ? ' pill-problem' : ''}`}
-          aria-haspopup="dialog"
-        >
-          <span className="picker-label">
-            Customer: {model.trim().split('/').pop() || 'no model'}
-          </span>
-          <ChevronIcon />
-        </button>
-      )}
-    >
-      <label htmlFor="run-customer">Customer model</label>
-      <p
-        id="run-customer-about"
-        className={`model-about${problem ? ' field-problem' : ''}`}
-        role="status"
-      >
-        {problem ?? 'A model plays the customer your agent talks to, on your API key for it.'}
-      </p>
-      <input
-        ref={field}
-        id="run-customer"
-        type="text"
-        value={model}
-        maxLength={MAX_MODEL_NAME}
-        spellCheck={false}
-        autoComplete="off"
-        aria-describedby="run-customer-about"
-        aria-invalid={problem !== null}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.metaKey || e.ctrlKey) return;
-          e.preventDefault();
-          if (problem === null) setOpen(false);
-        }}
-      />
-      <button
-        type="button"
-        className="published-model"
-        aria-pressed={model.trim() === published}
-        onClick={() => {
-          onChange(published);
-        }}
-      >
-        <code>{published}</code>
-        <span>
-          {model.trim() === published ? 'in the published results' : 'use the published one'}
-        </span>
-      </button>
-    </Popover>
   );
 }

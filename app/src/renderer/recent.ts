@@ -4,6 +4,7 @@ import {
   DEFAULT_TASKS,
   graderModelProblem,
   type Outcome,
+  type RunHow,
   type RunResult,
   type TaskCount,
 } from '../shared/api';
@@ -20,6 +21,7 @@ export interface SessionRun {
   userModel: string | null;
   /** The grader chosen for it; null for the engine's own choice. */
   grader: string | null;
+  how: RunHow;
   repo: string;
   startedAt: number;
   finishedAt: number | null;
@@ -113,6 +115,14 @@ export function canRunAgain(o: {
   return true;
 }
 
+/** The composer's choices before the person makes any. */
+export const NEW_DRAFT: Draft = {
+  tasks: DEFAULT_TASKS,
+  customers: {},
+  graders: {},
+  agentsOn: {},
+};
+
 /** What the composer keeps when a folder is opened. */
 export function choiceInFolder(
   left: string | null,
@@ -123,7 +133,7 @@ export function choiceInFolder(
   if (left === folder) return { choice, draft };
   return {
     choice: { agent: null, evalId: null },
-    draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {} },
+    draft: NEW_DRAFT,
   };
 }
 
