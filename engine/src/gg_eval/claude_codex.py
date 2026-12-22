@@ -67,12 +67,13 @@ PASSED_ON_WINDOWS = {
 # readable, as it has tools that agents use.
 CREDENTIAL_FOLDERS = (
     *("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.config/gh", "~/.azure", "~/.kube", "~/.docker"),
-    *("~/.claude", "~/.codex"),
+    *("~/.claude", "~/.codex", "~/.config/fish"),
 )
 CREDENTIAL_FILES = (
     *("~/.netrc", "~/.npmrc", "~/.pypirc", "~/.pgpass", "~/.git-credentials", "~/.claude.json"),
     # Shell profiles, which often set keys. Claude Code reads them itself, outside the sandbox, to set up its shell.
-    *("~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.profile"),
+    *("~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.bash_login"),
+    *("~/.bash_aliases", "~/.profile"),
 )
 
 
@@ -339,16 +340,17 @@ def _claude_settings(tools: bool) -> str:
     # The two can be kept somewhere else.
     moved = [os.environ.get(name, "") for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
     folders += [folder for folder in moved if os.path.isabs(folder)]
+    if os.path.isabs(zsh := os.environ.get("ZDOTDIR", "")):
+        files += [f"{zsh.rstrip('/')}/{Path(file).name}" for file in CREDENTIAL_FILES if file.startswith("~/.z")]
+    places = [*(f"{_as_in_a_rule(folder)}/**" for folder in folders), *map(_as_in_a_rule, files)]
+    # Edit is for every tool that writes files. The agent's own folder is in the home folder on Windows, where it has to
+    # be able to write.
+    kept = places if _temp_in_home() else [*places, "~/**"]
     settings = {
         # Those of the agent's own skills too, which would run outside the sandbox.
         "disableAllHooks": True,
         # For the tools that read and write files, which don't run in the sandbox.
-        "permissions": {
-            "deny": [
-                *(f"Read({_as_in_a_rule(folder)}/**)" for folder in folders),
-                *(f"Read({_as_in_a_rule(file)})" for file in files),
-            ]
-        },
+        "permissions": {"deny": [*(f"Read({place})" for place in places), *(f"Edit({place})" for place in kept)]},
         "sandbox": {
             "enabled": True,
             "autoAllowBashIfSandboxed": True,
@@ -366,6 +368,11 @@ def _claude_settings(tools: bool) -> str:
     # Written so that a shell on Windows, which runs a .cmd file, finds nothing in a folder's name to act on.
     text = json.dumps(settings, separators=(",", ":"))
     return re.sub(r"[&|<>^%! ]", lambda found: f"\\u{ord(found[0]):04x}", text)
+
+
+def _temp_in_home() -> bool:
+    temp, home = Path(tempfile.gettempdir()).resolve(), _id_on_disk(Path.home())
+    return any(_id_on_disk(place) == home for place in (temp, *temp.parents))
 
 
 def _as_in_a_rule(path: str) -> str:

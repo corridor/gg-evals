@@ -185,9 +185,16 @@ def test_the_sign_in_token_is_left_out_of_all_that_is_kept(clis, monkeypatch):
     assert "0123456789" not in said and said.count("[CLAUDE_CODE_OAUTH_TOKEN]") >= 4
 
 
-def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch):
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.delenv("CODEX_HOME", raising=False)
+@pytest.mark.parametrize("in_home", [False, True])
+def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch, tmp_path, in_home):
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ZDOTDIR"):
+        monkeypatch.delenv(name, raising=False)
+    # Where the agent's own folder is, as it is on Windows or not.
+    home, temp = tmp_path / "home", tmp_path / "home" / "temp" if in_home else tmp_path / "temp"
+    home.mkdir()
+    temp.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     asked(tools=True)
     settings = settings_of(clis.runs[0])
     assert settings["disableAllHooks"] is True
@@ -195,14 +202,18 @@ def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, mo
     assert sandbox["enabled"] is True and sandbox["autoAllowBashIfSandboxed"] is True
     assert sandbox["allowUnsandboxedCommands"] is False
     folders = [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".azure", ".kube", ".docker"]
-    folders += [".claude", ".codex"]
+    folders += [".claude", ".codex", ".config/fish"]
     files = [".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".claude.json"]
-    files += [".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]
+    files += [".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".bash_login"]
+    files += [".bash_aliases", ".profile"]
     # By the commands it runs, and by its own tools.
     assert sandbox["filesystem"]["denyRead"] == [f"~/{name}" for name in [*folders, *files]]
+    places = [*(f"~/{name}/**" for name in folders), *(f"~/{name}" for name in files)]
+    # It can't write anywhere in the home folder, unless its own folder is there. A rule for Edit is for Write too.
+    unwritten = places if in_home else [*places, "~/**"]
     assert settings["permissions"]["deny"] == [
-        *(f"Read(~/{name}/**)" for name in folders),
-        *(f"Read(~/{name})" for name in files),
+        *(f"Read({place})" for place in places),
+        *(f"Edit({place})" for place in unwritten),
     ]
     # Which sets up the shell of each command.
     assert sandbox["filesystem"]["allowRead"] == ["~/.claude/shell-snapshots"]
@@ -214,6 +225,7 @@ def test_claude_codes_agent_is_kept_from_credentials_kept_elsewhere(clis, monkey
     claude, codex = tmp_path / "a & b %PATH% !x! ^", tmp_path / "codex"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
     monkeypatch.setenv("CODEX_HOME", str(codex))
+    monkeypatch.setenv("ZDOTDIR", str(tmp_path / "zsh"))
     asked(tools=True)
     settings = settings_of(clis.runs[0])
     filesystem = settings["sandbox"]["filesystem"]
@@ -223,6 +235,14 @@ def test_claude_codes_agent_is_kept_from_credentials_kept_elsewhere(clis, monkey
     top = f"//{codex.drive[0].lower()}" if codex.drive else "/"
     for folder in (claude, codex):
         assert f"Read({top}{folder.as_posix().removeprefix(folder.drive)}/**)" in settings["permissions"]["deny"]
+    for name in (".zshrc", ".zprofile", ".zshenv", ".zlogin"):
+        assert f"{tmp_path / 'zsh'}/{name}" in filesystem["denyRead"]
+        place = f"{top}{(tmp_path / 'zsh' / name).as_posix().removeprefix(codex.drive)}"
+        assert {f"Read({place})", f"Edit({place})"} <= set(settings["permissions"]["deny"])
+    # Only from the top, as elsewhere it depends on the folder a program runs in.
+    monkeypatch.setenv("ZDOTDIR", "zsh")
+    asked(tools=True)
+    assert "zsh/.zshrc" not in settings_of(clis.runs[1])["sandbox"]["filesystem"]["denyRead"]
 
 
 def test_a_windows_path_in_a_permission_rule(monkeypatch):
