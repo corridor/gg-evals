@@ -11,7 +11,7 @@ describe('the installers', () => {
     const squirrel = maker('squirrel').config;
     expect(squirrel.setupIcon).toMatch(/assets[\\/]icon[\\/]icon\.ico$/);
     expect(squirrel.iconUrl).toBe(
-      'https://raw.githubusercontent.com/corridor/gg-evals/master/app/assets/icon/icon.ico',
+      'https://raw.githubusercontent.com/corridor/gg-evals/main/app/assets/icon/icon.ico',
     );
   });
 });

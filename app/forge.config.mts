@@ -90,8 +90,7 @@ const config: ForgeConfig = {
       setupExe: 'gg-eval-Setup.exe',
       setupIcon: `${icon}.ico`,
       // Apps & features shows the icon from this address. It is the same file, from the repository.
-      iconUrl:
-        'https://raw.githubusercontent.com/corridor/gg-evals/master/app/assets/icon/icon.ico',
+      iconUrl: 'https://raw.githubusercontent.com/corridor/gg-evals/main/app/assets/icon/icon.ico',
     }),
     new MakerDeb({
       options: {

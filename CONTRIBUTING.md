@@ -53,7 +53,7 @@ Never commit an eval's questions, answers or other data. gg-eval downloads them 
 
 ## Opening a pull request
 
-`master` only changes through pull requests. Keep each one to a single change, with tests for it, and update the docs it affects. When it fixes an issue, say `Closes #N` in the description.
+`main` only changes through pull requests. Keep each one to a single change, with tests for it, and update the docs it affects. When it fixes an issue, say `Closes #N` in the description.
 
 ## License
 
