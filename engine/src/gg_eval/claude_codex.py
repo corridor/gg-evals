@@ -104,6 +104,12 @@ CLIS = {
         passed_on=frozenset({"CODEX_HOME", "CODEX_CA_CERTIFICATE"}),
     ),
 }
+PLATFORM = sys.platform
+"""Decides how Claude Code's sandbox is asked for. Windows has none, but for WSL2, where this is linux."""
+SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")
+"""Claude Code's tools that run commands."""
+SANDBOX_NEEDS = {"bwrap": "bubblewrap", "socat": "socat"}
+"""The programs that Claude Code's sandbox needs on Linux, and the packages they are in."""
 OLD_PROVIDER = "gg-login"
 """What both were called in runs from before gg-eval ran them itself."""
 PROVIDERS = {OLD_PROVIDER, *(cli.provider for cli in CLIS.values())}
@@ -125,13 +131,15 @@ def own_model(name: str) -> tuple[str, str] | None:
     return next(((key, model) for key, cli in CLIS.items() if cli.provider == provider), None)
 
 
-def check(key: str, model: str, repo: Path) -> None:
-    """Fails in plain words, before anything starts, if a CLI can't be run on a model."""
+def check(key: str, model: str, repo: Path, *, tools: bool = False) -> None:
+    """Fails in plain words, before anything starts, if a CLI can't be run on a model, with its tools for an agent."""
     cli = CLIS[key]
     _check_model(model)
     _check_temp_folder(repo)
     if _find(cli) is None:
         raise CliError(_missing(cli.title))
+    if tools and key == "claude" and PLATFORM == "linux" and not all(map(_on_path, SANDBOX_NEEDS)):
+        raise CliError(_no_sandbox())
     if anyio.run(_signed_in, cli) is False:
         raise CliError(_signed_out(cli))
 
@@ -152,6 +160,19 @@ def _missing(what: str) -> str:
 
 def _signed_out(cli: Cli) -> str:
     return f"{cli.title} isn't signed in. Run `{cli.command}` in a terminal and sign in, then try again."
+
+
+def _no_sandbox(why: str = "") -> str:
+    said = "Claude Code can't start the sandbox that it runs an agent's commands in, so gg-eval didn't run the agent."
+    if PLATFORM == "linux":
+        packages = " and ".join(SANDBOX_NEEDS.values())
+        said += f" On Linux the sandbox needs the packages {packages}. Install them, then try again."
+    return f"{said} It said: {why}" if why else said
+
+
+def agents_can_run_commands() -> bool:
+    """Whether a Claude Code agent can, which it only may in a sandbox."""
+    return PLATFORM != "win32"
 
 
 def _check_model(model: str) -> None:
@@ -278,7 +299,11 @@ async def ask(
         said = f"It took longer than {RUN_TIMEOUT_S // 60} minutes, so gg-eval stopped it."
         raise CliError(f"{title}: {said}" + (f" {ended.short(message)}" if message else ""))
     if ended.code != 0:
-        raise CliError(f"{title}: {ended.short(message) if message else ended.last_words()}")
+        why = ended.short(message) if message else ended.last_words()
+        # As Claude Code says it when failIfUnavailable stops it.
+        if "sandbox required but unavailable" in why.lower():
+            raise CliError(_no_sandbox(why))
+        raise CliError(f"{title}: {why}")
     answer = _claude_answer(lines) if cli == "claude" else _codex_answer(lines)
     if answer is None:
         raise CliError(f"{title}: {ended.short(message)}" if message else f"{title} finished without an answer")
@@ -286,18 +311,20 @@ async def ask(
 
 
 def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
-    no_web = () if web else ("--disallowedTools", "WebFetch,WebSearch")
+    # Denied, which nothing can allow again, such as a skill's allowed-tools.
+    denied = [*(() if web else ("WebFetch", "WebSearch")), *(() if agents_can_run_commands() else SHELL_TOOLS)]
+    limits = ("--disallowedTools", ",".join(denied)) if denied else ()
     return [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
         # It edits files only in its folder, and runs commands only in its own sandbox.
-        *("--permission-mode", "acceptEdits", "--settings", _claude_settings()),
+        *("--permission-mode", "acceptEdits", "--settings", _claude_settings(tools)),
         # Without the user's own settings, hooks and MCP servers, and without adding to their sessions.
         *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
-        *(no_web if tools else ("--tools", "")),
+        *(limits if tools else ("--tools", "")),
     ]
 
 
-def _claude_settings() -> str:
+def _claude_settings(tools: bool) -> str:
     folders, files = list(CREDENTIAL_FOLDERS), list(CREDENTIAL_FILES)
     # The two can be kept somewhere else.
     moved = [os.environ.get(name, "") for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
@@ -316,6 +343,8 @@ def _claude_settings() -> str:
             "enabled": True,
             "autoAllowBashIfSandboxed": True,
             "allowUnsandboxedCommands": False,
+            # It would run commands without one. It has none on Windows, and wouldn't start.
+            **({"failIfUnavailable": True} if tools and agents_can_run_commands() else {}),
             "filesystem": {
                 "denyRead": [*folders, *files],
                 # Claude Code runs one of these before each command, to set up its shell.
@@ -535,10 +564,14 @@ def _of_a_project(folder: Path, untrusted: list[Path]) -> bool:
 
 
 def _find(cli: Cli) -> str | None:
+    return _on_path(cli.command)
+
+
+def _on_path(command: str) -> str | None:
     # Not shutil.which, which on Windows looks in the current folder first, and that can be someone else's repository.
     for folder in _folders():
         for ending in (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",):
-            path = os.path.join(folder, cli.command + ending)
+            path = os.path.join(folder, command + ending)
             if os.path.isfile(path) and os.access(path, os.X_OK):
                 return path
     return None

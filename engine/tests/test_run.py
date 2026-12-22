@@ -9,6 +9,7 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
+from gg_eval import claude_codex
 from gg_eval import run as run_module
 from gg_eval.cli import app
 
@@ -172,6 +173,23 @@ def test_a_claude_code_agent_on_a_model_with_an_odd_name_starts_nothing(repo, cl
     result = gg_eval(repo, "--agent", "odd")
     assert result.exit_code == 1 and "'sonnet & calc' isn't the name of a model" in result.output
     assert clis.runs == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_a_run_says_when_its_agent_couldnt_run_commands(repo, clis, monkeypatch, platform):
+    monkeypatch.setattr(claude_codex, "PLATFORM", platform)
+    clis.answer = lambda spec: "A"
+    said = "On Windows a Claude Code agent can't run commands"
+    assert (said in gg_eval(repo, "--agent", "claude", "--limit", "1").output) is (platform == "win32")
+    # Not for an agent of another kind, which Claude Code only grades.
+    assert said not in gg_eval(repo, "--agent", "bot", "--limit", "1").output
+    # As it was where it ran, both kept and read from its log.
+    monkeypatch.setattr(claude_codex, "PLATFORM", "linux")
+    for _ in range(2):
+        notes = {run.agent: run.note or "" for run in run_module.results(repo)}
+        assert (said in notes["claude"], said in notes["bot"]) == (platform == "win32", False)
+        for kept in (repo / ".gg-eval/results").glob("*.json"):
+            kept.unlink()
 
 
 def test_says_when_claude_code_is_signed_out(repo, clis):

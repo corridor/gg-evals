@@ -237,6 +237,11 @@ NO_MESSAGE = "A task failed without saying why."
 # Set in a task's store by gg-eval before it read each call's tokens, when the agent didn't report a turn's tokens.
 UNREPORTED = "gg-eval:tokens_unreported"
 
+NO_COMMANDS = (
+    "On Windows a Claude Code agent can't run commands, as Claude Code has no sandbox there to run them in, so its"
+    " score can be lower than on another system. In WSL2 it can."
+)
+
 CLIS_CANT_BE_THE_CUSTOMER = (
     "Claude Code and Codex can't play the customer: they take one message and give back text, and the customer needs"
     " a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
@@ -414,7 +419,7 @@ def run(
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
         if isinstance(agent, ClaudeCodeAgent):
-            claude_codex.check("claude", agent.model, repo)
+            claude_codex.check("claude", agent.model, repo, tools=True)
         if grader is None:
             grader = _own_grader(e, repo)
         elif own := claude_codex.own_model(grader):
@@ -448,6 +453,9 @@ def run(
                     "grader": grader,
                     "user_model": user_model,
                     "gg_eval": version("gg-eval"),
+                    # Whether it could, as the log can be read on another system.
+                    "agent_no_commands": isinstance(agent, ClaudeCodeAgent)
+                    and not claude_codex.agents_can_run_commands(),
                 },
                 # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
                 log_header_only=True,
@@ -820,13 +828,17 @@ def _result(
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
-        note=e.note,
+        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None))) or None,
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
         tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
         **_recorded(log),
     )
+
+
+def _had_no_commands(log: EvalLog) -> bool:
+    return (log.eval.metadata or {}).get("agent_no_commands") is True
 
 
 def _recorded(log: EvalLog) -> dict[str, str | None]:

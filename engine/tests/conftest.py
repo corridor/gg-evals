@@ -119,6 +119,10 @@ def clis(monkeypatch, no_real_clis, tmp_path_factory):
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         fake.port = server.server_address[1]
         fake.found = ["claude"]
+        # What Claude Code's sandbox needs on Linux. Only looked for, never started.
+        for name in ("bwrap", "socat"):
+            (fake.folder / name).write_text("#!/bin/sh\nexit 1\n")
+            (fake.folder / name).chmod(0o755)
         monkeypatch.setenv("PATH", os.pathsep.join([str(fake.folder), os.environ["PATH"]]))
         yield fake
         server.shutdown()

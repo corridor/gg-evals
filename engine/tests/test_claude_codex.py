@@ -107,18 +107,25 @@ def settings_of(run: dict) -> dict:
     return json.loads(run["args"][run["args"].index("--settings") + 1])
 
 
-def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis):
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis, monkeypatch, platform):
+    monkeypatch.setattr(claude_codex, "PLATFORM", platform)
     assert asked("What?\n& é", files={"CLAUDE.md": b"Be brief."}, tools=True).text == "A"
     [run] = clis.runs
     at = run["args"].index("--settings") + 1
     assert [*run["args"][:at], *run["args"][at + 1 :]] == [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", CLAUDE),
         *("--permission-mode", "acceptEdits", "--settings", "--setting-sources", "project", "--strict-mcp-config"),
-        *("--no-session-persistence", "--disallowedTools", "WebFetch,WebSearch"),
+        *("--no-session-persistence", "--disallowedTools"),
+        # Windows has no sandbox to run commands in.
+        "WebFetch,WebSearch,Bash,PowerShell,Monitor" if platform == "win32" else "WebFetch,WebSearch",
     ]
+    # Elsewhere nothing runs without it. On Windows this would keep Claude Code from starting.
+    assert settings_of(run)["sandbox"].get("failIfUnavailable") is (None if platform == "win32" else True)
     assert (run["prompt"], run["files"]) == ("What?\n& é", {"CLAUDE.md": "Be brief."})
     asked(tools=True, web=True)
-    assert clis.runs[1]["args"] == run["args"][:-2]
+    only_shell = ["--disallowedTools", "Bash,PowerShell,Monitor"] if platform == "win32" else []
+    assert clis.runs[1]["args"] == [*run["args"][:-2], *only_shell]
 
 
 def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch):
@@ -180,7 +187,9 @@ def test_codex_gets_its_arguments_and_the_prompt_on_stdin(clis):
     assert clis.runs[0]["prompt"] == "What?"
 
 
-def test_a_grader_gets_no_tools(clis):
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_a_grader_gets_no_tools(clis, monkeypatch, platform):
+    monkeypatch.setattr(claude_codex, "PLATFORM", platform)
     clis.found = ["claude", "codex"]
 
     async def graded() -> None:
@@ -190,7 +199,10 @@ def test_a_grader_gets_no_tools(clis):
     anyio.run(graded)
     claude, codex = (run["args"] for run in clis.runs)
     assert claude[-2:] == ["--tools", ""] and "--no-session-persistence" in claude
-    assert settings_of(clis.runs[0])["disableAllHooks"] is True
+    assert "--disallowedTools" not in claude
+    settings = settings_of(clis.runs[0])
+    # With no tools it has nothing to run in the sandbox, so it can do without.
+    assert settings["disableAllHooks"] is True and "failIfUnavailable" not in settings["sandbox"]
     assert codex == [
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "apps"),
@@ -373,6 +385,32 @@ def test_secrets_are_left_out_of_the_clis_own_words(clis, monkeypatch):
         clis, "told", lambda seen: {"out": f"1.0 {token}"} if seen["args"] == ["--version"] else told(seen)
     )
     assert claude_codex.look()["claude"]["version"] == "1.0 [CLAUDE_CODE_OAUTH_TOKEN]"
+
+
+def test_an_agent_isnt_started_on_linux_without_what_the_sandbox_needs(clis, monkeypatch, tmp_path):
+    kept = [f for f in os.environ["PATH"].split(os.pathsep) if not Path(f, "bwrap").exists() or Path(f) == clis.folder]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+    monkeypatch.setattr(claude_codex, "PLATFORM", "linux")
+    if sys.platform != "win32":
+        claude_codex.check("claude", CLAUDE, tmp_path, tools=True)
+    (clis.folder / "bwrap").unlink()
+    with pytest.raises(CliError, match="the packages bubblewrap and socat. Install them"):
+        claude_codex.check("claude", CLAUDE, tmp_path, tools=True)
+    # A grader runs no commands, and macOS has its own.
+    claude_codex.check("claude", CLAUDE, tmp_path)
+    monkeypatch.setattr(claude_codex, "PLATFORM", "darwin")
+    claude_codex.check("claude", CLAUDE, tmp_path, tools=True)
+
+
+def test_a_sandbox_that_doesnt_start_is_said_plainly(clis, monkeypatch):
+    said = "Error: sandbox required but unavailable: Ubuntu's AppArmor restriction stops bubblewrap here\n"
+    clis.answer = lambda spec: {"stderr": said, "code": 1}
+    for platform, packages in (("linux", True), ("darwin", False)):
+        monkeypatch.setattr(claude_codex, "PLATFORM", platform)
+        with pytest.raises(CliError, match="^Claude Code can't start the sandbox") as failed:
+            asked(tools=True)
+        assert str(failed.value).endswith("Ubuntu's AppArmor restriction stops bubblewrap here")
+        assert ("the packages bubblewrap and socat" in str(failed.value)) is packages
 
 
 def test_a_cli_that_ends_without_an_answer(clis):
