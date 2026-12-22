@@ -15,9 +15,11 @@ import anyio
 import psutil
 import pytest
 from inspect_ai.model import get_model
+from typer.testing import CliRunner
 
 from gg_eval import claude_codex, process_guard
 from gg_eval.claude_codex import CLIS, CliError, _claude_answer, _codex_answer, ask
+from gg_eval.cli import app
 
 
 def claude(usage: object) -> list[dict]:
@@ -172,7 +174,9 @@ def test_codex_gets_its_arguments_and_the_prompt_on_stdin(clis):
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write", "-"),
     ]
-    assert [run["args"] for run in clis.runs] == [["--search", *exec_], exec_]
+    # It would search the web otherwise.
+    quiet = [*exec_[:5], "-c", 'web_search="disabled"', *exec_[5:]]
+    assert [run["args"] for run in clis.runs] == [["--search", *exec_], quiet]
     assert clis.runs[0]["prompt"] == "What?"
 
 
@@ -187,7 +191,11 @@ def test_a_grader_gets_no_tools(clis):
     claude, codex = (run["args"] for run in clis.runs)
     assert claude[-2:] == ["--tools", ""] and "--no-session-persistence" in claude
     assert settings_of(clis.runs[0])["disableAllHooks"] is True
-    assert codex[codex.index("--sandbox") + 1] == "read-only" and "--ephemeral" in codex and "--search" not in codex
+    assert codex == [
+        *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
+        *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "apps"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only", "-"),
+    ]
 
 
 def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_path):
@@ -280,6 +288,34 @@ def test_a_cli_in_the_repository_is_not_used_or_passed_on(clis, monkeypatch, tmp
     assert str(theirs) not in clis.runs[0]["env"]["PATH"].split(os.pathsep)
 
 
+@pytest.mark.parametrize("folder", ["node_modules/.bin", "tools"])
+@pytest.mark.parametrize("command", ["status", "run", "suggest"])
+def test_no_command_starts_a_cli_of_the_repository(clis, monkeypatch, tmp_path, command, folder):
+    # In a folder of a larger repository, whose own programs are on PATH.
+    repo = tmp_path / "packages" / "a"
+    repo.mkdir(parents=True)
+    (tmp_path / ".git").mkdir()
+    # Itself a repository in the larger one, as a submodule is.
+    (repo.parent / ".git").write_text("gitdir: ../.git/modules/packages\n")
+    (repo / "CLAUDE.md").write_text("Be brief.")
+    (repo / "gg-eval.yaml").write_text("agents:\n  - {name: claude, type: claude-code, model: sonnet}\n")
+    shutil.copytree(clis.folder, tmp_path / folder)
+    path = os.environ["PATH"].split(os.pathsep)[1:]
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / folder), *path]))
+    started = []
+    told = clis.told
+    monkeypatch.setattr(clis, "told", lambda seen: started.append(seen["args"]) or told(seen))
+    args = {"status": [], "run": ["simpleqa_verified", "--agent", "claude"], "suggest": ["claude"]}[command]
+    # `status` isn't told which repository it is for, only started in it.
+    if command == "status":
+        monkeypatch.chdir(repo)
+    else:
+        args += ["--repo", str(repo)]
+    result = CliRunner().invoke(app, [command, *args])
+    assert ("Claude Code: not found" if command == "status" else "can't find Claude Code") in result.output
+    assert started == []
+
+
 def test_a_cli_of_a_nodejs_project_is_not_used(clis, monkeypatch, tmp_path):
     # Also before a repository is known, as for `status`.
     theirs = tmp_path / "node_modules" / ".bin"
@@ -290,8 +326,13 @@ def test_a_cli_of_a_nodejs_project_is_not_used(clis, monkeypatch, tmp_path):
 
 
 def test_a_repository_that_holds_the_home_folder_doesnt_hide_the_clis(clis, monkeypatch):
+    (clis.folder / ".git").mkdir()
     monkeypatch.setattr(Path, "home", lambda: clis.folder / "home")
     claude_codex.for_agents_of(clis.folder)
+    assert claude_codex._find(CLIS["claude"])
+    # Nor when gg-eval is only in it.
+    monkeypatch.setattr(claude_codex, "_repo", None)
+    monkeypatch.chdir(clis.folder)
     assert claude_codex._find(CLIS["claude"])
 
 

@@ -241,8 +241,8 @@ async def ask(
     web: bool = False,
     keep_steps: Callable[[dict], None] | None = None,
 ) -> Answer:
-    """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder, and
-    with `web` search the web too. Without, it only reads the prompt and answers.
+    """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder.
+    Without, it reads the prompt and answers. `web` lets it search the web too.
 
     With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
@@ -341,8 +341,12 @@ def _as_in_a_rule(path: str) -> str:
 
 def _codex_args(model: str, tools: bool, web: bool) -> list[str]:
     return [
-        *(("--search",) if tools and web else ()),
+        *(("--search",) if web else ()),
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
+        # Codex searches the web by default, in a copy of it that OpenAI keeps.
+        *(() if web else ("-c", 'web_search="disabled"')),
+        # Its commands, which can read any file even when they can't write, and the user's connected apps.
+        *(() if tools else ("--disable", "shell_tool", "--disable", "apps")),
         # Nobody is there to approve anything, so what the sandbox doesn't allow fails.
         *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only", "-"),
     ]
@@ -486,13 +490,25 @@ def environment(cli: Cli) -> dict[str, str]:
 
 
 _repo: Path | None = None
-"""The repository whose agents gg-eval runs, once it is known."""
+"""The folder whose agents gg-eval runs, or None when it wasn't given one."""
 
 
 def for_agents_of(repo: Path) -> None:
     """Keeps programs in this repository, which can be anyone's, from being taken for the user's own CLIs."""
     global _repo
     _repo = repo.resolve()
+
+
+def _untrusted() -> list[Path]:
+    """The folder that gg-eval was given, or else is in, and every repository around it, as one can be in another."""
+    try:
+        here, home = _repo or Path.cwd().resolve(), Path.home().resolve()
+    except (OSError, RuntimeError):
+        return []
+    # A file in a submodule or a worktree.
+    around = {above for above in (here, *here.parents) if (above / ".git").exists()}
+    # A repository that holds the home folder holds the user's own programs too, and so can a folder that isn't one.
+    return [folder for folder in {_repo, *around} if folder and not home.is_relative_to(folder)]
 
 
 def _folders() -> list[str]:
@@ -503,18 +519,17 @@ def _folders() -> list[str]:
     """
     own = Path(sys.executable).parent if sys.prefix != sys.base_prefix else None
     folders = os.environ.get("PATH", "").split(os.pathsep)
-    return [f for f in folders if os.path.isabs(f) and Path(f) != own and not _of_a_project(Path(f))]
+    untrusted = _untrusted()
+    return [f for f in folders if os.path.isabs(f) and Path(f) != own and not _of_a_project(Path(f), untrusted)]
 
 
-def _of_a_project(folder: Path) -> bool:
+def _of_a_project(folder: Path, untrusted: list[Path]) -> bool:
     if folder.parts[-2:] == ("node_modules", ".bin"):
         return True
-    # A repository that holds the home folder holds the user's own programs too.
-    if _repo is None or Path.home().resolve().is_relative_to(_repo):
-        return False
     try:
-        # Where it leads, and where it is: a link in the repository can lead out of it.
-        return folder.resolve().is_relative_to(_repo) or any(above.resolve() == _repo for above in folder.parents)
+        # Where it leads, and where it is: a link in a repository can lead out of it.
+        places = {folder.resolve(), *folder.resolve().parents, *(above.resolve() for above in folder.parents)}
+        return not places.isdisjoint(untrusted)
     except (OSError, RuntimeError):
         return True
 
