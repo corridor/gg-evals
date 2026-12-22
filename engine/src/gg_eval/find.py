@@ -440,7 +440,8 @@ def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
     """
     above = {repo: rules_above(repo)}
     for folder, subfolders, files in _walk(repo, repo, skipped):
-        rules = rules_in(folder, above.pop(folder))
+        # Windows can have two folders here whose names differ only in case, which are one path to Python.
+        rules = rules_in(folder, above.pop(folder, None))
         subfolders[:] = sorted(
             name
             for name in subfolders
