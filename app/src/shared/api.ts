@@ -71,6 +71,30 @@ export interface FindResult {
   problems: string[];
   /** Folders and files the engine couldn't read, relative to the repository. */
   skipped: string[];
+  /** How to add an agent that isn't among these. Null from an engine that doesn't say. */
+  help: AgentHelp | null;
+}
+
+export interface AgentHelp {
+  /** For any coding agent, to find the repository's agent and add it. */
+  prompt: string;
+  /** A short gg-eval.yaml. */
+  example: string;
+}
+
+/** What the person's Claude Code proposes to add, after it looked for an agent. Nothing is saved yet. */
+export interface Proposal {
+  /** What saves exactly this. Null when there is no agent. */
+  id: string | null;
+  /** How it knows, or why there is no agent here. */
+  reason: string;
+  agents: FoundAgent[];
+  /** What it adds to gg-eval.yaml. */
+  addition: string;
+  /** The new Python file they need, whole, or null. */
+  file: { path: string; text: string } | null;
+  /** Whether there was too much code for it to be given all of it. */
+  leftOut: boolean;
 }
 
 export interface Suggestion {
@@ -256,6 +280,11 @@ export interface GgEvalApi {
   chooseRepo(): Promise<string | null>;
   find(repo: string): Promise<Outcome<FindResult>>;
   add(repo: string, names: string[]): Promise<Outcome<null>>;
+  /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
+  propose(repo: string): Promise<Outcome<Proposal>>;
+  cancelPropose(): Promise<void>;
+  /** Saves the proposal with this id, just as it was shown. */
+  accept(repo: string, id: string): Promise<Outcome<null>>;
   suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
   /**
    * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
@@ -295,6 +324,7 @@ export interface GgEvalApi {
 }
 
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';
+export const AGENTS_FILE_URL = 'https://github.com/corridor/gg-evals#gg-evalyaml';
 export const DEFAULT_TASKS = 5;
 /** Fewer graded tasks than this is only a first look. */
 export const FIRST_LOOK = 20;

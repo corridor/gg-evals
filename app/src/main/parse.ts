@@ -1,10 +1,12 @@
 import {
+  type AgentHelp,
   type CatalogEntry,
   type CliStatus,
   type FindResult,
   type FoundAgent,
   type LogText,
   type OutOfReach,
+  type Proposal,
   type PublishedScore,
   type RunResult,
   type RunTranscript,
@@ -183,6 +185,36 @@ export function parseFind(doc: unknown): FindResult {
     problems: textsOrNone(o.problems, 'problems'),
     // Missing from an older engine, but never null.
     skipped: o.skipped === undefined ? [] : list(text)(o.skipped, 'skipped'),
+    help: optional(agentHelp)(o.help, 'help'),
+  };
+}
+
+function agentHelp(v: unknown, at: string): AgentHelp {
+  const o = object(v, at);
+  return {
+    prompt: shortText(10_000)(o.prompt, `${at}.prompt`),
+    example: shortText(2000)(o.example, `${at}.example`),
+  };
+}
+
+function newFile(v: unknown, at: string): NonNullable<Proposal['file']> {
+  const o = object(v, at);
+  return {
+    path: shortText(200)(o.path, `${at}.path`),
+    text: shortText(20_001)(o.text, `${at}.text`),
+  };
+}
+
+export function parsePropose(doc: unknown): Proposal {
+  const o = object(doc, 'propose');
+  if (typeof o.left_out !== 'boolean') fail('left_out', 'true or false');
+  return {
+    id: optional(shortText(64))(o.id, 'id'),
+    reason: shortText(400)(o.reason, 'reason'),
+    agents: list(foundAgent)(o.agents, 'agents'),
+    addition: text(o.addition, 'addition'),
+    file: optional(newFile)(o.file, 'file'),
+    leftOut: o.left_out,
   };
 }
 

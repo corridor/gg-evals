@@ -18,6 +18,8 @@
 // FAKE_CLIS: which of Claude Code and Codex are installed: none, claude, codex, or both (default). With -out, such as
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
+// FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1: run as if OPENAI_API_KEY were set, so an OpenAI grader can be used
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -850,6 +852,43 @@ function clis() {
   };
 }
 
+const HELP = {
+  prompt: 'Find the AI agent in this repository and set it up for gg-eval.\n',
+  example:
+    'agents:\n  - name: support\n    type: python\n' +
+    '    entry: support.agent:answer # a function that takes the question and returns the answer\n',
+};
+const PROPOSAL = {
+  id: 'ab'.repeat(32),
+  reason:
+    'SupportBot in support/bot.py sends what a customer asks to a model, with tools to look up orders.',
+  agents: [
+    { name: 'support', type: 'python', about: "Answers customers' questions about their orders." },
+  ],
+  addition:
+    'agents:\n  - name: support\n' +
+    "    about: Answers customers' questions about their orders.\n" +
+    '    type: python\n    entry: gg_eval_agent:answer\n',
+  file: {
+    path: 'gg_eval_agent.py',
+    text:
+      'import os\n\nfrom support.bot import SupportBot\nfrom support.orders import Orders\n\n\n' +
+      'def answer(question: str) -> str:\n' +
+      '    orders = Orders(os.environ["ORDERS_URL"])\n' +
+      '    return SupportBot(orders).reply(question)\n',
+  },
+  left_out: false,
+};
+const NO_AGENT = {
+  id: null,
+  reason:
+    "It's a Mac app written in Swift that draws on the screen, and nothing in it calls a language model.",
+  agents: [],
+  addition: '',
+  file: null,
+  left_out: false,
+};
+
 async function answer() {
   switch (command) {
     case 'status':
@@ -858,7 +897,12 @@ async function answer() {
       return print(old ? oldCatalog() : catalog);
     case 'find': {
       const names = new Set(state().saved);
+      if (env.FAKE_AGENTS === 'none') {
+        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
+      }
       return print({
+        help: HELP,
         // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
         listed: found
           .filter((a) => names.has(a.name))
@@ -883,6 +927,22 @@ async function answer() {
     }
     case 'results':
       return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
+    case 'propose':
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      if (env.FAKE_PROPOSAL === 'fail') {
+        process.stderr.write("Claude Code: You've hit your usage limit. It resets at 3pm.\n");
+        process.exit(1);
+      }
+      return print(env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL);
+    case 'accept': {
+      if (positional[0] !== PROPOSAL.id) {
+        process.stderr.write("That proposal isn't here any more. Ask Claude Code to look again.\n");
+        process.exit(1);
+      }
+      const s = state();
+      keep({ ...s, saved: [...new Set([...s.saved, 'support'])] });
+      return;
+    }
     case 'suggest':
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '../shared/api';
-import { Looking } from './AgentSetup';
+import { AddHelp, MissingAgent } from './AddHelp';
+import { Looking, NoAgents } from './AgentSetup';
 import { kindName } from './evals';
 import { folderName, percent, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
@@ -175,15 +176,14 @@ export function AgentsView(props: Props) {
 
           {all.length === 0 && (
             <div className="sheet empty">
-              <h2>No agents found that gg-eval can run</h2>
-              <p>
-                gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to
-                gg-eval.yaml yourself, then find again.
-              </p>
+              <AddHelp repo={repo} help={result.help} onChoose={props.onChoose}>
+                <NoAgents name={folderName(repo)} />
+              </AddHelp>
             </div>
           )}
 
           <OutOfReach result={result} />
+          {all.length > 0 && <MissingAgent repo={repo} help={result.help} />}
         </>
       )}
     </section>

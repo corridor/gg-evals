@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import type { FindResult, Outcome } from '../shared/api';
+import { AddHelp, MissingAgent } from './AddHelp';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
 import { Failure } from './ui';
@@ -35,6 +36,20 @@ export function Looking({
     };
   }, [afterMs]);
   return long ? 'Still looking. A big folder can take a few minutes.' : children;
+}
+
+/** What it means that no agents were found. */
+export function NoAgents({ name }: { name: string }) {
+  return (
+    <>
+      <h2>No agents found in {name}</h2>
+      <p>
+        An eval asks an AI agent questions and grades its answers, so a project with no agent in it
+        has nothing to evaluate. gg-eval finds LangGraph, Deep Agents and Claude Code agents by
+        itself. You can add any other agent that a Python function can call.
+      </p>
+    </>
+  );
 }
 
 /** What has to happen before an eval can run: a folder, then an agent saved from it. One step at a time, in place. */
@@ -102,22 +117,24 @@ export function AgentSetup(props: Props) {
   if (found.value.found.length === 0) {
     return (
       <div className="setup">
-        <h2>No agents found in {folderName(repo)}</h2>
-        <p>
-          gg-eval finds LangGraph, Deep Agents and Claude Code agents so far. Add others to
-          gg-eval.yaml yourself, then look again.
-        </p>
-        <div className="setup-actions">
-          <button type="button" className="go" onClick={onFindAgain}>
-            Look again
-          </button>
-          <button type="button" className="pill" onClick={props.onAgents}>
-            What it looked at
-          </button>
-          <button type="button" className="pill" onClick={onChoose}>
-            Choose another folder…
-          </button>
-        </div>
+        <AddHelp
+          repo={repo}
+          help={found.value.help}
+          others={found.value.listed.length > 0}
+          onChoose={onChoose}
+          more={
+            <>
+              <button type="button" className="text-button" onClick={onFindAgain}>
+                Look again
+              </button>
+              <button type="button" className="text-button" onClick={props.onAgents}>
+                What it looked at
+              </button>
+            </>
+          }
+        >
+          <NoAgents name={folderName(repo)} />
+        </AddHelp>
       </div>
     );
   }
@@ -169,6 +186,7 @@ function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo:
           </button>
         </div>
       )}
+      <MissingAgent repo={repo} help={result.help} />
     </div>
   );
 }

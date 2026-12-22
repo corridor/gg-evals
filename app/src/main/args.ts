@@ -28,6 +28,13 @@ export function shareOptions(value: unknown): ShareOptions {
   return { repository: o.repository };
 }
 
+/** A proposal's id, as the engine made it. */
+export function proposalId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value))
+    throw new InvalidArgument('That is not a proposal the engine made.');
+  return value;
+}
+
 const MAX_NAME = 200;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -155,6 +162,13 @@ export const engineArgs = {
     `--repo=${absolutePath(repo)}`,
     '--',
     ...plainNames(names, 'agent'),
+  ],
+  propose: (repo: string): string[] => ['propose', `--repo=${absolutePath(repo)}`, '--json'],
+  accept: (repo: string, id: unknown): string[] => [
+    'accept',
+    `--repo=${absolutePath(repo)}`,
+    '--',
+    proposalId(id),
   ],
   suggest: (repo: string, agent: unknown, again: unknown): string[] => [
     'suggest',

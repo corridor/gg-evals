@@ -318,6 +318,26 @@ describe('ipc', () => {
     expect((await back).ok).toBe(true);
   });
 
+  it('stops Claude Code looking for an agent, and nothing else', async () => {
+    const looking = invoke(CHANNELS.propose, repo);
+    const suggesting = invoke(CHANNELS.suggest, repo, 'research', false);
+    await new Promise((r) => setTimeout(r, 200));
+    await invoke(CHANNELS.cancelPropose);
+    expect(await looking).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect((await suggesting).ok).toBe(true);
+  });
+
+  it('saves only a proposal with an id the engine could have made', async () => {
+    env = { FAKE_ENGINE_LOG: log };
+    const found = await invoke(CHANNELS.propose, repo);
+    if (!found.ok) throw new Error(found.error);
+    const { id } = found.value as { id: string };
+    expect(await invoke(CHANNELS.accept, repo, id)).toMatchObject({ ok: true });
+    expect(await invoke(CHANNELS.accept, repo, '--help')).toMatchObject({ reason: 'invalid' });
+    expect(await invoke(CHANNELS.accept, '/etc', id)).toMatchObject({ reason: 'invalid' });
+    expect(starts().map((argv) => argv[0])).toEqual(['propose', 'accept']);
+  });
+
   it('gives looking for agents 5 minutes, and then says what to do', async () => {
     // The first call after launch gets longer.
     env = {};

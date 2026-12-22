@@ -46,7 +46,7 @@ export function LinkButton({ href, children }: { href: string; children: ReactNo
   );
 }
 
-export function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -61,7 +61,7 @@ export function CopyButton({ text }: { text: string }) {
         });
       }}
     >
-      {copied ? 'Copied' : 'Copy'}
+      {copied ? 'Copied' : label}
     </button>
   );
 }

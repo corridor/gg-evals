@@ -1,0 +1,67 @@
+/* How to add an agent that wasn't found, and what Claude Code proposes. */
+
+.add-help > p,
+.add-by-hand p {
+  max-width: 560px;
+  margin-bottom: 16px;
+  color: var(--ink-2);
+}
+
+.setup .add-help > p:not(.add-note) {
+  font-size: 16px;
+}
+
+.add-help h3 {
+  margin: 20px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.add-help > .add-note {
+  margin: 12px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.add-help .code {
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--sunken);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.add-by-hand {
+  margin-top: 14px;
+}
+
+.add-by-hand .code {
+  margin-bottom: 12px;
+}
+
+.add-help .indeterminate + .setup-actions,
+.add-help .add-note + .setup-actions {
+  margin-top: 18px;
+}
+
+.add-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 28px;
+}
+
+.add-dismiss {
+  display: block;
+  margin: 8px 0 18px;
+}
+
+.disclosure > .add-help {
+  margin-top: 14px;
+}

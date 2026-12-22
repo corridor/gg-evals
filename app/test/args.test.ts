@@ -35,6 +35,11 @@ describe('engineArgs', () => {
       'research',
     ]);
     expect(engineArgs.suggest(repo, 'research', true)).toContain('--again');
+    expect(engineArgs.propose(repo)).toEqual(['propose', `--repo=${repo}`, '--json']);
+    const id = 'ab'.repeat(32);
+    expect(engineArgs.accept(repo, id)).toEqual(['accept', `--repo=${repo}`, '--', id]);
+    for (const bad of ['', 'x', '--repo=/etc', id.toUpperCase(), `${id}a`, null])
+      expect(() => engineArgs.accept(repo, bad)).toThrow(/not a proposal/);
   });
 
   it('runs a number of tasks or all of them', () => {

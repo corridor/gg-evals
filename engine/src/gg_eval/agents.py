@@ -267,15 +267,22 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
     home = repo / agent.folder
     if agent.python:
         return str(home / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
+    if own := nearest_python(home, repo):
+        return str(own)
+    if found := shutil.which("python3") or shutil.which("python"):
+        return found
+    raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
+
+
+def nearest_python(home: Path, repo: Path) -> Path | None:
+    """The interpreter of the nearest .venv, from a folder up to the top of its repository."""
     for folder in (home, *home.parents):
         if not folder.is_relative_to(repo):
             break
         for path in (folder / ".venv/bin/python", folder / ".venv/Scripts/python.exe"):
             if path.exists():
-                return str(path)
-    if found := shutil.which("python3") or shutil.which("python"):
-        return found
-    raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
+                return path
+    return None
 
 
 def reported_usage(tokens: dict[str, int] | None) -> ModelUsage | None:
