@@ -46,7 +46,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-const { ENGINE_TOO_OLD, killAll, MAX_ENGINES, registerIpc, runGoing, stopAll, stopRun } =
+const { ENGINE_TOO_OLD, FIND, killAll, MAX_ENGINES, registerIpc, runGoing, stopAll, stopRun } =
   await import('../src/main/ipc');
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
@@ -306,6 +306,35 @@ describe('ipc', () => {
     expect(back).not.toBe(left);
     expect(await left).toMatchObject({ ok: false, reason: 'cancelled' });
     expect((await back).ok).toBe(true);
+  });
+
+  it('gives looking for agents 5 minutes, and then says what to do', async () => {
+    // The first call after launch gets longer.
+    env = {};
+    await invoke(CHANNELS.status);
+    env = { FAKE_ENGINE_MODE: 'hang' };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let answer: Outcome<unknown> | null = null;
+      const finding = invoke(CHANNELS.find, repo).then((outcome) => {
+        answer = outcome;
+      });
+      await vi.advanceTimersByTimeAsync(FIND - 1000);
+      expect(answer).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      // The engine may take the ask to stop, or be killed when that has had its time.
+      await vi.advanceTimersByTimeAsync(5000);
+      await finding;
+      expect(answer).toEqual({
+        ok: false,
+        reason: 'engine',
+        error:
+          "The engine didn't answer within 5 minutes, so gg-eval stopped it. " +
+          'Choose the folder your agents are in, rather than one that holds much more.',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes on what the window reports only when it has the right shape and a folder it chose', () => {

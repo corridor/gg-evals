@@ -16,6 +16,8 @@ dependencies = [
     # BSD-3-Clause. BFCL's MathAPI backend, which its multi-turn tasks use, imports it.
     "mpmath>=1.3.0",
     "openai>=2.0",
+    # MPL-2.0, used as it is. Reads .gitignore patterns.
+    "pathspec>=1.0",
     "pydantic>=2.12",
     "python-dotenv>=1.0",
     "pyyaml>=6.0.3",

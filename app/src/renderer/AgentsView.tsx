@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '../shared/api';
+import { Looking } from './AgentSetup';
 import { kindName } from './evals';
 import { folderName, percent, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
@@ -103,7 +104,11 @@ export function AgentsView(props: Props) {
           Find again
         </button>
       </header>
-      {finding && <Loading>Looking through the repository…</Loading>}
+      {finding && (
+        <Loading>
+          <Looking key={repo}>Looking through the repository…</Looking>
+        </Loading>
+      )}
       {!finding && found && !found.ok && <Failure outcome={found} />}
       {addError && !addError.ok && <Failure outcome={addError} />}
 

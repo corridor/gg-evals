@@ -27,6 +27,7 @@ from gg_eval.agents import (
     load_agents,
     parse_agents,
 )
+from gg_eval.ignored import ignores, rules_above, rules_in
 
 # Other people's code, and tests, whose graphs aren't agents anyone wants scored. Virtual environments and folders
 # that start with a dot are skipped too.
@@ -434,9 +435,13 @@ def add_agents(repo: Path, names: list[str]) -> None:
 def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
     """Every langgraph.json and Python file that could belong to the repository's own agents.
 
-    A folder that can't be read is added to `skipped`, and the rest is still looked through.
+    A folder that can't be read is added to `skipped`, and the rest is still looked through. What a repository's
+    .gitignore files leave out is passed over.
     """
+    above = {repo: rules_above(repo)}
     for folder, subfolders, files in _walk(repo, repo, skipped):
+        # Windows can have two folders here whose names differ only in case, which are one path to Python.
+        rules = rules_in(folder, above.pop(folder, None))
         subfolders[:] = sorted(
             name
             for name in subfolders
@@ -445,10 +450,13 @@ def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
             and not os.path.exists(folder / name / "pyvenv.cfg")
             # Windows has links to folders that aren't called links, and may lead out of the repository.
             and not os.path.isjunction(folder / name)
+            and not ignores(rules, folder / name, True)
         )
+        above |= {folder / name: rules for name in subfolders}
         for name in sorted(files):
             if name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name)):
-                yield folder / name
+                if not ignores(rules, folder / name, False):
+                    yield folder / name
 
 
 def _walk(top: Path, repo: Path, skipped: list[str]) -> Iterator[tuple[Path, list[str], list[str]]]:
