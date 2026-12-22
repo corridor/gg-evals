@@ -119,6 +119,16 @@ def _codex(answer: str) -> list[dict]:
 
 
 @pytest.fixture(autouse=True)
+def own_environment():
+    """What a command takes from a .env is gone after its test."""
+    kept = dict(os.environ)
+    yield
+    for name in set(os.environ) - set(kept):
+        del os.environ[name]
+    os.environ.update(kept)
+
+
+@pytest.fixture(autouse=True)
 def no_real_clis(monkeypatch):
     """No test may start the real ones, which would spend the user's subscription."""
     monkeypatch.setattr("gg_eval.claude_codex._repo", None)

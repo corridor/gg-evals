@@ -14,6 +14,7 @@ import typer
 from pydantic import ValidationError
 
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
     from gg_eval.run import Result
@@ -37,6 +38,8 @@ def main(
     ] = False,
 ) -> None:
     """Run public evals on your own agents."""
+    # Before any command looks at what is set.
+    take_api_keys()
 
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]

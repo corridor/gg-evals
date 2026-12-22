@@ -37,7 +37,7 @@ Evals run exactly as published: only the agent changes. Anything that still diff
 
 Grading and Claude Code agents need a model. gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and on the subscription you're signed in to, without passing it your API keys. The app says when a run needs one that isn't installed or signed in.
 
-The τ²-bench evals and BFCL multi-turn check the work themselves and need neither. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
+The τ²-bench evals and BFCL multi-turn check the work themselves and need neither. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
 
 ## Costs and privacy
 

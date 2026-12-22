@@ -22,11 +22,16 @@ from typing import ClassVar
 
 import anyio
 from anyio.abc import ByteReceiveStream, Process
+from inspect_ai._util import dotenv as inspect_dotenv
 from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput, ModelUsage, modelapi
 from inspect_ai.tool import ToolChoice, ToolInfo
 
 from gg_eval.agent_steps import Paths, Steps, count
 from gg_eval.process_guard import delete
+
+# Inspect would load the nearest .env whole as an eval starts, and in VS Code over what is set. This is where it looks
+# for one. See dotenv_keys.py for what gg-eval takes from it.
+setattr(inspect_dotenv, "find_dotenv", lambda *_, **__: "")  # noqa: B010
 
 GUARD = Path(__file__).with_name("process_guard.py")
 RUN_TIMEOUT_S = 600
