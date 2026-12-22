@@ -400,6 +400,7 @@ def run(
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    claude_codex.for_agents_of(repo)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:

@@ -306,7 +306,13 @@ class ClaudeCodeAgent(BaseModel):
 
         async def ask(question: str) -> Answer:
             return await claude_codex.ask(
-                question, cli="claude", model=self.model, files=files, web=self.web, keep_steps=keep_steps
+                question,
+                cli="claude",
+                model=self.model,
+                files=files,
+                tools=True,
+                web=self.web,
+                keep_steps=keep_steps,
             )
 
         return ask

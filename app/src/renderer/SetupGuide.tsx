@@ -109,6 +109,13 @@ export function SetupGuide({ status, checking, onCheck, onPoll, onHide, need = [
                 </span>
               ))}{' '}
               in a terminal and sign in there.
+              {need.length === 0 &&
+                missing.map((c) => (
+                  <span key={c}>
+                    {' '}
+                    Or <LinkButton href={INSTALL_URLS[c]}>get {cliNames([c])}</LinkButton> instead.
+                  </span>
+                ))}
             </>
           ) : (
             'Open it once in a terminal and sign in there.'

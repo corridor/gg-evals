@@ -94,6 +94,7 @@ def _codex(answer: str) -> list[dict]:
 @pytest.fixture(autouse=True)
 def no_real_clis(monkeypatch):
     """No test may start the real ones, which would spend the user's subscription."""
+    monkeypatch.setattr("gg_eval.claude_codex._repo", None)
     names = [name + ending for name in TITLES for ending in ("", ".exe", ".cmd", ".bat")]
     folders = os.environ["PATH"].split(os.pathsep)
     kept = [folder for folder in folders if not any(os.path.exists(os.path.join(folder, name)) for name in names)]

@@ -69,6 +69,8 @@ def test_claude_code_agent_gets_its_own_files(repo, clis):
     graded = [r for r in clis.runs if grading(r)]
     assert [r["files"] for r in asked] == [{"CLAUDE.md": "Be brief."}] * 3
     assert [r["files"] for r in graded] == [{}] * 3
+    # The agent works with its tools, and the grader only reads.
+    assert ["--tools" in r["args"] for r in [*asked, *graded]] == [False] * 3 + [True] * 3
     assert len({r["folder"] for r in clis.runs}) == 6
 
 

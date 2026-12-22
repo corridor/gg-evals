@@ -3,6 +3,8 @@
 import json
 import math
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,8 +14,9 @@ from pathlib import Path
 import anyio
 import psutil
 import pytest
+from inspect_ai.model import get_model
 
-from gg_eval import claude_codex
+from gg_eval import claude_codex, process_guard
 from gg_eval.claude_codex import CLIS, CliError, _claude_answer, _codex_answer, ask
 
 
@@ -98,33 +101,93 @@ def nothing_is_left():
     assert left_in_temp() <= before
 
 
-def test_claude_code_gets_its_arguments_and_the_prompt_on_stdin(clis):
-    assert asked("What?\n& é", files={"CLAUDE.md": b"Be brief."}).text == "A"
+def settings_of(run: dict) -> dict:
+    return json.loads(run["args"][run["args"].index("--settings") + 1])
+
+
+def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis):
+    assert asked("What?\n& é", files={"CLAUDE.md": b"Be brief."}, tools=True).text == "A"
     [run] = clis.runs
-    settings = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
     at = run["args"].index("--settings") + 1
-    assert json.loads(run["args"][at]) == settings
     assert [*run["args"][:at], *run["args"][at + 1 :]] == [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", CLAUDE),
         *("--permission-mode", "acceptEdits", "--settings", "--setting-sources", "project", "--strict-mcp-config"),
-        *("--disallowedTools", "WebFetch,WebSearch"),
+        *("--no-session-persistence", "--disallowedTools", "WebFetch,WebSearch"),
     ]
     assert (run["prompt"], run["files"]) == ("What?\n& é", {"CLAUDE.md": "Be brief."})
-    asked(web=True)
+    asked(tools=True, web=True)
     assert clis.runs[1]["args"] == run["args"][:-2]
+
+
+def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    asked(tools=True)
+    settings = settings_of(clis.runs[0])
+    assert settings["disableAllHooks"] is True
+    sandbox = settings["sandbox"]
+    assert sandbox["enabled"] is True and sandbox["autoAllowBashIfSandboxed"] is True
+    assert sandbox["allowUnsandboxedCommands"] is False
+    folders = [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".azure", ".kube", ".docker"]
+    folders += [".claude", ".codex"]
+    files = [".netrc", ".npmrc", ".pypirc", ".git-credentials", ".claude.json"]
+    # By the commands it runs, and by its own tools.
+    assert sandbox["filesystem"]["denyRead"] == [f"~/{name}" for name in [*folders, *files]]
+    assert settings["permissions"]["deny"] == [
+        *(f"Read(~/{name}/**)" for name in folders),
+        *(f"Read(~/{name})" for name in files),
+    ]
+    # Which sets up the shell of each command.
+    assert sandbox["filesystem"]["allowRead"] == ["~/.claude/shell-snapshots"]
+    assert sandbox["credentials"] == {"envVars": [{"name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny"}]}
+
+
+def test_claude_codes_agent_is_kept_from_credentials_kept_elsewhere(clis, monkeypatch, tmp_path):
+    # With characters that a shell on Windows would act on.
+    claude, codex = tmp_path / "a & b %PATH% !x! ^", tmp_path / "codex"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    asked(tools=True)
+    settings = settings_of(clis.runs[0])
+    filesystem = settings["sandbox"]["filesystem"]
+    assert {str(claude), str(codex), "~/.claude", "~/.codex"} <= set(filesystem["denyRead"])
+    assert filesystem["allowRead"] == [f"{claude}/shell-snapshots"]
+    # From the top of the disk, which these rules have as //, with a drive as /c.
+    top = f"//{codex.drive[0].lower()}" if codex.drive else "/"
+    for folder in (claude, codex):
+        assert f"Read({top}{folder.as_posix().removeprefix(folder.drive)}/**)" in settings["permissions"]["deny"]
+
+
+def test_a_windows_path_in_a_permission_rule(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert claude_codex._as_in_a_rule("C:\\Users\\Jane Doe\\.claude\\") == "//c/Users/Jane Doe/.claude"
 
 
 def test_codex_gets_its_arguments_and_the_prompt_on_stdin(clis):
     clis.found = ["codex"]
-    answer = asked("What?", cli="codex", model="gpt-6.1-terra", web=True)
+    answer = asked("What?", cli="codex", model="gpt-6.1-terra", tools=True, web=True)
     assert answer.text == "A" and answer.usage is not None and answer.usage.total_tokens == 15
-    asked(cli="codex", model="gpt-6.1-terra")
+    asked(cli="codex", model="gpt-6.1-terra", tools=True)
     exec_ = [
-        *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "-c", 'approval_policy="never"'),
-        *("-m", "gpt-6.1-terra", "--sandbox", "workspace-write", "-"),
+        *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write", "-"),
     ]
     assert [run["args"] for run in clis.runs] == [["--search", *exec_], exec_]
     assert clis.runs[0]["prompt"] == "What?"
+
+
+def test_a_grader_gets_no_tools(clis):
+    clis.found = ["claude", "codex"]
+
+    async def graded() -> None:
+        for name in ("claude-code/claude-sonnet-5-5", "codex/gpt-6.1-terra"):
+            assert (await get_model(name).generate("Q")).completion == "A"
+
+    anyio.run(graded)
+    claude, codex = (run["args"] for run in clis.runs)
+    assert claude[-2:] == ["--tools", ""] and "--no-session-persistence" in claude
+    assert settings_of(clis.runs[0])["disableAllHooks"] is True
+    assert codex[codex.index("--sandbox") + 1] == "read-only" and "--ephemeral" in codex and "--search" not in codex
 
 
 def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_path):
@@ -132,13 +195,14 @@ def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_pat
     kept_out = [
         *("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
         *("CODEX_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_SECRET_ACCESS_KEY"),
-        *("CLAUDECODE", "NODE_OPTIONS", "GITHUB_TOKEN", "MADE_UP"),
+        *("CLAUDECODE", "NODE_OPTIONS", "GITHUB_TOKEN", "MADE_UP", "LC_API_KEY"),
     ]
-    passed_on = ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "LC_ALL"]
+    passed_on = ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "LC_ALL", "LC_TIME"]
     own = {"claude": ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"], "codex": ["CODEX_HOME"]}
     for name in [*kept_out, *passed_on, *own["claude"], *own["codex"]]:
         monkeypatch.setenv(name, "made-up")
     monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("LC_TIME", "C")
     monkeypatch.setenv("PATH", os.pathsep.join([os.environ["PATH"], "relative", str(Path(sys.executable).parent)]))
     asked()
     asked(cli="codex", model="gpt-6.1-terra")
@@ -146,7 +210,7 @@ def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_pat
         env = run["env"]
         assert {*passed_on, *own[run["cli"]], "PATH"} <= set(env)
         assert not set(env) & {*kept_out, *own[other], "VIRTUAL_ENV"}
-        allowed = claude_codex.PASSED_ON | CLIS[run["cli"]].passed_on | {"LC_ALL"}
+        allowed = claude_codex.PASSED_ON | CLIS[run["cli"]].passed_on
         if sys.platform == "win32":
             # And what cmd.exe sets by itself.
             allowed |= claude_codex.PASSED_ON_WINDOWS | {"PROMPT"}
@@ -193,6 +257,44 @@ def test_a_cli_in_the_folder_gg_eval_runs_in_is_not_used(clis, monkeypatch):
     assert claude_codex.look()["claude"]["found"] is False
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_cli_in_the_repository_is_not_used_or_passed_on(clis, monkeypatch, tmp_path, linked):
+    if linked and sys.platform == "win32":
+        pytest.skip("links need a permission on Windows")
+    repo, outside = tmp_path / "repo", os.environ["PATH"].split(os.pathsep)
+    theirs = repo / "tools"
+    theirs.parent.mkdir()
+    # One of the repository's own, or a link in it that leads out of it.
+    if linked:
+        theirs.symlink_to(clis.folder, target_is_directory=True)
+    else:
+        shutil.copytree(clis.folder, theirs)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(theirs), *outside[1:]]))
+    monkeypatch.setattr(claude_codex, "_repo", None)
+    assert claude_codex.look()["claude"]["found"] is True
+    claude_codex.for_agents_of(repo)
+    with pytest.raises(CliError, match="can't find Claude Code"):
+        claude_codex.first_usable(repo)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(theirs), *outside]))
+    asked()
+    assert str(theirs) not in clis.runs[0]["env"]["PATH"].split(os.pathsep)
+
+
+def test_a_cli_of_a_nodejs_project_is_not_used(clis, monkeypatch, tmp_path):
+    # Also before a repository is known, as for `status`.
+    theirs = tmp_path / "node_modules" / ".bin"
+    shutil.copytree(clis.folder, theirs)
+    monkeypatch.setattr(claude_codex, "_repo", None)
+    monkeypatch.setenv("PATH", str(theirs))
+    assert claude_codex.look()["claude"]["found"] is False
+
+
+def test_a_repository_that_holds_the_home_folder_doesnt_hide_the_clis(clis, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: clis.folder / "home")
+    claude_codex.for_agents_of(clis.folder)
+    assert claude_codex._find(CLIS["claude"])
+
+
 def test_the_clis_own_words_are_passed_on(clis):
     clis.found = ["claude", "codex"]
     clis.answer = lambda spec: {"error": f" Can't read {spec['folder']}/a.md. Run /login "}
@@ -212,6 +314,24 @@ def test_what_it_printed_as_errors_is_passed_on_when_it_said_nothing_else(clis, 
     clis.answer = lambda spec: {"code": 3}
     with pytest.raises(CliError, match="Claude Code: It stopped with exit code 3."):
         asked()
+
+
+def test_secrets_are_left_out_of_the_clis_own_words(clis, monkeypatch):
+    token = "made-up-token-0123456789"
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", token)
+    clis.found = ["claude", "codex"]
+    clis.answer = lambda spec: {"error": f"Bad token {token}"}
+    kept = []
+    for cli in ("claude", "codex"):
+        with pytest.raises(CliError, match=r": Bad token \[CLAUDE_CODE_OAUTH_TOKEN\]$"):
+            asked(cli=cli, keep_steps=kept.append)
+    # Its failure is in the record of what it did, too.
+    assert kept[-1]["answer"] == "Bad token [CLAUDE_CODE_OAUTH_TOKEN]"
+    told = clis.told
+    monkeypatch.setattr(
+        clis, "told", lambda seen: {"out": f"1.0 {token}"} if seen["args"] == ["--version"] else told(seen)
+    )
+    assert claude_codex.look()["claude"]["version"] == "1.0 [CLAUDE_CODE_OAUTH_TOKEN]"
 
 
 def test_a_cli_that_ends_without_an_answer(clis):
@@ -321,6 +441,96 @@ def test_a_run_that_leaves_something_going_still_ends(clis):
     assert len(clis.children) == 3 and gone(clis.children)
 
 
+def test_a_folder_with_a_read_only_folder_in_it_is_deleted(clis):
+    def answer(spec: dict) -> str:
+        shut = Path(spec["folder"], "a", "b")
+        shut.mkdir(parents=True)
+        (shut / "file").write_text("x")
+        (shut / "file").chmod(0o444)
+        shut.chmod(0o500)
+        shut.parent.chmod(0o500)
+        return "A"
+
+    clis.answer = answer
+    assert asked().text == "A"
+    assert not Path(clis.runs[0]["folder"]).exists()
+
+
+def test_deleting_a_folder_changes_nothing_that_a_link_in_it_leads_to(tmp_path):
+    if sys.platform == "win32":
+        pytest.skip("links need a permission on Windows")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside.chmod(0o500)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "link").symlink_to(outside, target_is_directory=True)
+    process_guard.delete(folder)
+    assert not folder.exists() and outside.stat().st_mode & 0o777 == 0o500
+
+
+@pytest.fixture
+def guarded(monkeypatch, tmp_path):
+    """Runs the guard here, on a program that waits, and gives what it started and its folder."""
+    kept = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    command = [sys.executable, "-c", "import time; time.sleep(120)"]
+    job = {"command": command, "folder": str(folder), "env": dict(os.environ), "prompt": ""}
+    monkeypatch.setattr(process_guard, "_job", lambda: job)
+    started = []
+    popen = subprocess.Popen
+    monkeypatch.setattr(process_guard.subprocess, "Popen", lambda *a, **k: started.append(popen(*a, **k)) or started[0])
+    yield started, folder
+    for number, handler in kept.items():
+        signal.signal(number, handler)
+    if started and started[0].returncode is None:
+        started[0].kill()
+        started[0].wait()
+
+
+@pytest.mark.parametrize("fails", ["thread", "looking"])
+def test_a_guard_that_fails_still_ends_the_cli_and_deletes_the_folder(guarded, monkeypatch, fails):
+    def fail(*_):
+        raise RuntimeError("can't start new thread")
+
+    if fails == "thread":
+        monkeypatch.setattr(process_guard.threading.Thread, "start", fail)
+    else:
+        monkeypatch.setattr(process_guard.threading.Thread, "start", lambda self: None)
+        monkeypatch.setattr(process_guard, "_has_ended", fail)
+        monkeypatch.setattr(process_guard, "_running_in", fail)
+    started, folder = guarded
+    with pytest.raises(RuntimeError):
+        process_guard.main()
+    assert started[0].returncode is not None and gone([started[0].pid]) and not folder.exists()
+
+
+def test_the_group_is_ended_before_its_id_can_be_anothers(guarded, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("Windows has no process groups, and keeps the id while the command is known")
+    started, _ = guarded
+    signalled = []
+    killpg = os.killpg
+
+    def recorded(group: int, number: int) -> None:
+        # Not collected yet, so the id is still the command's.
+        signalled.append((group, started[0].returncode, psutil.Process(group).status()))
+        killpg(group, number)
+
+    monkeypatch.setattr(process_guard.os, "killpg", recorded)
+    monkeypatch.setattr(process_guard.threading.Thread, "start", lambda self: None)
+    ended = process_guard._has_ended
+
+    def killed(command: subprocess.Popen) -> bool:
+        os.kill(command.pid, signal.SIGKILL)
+        return ended(command)
+
+    monkeypatch.setattr(process_guard, "_has_ended", killed)
+    process_guard.main()
+    assert signalled == [(started[0].pid, None, psutil.STATUS_ZOMBIE)]
+
+
 def test_folders_left_long_ago_are_deleted(monkeypatch, tmp_path):
     names = ["gg-eval-private-abcd1234", "gg-eval-private-new45678", "gg-eval-private-mine", "other"]
     for name in names:
@@ -346,6 +556,37 @@ def test_a_version_that_cant_say_if_it_is_signed_in_isnt_asked(clis, monkeypatch
     monkeypatch.setattr(clis, "told", old)
     assert claude_codex.look()["claude"] == {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": None}
     assert ["auth", "status"] not in asked_for
+
+
+@pytest.mark.parametrize(
+    "help_",
+    [
+        {"out": "error: unknown command 'claude auth status'\n", "code": 1},
+        {"out": "Can't do: claude auth status\nUsage: claude [options] [prompt]\n"},
+        {"out": "Usage: claude auth status [options]\n", "code": 1},
+    ],
+)
+def test_help_that_only_repeats_the_question_isnt_taken_for_an_answer(clis, monkeypatch, help_):
+    asked_for = []
+    told = clis.told
+
+    def old(seen: dict) -> dict:
+        asked_for.append(seen["args"])
+        return help_ if seen["args"][-1] == "--help" else told(seen)
+
+    monkeypatch.setattr(clis, "told", old)
+    assert claude_codex.look()["claude"]["signed_in"] is None
+    assert ["auth", "status"] not in asked_for
+
+
+def test_codex_is_signed_out_only_when_it_says_just_that(clis, monkeypatch):
+    clis.found = ["codex"]
+    told = clis.told
+    said = "Error checking login status: config.toml: profile 'not logged in' is unknown\n"
+    monkeypatch.setattr(
+        clis, "told", lambda seen: {"stderr": said, "code": 1} if seen["args"] == ["login", "status"] else told(seen)
+    )
+    assert claude_codex.look()["codex"]["signed_in"] is None
 
 
 @pytest.mark.parametrize("said", [{}, {"out": "{}"}, {"out": "[1]", "code": 1}, {"stderr": "Error", "code": 1}])

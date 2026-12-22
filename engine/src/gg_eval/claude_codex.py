@@ -16,8 +16,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path, PurePath
-from shutil import rmtree
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import ClassVar
 
 import anyio
@@ -26,6 +25,7 @@ from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput,
 from inspect_ai.tool import ToolChoice, ToolInfo
 
 from gg_eval.agent_steps import Paths, Steps, count
+from gg_eval.process_guard import delete
 
 GUARD = Path(__file__).with_name("process_guard.py")
 RUN_TIMEOUT_S = 600
@@ -53,6 +53,8 @@ PASSED_ON = {
     *("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LANGUAGE"),
     *("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"),
     *("SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"),
+    *("LC_ALL", "LC_ADDRESS", "LC_COLLATE", "LC_CTYPE", "LC_IDENTIFICATION", "LC_MEASUREMENT", "LC_MESSAGES"),
+    *("LC_MONETARY", "LC_NAME", "LC_NUMERIC", "LC_PAPER", "LC_TELEPHONE", "LC_TIME"),
 }
 # What programs on Windows need to start and to find the user's folders. Python gives the names there in capitals.
 PASSED_ON_WINDOWS = {
@@ -60,6 +62,14 @@ PASSED_ON_WINDOWS = {
     *("NUMBER_OF_PROCESSORS", "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA"),
     *("PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432"),
 }
+
+# Where programs keep keys and sign-ins, which an agent has no need to read. The rest of the home folder stays
+# readable, as it has tools that agents use.
+CREDENTIAL_FOLDERS = (
+    *("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.config/gh", "~/.azure", "~/.kube", "~/.docker"),
+    *("~/.claude", "~/.codex"),
+)
+CREDENTIAL_FILES = ("~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.claude.json")
 
 
 class CliError(Exception):
@@ -181,14 +191,17 @@ def look() -> dict[str, dict]:
 
 async def _version(cli: Cli) -> str | None:
     ended, said = await _asked(cli, ["--version"])
-    line = next(iter(said.splitlines()), "").strip()[:80]
+    line = _redacted(next(iter(said.splitlines()), "").strip())[:80]
     return line if ended.code == 0 and line and line.isprintable() else None
 
 
 async def _signed_in(cli: Cli) -> bool | None:
-    # A version from before the command would take it for a prompt, and run it. Help is free in every version.
-    _, help_ = await _asked(cli, [*cli.status, "--help"])
-    if " ".join((cli.command, *cli.status)) not in help_:
+    # A version from before the command would take it for a prompt, and run it. Help is free in every version, and only
+    # its usage line shows that the command is there: an error can repeat what it was asked.
+    question = " ".join((cli.command, *cli.status))
+    ended, help_ = await _asked(cli, [*cli.status, "--help"])
+    usage = re.compile(rf"\s*usage: {re.escape(question)}(\s|$)", re.IGNORECASE)
+    if ended.code != 0 or not any(usage.match(line) for line in help_.splitlines()):
         return None
     # What it says can name the user's account, so it is only looked at here, and never shown or logged.
     ended, said = await _asked(cli, [*cli.status])
@@ -200,8 +213,9 @@ async def _signed_in(cli: Cli) -> bool | None:
         return None
     if ended.code == 0:
         return True
-    # It ends the same way when it can't read its own settings.
-    return False if ended.code == 1 and "not logged in" in (said + ended.stderr).lower() else None
+    # It ends the same way for other errors, which can have these words in them.
+    lines = [line.strip().lower() for line in (said + "\n" + ended.stderr).splitlines()]
+    return False if ended.code == 1 and "not logged in" in lines else None
 
 
 async def _asked(cli: Cli, args: list[str]) -> tuple["_Ended", str]:
@@ -223,14 +237,18 @@ async def ask(
     cli: str,
     model: str,
     files: dict[str, bytes] | None = None,
+    tools: bool = False,
     web: bool = False,
     keep_steps: Callable[[dict], None] | None = None,
 ) -> Answer:
-    """The CLI's answer. With `keep_steps`, what Claude Code did on the way to it is given to that as it comes, in the
-    form of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
+    """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder, and
+    with `web` search the web too. Without, it only reads the prompt and answers.
+
+    With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
+    of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
     _check_model(model)
     title = CLIS[cli].title
-    args = _claude_args(model, web) if cli == "claude" else _codex_args(model, web)
+    args = _claude_args(model, tools, web) if cli == "claude" else _codex_args(model, tools, web)
     steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
     lines: list[dict] = []
     message = None
@@ -241,8 +259,12 @@ async def ask(
         # Each piece of a message as it is written. The whole message comes after, in a line of its own.
         if line.get("type") == "stream_event":
             return
+        if said := _failure_message(line):
+            message = _redacted(said)
+            if line.get("type") == "result":
+                # Kept as the agent's answer, with its steps.
+                line["result"] = message
         lines.append(line)
-        message = _failure_message(line) or message
         if steps is not None:
             steps.add(line)
 
@@ -263,24 +285,66 @@ async def ask(
     return answer
 
 
-def _claude_args(model: str, web: bool) -> list[str]:
-    sandbox = {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
+def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
+    no_web = () if web else ("--disallowedTools", "WebFetch,WebSearch")
     return [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
         # It edits files only in its folder, and runs commands only in its own sandbox.
-        *("--permission-mode", "acceptEdits", "--settings", json.dumps({"sandbox": sandbox}, separators=(",", ":"))),
-        # Without the user's own settings, hooks and MCP servers.
-        *("--setting-sources", "project", "--strict-mcp-config"),
-        *(() if web else ("--disallowedTools", "WebFetch,WebSearch")),
+        *("--permission-mode", "acceptEdits", "--settings", _claude_settings()),
+        # Without the user's own settings, hooks and MCP servers, and without adding to their sessions.
+        *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
+        *(no_web if tools else ("--tools", "")),
     ]
 
 
-def _codex_args(model: str, web: bool) -> list[str]:
+def _claude_settings() -> str:
+    folders, files = list(CREDENTIAL_FOLDERS), list(CREDENTIAL_FILES)
+    # The two can be kept somewhere else.
+    moved = [os.environ.get(name, "") for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
+    folders += [folder for folder in moved if os.path.isabs(folder)]
+    settings = {
+        # Those of the agent's own skills too, which would run outside the sandbox.
+        "disableAllHooks": True,
+        # For the tools that read and write files, which don't run in the sandbox.
+        "permissions": {
+            "deny": [
+                *(f"Read({_as_in_a_rule(folder)}/**)" for folder in folders),
+                *(f"Read({_as_in_a_rule(file)})" for file in files),
+            ]
+        },
+        "sandbox": {
+            "enabled": True,
+            "autoAllowBashIfSandboxed": True,
+            "allowUnsandboxedCommands": False,
+            "filesystem": {
+                "denyRead": [*folders, *files],
+                # Claude Code runs one of these before each command, to set up its shell.
+                "allowRead": [f"{moved[0] if os.path.isabs(moved[0]) else '~/.claude'}/shell-snapshots"],
+            },
+            "credentials": {"envVars": [{"name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny"}]},
+        },
+    }
+    # Written so that a shell on Windows, which runs a .cmd file, finds nothing in a folder's name to act on.
+    text = json.dumps(settings, separators=(",", ":"))
+    return re.sub(r"[&|<>^%! ]", lambda found: f"\\u{ord(found[0]):04x}", text)
+
+
+def _as_in_a_rule(path: str) -> str:
+    """A path as Claude Code's permission rules have it: ~/ for the home folder, and // for the top of the disk."""
+    if path.startswith("~/"):
+        return path
+    windows = PureWindowsPath(path)
+    if sys.platform == "win32" and re.fullmatch("[A-Za-z]:", windows.drive):
+        return f"//{windows.drive[0].lower()}/" + "/".join(windows.parts[1:])
+    return "/" + path.rstrip("/")
+
+
+def _codex_args(model: str, tools: bool, web: bool) -> list[str]:
     return [
-        *(("--search",) if web else ()),
-        *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config"),
+        *(("--search",) if tools and web else ()),
+        *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         # Nobody is there to approve anything, so what the sandbox doesn't allow fails.
-        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write", "-"),
+        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only", "-"),
     ]
 
 
@@ -294,6 +358,13 @@ def _failure_message(line: dict) -> str | None:
     elif line.get("type") == "result" and line.get("is_error"):
         said = line.get("result")
     return said.strip() or None if isinstance(said, str) else None
+
+
+def _redacted(text: str) -> str:
+    """What a CLI says about itself, without the secrets in gg-eval's environment."""
+    from gg_eval.agents import MOST_REDACTED_CHARS, redact
+
+    return redact(text[:MOST_REDACTED_CHARS])
 
 
 @dataclass
@@ -311,9 +382,7 @@ class _Ended:
 
     def last_words(self) -> str:
         """The end of what it printed as errors, for when it said nothing about why it failed."""
-        from gg_eval.agents import redact
-
-        said = Paths(self.folder)(redact(self.stderr.strip()))[-MOST_ERROR_CHARS:]
+        said = Paths(self.folder)(_redacted(self.stderr.strip()))[-MOST_ERROR_CHARS:]
         return said or f"It stopped with exit code {self.code}."
 
 
@@ -328,7 +397,8 @@ async def _run(
 ) -> _Ended:
     """Runs a CLI in a private folder of its own, under process_guard.py, and gives `hear` each line of its output.
 
-    However this ends, or gg-eval itself does, the guard ends the CLI and deletes the folder.
+    However this ends, or gg-eval itself does, the guard ends the CLI and deletes the folder. If the guard is killed as
+    well, or never gets the job, the folder is left for _delete_old_folders.
     """
     path = _find(cli)
     if path is None:
@@ -357,7 +427,7 @@ async def _run(
         code = None if limit.cancelled_caught else guard.returncode
         return _Ended(code, stderr.decode("utf-8", errors="replace"), str(folder))
     finally:
-        rmtree(folder, ignore_errors=True)
+        delete(folder)
 
 
 async def _end_of(process: Process) -> None:
@@ -411,18 +481,42 @@ async def _read_end(stream: ByteReceiveStream, kept: bytearray) -> None:
 def environment(cli: Cli) -> dict[str, str]:
     """The environment that a CLI runs in. Anything else it should get has to be added here by name."""
     names = PASSED_ON | cli.passed_on | (PASSED_ON_WINDOWS if sys.platform == "win32" else set())
-    env = {name: value for name, value in os.environ.items() if name in names or name.startswith("LC_")}
+    env = {name: value for name, value in os.environ.items() if name in names}
     return env | {"PATH": os.pathsep.join(_folders())}
 
 
-def _folders() -> list[str]:
-    """The folders on PATH, without the ones whose place depends on the folder a program runs in.
+_repo: Path | None = None
+"""The repository whose agents gg-eval runs, once it is known."""
 
-    Nor gg-eval's own Python environment, which uv puts first: an agent that ran `python` or `pip` would use that.
+
+def for_agents_of(repo: Path) -> None:
+    """Keeps programs in this repository, which can be anyone's, from being taken for the user's own CLIs."""
+    global _repo
+    _repo = repo.resolve()
+
+
+def _folders() -> list[str]:
+    """The folders on PATH that a CLI is looked for in, and gets.
+
+    Without those whose place depends on the folder a program runs in, those of the repository or of any Node.js
+    project, and gg-eval's own Python environment, which uv puts first: an agent that ran `python` would use that.
     """
     own = Path(sys.executable).parent if sys.prefix != sys.base_prefix else None
     folders = os.environ.get("PATH", "").split(os.pathsep)
-    return [folder for folder in folders if os.path.isabs(folder) and Path(folder) != own]
+    return [f for f in folders if os.path.isabs(f) and Path(f) != own and not _of_a_project(Path(f))]
+
+
+def _of_a_project(folder: Path) -> bool:
+    if folder.parts[-2:] == ("node_modules", ".bin"):
+        return True
+    # A repository that holds the home folder holds the user's own programs too.
+    if _repo is None or Path.home().resolve().is_relative_to(_repo):
+        return False
+    try:
+        # Where it leads, and where it is: a link in the repository can lead out of it.
+        return folder.resolve().is_relative_to(_repo) or any(above.resolve() == _repo for above in folder.parents)
+    except (OSError, RuntimeError):
+        return True
 
 
 def _find(cli: Cli) -> str | None:
@@ -437,7 +531,7 @@ def _find(cli: Cli) -> str | None:
 
 def _command_line(path: str, args: list[str]) -> list[str] | str:
     if path.lower().endswith((".cmd", ".bat")):
-        # Windows runs these in a shell. No argument has a character that it would act on: see MODEL.
+        # Windows runs these in a shell. No argument has a character it would act on: see MODEL and _claude_settings.
         return f'"{path}" {subprocess.list2cmdline(args)}'
     return [path, *args]
 
@@ -463,7 +557,7 @@ def _delete_old_folders() -> None:
             with suppress(OSError):
                 if FOLDER.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):
                     if time.time() - entry.stat(follow_symlinks=False).st_mtime > OLD_FOLDER_S:
-                        rmtree(entry.path, ignore_errors=True)
+                        delete(Path(entry.path))
 
 
 def _claude_answer(lines: list[dict]) -> Answer | None:

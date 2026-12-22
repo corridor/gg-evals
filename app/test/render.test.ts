@@ -663,6 +663,14 @@ describe('SetupGuide', () => {
     expect(text(html)).toContain('Check again');
   });
 
+  it('offers the other when the one installed is signed out and either would do', () => {
+    const out = { ...usable(), claude: { found: true, version: '1', signedIn: false } };
+    expect(text(guide(out))).toContain('Or get Codex instead.');
+    expect(text(guide(out, { need: ['claude'] }))).not.toContain('Codex instead');
+    const both = { ...out, codex: { found: true, version: '1', signedIn: false } };
+    expect(text(guide(both))).not.toContain('instead');
+  });
+
   it('asks only for the one a run needs', () => {
     const html = guide(usable('codex'), { need: ['claude'] });
     expect(marks(html)).toEqual(['now', 'later', 'later']);

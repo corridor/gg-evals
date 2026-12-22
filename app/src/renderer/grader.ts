@@ -1,4 +1,11 @@
-import { type CatalogEntry, type CliName, cliOf, newName, type Status } from '../shared/api';
+import {
+  type CatalogEntry,
+  type CliName,
+  cliOf,
+  isDefaultGrader,
+  newName,
+  type Status,
+} from '../shared/api';
 import { cliNames, setUp, usableClis } from './cli-setup';
 
 /**
@@ -77,11 +84,13 @@ export function guideShown(o: {
 }
 
 /**
- * The grader to run a saved run again with. A result names the model that graded, not whether it was chosen: one of
- * the person's own Claude Code or Codex is taken as the engine's choice, which is what they get without choosing.
+ * The grader to run a saved run again with, by the name it has now. A result names the model that graded, not whether
+ * it was chosen: one that the engine picks by itself is taken as its choice, which is what they get without choosing.
  */
-export const againGrader = (grader: string | null): string | null =>
-  grader !== null && cliOf(newName(grader)) !== null ? null : grader;
+export function againGrader(grader: string | null): string | null {
+  const now = grader === null ? null : newName(grader);
+  return now !== null && isDefaultGrader(now) ? null : now;
+}
 
 /** Whether two runs had the same grader, by whichever name each has it. */
 export const sameGrader = (a: string | null, b: string | null): boolean =>

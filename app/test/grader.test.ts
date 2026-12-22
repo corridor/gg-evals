@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   againGrader,
@@ -9,7 +11,7 @@ import {
   hasGrader,
   sameGrader,
 } from '../src/renderer/grader';
-import { graderModelProblem } from '../src/shared/api';
+import { graderModelProblem, isDefaultGrader } from '../src/shared/api';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
 const clis = (usable: string[]) => {
@@ -54,6 +56,14 @@ describe('graderModelProblem', () => {
     expect(graderModelProblem('gg-login/gpt-6.1-terra')).toMatch(/called codex\/gpt-6.1-terra/);
     expect(graderModelProblem('gg-login/sonnet')).toMatch(/called claude-code\/sonnet/);
     expect(graderModelProblem('gg-agent/research')).toMatch(/your agent/);
+    // The engine refuses these too.
+    for (const bad of [
+      'codex/--help',
+      'codex/team/model',
+      'Codex/gpt-6.1-terra',
+      'claude-code/a+b',
+    ])
+      expect(graderModelProblem(bad)).toMatch(/claude-code\/MODEL or codex\/MODEL/);
     expect(graderModelProblem('gpt-4.1')).toMatch(/PROVIDER\/MODEL/);
   });
 });
@@ -136,9 +146,31 @@ describe('guideShown', () => {
 });
 
 describe('againGrader', () => {
-  it("runs a saved run again with the engine's own choice when the person's own CLI graded it, by its name now or before", () => {
-    for (const own of ['claude-code/sonnet', 'codex/gpt-6.1-terra', 'gg-login/gpt-6.1-terra'])
+  it("runs a saved run again with the engine's own choice when that is what graded it, by its name now or before", () => {
+    for (const own of [
+      'claude-code/claude-sonnet-5-5',
+      'gg-login/claude-sonnet-5-5',
+      'codex/gpt-6.1-terra',
+      'gg-login/gpt-6.1-terra',
+    ])
       expect(againGrader(own)).toBeNull();
+  });
+
+  it("keeps another model of the person's own CLIs, by the name it has now", () => {
+    expect(againGrader('codex/gpt-5.4-mini')).toBe('codex/gpt-5.4-mini');
+    expect(againGrader('gg-login/gpt-5.4-mini')).toBe('codex/gpt-5.4-mini');
+    expect(againGrader('gg-login/claude-opus-5-5')).toBe('claude-code/claude-opus-5-5');
+  });
+
+  it('knows the graders that the engine picks', () => {
+    const engine = fs.readFileSync(
+      path.join(import.meta.dirname, '../../engine/src/gg_eval/run.py'),
+      'utf8',
+    );
+    const picks = /^GRADERS = (\{.*\})$/m.exec(engine)?.[1] ?? '{}';
+    const graders = Object.values(JSON.parse(picks) as Record<string, string>);
+    expect(graders).toHaveLength(2);
+    expect(graders.every(isDefaultGrader)).toBe(true);
   });
 
   it('keeps a grader on an API key, which the engine never picks by itself', () => {

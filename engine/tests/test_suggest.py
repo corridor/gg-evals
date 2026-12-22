@@ -115,7 +115,7 @@ def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, clis):
     ) in result.stdout
     assert "Suggested by claude-code/claude-sonnet-5-5, which read shop/bot.py, " in result.stderr
     [run] = clis.runs
-    assert run["cli"] == "claude" and "--disallowedTools" in run["args"] and run["files"] == {}
+    assert run["cli"] == "claude" and run["args"][-2:] == ["--tools", ""] and run["files"] == {}
     assert "Help the customer, within the refund policy." in run["prompt"] and "SECRET" not in run["prompt"]
     assert "- tau2_retail: τ²-bench retail." in run["prompt"]
 
@@ -208,6 +208,18 @@ def test_an_answer_in_another_shape_is_an_error(repo, clis, own_cache, said):
     result = gg_eval(repo, "support")
     assert result.exit_code == 1 and "wasn't in the shape that was asked for" in result.stderr
     assert list(own_cache.rglob("*.json")) == []
+
+
+@pytest.mark.parametrize("args", [[], ["--model", "claude-code/claude-sonnet-5-5"]])
+def test_an_answer_kept_before_needs_no_cli(repo, clis, args):
+    clis.answer = lambda spec: answer(("simpleqa_verified", "It answers questions."))
+    first = gg_eval(repo, "support", *args)
+    clis.signed_in["claude"] = False
+    assert gg_eval(repo, "support", *args).stdout == first.stdout != ""
+    clis.found = []
+    assert gg_eval(repo, "support", *args).stdout == first.stdout
+    assert gg_eval(repo, "support", *args, "--again").exit_code == 1
+    assert len(clis.runs) == 1
 
 
 def test_without_claude_code_or_codex_it_says_what_to_install(repo):

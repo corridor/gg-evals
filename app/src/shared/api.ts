@@ -306,6 +306,15 @@ export function cliOf(model: string): CliName | null {
   return /^codex\//i.test(model) ? 'codex' : null;
 }
 
+/** A model of the person's own CLIs, as the engine takes it. */
+const CLI_MODEL = /^(claude-code|codex)\/[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+
+/** What the engine grades with when no grader is named, by the CLI it finds. */
+const DEFAULT_GRADERS = ['claude-code/claude-sonnet-5-5', 'codex/gpt-6.1-terra'];
+
+/** Whether the engine picks this grader by itself. */
+export const isDefaultGrader = (model: string): boolean => DEFAULT_GRADERS.includes(model);
+
 /** What a model is called now: runs from before gg-eval ran the CLIs itself have both of theirs as gg-login/MODEL. */
 export function newName(model: string): string {
   const old = /^gg-login\/(.*)$/is.exec(model)?.[1];
@@ -332,6 +341,8 @@ export function graderModelProblem(name: string): string | null {
   if (/^gg-agent\//i.test(name)) return "gg-agent is your agent, so it can't grade itself.";
   if (newName(name) !== name)
     return `gg-eval runs Claude Code and Codex itself now, so this is called ${newName(name)}.`;
+  if (cliOf(name) !== null && !CLI_MODEL.test(name))
+    return 'Write it as claude-code/MODEL or codex/MODEL, such as claude-code/claude-sonnet-5-5.';
   return modelProblem(name);
 }
 
