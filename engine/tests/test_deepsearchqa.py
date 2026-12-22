@@ -1,11 +1,17 @@
+import csv
+import hashlib
 import json
+import re
 import sys
+from io import StringIO
+from pathlib import Path
 
-import pandas
+import httpx
 import pytest
-from inspect_ai.dataset import MemoryDataset
+from inspect_ai.log import read_eval_log, write_eval_log
 from typer.testing import CliRunner
 
+from gg_eval import deepsearchqa
 from gg_eval.cli import app
 from gg_eval.deepsearchqa import Rating, rater_prompt, read_rating
 
@@ -17,22 +23,37 @@ QUESTIONS = [
 ]
 
 
+class Source:
+    """Where the eval's file is downloaded from. `data` is what it gives, or None when it has nothing."""
+
+    def __init__(self, data: bytes, kept: Path) -> None:
+        self.data: bytes | None = data
+        self.kept = kept
+        self.asked: list[str] = []
+
+    def reply(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(str(request.url))
+        return httpx.Response(404) if self.data is None else httpx.Response(200, content=self.data)
+
+
+def made(questions) -> bytes:
+    file = StringIO()
+    csv.writer(file).writerows([["problem", "problem_category", "answer", "answer_type"], *questions])
+    return file.getvalue().encode()
+
+
 @pytest.fixture(autouse=True)
-def downloads(monkeypatch, tmp_path):
-    """Reads a small file, written the way the eval's own is, in the place of the download."""
-    path = tmp_path / "made_up.csv"
-    columns = ["problem", "problem_category", "answer", "answer_type"]
-    pandas.DataFrame(QUESTIONS, columns=columns).to_csv(path, index=False)
-    asked = []
-
-    def hf_dataset(*, sample_fields, keep_default_na, **said):
-        asked.append(said)
-        # As the datasets package reads a CSV file.
-        rows = pandas.read_csv(path, keep_default_na=keep_default_na).to_dict("records")
-        return MemoryDataset([sample_fields(row) for row in rows])
-
-    monkeypatch.setattr("inspect_evals.utils.huggingface.hf_dataset", hf_dataset)
-    return asked
+def source(monkeypatch, tmp_path):
+    """Gives a small file, written the way the eval's own is, in the place of the download."""
+    data = made(QUESTIONS)
+    source = Source(data, tmp_path / "cache" / "deepsearchqa" / "DSQA-full.csv")
+    client = httpx.Client(transport=httpx.MockTransport(source.reply))
+    monkeypatch.setattr("httpx.stream", lambda method, url, **said: client.stream(method, url))
+    monkeypatch.setattr("inspect_evals.constants.INSPECT_EVALS_CACHE_PATH", tmp_path / "cache")
+    monkeypatch.setattr(deepsearchqa, "DATA_SHA256", hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(deepsearchqa, "QUESTIONS", len(QUESTIONS))
+    yield source
+    client.close()
 
 
 @pytest.fixture
@@ -59,7 +80,7 @@ def grading(spec: dict) -> bool:
     return spec["model"] != "claude-test"
 
 
-def test_only_a_complete_answer_with_nothing_extra_is_correct(repo, gg_login, downloads):
+def test_only_a_complete_answer_with_nothing_extra_is_correct(repo, gg_login):
     replies = {
         "before C": rated({"A": True, "B": True}),
         "comes after C": rated({"D": True}, ["E"]),
@@ -73,9 +94,6 @@ def test_only_a_complete_answer_with_nothing_extra_is_correct(repo, gg_login, do
     assert "--grader google/gemini-3.8-flash\n" in result.output
     assert "meant for agents that can browse the web" in result.output
     assert "Tokens: agent 45, grader 45\n" in result.output
-    [download] = downloads
-    assert (download["path"], download["split"]) == ("google/deepsearchqa", "eval")
-    assert len(download["revision"]) == 40
 
 
 def test_the_agent_gets_the_question_alone_and_the_grader_the_published_prompt(repo, gg_login):
@@ -97,16 +115,113 @@ def test_the_graders_prompt_is_filled_in_as_the_notebook_does():
     assert prompt.endswith("<response>\nR {x}\n</response>\n\n--------------------\nRating:")
 
 
+def test_the_questions_are_the_pinned_file(repo, gg_login, source, monkeypatch):
+    """Whatever is in a folder of the dataset's name, which the datasets package would read in its place."""
+    (repo / "google" / "deepsearchqa").mkdir(parents=True)
+    (repo / "google" / "deepsearchqa" / "DSQA-full.csv").write_bytes(made([("Made up?", "x", "y", "Single Answer")]))
+    monkeypatch.chdir(repo)
+    gg_login.answer = lambda spec: rated({"x": True})
+    assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
+    assert source.asked == [deepsearchqa.DATA_URL]
+    assert re.search(r"/google/deepsearchqa/resolve/[0-9a-f]{40}/", deepsearchqa.DATA_URL)
+
+
+def test_a_kept_file_is_used_without_a_download(repo, gg_login, source):
+    source.kept.parent.mkdir(parents=True)
+    source.kept.write_bytes(source.data)
+    source.data = None
+    gg_login.answer = lambda spec: rated({"x": True})
+    assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
+    assert source.asked == []
+
+
+def test_a_kept_file_that_has_changed_is_downloaded_again(repo, gg_login, source):
+    source.kept.parent.mkdir(parents=True)
+    source.kept.write_bytes(made(QUESTIONS[:1]))
+    gg_login.answer = lambda spec: rated({"x": True})
+    assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
+    assert source.kept.read_bytes() == source.data
+
+
+@pytest.mark.parametrize("given", [None, made(QUESTIONS[:1])], ids=["nothing", "another file"])
+def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, given):
+    source.data = given
+    result = gg_eval(repo, "--agent", "claude")
+    assert result.exit_code == 1
+    assert result.output.startswith("Couldn't get DeepSearchQA's questions: ")
+    assert gg_login.runs == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        made(QUESTIONS[:2]),
+        made([*QUESTIONS[:2], QUESTIONS[0]]),
+        made(QUESTIONS).replace(b"answer_type", b"kind"),
+    ],
+    ids=["too few", "one twice", "another column"],
+)
+def test_a_file_without_the_evals_questions_is_not_run(repo, gg_login, source, monkeypatch, data):
+    source.data = data
+    monkeypatch.setattr(deepsearchqa, "DATA_SHA256", hashlib.sha256(data).hexdigest())
+    result = gg_eval(repo, "--agent", "claude")
+    assert result.exit_code == 1
+    assert "doesn't hold its 3 questions." in result.output
+    assert gg_login.runs == []
+
+
 def test_an_empty_answer_and_a_reply_that_cant_be_read_are_not_graded(repo, gg_login):
     gg_login.answer = lambda spec: "NULL" if "comes after C" in spec["prompt"] else rated({"A": True, "B": True})
-    result = gg_eval(repo, "--agent", "bot", "--json")
-    said = json.loads(result.stdout)
+    said = json.loads(gg_eval(repo, "--agent", "bot", "--json").stdout)
     assert said["scores"] == {"correct": 1, "incorrect": 0}
-    [empty, no_verdict] = said["errors"]
-    assert "The agent's answer was empty, which DeepSearchQA doesn't grade." in empty
-    assert no_verdict == "The grader's reply had no verdict."
+    assert sorted(said["errors"]) == ["The agent's answer was empty.", "The grader's reply had no verdict."]
     assert len({task["id"] for task in said["tasks"]}) == 3
     assert all(task["id"].startswith("deepsearchqa_") for task in said["tasks"])
+    # Inspect's own totals say the same.
+    results = read_eval_log(said["log"], header_only=True).results
+    assert results is not None
+    assert [(s.scored_samples, s.unscored_samples) for s in results.scores] == [(1, 2)] * len(results.scores)
+
+
+def test_a_run_of_only_empty_answers_is_listed_and_shown(repo, gg_login):
+    (repo / "bot.py").write_text("def answer(q):\n    return ' '\n")
+    said = json.loads(gg_eval(repo, "--agent", "bot", "--json").stdout)
+    assert said["graded"] == 0 and said["errors"] == ["The agent's answer was empty."] * 3
+    # The grader has nothing to grade.
+    assert gg_login.runs == []
+    results = read_eval_log(said["log"], header_only=True).results
+    assert results is not None and {s.unscored_samples for s in results.scores} == {3}
+    # Read from its log, without the result that was kept beside it.
+    for kept in (repo / ".gg-eval" / "results").iterdir():
+        kept.unlink()
+    [listed] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
+    assert listed["errors"] == said["errors"]
+    shown = CliRunner().invoke(app, ["show", said["log"], "--repo", str(repo)])
+    assert shown.exit_code == 0 and shown.output.count("The agent's answer was empty.") == 3
+
+
+@pytest.mark.parametrize("value", [{"fully_correct": None}, {"fully_correct": True}, {"fully_correct": 2}, {}, 1, "C"])
+def test_a_score_that_is_neither_right_nor_wrong_is_not_graded(repo, gg_login, value):
+    gg_login.answer = lambda spec: rated({"x": True})
+    ran = json.loads(gg_eval(repo, "--agent", "claude", "--limit", "1", "--json").stdout)
+    assert ran["scores"] == {"correct": 1, "incorrect": 0}
+    log = read_eval_log(ran["log"])
+    assert log.samples and log.samples[0].scores
+    log.samples[0].scores["deepsearchqa_scorer"].value = value
+    write_eval_log(log, ran["log"])
+    [listed] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
+    assert listed["scores"] == {"correct": 0, "incorrect": 0}
+    assert listed["errors"] == ["The grader's reply had no verdict."]
+    assert CliRunner().invoke(app, ["show", ran["log"], "--repo", str(repo)]).exit_code == 0
+
+
+@pytest.mark.parametrize("reply", ["9" * 5000, '{"a":' * 100_000], ids=["a long number", "deep nesting"])
+def test_a_reply_python_cant_read_is_still_shown(repo, gg_login, reply):
+    gg_login.answer = lambda spec: reply if grading(spec) else "Some answer"
+    ran = json.loads(gg_eval(repo, "--agent", "claude", "--limit", "1", "--json").stdout)
+    assert ran["errors"] == ["The grader's reply had no verdict."]
+    shown = CliRunner().invoke(app, ["show", ran["log"], "--repo", str(repo)])
+    assert f"  Grader: {reply[:1000]}" in shown.output
 
 
 def test_a_task_shows_its_f1_and_the_graders_reply(repo, gg_login):

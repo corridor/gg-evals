@@ -126,7 +126,7 @@
   needs: [web]
   tags: [research]
   published_grader: google/gemini-3.8-flash
-  note: "DeepSearchQA is meant for agents that can browse the web. Without that, expect a low score. The score is the share of answers that are fully correct, with every expected item and no others, as in the leaderboard's Fully Correct column. The paper ranks by F1, which gives credit for part of a list, and `gg-eval show` gives each task's F1. An empty answer, or a grader's reply that can't be read, isn't counted, as in the published code. The published grader is the leaderboard's. The dataset's page names gemini-2.5-flash, which Google has retired and now answers with another model."
+  note: "DeepSearchQA is meant for agents that can browse the web. Without that, expect a low score. The score is the share of answers that are fully correct, with every expected item and no others, as in the leaderboard's Fully Correct column. The paper ranks by F1, which gives credit for part of a list, and `gg-eval show --json` gives each task's F1. An empty answer, or a grader's reply that can't be read, isn't counted, as in the published code. Four questions have the answer None, which the grader is given as it is, where the published code turns it into nan. The published grader is the leaderboard's. The dataset's page names gemini-2.5-flash, which Google has retired and now answers with another model."
   published_note: "Kaggle says it found models cheating across the board and is working on a revised version. The answers are public, where an agent that browses can find them. Kaggle changed its grader on 2026-12-03, so runs before that may have had another."
   published:
     - who: Gemini 4 Neon (High)
