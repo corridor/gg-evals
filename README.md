@@ -68,7 +68,7 @@ uv run gg-eval status                                              # whether gg-
 
 ### Finding agents
 
-`find` looks through the whole repository for LangGraph graphs and Deep Agents, both those listed in a `langgraph.json` and those built in Python code, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages, tests, folders that start with a dot and links that lead outside the repository. It reads one file at a time and doesn't read notebooks.
+`find` looks through the whole repository for LangGraph graphs and Deep Agents, both those listed in a `langgraph.json` and those built in Python code, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages, tests, folders that start with a dot and links that lead outside the repository. Files that a `.gitignore` leaves out aren't searched. It reads one file at a time and doesn't read notebooks.
 
 In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. An agent built anywhere else, such as inside a class, can't be run as it is: `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state.
 

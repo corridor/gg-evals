@@ -51,6 +51,7 @@ export interface IpcContext {
 }
 
 const SHORT = 60_000;
+export const FIND = 5 * 60_000;
 // The first call after launch may wait while uv installs the engine.
 const SETUP = 10 * 60_000;
 const SUGGEST = 15 * 60_000;
@@ -139,6 +140,7 @@ interface Options<T> {
   parse?: (doc: unknown) => T;
   reader?: StdoutReader;
   timeoutMs?: number;
+  ifTooLong?: string;
   leaves?: string;
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
@@ -166,6 +168,7 @@ function start<T>(
       parse: options.parse,
       reader: options.reader,
       timeoutMs,
+      ifTooLong: options.ifTooLong,
     });
   } catch (err) {
     return failure(err);
@@ -301,7 +304,8 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.find(r), {
         parse: parseFind,
-        timeoutMs: SHORT,
+        timeoutMs: FIND,
+        ifTooLong: 'Choose the folder your agents are in, rather than one that holds much more.',
         leaves: r,
         slot: sameQuestion,
       }),

@@ -35,6 +35,8 @@ export interface CallOptions<T> {
   drainMs?: number;
   /** Stops the engine if it hasn't answered by then. No limit when left out. */
   timeoutMs?: number;
+  /** What the person can do about an engine that was stopped for taking too long, in a sentence. */
+  ifTooLong?: string;
 }
 
 function duration(ms: number): string {
@@ -141,7 +143,8 @@ export function callEngine<T>(
     clearTimeout(timeoutTimer);
     if (timedOut && options.timeoutMs !== undefined) {
       const error = `The engine didn't answer within ${duration(options.timeoutMs)}, so gg-eval stopped it.`;
-      finish({ ok: false, reason: 'engine', error });
+      const advice = options.ifTooLong ? ` ${options.ifTooLong}` : '';
+      finish({ ok: false, reason: 'engine', error: error + advice });
     } else {
       finish({ ok: false, reason: 'cancelled', error: 'Stopped.' });
     }

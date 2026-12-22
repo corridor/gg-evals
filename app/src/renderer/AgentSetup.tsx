@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { FindResult, Outcome } from '../shared/api';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
@@ -15,6 +15,26 @@ interface Props {
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
+}
+
+/** What is being looked for, and after a while, that it still is. */
+export function Looking({
+  children,
+  afterMs = 10_000,
+}: {
+  children?: ReactNode;
+  afterMs?: number;
+}) {
+  const [long, setLong] = useState(afterMs <= 0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLong(true);
+    }, afterMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [afterMs]);
+  return long ? 'Still looking. A big folder can take a few minutes.' : children;
 }
 
 /** What has to happen before an eval can run: a folder, then an agent saved from it. One step at a time, in place. */
@@ -59,7 +79,9 @@ export function AgentSetup(props: Props) {
     return (
       <div className="setup" role="status">
         <h2>Looking for agents in {folderName(repo)}</h2>
-        <p>LangGraph, Deep Agents and Claude Code agents, so far.</p>
+        <p>
+          <Looking key={repo}>LangGraph, Deep Agents and Claude Code agents, so far.</Looking>
+        </p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
     );
