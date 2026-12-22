@@ -104,6 +104,11 @@ describe('cliNeeds and clisBlock', () => {
     expect(cliNeeds(question, PUBLISHED, 'claude-code', 'sign-in')?.clis).toEqual(['claude']);
   });
 
+  it('needs none for the grader that an eval that could look adversarial has yet to be given', () => {
+    const bait = { kind: 'question', couldLookAdversarial: 'It has bait.' };
+    expect(cliNeeds(bait, null, 'python')).toBeNull();
+  });
+
   it('is held back by one that is signed out, and not by one that could not tell', () => {
     const needs = cliNeeds(question, null, 'claude-code');
     const claude = { found: true, version: null, billing: null };

@@ -43,6 +43,8 @@ The Run screen shows which model your agent, the grader and the customer use, an
 
 The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals and BFCL multi-turn check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
 
+Some evals could look adversarial to a model's provider, such as ones with prompt injections. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm that a LangGraph or Python agent isn't on a subscription. A provider can still act on an API account.
+
 ## Costs and privacy
 
 A run costs what your agent, the grader and the customer use on your subscription or keys; the app shows the tokens after each run. Nothing is sent to Corridor and the app has no analytics. Logs and results stay in your repository's `.gg-eval/`, which git ignores.

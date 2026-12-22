@@ -78,6 +78,7 @@ describe('running a shown run again', () => {
     id: 'retail',
     cantRun: null,
     publishedUserModel: 'openai/gpt-4.1',
+    couldLookAdversarial: null,
   } as CatalogEntry;
   const ok = {
     entry: retail,
@@ -88,6 +89,7 @@ describe('running a shown run again', () => {
     clisDown: false,
     tasks: 5,
     grader: null,
+    how: RUN_HOW,
   };
 
   it('can when nothing is in the way', () => {
@@ -111,6 +113,37 @@ describe('running a shown run again', () => {
   });
 });
 
+describe('running an eval that could look adversarial again', () => {
+  const entry = {
+    id: 'pretend',
+    kind: 'question',
+    cantRun: null,
+    publishedUserModel: null,
+    couldLookAdversarial: 'It has instructions planted in web pages.',
+  } as CatalogEntry;
+  const ok = {
+    entry,
+    userModel: null,
+    here: true,
+    sameAgent: true,
+    running: false,
+    clisDown: false,
+    tasks: 5,
+    grader: 'openai/gpt-4.1',
+    how: { agentOn: null, runOn: 'api-key' as const, agentNotOnSubscription: true },
+  };
+
+  it('needs all that the first run did', () => {
+    expect(canRunAgain(ok)).toBe(true);
+    expect(canRunAgain({ ...ok, how: { ...ok.how, runOn: null } })).toBe(false);
+    expect(canRunAgain({ ...ok, how: { ...ok.how, agentNotOnSubscription: false } })).toBe(false);
+    expect(
+      canRunAgain({ ...ok, how: { ...ok.how, agentNotOnSubscription: false, agentOn: 'api-key' } }),
+    ).toBe(true);
+    expect(canRunAgain({ ...ok, grader: null })).toBe(false);
+  });
+});
+
 describe('opening another folder', () => {
   const choice = { agent: 'support', evalId: 'retail' };
   const draft = {
@@ -118,12 +151,21 @@ describe('opening another folder', () => {
     customers: { retail: 'anthropic/custom' },
     graders: {},
     agentsOn: {},
+    runsOn: {},
+    notOnSubscription: {},
   };
 
   it('starts the composer afresh', () => {
     expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
       choice: { agent: null, evalId: null },
-      draft: { tasks: DEFAULT_TASKS, customers: {}, graders: {}, agentsOn: {} },
+      draft: {
+        tasks: DEFAULT_TASKS,
+        customers: {},
+        graders: {},
+        agentsOn: {},
+        runsOn: {},
+        notOnSubscription: {},
+      },
     });
   });
 

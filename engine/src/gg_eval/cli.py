@@ -107,14 +107,15 @@ def catalog(as_json: Json = False) -> None:
                 | {"source": str(e.source), "published_grader": e.published_grader}
                 | {"published_user_model": e.published_user_model, "note": e.note}
                 | {"published": [x.model_dump(mode="json") for x in e.published]}
-                | {"published_note": e.published_note}
+                | {"published_note": e.published_note, "could_look_adversarial": e.could_look_adversarial}
                 | {"licenses": _licenses(e), "cant_run": cant_run(e)}
                 for e in load_catalog()
             ]
         )
     for e in load_catalog():
         plugs_in = e.kind + (f", needs {', '.join(e.needs)}" if e.needs else "")
-        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(_licenses(e))}")
+        off = ", not on a subscription" if e.could_look_adversarial else ""
+        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(_licenses(e))}{off}")
 
 
 def _licenses(e: Eval) -> list[str]:
@@ -370,6 +371,20 @@ def run(
             " or api-key, which is your ANTHROPIC_API_KEY. sign-in if not given."
         ),
     ] = None,
+    run_on: Annotated[
+        Literal["api-key", "local"] | None,
+        typer.Option(
+            help="For an eval that could look adversarial, which never runs on a Claude or ChatGPT subscription:"
+            " api-key, for models on API keys, or local, for models on this computer."
+        ),
+    ] = None,
+    agent_not_on_subscription: Annotated[
+        bool,
+        typer.Option(
+            "--agent-not-on-subscription",
+            help="For the same evals: say that an agent that chooses its own model isn't on a subscription.",
+        ),
+    ] = False,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
     as_json: Json = False,
 ) -> None:
@@ -382,6 +397,7 @@ def run(
     from gg_eval.claude_codex import CliError
     from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
+    from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
 
     tell = _says_progress(as_json) if progress else None
@@ -396,9 +412,11 @@ def run(
                 limit=None if full else limit or DEFAULT_LIMIT,
                 user_model=user_model,
                 agent_on=agent_on,
+                run_on=run_on,
+                agent_not_on_subscription=agent_not_on_subscription,
                 progress=tell,
             )
-    except (AgentError, CliError, RunError, StoreError, ValidationError) as err:
+    except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 

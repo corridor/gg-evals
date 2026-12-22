@@ -157,13 +157,23 @@ describe('engineArgs', () => {
     );
   });
 
-  it('says what a Claude Code agent runs on only when told, and takes nothing else', () => {
+  it('says what a run is to be kept to only when told, and takes nothing else', () => {
     const run = (how: unknown) =>
       engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
     expect(run({ agentOn: 'api-key' })).toContain('--agent-on=api-key');
     expect(run({ agentOn: null }).join(' ')).not.toContain('--agent-on');
     expect(run(null)).toEqual(run({ agentOn: null }));
-    for (const bad of ['api-key', { agentOn: 'plan' }, { agentOn: ['api-key'] }, 7])
+    const kept = run({ agentOn: null, runOn: 'local', agentNotOnSubscription: true });
+    expect(kept).toContain('--run-on=local');
+    expect(kept).toContain('--agent-not-on-subscription');
+    for (const bad of [
+      'api-key',
+      { agentOn: 'plan' },
+      { agentOn: ['api-key'] },
+      { runOn: 'subscription' },
+      { agentNotOnSubscription: 'yes' },
+      7,
+    ])
       expect(() => run(bad)).toThrow(InvalidArgument);
   });
 

@@ -305,6 +305,9 @@ describe('parseCatalog', () => {
     const [e] = parseCatalog([entry]);
     expect(e?.published).toEqual([]);
     expect(e?.publishedNote).toBeNull();
+    expect(e?.couldLookAdversarial).toBeNull();
+    const [flagged] = parseCatalog([{ ...entry, could_look_adversarial: 'It has bait.' }]);
+    expect(flagged?.couldLookAdversarial).toBe('It has bait.');
     expect(e?.publishedUserModel).toBeNull();
   });
 
@@ -550,6 +553,8 @@ describe("what a run's log recorded", () => {
       null,
       { agent: null, grader: null, customer: null },
     ]);
+    expect([parseRun({ ...run, run_on: 'local' }).runOn, older.runOn]).toEqual(['local', null]);
+    expect(() => parseRun({ ...run, run_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, agent_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, paid_by: { agent: 'x' } })).toThrow(ShapeError);
   });

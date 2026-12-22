@@ -106,6 +106,7 @@ def test_catalog():
         "published_grader": "openai/gpt-4.1-2025-04-14",
         "published": by_id["browse_comp"]["published"],
         "published_note": by_id["browse_comp"]["published_note"],
+        "could_look_adversarial": None,
         "published_user_model": None,
         "note": by_id["browse_comp"]["note"],
     }
@@ -191,6 +192,7 @@ def test_run(repo, clis, monkeypatch):
         "agent_model": None,
         "eval_version": None,
         "gg_eval_version": version("gg-eval"),
+        "run_on": None,
         "agent_on": None,
         "paid_by": {"grader": "plan"},
     }
@@ -401,6 +403,7 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("eval", "tau2_airline"),
         ("format", 5),
         ("agent_on", "x"),
+        ("run_on", "x"),
         ("paid_by", {"agent": "x"}),
         ("paid_by", {"other": "plan"}),
         ("format", True),

@@ -4,6 +4,8 @@ import {
   type CatalogEntry,
   customerModelProblem,
   graderModelProblem,
+  RUN_ON,
+  type RunOn,
   type Status,
 } from '../shared/api';
 import { graderNote, hasGrader } from './grader';
@@ -33,7 +35,13 @@ export interface ModelsProps {
   customer: string;
   /** Whether the person chose the customer's model, and didn't just keep the published one. */
   customerChosen: boolean;
+  /** What the person chose for an eval that could look adversarial, or null for none yet, or for another eval. */
+  runOn: RunOn | null;
+  /** Whether they said that the agent, which chooses its own model, isn't on a subscription. */
+  notOnSubscription: boolean;
   status: Status | null;
+  onRunOn: (on: RunOn) => void;
+  onNotOnSubscription: (yes: boolean) => void;
   onAgentOn: (on: AgentOn) => void;
   onGrader: (model: string) => void;
   onCustomer: (model: string) => void;
@@ -42,40 +50,61 @@ export interface ModelsProps {
 export function modelRows(
   o: Pick<
     ModelsProps,
-    'entry' | 'agent' | 'agentOn' | 'grader' | 'customer' | 'customerChosen' | 'status'
+    'entry' | 'agent' | 'agentOn' | 'grader' | 'customer' | 'customerChosen' | 'runOn' | 'status'
   >,
 ): ModelRows {
   return {
-    agent: o.agent && agentRow(o.agent, o.agentOn, o.status),
-    grader: hasGrader(o.entry) ? modelRow('grader', o.grader, o.status) : null,
+    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn),
+    grader: hasGrader(o.entry) ? modelRow('grader', o.grader, o.status, true, o.runOn) : null,
     customer:
       o.entry.publishedUserModel === null
         ? null
-        : modelRow('customer', o.customer, o.status, o.customerChosen),
+        : modelRow('customer', o.customer, o.status, o.customerChosen, o.runOn),
   };
 }
 
 /** Which model does each part of the run and who pays for it, with a way to change those that gg-eval chooses. */
 export function ModelsSection(props: ModelsProps) {
-  const { entry, status } = props;
+  const { entry, status, runOn } = props;
+  const adversarial = entry.couldLookAdversarial;
   const rows = modelRows(props);
+  // What each can be depends on the choice, so that comes first.
+  const shown = adversarial === null || runOn !== null;
   const note = rows.grader && graderNote(props.grader || null, entry.publishedGrader);
   return (
     <section className="models" aria-label="Models">
       <h2 className="models-title">Models</h2>
-      {rows.agent && (
+      {adversarial !== null && <RunsOn reason={adversarial} on={runOn} onPick={props.onRunOn} />}
+      {shown && rows.agent && (
         <Row
           label="Agent"
           row={rows.agent}
           note={
-            props.agent?.type === 'claude-code' ? null : 'The account or key it uses there pays.'
+            props.agent?.type === 'claude-code' ? null : runOn === null ? (
+              'The account or key it uses there pays.'
+            ) : (
+              <label className="model-confirm">
+                <input
+                  type="checkbox"
+                  checked={props.notOnSubscription}
+                  onChange={(e) => {
+                    props.onNotOnSubscription(e.target.checked);
+                  }}
+                />
+                It doesn't use a Claude or ChatGPT subscription. gg-eval can't check.
+              </label>
+            )
           }
         >
           {status && props.agent?.type === 'claude-code' && (
             <ModelPicker
               name="agent's payment"
               groups={[
-                { title: 'What the agent runs on', choices: agentChoices(status), empty: null },
+                {
+                  title: 'What the agent runs on',
+                  choices: agentChoices(status, runOn),
+                  empty: null,
+                },
               ]}
               selected={props.agentOn ?? 'sign-in'}
               onPick={(on) => {
@@ -85,25 +114,25 @@ export function ModelsSection(props: ModelsProps) {
           )}
         </Row>
       )}
-      {rows.grader && (
+      {shown && rows.grader && (
         <Row label="Grader" row={rows.grader} note={note}>
           {status && (
             <ModelPicker
               name="grader"
-              groups={modelGroups('grader', entry.publishedGrader, status)}
-              selected={props.grader || (defaultGrader(status) ?? '')}
+              groups={modelGroups('grader', entry.publishedGrader, status, runOn)}
+              selected={props.grader || (runOn === null ? (defaultGrader(status) ?? '') : '')}
               onPick={props.onGrader}
               check={graderModelProblem}
             />
           )}
         </Row>
       )}
-      {rows.customer && (
+      {shown && rows.customer && (
         <Row label="Customer" row={rows.customer}>
           {status && (
             <ModelPicker
               name="customer"
-              groups={modelGroups('customer', entry.publishedUserModel, status)}
+              groups={modelGroups('customer', entry.publishedUserModel, status, runOn)}
               selected={props.customer}
               onPick={props.onCustomer}
               check={customerModelProblem}
@@ -115,6 +144,44 @@ export function ModelsSection(props: ModelsProps) {
   );
 }
 
+/** The choice that an eval that could look adversarial needs, with the reason. */
+function RunsOn({
+  reason,
+  on,
+  onPick,
+}: {
+  reason: string;
+  on: RunOn | null;
+  onPick: (on: RunOn) => void;
+}) {
+  return (
+    <div className="runs-on">
+      <p>
+        <strong>This eval could look adversarial.</strong> {reason} So it never runs on a Claude or
+        ChatGPT subscription.{on === 'api-key' && ' A provider can still act on an API account.'}
+      </p>
+      <fieldset className="segmented">
+        <legend className="visually-hidden">What it runs on</legend>
+        {RUN_ON.map((value) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name="runs-on"
+              className="visually-hidden"
+              value={value}
+              checked={on === value}
+              onChange={() => {
+                onPick(value);
+              }}
+            />
+            {value === 'local' ? 'Run locally' : 'API key'}
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 function Row({
   label,
   row,
@@ -123,7 +190,7 @@ function Row({
 }: {
   label: string;
   row: ModelRow;
-  note?: string | null;
+  note?: ReactNode;
   children: ReactNode;
 }) {
   return (

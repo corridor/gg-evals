@@ -405,6 +405,31 @@ button.blank:active {
   font-weight: 500;
 }
 
+.runs-on {
+  padding: 6px 0 14px;
+}
+
+.runs-on p {
+  max-width: 560px;
+  margin: 0 0 10px;
+  color: var(--ink-2);
+}
+
+.runs-on strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.model-confirm {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.model-confirm input {
+  margin: 0;
+}
+
 .model-row {
   display: flex;
   align-items: center;
@@ -413,6 +438,7 @@ button.blank:active {
   padding: 8px 0;
 }
 
+.runs-on + .model-row,
 .model-row + .model-row {
   border-top: 1px solid var(--line);
 }

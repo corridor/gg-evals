@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   agentChoices,
+  agentOnOr,
   agentRow,
+  graderOr,
   type ModelGroup,
   modelGroups,
   modelRow,
@@ -249,6 +251,66 @@ describe('modelGroups', () => {
   });
 });
 
+describe('an eval that could look adversarial', () => {
+  const byKey = { claude: { ...IN, billing: 'api_key' as const }, codex: ABSENT };
+  const all = status({ local: [OLLAMA], agentKeyProblem: null }, true);
+  const usable = (groups: ModelGroup[]) =>
+    groups.flatMap((g) => g.choices.filter((c) => c.problem === null).map((c) => c.value));
+
+  it('has no subscription to choose, and only this computer when run locally', () => {
+    const local = ['ollama/qwen4:8b', 'ollama/gemma4:latest'];
+    const paid = [PUBLISHED, 'openai/one', 'openai/two'];
+    expect(usable(modelGroups('grader', PUBLISHED, all, 'api-key'))).toEqual([...paid, ...local]);
+    expect(usable(modelGroups('grader', PUBLISHED, all, 'local'))).toEqual(local);
+    expect(usable(modelGroups('customer', PUBLISHED, all, 'local'))).toEqual(local);
+    // A CLI signed in with an API key isn't a subscription, and one that doesn't say is taken for one.
+    const billed = (clis: Status['clis']) =>
+      usable(modelGroups('grader', PUBLISHED, { ...all, clis }, 'api-key'))[0];
+    expect(billed(byKey)).toBe('claude-code/claude-sonnet-5-5');
+    expect(billed({ claude: { ...IN, billing: null }, codex: ABSENT })).toBe(PUBLISHED);
+  });
+
+  it('refuses a model typed in, or chosen for another eval, in the same way', () => {
+    const plan = /never runs on/;
+    const row = (name: string, on: 'api-key' | 'local', s = all) =>
+      modelRow('grader', name, s, true, on).problem;
+    expect(row('codex/gpt-6.1-terra', 'api-key')).toMatch(plan);
+    expect(row('claude-code/claude-sonnet-5-5', 'local')).toMatch(plan);
+    expect(row('claude-code/claude-sonnet-5-5', 'api-key', { ...all, clis: byKey })).toBeNull();
+    expect(row(PUBLISHED, 'api-key')).toBeNull();
+    expect(row(PUBLISHED, 'local')).toMatch(/doesn't run on this computer/);
+    expect(row('ollama/glm-6:cloud', 'local')).toMatch(/doesn't run on this computer/);
+    expect(row('ollama/qwen4:8b', 'local')).toBeNull();
+    const elsewhere = { ...all, local: [{ ...OLLAMA, problem: 'Set to another computer.' }] };
+    expect(row('ollama/gemma4', 'local', elsewhere)).toMatch(/doesn't run on this computer/);
+  });
+
+  it('has the published grader when API keys are allowed, and else one to choose', () => {
+    expect(graderOr('', PUBLISHED, 'api-key')).toBe(PUBLISHED);
+    expect(graderOr('', PUBLISHED, 'local')).toBe('');
+    expect(graderOr('', PUBLISHED, null)).toBe('');
+    expect(graderOr('x/y', PUBLISHED, 'api-key')).toBe('x/y');
+    expect(modelRow('grader', '', all, true, 'local').problem).toBe('Choose one.');
+  });
+
+  it('runs a Claude Code agent on an API key, and never locally', () => {
+    const claude = { type: 'claude-code', model: 'm' };
+    expect(agentOnOr(undefined, 'api-key', all)).toBe('api-key');
+    expect(agentOnOr(undefined, 'api-key', { ...all, clis: byKey })).toBe('sign-in');
+    expect(agentOnOr(undefined, null, all)).toBe('sign-in');
+    expect(agentRow(claude, 'api-key', all, 'api-key').problem).toBeNull();
+    expect(agentRow(claude, 'sign-in', all, 'api-key').problem).toMatch(/never runs on/);
+    expect(agentRow(claude, 'sign-in', { ...all, clis: byKey }, 'api-key').problem).toBeNull();
+    expect(agentRow(claude, 'api-key', all, 'local').problem).toMatch(/this computer/);
+    expect(agentChoices(all, 'api-key').map((c) => c.problem === null)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(agentChoices(all, 'local').every((c) => c.problem !== null)).toBe(true);
+  });
+});
+
 describe('paidWords', () => {
   it('says who paid for a finished run', () => {
     expect(paidWords('plan', 'claude-code/x')).toBe('on your Claude plan');
@@ -272,16 +334,29 @@ describe('the Models section', () => {
     ({ ModelsSection } = await import('../src/renderer/ModelsSection'));
     ({ ModelChoices, firstToFocus } = await import('../src/renderer/ModelPicker'));
   });
-  const section = (entry: Partial<CatalogEntry>, agent: { type: string; model: string | null }) =>
+  const section = (
+    entry: Partial<CatalogEntry>,
+    agent: { type: string; model: string | null },
+    more = {},
+  ) =>
     renderToStaticMarkup(
       createElement(ModelsSection, {
-        entry: { kind: 'question', publishedUserModel: null, publishedGrader: PUBLISHED, ...entry },
+        entry: {
+          kind: 'question',
+          publishedUserModel: null,
+          publishedGrader: PUBLISHED,
+          couldLookAdversarial: null,
+          ...entry,
+        },
         agent,
         agentOn: agent.type === 'claude-code' ? 'sign-in' : null,
         grader: '',
         customer: PUBLISHED,
         customerChosen: false,
+        runOn: null,
+        notOnSubscription: false,
         status: status(),
+        ...more,
         onAgentOn: () => {},
         onGrader: () => {},
         onCustomer: () => {},
@@ -311,6 +386,25 @@ describe('the Models section', () => {
     expect(firstToFocus(list(open, chosen, 'input') as never)).toBe(chosen);
     expect(firstToFocus(list(open, 'input') as never)).toBe(open);
     expect(firstToFocus(list('input') as never)).toBe('input');
+  });
+
+  it('asks what an eval that could look adversarial runs on before anything else', () => {
+    const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
+    const python = { type: 'python', model: null };
+    const first = section(bait, python);
+    expect(first).toContain('It has instructions planted in web pages.');
+    expect(first).toContain('never runs on a Claude or');
+    expect(first).not.toContain('checked=""');
+    expect(parts(first)).toEqual([]);
+    const chosen = section(bait, python, { runOn: 'api-key', grader: PUBLISHED });
+    expect(parts(chosen)).toEqual(['Agent', 'Grader']);
+    expect(chosen).toContain('A provider can still act on an API account.');
+    expect(first).not.toContain('can still act');
+    expect(chosen).toContain('use a Claude or ChatGPT subscription');
+    expect(chosen.match(/type="checkbox"/g)).toHaveLength(1);
+    const claude = section(bait, { type: 'claude-code', model: 'm' }, { runOn: 'api-key' });
+    expect(claude).not.toContain('type="checkbox"');
+    expect(section({}, python)).not.toContain('type="radio"');
   });
 
   it("keeps what can't be used where it can be read, and picks nothing with it", () => {

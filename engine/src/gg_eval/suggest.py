@@ -96,7 +96,9 @@ class _Answer(BaseModel):
 def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False) -> Suggested:
     """With no model named, the user's own Claude Code or Codex does the reading."""
     claude_codex.for_agents_of(repo)
-    catalog = load_catalog()
+    # An eval that could look adversarial isn't even described to a model on a subscription.
+    on_plan = model is None or models.payer(model) == "plan"
+    catalog = [e for e in load_catalog() if not (on_plan and e.could_look_adversarial)]
     files = read_agent(repo, agent)
     if not files and not agent.about:
         raise SuggestError(f"Found nothing to read about {agent.name}. Say what it does under `about` in gg-eval.yaml.")

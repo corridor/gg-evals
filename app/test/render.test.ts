@@ -70,6 +70,7 @@ const tau2: RunResult = {
   evalVersion: null,
   ggEvalVersion: null,
   agentOn: null,
+  runOn: null,
   paidBy: { agent: null, grader: null, customer: null },
   log: '/repo/.gg-eval/logs/x.eval',
 };
@@ -107,6 +108,7 @@ const entry: CatalogEntry = {
     },
   ],
   publishedNote: 'Scores move with the model that plays the customer.',
+  couldLookAdversarial: null,
 };
 
 const text = (html: string) =>
@@ -734,7 +736,14 @@ describe("the Run card's Start and the menu bar's", () => {
         onReloadCatalog: () => {},
         choice: { agent: o.agent === undefined ? 'support' : o.agent, evalId: o.evalId },
         onChoice: () => {},
-        draft: { tasks: 5, customers: {}, graders: {}, agentsOn: {} },
+        draft: {
+          tasks: 5,
+          customers: {},
+          graders: {},
+          agentsOn: {},
+          runsOn: {},
+          notOnSubscription: {},
+        },
         onDraft: () => {},
         results: [],
         suggestions: null,

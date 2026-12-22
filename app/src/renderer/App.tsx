@@ -428,12 +428,20 @@ export function App() {
     const ran = shownResult ? total(resultCounts(shownResult, shownRun?.progress.done)) : 0;
     const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
+    const entry = entries.find((e) => e.id === evalId) ?? null;
     // The person's own choice: a saved result names the model the engine picked, not that it picked it.
-    const grader = shownRun ? shownRun.grader : againGrader(shownResult?.grader ?? null);
-    const how = shownRun ? shownRun.how : { agentOn: shownResult?.agentOn ?? null };
+    const grader = shownRun
+      ? shownRun.grader
+      : entry?.couldLookAdversarial
+        ? (shownResult?.grader ?? null)
+        : againGrader(shownResult?.grader ?? null);
+    const how: RunHow = shownRun?.how ?? {
+      agentOn: shownResult?.agentOn ?? null,
+      runOn: shownResult?.runOn ?? null,
+      agentNotOnSubscription: false,
+    };
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
-    const entry = entries.find((e) => e.id === evalId) ?? null;
     const canRun = canRunAgain({
       entry,
       userModel,
@@ -454,6 +462,7 @@ export function App() {
           ),
         ),
       tasks,
+      how,
     });
     return (
       <RunCard
@@ -472,9 +481,11 @@ export function App() {
         onMore={() => {
           const more = shownResult ? moreTasks(ran, shownResult.evalTasks) : null;
           setDraft((d) => ({
+            ...d,
             tasks: more ?? d.tasks,
             customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
             graders: { ...d.graders, [evalId]: grader ?? '' },
+            runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
             agentsOn:
               how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
           }));

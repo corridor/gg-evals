@@ -6,7 +6,9 @@ import {
   graderModelProblem,
   MAX_TASKS,
   RUN_HOW,
+  RUN_ON,
   type RunHow,
+  type RunOn,
   type ShareOptions,
   type TaskCount,
   type TaskKey,
@@ -106,10 +108,17 @@ export function graderModel(value: unknown, customer: string | null): string | n
 export function runHow(value: unknown): RunHow {
   if (value === null || value === undefined) return RUN_HOW;
   if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
-  const { agentOn = null } = value as Record<string, unknown>;
+  const o = value as Record<string, unknown>;
+  const { agentOn = null, runOn = null, agentNotOnSubscription = false } = o;
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
-  return { agentOn: agentOn as AgentOn | null };
+  if (runOn !== null && !RUN_ON.includes(runOn as RunOn))
+    throw new InvalidArgument("The eval can't run on that.");
+  return {
+    agentOn: agentOn as AgentOn | null,
+    runOn: runOn as RunOn | null,
+    agentNotOnSubscription: flag(agentNotOnSubscription),
+  };
 }
 
 const MAX_TASK_ID = 1000;
@@ -205,7 +214,7 @@ export const engineArgs = {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
-    const { agentOn } = runHow(how);
+    const { agentOn, runOn, agentNotOnSubscription } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -214,6 +223,8 @@ export const engineArgs = {
       ...(customer === null ? [] : [`--user-model=${customer}`]),
       ...(grading === null ? [] : [`--grader=${grading}`]),
       ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
+      ...(runOn === null ? [] : [`--run-on=${runOn}`]),
+      ...(agentNotOnSubscription ? ['--agent-not-on-subscription'] : []),
       '--json',
       '--progress',
       '--',

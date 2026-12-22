@@ -8,6 +8,7 @@ import {
   graderModelProblem,
   type KeyProvider,
   type Payer,
+  type RunOn,
   type Status,
 } from '../shared/api';
 import { CLI_NAMES, cliNames, usableClis } from './cli-setup';
@@ -51,6 +52,30 @@ const HERE = 'this computer, at no cost';
 const CLIS_CANT_TALK =
   "It can't play a customer, who needs a system prompt and a conversation of many turns.";
 
+/**
+ * Why a model can't be used for an eval that could look adversarial, or null when it can: the engine's own rule. It is
+ * kept off subscriptions, and on this computer when that is what the person chose.
+ */
+function barred(payer: Payer, on: RunOn | null): string | null {
+  if (on === null) return null;
+  if (payer === 'plan') return "It's on a subscription, which this eval never runs on.";
+  return on === 'local' && payer !== 'local' ? "It doesn't run on this computer." : null;
+}
+
+/** As the engine counts it: a CLI that doesn't say how it is signed in is on a plan. */
+const cliPayer = (cli: CliName, status: Status): Payer => status.clis[cli].billing ?? 'plan';
+
+function payerOf(name: string, status: Status): Payer {
+  const cli = cliOf(name);
+  if (cli !== null) return cliPayer(cli, status);
+  if (isLocalName(name)) {
+    if (/^ollama\/.*[:-]cloud$/.test(name)) return 'elsewhere';
+    return serverOf(name, status)?.problem ? 'elsewhere' : 'local';
+  }
+  // Which can go to a server elsewhere, and the engine looks before the run.
+  return RUNS_HERE.includes(name.split('/')[0] ?? '') ? 'local' : 'api_key';
+}
+
 /** Who pays for the person's own Claude Code or Codex, as it is signed in. */
 function cliPays(cli: CliName, status: Status): string {
   const { billing } = status.clis[cli];
@@ -68,6 +93,9 @@ const modelOf = (name: string): string => name.slice(name.indexOf('/') + 1);
 
 /** The model without its provider, or the server it is on. */
 const shortName = (name: string): string => modelOf(name).replace(/^local-\d+\//, '');
+
+const serverOf = (name: string, status: Status) =>
+  status.local.find((s) => s.models.some((m) => m === name || m === `${name}:latest`));
 
 const isLocalName = (name: string): boolean => /^(ollama|openai-api\/local-\d+)\//.test(name);
 
@@ -108,9 +136,7 @@ function named(name: string, status: Status | null): ModelRow {
 const EMPTY = { pays: null, problem: null, note: null };
 
 function local(name: string, status: Status): Pick<ModelRow, 'pays' | 'problem'> {
-  const server = status.local.find((s) =>
-    s.models.some((m) => m === name || m === `${name}:latest`),
-  );
+  const server = serverOf(name, status);
   if (server?.problem === null) return { pays: HERE, problem: null };
   if (server) return { pays: 'another server', problem: null };
   // As Ollama names the models that it runs for the person in its own cloud.
@@ -134,11 +160,26 @@ export function defaultGrader(status: Status | null): string | null {
 }
 
 /**
+ * The grader to use where the person chose none: empty for the engine's own choice. An eval that could look adversarial
+ * needs one named, and has the published one when API keys are allowed.
+ */
+export const graderOr = (chosen: string, published: string | null, on: RunOn | null): string =>
+  chosen || (on === 'api-key' ? (published ?? '') : '');
+
+/**
  * The model that a role has, with an empty name for the engine's own choice of grader. One that the person didn't choose
  * is held back when its key isn't set, and one that they did is the engine's to judge.
  */
-export function modelRow(role: Role, name: string, status: Status | null, chosen = true): ModelRow {
+export function modelRow(
+  role: Role,
+  name: string,
+  status: Status | null,
+  chosen = true,
+  on: RunOn | null = null,
+): ModelRow {
   const model = name.trim();
+  if (role === 'grader' && model === '' && on !== null)
+    return { ...EMPTY, name: 'No grader yet', problem: 'Choose one.' };
   if (role === 'grader' && model === '') {
     const picked = defaultGrader(status);
     if (picked !== null) return named(picked, status);
@@ -152,35 +193,51 @@ export function modelRow(role: Role, name: string, status: Status | null, chosen
   const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
   if (wrong !== null) return { ...EMPTY, name: model || 'No model yet', problem: wrong };
   const row = named(model, status);
+  const kept = status === null ? null : barred(payerOf(model, status), on);
+  if (kept !== null) return { ...row, problem: kept, note: null };
   return chosen ? row : { ...row, problem: row.problem ?? row.note, note: null };
 }
+
+/** What a Claude Code agent runs on until the person chooses: its sign-in, or an API key where a plan can't be used. */
+export const agentOnOr = (
+  chosen: AgentOn | undefined,
+  on: RunOn | null,
+  status: Status | null,
+): AgentOn =>
+  chosen ?? (on === null || status?.clis.claude.billing === 'api_key' ? 'sign-in' : 'api-key');
 
 /** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
 export function agentRow(
   agent: { type: string; model: string | null },
   on: AgentOn | null,
   status: Status | null,
+  runOn: RunOn | null = null,
 ): ModelRow {
   if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
   const name = agent.model ?? 'Claude Code';
   if (status === null) return { ...EMPTY, name };
-  if (on === 'api-key')
+  const kept =
+    runOn === 'local'
+      ? "Claude Code can't use a model on this computer. Choose API key."
+      : barred(on === 'api-key' ? 'api_key' : cliPayer('claude', status), runOn);
+  if (on !== 'api-key')
     return {
       ...EMPTY,
       name,
-      pays: 'your Anthropic API key',
-      problem: status.clis.claude.found ? status.agentKeyProblem : "Claude Code isn't installed.",
+      pays: cliPays('claude', status),
+      problem: kept ?? cliProblem('claude', status),
     };
+  const { found } = status.clis.claude;
   return {
     ...EMPTY,
     name,
-    pays: cliPays('claude', status),
-    problem: cliProblem('claude', status),
+    pays: 'your Anthropic API key',
+    problem: kept ?? (found ? status.agentKeyProblem : "Claude Code isn't installed."),
   };
 }
 
 /** What a Claude Code agent can run on, for its picker. */
-export function agentChoices(status: Status): ModelChoice[] {
+export function agentChoices(status: Status, runOn: RunOn | null = null): ModelChoice[] {
   const choice = { recommended: false };
   return [
     {
@@ -188,14 +245,14 @@ export function agentChoices(status: Status): ModelChoice[] {
       value: 'sign-in',
       name: "Claude Code's own sign-in",
       about: `on ${cliPays('claude', status)}`,
-      problem: cliProblem('claude', status),
+      problem: barred(cliPayer('claude', status), runOn) ?? cliProblem('claude', status),
     },
     {
       ...choice,
       value: 'api-key',
       name: 'Your Anthropic API key',
       about: 'on ANTHROPIC_API_KEY, billed for each token',
-      problem: status.agentKeyProblem,
+      problem: barred('api_key', runOn) ?? status.agentKeyProblem,
     },
     {
       ...choice,
@@ -208,12 +265,17 @@ export function agentChoices(status: Status): ModelChoice[] {
 }
 
 /** Everything a role can be given, in groups by who pays, with what can't be used now and why. */
-export function modelGroups(role: Role, published: string | null, status: Status): ModelGroup[] {
+export function modelGroups(
+  role: Role,
+  published: string | null,
+  status: Status,
+  on: RunOn | null = null,
+): ModelGroup[] {
   const choice = (name: string, about: string, problem: string | null): ModelChoice => ({
     value: name,
     name: shortName(name),
     about,
-    problem,
+    problem: barred(payerOf(name, status), on) ?? problem,
     recommended: name === published,
   });
   const cli = (c: CliName) => ({

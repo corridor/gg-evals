@@ -113,6 +113,12 @@ function Facts({ result: r }: { result: RunResult }) {
       <dl className="facts">
         <dt>Started</dt>
         <dd>{dateTime(r.when)}</dd>
+        {r.runOn !== null && (
+          <>
+            <dt>Run on</dt>
+            <dd>{r.runOn === 'local' ? 'This computer only' : 'API keys, not a subscription'}</dd>
+          </>
+        )}
         {r.agentOn !== null && (
           <>
             <dt>Agent</dt>
