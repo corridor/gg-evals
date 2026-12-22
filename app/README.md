@@ -26,7 +26,7 @@ GG_EVAL_ENGINE="node $PWD/test/fake-engine.mjs" FAKE_ENGINE_DELAY_MS=3000 FAKE_E
 
 `test/fake-engine.mjs` lists the other settings it reads. Its catalog and results have the real engine's shapes.
 
-The app stops `status`, `catalog` and `results` if they take more than a minute, `find` after 5 minutes and `suggest` after 15. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
+The app stops `status`, `catalog` and `results` if they take more than a minute, `find` after 5 minutes, and `suggest` and `propose` after 15. The first call after launch gets 10 minutes, since uv may be installing the engine. A run has no limit, and Cancel stops it. A repeat of a question still being answered shares that answer, and the app runs at most 8 engines at once.
 
 ## Look
 

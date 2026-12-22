@@ -114,7 +114,7 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         name: hashlib.sha256(f"{name}\n{repo.resolve()}\n{prompt}".encode()).hexdigest()
         for name in ([model] if model else MODELS.values())
     }
-    kept = {name: _kept() / f"{key}.json" for name, key in keys.items()}
+    kept = {name: cache_folder("suggestions") / f"{key}.json" for name, key in keys.items()}
     # Before looking for a CLI or whether it is signed in, which an answer that is there already doesn't need.
     found = None if again else next(((name, said) for name, file in kept.items() if (said := _read(file))), None)
     if found:
@@ -308,7 +308,7 @@ def _parse(text: str) -> _Answer:
         ) from None
 
 
-def _kept() -> Path:
+def cache_folder(name: str) -> Path:
     """The user's own folder for what can be made again, as each system has one."""
     if given := os.environ.get("XDG_CACHE_HOME"):
         base = Path(given)
@@ -318,7 +318,7 @@ def _kept() -> Path:
         base = Path.home() / "Library" / "Caches"
     else:
         base = Path.home() / ".cache"
-    return base / "gg-eval" / "suggestions"
+    return base / "gg-eval" / name
 
 
 def _plain(text: str, most: int) -> str:

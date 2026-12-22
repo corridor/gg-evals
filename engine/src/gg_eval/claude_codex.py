@@ -115,6 +115,8 @@ SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")
 """Claude Code's tools that run commands."""
 SANDBOX_NEEDS = {"bwrap": "bubblewrap", "socat": "socat"}
 """The programs that Claude Code's sandbox needs on Linux, and the packages they are in."""
+READING_TOOLS = ("Read", "Glob", "Grep")
+"""Claude Code's tools that only look at files."""
 CODEX_TOOLS = ("shell_tool", "view_image", "multi_agent", "apps")
 """Codex's features that could read the user's files, even when it can't write any, or use their connected apps."""
 OLD_PROVIDER = "gg-login"
@@ -268,17 +270,26 @@ async def ask(
     programs: Collection[str] = (),
     tools: bool = False,
     web: bool = False,
+    copy_of: Path | None = None,
     keep_steps: Callable[[dict], None] | None = None,
 ) -> Answer:
     """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder.
     Without, it reads the prompt and answers. `web` lets it search the web too. `programs` are the names of the `files`
     that can be run.
 
+    With `copy_of`, the files are a copy of some of that repository's, which Claude Code can read and search, and it can
+    do nothing else. Codex can't be asked for that: it reads files by running commands, which can read any file.
+
     With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
     _check_model(model)
     title = CLIS[cli].title
-    args = _claude_args(model, tools, web) if cli == "claude" else _codex_args(model, tools, web)
+    if copy_of and (cli != "claude" or tools or web):
+        raise CliError(f"{title} can't be kept to reading files.")
+    if cli == "claude":
+        args = _claude_reading_args(model, copy_of) if copy_of else _claude_args(model, tools, web)
+    else:
+        args = _codex_args(model, tools, web)
     steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
     lines: list[dict] = []
     message = None
@@ -335,7 +346,18 @@ def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     ]
 
 
-def _claude_settings(tools: bool) -> str:
+def _claude_reading_args(model: str, copy_of: Path) -> list[str]:
+    denied = (*SHELL_TOOLS, "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Skill")
+    return [
+        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
+        # Nobody is there to approve anything, such as reading a file outside its folder.
+        *("--permission-mode", "default", "--settings", _claude_settings(False, copy_of)),
+        *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
+        *("--tools", ",".join(READING_TOOLS), "--disallowedTools", ",".join(denied)),
+    ]
+
+
+def _claude_settings(tools: bool, copy_of: Path | None = None) -> str:
     folders, files = list(CREDENTIAL_FOLDERS), list(CREDENTIAL_FILES)
     # The two can be kept somewhere else.
     moved = [os.environ.get(name, "") for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
@@ -346,11 +368,15 @@ def _claude_settings(tools: bool) -> str:
     # Edit is for every tool that writes files. The agent's own folder is in the home folder on Windows, where it has to
     # be able to write.
     kept = places if _temp_in_home() else [*places, "~/**"]
+    unread = places
+    if copy_of:
+        # It has the copy to read, and needs nothing else.
+        unread = [*kept, f"{_as_in_a_rule(str(copy_of))}/**", "//**/.env", "//**/.env.*"]
     settings = {
         # Those of the agent's own skills too, which would run outside the sandbox.
         "disableAllHooks": True,
         # For the tools that read and write files, which don't run in the sandbox.
-        "permissions": {"deny": [*(f"Read({place})" for place in places), *(f"Edit({place})" for place in kept)]},
+        "permissions": {"deny": [*(f"Read({place})" for place in unread), *(f"Edit({place})" for place in kept)]},
         "sandbox": {
             "enabled": True,
             "autoAllowBashIfSandboxed": True,

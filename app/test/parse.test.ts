@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseCatalog,
   parseFind,
+  parsePropose,
   parseResults,
   parseRun,
   parseShow,
@@ -322,6 +323,45 @@ describe('parseFind', () => {
     expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
     expect(() => parseFind({ listed: [], new: [], skipped: null })).toThrow(ShapeError);
     expect(parseFind({ listed: [], new: [] }).skipped).toEqual([]);
+  });
+
+  it('reads how to add an agent, which an older engine does not say', () => {
+    const help = { prompt: 'Find it.', example: 'agents: []' };
+    expect(parseFind({ listed: [], new: [], help }).help).toEqual(help);
+    expect(parseFind({ listed: [], new: [] }).help).toBeNull();
+    // The app copies no more than this.
+    const long = { ...help, prompt: 'x'.repeat(10_001) };
+    expect(() => parseFind({ listed: [], new: [], help: long })).toThrow(ShapeError);
+  });
+});
+
+describe('parsePropose', () => {
+  const said = {
+    id: 'ab'.repeat(32),
+    reason: 'It answers.',
+    agents: [{ name: 'support', type: 'python', about: null }],
+    addition: 'agents: []\n',
+    file: { path: 'gg_eval_agent.py', text: 'x = 1\n' },
+    left_out: true,
+  };
+
+  it('reads a proposal, and that there is no agent', () => {
+    const { left_out, ...same } = said;
+    expect(parsePropose(said)).toEqual({ ...same, leftOut: left_out });
+    const none = parsePropose({ ...said, id: null, agents: [], file: null, addition: '' });
+    expect([none.id, none.file]).toEqual([null, null]);
+  });
+
+  it('refuses the wrong shape', () => {
+    for (const wrong of [
+      { file: { path: 'a.py' } },
+      { file: { path: 'a.py', text: 'x'.repeat(20_002) } },
+      { file: 'a.py' },
+      { reason: '' },
+      { left_out: 'no' },
+      { agents: null },
+    ])
+      expect(() => parsePropose({ ...said, ...wrong })).toThrow(ShapeError);
   });
 });
 

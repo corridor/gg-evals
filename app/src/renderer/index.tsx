@@ -15,6 +15,7 @@ import './styles/pages.css';
 import './styles/results.css';
 import './styles/share.css';
 import './styles/agents.css';
+import './styles/add-help.css';
 import { startTheme } from './theme';
 
 startTheme();

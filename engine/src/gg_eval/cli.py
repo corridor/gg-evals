@@ -104,6 +104,7 @@ Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=
 @app.command()
 def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
+    from gg_eval import adding
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import find_agents
 
@@ -121,6 +122,8 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
                 "skipped": found.skipped,
+                # For someone whose agent isn't among these.
+                "help": {"prompt": adding.prompt(), "example": adding.EXAMPLE},
             }
         )
     rows = [(a.name, f"already in {AGENTS_FILE}") for a in found.listed]
@@ -158,7 +161,11 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.", err=True)
     else:
         so_far = "gg-eval finds LangGraph, Deep Agents and Claude Code agents so far."
-        typer.echo(f"\n{so_far} Add others to {AGENTS_FILE} yourself.", err=True)
+        typer.echo(
+            f"\n{so_far} For another, `gg-eval propose`{same_repo} has your Claude Code look for it and say how to add"
+            f" it to {AGENTS_FILE}, and `gg-eval prompt` prints a prompt to give any coding agent.",
+            err=True,
+        )
 
 
 @app.command()
@@ -176,6 +183,83 @@ def add(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
+@app.command()
+def prompt() -> None:
+    """Print a prompt that has any coding agent, such as Claude Code or Codex, add your agent to gg-eval.yaml."""
+    from gg_eval import adding
+
+    typer.echo(adding.prompt(), nl=False)
+
+
+@app.command()
+def propose(
+    repo: Repo = Path("."),
+    model: Annotated[str | None, typer.Option(help="The Claude Code model that looks, as claude-code/MODEL.")] = None,
+    as_json: Json = False,
+) -> None:
+    """Have your own Claude Code look for an agent and say how to add it. It can only read, and nothing is saved.
+
+    This sends code from your repository to Claude, on your subscription. A key written in the code would go with it.
+    """
+    from gg_eval.adding import NEW_FILE
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.claude_codex import CliError
+    from gg_eval.propose import ProposalError
+    from gg_eval.propose import propose as look
+
+    if not as_json:
+        typer.echo(
+            "Sending code from this repository to Claude, on your subscription. A key written in the code goes too.",
+            err=True,
+        )
+    try:
+        proposal = look(repo.resolve(), model=model)
+    except (AgentError, CliError, ProposalError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+
+    if as_json:
+        return _print_json(
+            {
+                "id": proposal.id,
+                "reason": proposal.reason,
+                "agents": [{"name": a.name, "type": a.type, "about": a.about} for a in proposal.agents],
+                "addition": proposal.addition,
+                "file": {"path": NEW_FILE, "text": proposal.new_file} if proposal.new_file is not None else None,
+                "left_out": proposal.left_out,
+            }
+        )
+    if not proposal.agents:
+        typer.echo(f"Claude Code found no agent here to evaluate. {proposal.reason}")
+    else:
+        typer.echo(f"{proposal.reason}\n\nTo add to {AGENTS_FILE}:\n\n{proposal.addition}")
+        if proposal.new_file is not None:
+            typer.echo(f"A new file, {NEW_FILE}:\n\n{proposal.new_file}")
+    if proposal.left_out:
+        typer.echo("There was too much code here for Claude Code to be given all of it.", err=True)
+    if proposal.id:
+        same_repo = "" if repo == Path(".") else ", with the same --repo"
+        typer.echo(f"Nothing is saved yet. To save this, run `gg-eval accept {proposal.id}`{same_repo}.", err=True)
+
+
+@app.command()
+def accept(
+    proposal: Annotated[str, typer.Argument(metavar="ID", help="As `gg-eval propose` gave it.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Save what `gg-eval propose` proposed, just as it was shown."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.propose import ProposalError
+    from gg_eval.propose import accept as save
+
+    try:
+        names = save(repo.resolve(), proposal)
+    except (AgentError, ProposalError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Added {', '.join(names)} to {repo / AGENTS_FILE}.")
 
 
 @app.command()

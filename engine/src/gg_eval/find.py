@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from itertools import chain, count
 from pathlib import Path
@@ -89,9 +89,13 @@ def _too_broad(repo: Path) -> str | None:
     return None
 
 
-def find_agents(repo: Path) -> Found:
+def check_folder(repo: Path) -> None:
     if what := _too_broad(repo):
         raise AgentError(f"That's {what}. Choose the folder of the project your agents are in.")
+
+
+def find_agents(repo: Path) -> Found:
+    check_folder(repo)
     found = Found(listed=load_agents(repo) if (repo / AGENTS_FILE).exists() else [])
     names = {a.name for a in found.listed}
     graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
@@ -101,7 +105,7 @@ def find_agents(repo: Path) -> Found:
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
-    files = list(_files(repo, found.skipped))
+    files = list(own_files(repo, found.skipped, _may_have_agents))
 
     for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
@@ -402,14 +406,17 @@ def add_agents(repo: Path, names: list[str]) -> None:
             raise AgentError(f"{name} is already in {AGENTS_FILE}.")
         if name not in new:
             raise AgentError(f"Didn't find an agent called {name}. Found: {', '.join(new) or 'none'}.")
-    added = [new[name] for name in dict.fromkeys(names)]
+    save_agents(repo, found.listed, [new[name] for name in dict.fromkeys(names)])
 
+
+def addition(repo: Path, listed: list[Agent], added: list[Agent]) -> str:
+    """What to put at the end of gg-eval.yaml to add these agents to those listed there."""
     path = repo / AGENTS_FILE
     if path.is_symlink():
         raise AgentError(f"{AGENTS_FILE} is a link to another file, so gg-eval won't change it.")
     text = path.read_bytes().decode() if path.exists() else ""
     item = re.search(r"^( *)- ", text, re.MULTILINE)
-    entries = yaml.safe_dump([a.model_dump(exclude_defaults=True) for a in added], sort_keys=False, allow_unicode=True)
+    entries = _entries(added)
     addition = textwrap.indent(entries, item[1] if item else "  ")
     if not text:
         addition = f"agents:\n{addition}"
@@ -418,22 +425,35 @@ def add_agents(repo: Path, names: list[str]) -> None:
     if "\r\n" in text:
         addition = addition.replace("\n", "\r\n")
     try:
-        fits = parse_agents(text + addition) == [*found.listed, *added]
+        fits = parse_agents(text + addition) == [*listed, *added]
     except (AgentError, ValidationError):
         fits = False
     if not fits:
         raise AgentError(f"Can't extend {AGENTS_FILE} as it's laid out. Add this to its agents yourself:\n\n{entries}")
+    return addition
+
+
+def _entries(agents: list[Agent]) -> str:
+    return yaml.safe_dump([a.model_dump(exclude_defaults=True) for a in agents], sort_keys=False, allow_unicode=True)
+
+
+def save_agents(repo: Path, listed: list[Agent], added: list[Agent]) -> None:
+    path, text = repo / AGENTS_FILE, addition(repo, listed, added)
     # Only ever appends, so a write that fails can't lose the agents already there.
     try:
         with path.open("a", encoding="utf-8", newline="") as f:
-            f.write(addition)
+            f.write(text)
     except OSError as err:
         why = err.strerror or err
-        raise AgentError(f"Can't write {path}: {why}. Add this to its agents yourself:\n\n{entries}") from None
+        raise AgentError(f"Can't write {path}: {why}. Add this to its agents yourself:\n\n{_entries(added)}") from None
 
 
-def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
-    """Every langgraph.json and Python file that could belong to the repository's own agents.
+def _may_have_agents(name: str) -> bool:
+    return name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name))
+
+
+def own_files(repo: Path, skipped: list[str], wanted: Callable[[str], bool]) -> Iterator[Path]:
+    """The files that are the repository's own work, and not installed or made, of those whose names are `wanted`.
 
     A folder that can't be read is added to `skipped`, and the rest is still looked through. What a repository's
     .gitignore files leave out is passed over.
@@ -454,9 +474,8 @@ def _files(repo: Path, skipped: list[str]) -> Iterator[Path]:
         )
         above |= {folder / name: rules for name in subfolders}
         for name in sorted(files):
-            if name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name)):
-                if not ignores(rules, folder / name, False):
-                    yield folder / name
+            if wanted(name) and not ignores(rules, folder / name, False):
+                yield folder / name
 
 
 def _walk(top: Path, repo: Path, skipped: list[str]) -> Iterator[tuple[Path, list[str], list[str]]]:

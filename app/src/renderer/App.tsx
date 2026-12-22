@@ -18,6 +18,7 @@ import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
 import { advance, STARTING } from './progress';
+import { AddHelpContext, useProposal } from './proposal';
 import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
 import {
@@ -300,6 +301,13 @@ export function App() {
     return outcome;
   };
 
+  const addHelp = useProposal(repo, status, {
+    onSaved: (folder) => {
+      if (openFolder.current === folder) find(folder);
+    },
+    onFailed: () => void checkStatus(true),
+  });
+
   const suggest = (agentName: string, again: boolean) => {
     if (!repo) return;
     const key = suggestKey(repo, agentName);
@@ -475,7 +483,7 @@ export function App() {
     );
   };
 
-  return (
+  const page = (
     <div className="app">
       <div className="titlebar-drag" aria-hidden="true" />
       <Sidebar
@@ -615,4 +623,5 @@ export function App() {
       </main>
     </div>
   );
+  return <AddHelpContext value={addHelp}>{page}</AddHelpContext>;
 }

@@ -117,6 +117,7 @@ def test_find(repo):
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
         "skipped": [],
+        "help": found["help"],
     }
 
 

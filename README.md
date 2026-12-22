@@ -53,6 +53,8 @@ cd gg-evals/engine
 uv run gg-eval catalog                                             # the evals, their licenses and published scores
 uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
+uv run gg-eval propose --repo path/to/your/repo                    # have your Claude Code look for one
+uv run gg-eval prompt                                              # a prompt for any coding agent, to do the same
 uv run gg-eval suggest research --repo path/to/your/repo           # which evals fit
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
@@ -70,7 +72,7 @@ In Python code, it finds an agent that is kept in a variable at the top of a fil
 
 ### gg-eval.yaml
 
-Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. Add by hand the agents that gg-eval can't find, such as ones made with other frameworks:
+Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. An agent that gg-eval can't find, such as one made with another framework, has to be added. The app and `gg-eval propose` can have your Claude Code look for it. That sends code from your repository to Claude, on your subscription, and a key written in the code would go with it. Claude Code can only read, and nothing is saved until you accept what it proposes. Or give the prompt from `gg-eval prompt` to any coding agent, or write it by hand:
 
 ```yaml
 agents:

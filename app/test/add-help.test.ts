@@ -1,0 +1,167 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { AddHelpState } from '../src/renderer/proposal';
+import type { FindResult, Proposal, Status } from '../src/shared/api';
+
+// The page's modules reach for the preload's API when they load.
+let AgentSetup: typeof import('../src/renderer/AgentSetup').AgentSetup;
+let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
+let AddHelpContext: typeof import('../src/renderer/proposal').AddHelpContext;
+beforeAll(async () => {
+  (globalThis as { window?: unknown }).window = { ggEval: {} };
+  ({ AgentSetup } = await import('../src/renderer/AgentSetup'));
+  ({ AgentsView } = await import('../src/renderer/AgentsView'));
+  ({ AddHelpContext } = await import('../src/renderer/proposal'));
+});
+
+const none: FindResult = {
+  listed: [],
+  found: [],
+  outOfReach: [],
+  problems: [],
+  skipped: [],
+  help: { prompt: 'Find it.', example: 'agents:\n  - name: mine\n' },
+};
+const some = { ...none, found: [{ name: 'other', type: 'langgraph', about: null }] };
+
+const status = (claude: boolean, codex: boolean, signedIn = true): AddHelpState['status'] => {
+  const one = (found: boolean): Status['clis']['claude'] => ({ found, version: null, signedIn });
+  return { ok: true, value: { version: '1', clis: { claude: one(claude), codex: one(codex) } } };
+};
+
+const nothing = () => {};
+const both = (state: Partial<AddHelpState>, result = none) => {
+  const value: AddHelpState = {
+    status: status(true, true),
+    looked: { at: 'idle' },
+    saveError: null,
+    onLook: nothing,
+    onCancel: nothing,
+    onDismiss: nothing,
+    onSave: nothing,
+    ...state,
+  };
+  const found = { ok: true, value: result } as const;
+  const shared = { repo: '/x/kiku', found, finding: false, onChoose: nothing };
+  const screens = [
+    createElement(AgentSetup, {
+      ...shared,
+      starting: false,
+      recent: [],
+      onOpen: nothing,
+      onFindAgain: nothing,
+      onAdd: async () => null,
+      onAgents: nothing,
+    }),
+    createElement(AgentsView, {
+      ...shared,
+      results: [],
+      resultsFailed: null,
+      catalog: [],
+      open: null,
+      onOpen: nothing,
+      onFindAgain: nothing,
+      onAdd: async () => null,
+      onSuggest: nothing,
+      onRun: nothing,
+      onOpenPair: nothing,
+    }),
+  ];
+  return screens.map((screen) =>
+    renderToStaticMarkup(createElement(AddHelpContext, { value }, screen))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&#x27;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/\s+/g, ' '),
+  );
+};
+
+const proposal: Proposal = {
+  id: 'ab'.repeat(32),
+  reason: 'Bot answers customers.',
+  agents: [{ name: 'support', type: 'python', about: null }],
+  addition: 'agents:\n  - name: support\n',
+  file: { path: 'gg_eval_agent.py', text: 'def answer(question): ...\n' },
+  leftOut: false,
+};
+
+describe('where no agent was found', () => {
+  it('says what one is, that there may be none, and the ways to add one', () => {
+    for (const shown of both({})) {
+      expect(shown).toContain('No agents found in kiku');
+      expect(shown).toContain('a project with no agent in it has nothing to evaluate');
+      expect(shown).toContain('Ask Claude Code to look');
+      expect(shown).toContain(
+        'This sends code from kiku to Claude, on your subscription, and a key written in the code would go with it.',
+      );
+      expect(shown).toContain('Copy prompt');
+      expect(shown).toContain('agents: - name: mine');
+      expect(shown).toContain('Everything gg-eval.yaml can say');
+    }
+  });
+
+  it("offers Claude Code only where it can be used, and says why Codex isn't", () => {
+    for (const shown of both({ status: status(false, true) })) {
+      expect(shown).not.toContain('Ask Claude Code');
+      expect(shown).toContain("Codex can't be limited to reading files");
+      expect(shown).toContain('Copy prompt');
+    }
+    for (const shown of both({ status: status(true, false, false) }))
+      expect(shown).not.toContain('Ask Claude Code');
+    // Not held back while it isn't known.
+    for (const shown of both({ status: null })) expect(shown).toContain('Ask Claude Code to look');
+  });
+
+  it('can be stopped while Claude Code looks', () => {
+    for (const shown of both({ looked: { at: 'looking' } })) {
+      expect(shown).toContain('Claude Code is looking through kiku');
+      expect(shown).toContain('Cancel');
+    }
+  });
+
+  it('shows all of a proposal, and that nothing is saved yet', () => {
+    for (const shown of both({
+      looked: { at: 'done', outcome: { ok: true, value: proposal } },
+    })) {
+      expect(shown).toContain('Claude Code found an agent');
+      expect(shown).toContain('Bot answers customers.');
+      expect(shown).toContain('agents: - name: support');
+      expect(shown).toContain('gg_eval_agent.py');
+      expect(shown).toContain('def answer(question): ...');
+      expect(shown).toContain('Nothing is saved yet.');
+      expect(shown).toMatch(/Save it .*Don't save/);
+    }
+  });
+
+  it('takes no agent for an answer, not a failure', () => {
+    const value = { ...proposal, id: null, agents: [], file: null, reason: "It's a Swift app." };
+    for (const shown of both({ looked: { at: 'done', outcome: { ok: true, value } } })) {
+      expect(shown).toContain('Claude Code found no agent in kiku');
+      expect(shown).toContain("It's a Swift app.");
+      expect(shown).not.toContain('Save it');
+    }
+  });
+
+  it('says what went wrong, and offers to look again', () => {
+    const outcome = { ok: false, reason: 'engine', error: 'The limit is used up.' } as const;
+    for (const shown of both({ looked: { at: 'done', outcome } })) {
+      expect(shown).toContain('The limit is used up.');
+      expect(shown).toContain('Ask Claude Code again');
+    }
+  });
+});
+
+describe("where the person's agent may not be among those found", () => {
+  it('has the same help, folded away', () => {
+    for (const shown of both({}, some)) {
+      expect(shown).toContain('Is your agent missing?');
+      expect(shown).toContain('Copy prompt');
+      expect(shown).not.toContain('No agents found');
+    }
+    for (const shown of both({ looked: { at: 'looking' } }, some)) {
+      expect(shown).not.toContain('Is your agent missing?');
+      expect(shown).toContain('Claude Code is looking through kiku');
+    }
+  });
+});

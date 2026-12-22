@@ -19,6 +19,7 @@ import { type EngineCommand, UvMissing } from './engine-command';
 import {
   parseCatalog,
   parseFind,
+  parsePropose,
   parseResults,
   parseRun,
   parseShow,
@@ -63,12 +64,12 @@ interface Tracked {
   leaves?: string;
   /** The slot this call answers for, freed when it settles or is left. */
   slot?: string;
+  /** Whether Claude Code is looking for an agent, which the person can stop by itself. */
+  proposing?: boolean;
 }
 
 /** Calls waiting for the environment, which the person can still leave or stop before an engine starts. */
-interface Waiting {
-  leaves?: string;
-  slot?: string;
+interface Waiting extends Tracked {
   cancelled: boolean;
 }
 const waiting = new Set<Waiting>();
@@ -142,6 +143,7 @@ interface Options<T> {
   timeoutMs?: number;
   ifTooLong?: string;
   leaves?: string;
+  proposing?: boolean;
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
 }
@@ -206,7 +208,8 @@ function call<T>(
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
   const answer = (async () => {
-    const wait: Waiting = { leaves: options.leaves, slot, cancelled: false };
+    const tracked: Tracked = { leaves: options.leaves, slot, proposing: options.proposing };
+    const wait: Waiting = { ...tracked, cancelled: false };
     waiting.add(wait);
     try {
       await ctx.ready;
@@ -216,7 +219,7 @@ function call<T>(
     if (wait.cancelled) return STOPPED;
     const c = start(ctx, argv, options);
     if (!('done' in c)) return c;
-    return track(c, { leaves: options.leaves, slot });
+    return track(c, tracked);
   })();
   if (slot !== undefined) {
     slots.set(slot, answer);
@@ -319,6 +322,24 @@ export function registerIpc(ctx: IpcContext): void {
   // Not stopped by leaving the repository, so gg-eval.yaml is never left half written.
   handle(CHANNELS.add, (repo, names) =>
     inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
+  );
+
+  handle(CHANNELS.propose, (repo) =>
+    inRepo(repo, (r) =>
+      call(ctx, () => engineArgs.propose(r), {
+        parse: parsePropose,
+        // The engine gives Claude Code 10 minutes, and says so itself.
+        timeoutMs: SUGGEST,
+        leaves: r,
+        proposing: true,
+        slot: sameQuestion,
+      }),
+    ),
+  );
+
+  // Like `add`, not stopped by leaving the repository.
+  handle(CHANNELS.accept, (repo, id) =>
+    inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again) =>
@@ -447,18 +468,24 @@ export function registerIpc(ctx: IpcContext): void {
     }
   });
 
-  handle(CHANNELS.leaveRepo, (repo) => {
+  const stopCalls = (which: (tracked: Tracked) => boolean) => {
     for (const w of waiting) {
-      if (w.leaves === undefined || w.leaves !== repo) continue;
+      if (!which(w)) continue;
       if (w.slot !== undefined) slots.delete(w.slot);
       w.cancelled = true;
     }
     for (const [c, tracked] of calls) {
-      if (tracked.leaves === undefined || tracked.leaves !== repo) continue;
+      if (!which(tracked)) continue;
       // A new question about this repository starts afresh rather than sharing the one being stopped.
       if (tracked.slot !== undefined) slots.delete(tracked.slot);
       c.cancel();
     }
+  };
+  handle(CHANNELS.leaveRepo, (repo) => {
+    stopCalls((t) => t.leaves !== undefined && t.leaves === repo);
+  });
+  handle(CHANNELS.cancelPropose, () => {
+    stopCalls((t) => t.proposing === true);
   });
 
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader) =>
