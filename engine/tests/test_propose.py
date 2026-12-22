@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 
+import click
 import pytest
 from typer.testing import CliRunner
 
@@ -143,7 +144,8 @@ def test_names_that_are_left_out_are_in_any_case(repo, folder):
 def test_it_says_that_keys_in_the_code_are_sent_too(repo, clis, help_):
     clis.answer = lambda spec: said()
     told = gg_eval("propose", repo, *(["--help"] if help_ else []))
-    text = " ".join(told.output.replace("\u2502", " ").split())
+    # CI has colours in it, and the help is in a box.
+    text = " ".join(click.unstyle(told.output).replace("\u2502", " ").split())
     assert "code from " in text and "to Claude, on your subscription" in text
     assert "A key written in the code" in text
 
