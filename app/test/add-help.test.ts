@@ -8,11 +8,12 @@ import type { FindResult, Proposal, Status } from '../src/shared/api';
 let AgentSetup: typeof import('../src/renderer/AgentSetup').AgentSetup;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let AddHelpContext: typeof import('../src/renderer/proposal').AddHelpContext;
+let afterFinding: typeof import('../src/renderer/proposal').afterFinding;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ AgentSetup } = await import('../src/renderer/AgentSetup'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
-  ({ AddHelpContext } = await import('../src/renderer/proposal'));
+  ({ AddHelpContext, afterFinding } = await import('../src/renderer/proposal'));
 });
 
 const none: FindResult = {
@@ -138,7 +139,7 @@ describe('where no agent was found', () => {
     const value = { ...proposal, id: null, agents: [], file: null, reason: "It's a Swift app." };
     for (const shown of both({ looked: { at: 'done', outcome: { ok: true, value } } })) {
       expect(shown).toContain('Claude Code found no agent in kiku');
-      expect(shown).toContain("It's a Swift app.");
+      expect(shown).toContain("It's a Swift app. That leaves nothing here to evaluate.");
       expect(shown).not.toContain('Save it');
     }
   });
@@ -148,7 +149,25 @@ describe('where no agent was found', () => {
     for (const shown of both({ looked: { at: 'done', outcome } })) {
       expect(shown).toContain('The limit is used up.');
       expect(shown).toContain('Ask Claude Code again');
+      expect(shown).toContain('Dismiss');
     }
+  });
+});
+
+describe('looking for the agents again', () => {
+  const failed = { ok: false, reason: 'engine', error: 'No.' } as const;
+  it('puts away what a look gave, but a proposal that can still be saved', () => {
+    const none = { ...proposal, id: null, agents: [] };
+    expect(afterFinding({ at: 'done', outcome: failed })).toEqual({ at: 'idle' });
+    expect(afterFinding({ at: 'done', outcome: { ok: true, value: none } })).toEqual({
+      at: 'idle',
+    });
+    for (const kept of [
+      { at: 'done', outcome: { ok: true, value: proposal } },
+      { at: 'looking' },
+      { at: 'saving', outcome: { ok: true, value: proposal } },
+    ] as const)
+      expect(afterFinding(kept)).toBe(kept);
   });
 });
 
@@ -163,5 +182,15 @@ describe("where the person's agent may not be among those found", () => {
       expect(shown).not.toContain('Is your agent missing?');
       expect(shown).toContain('Claude Code is looking through kiku');
     }
+  });
+
+  it("doesn't say that there is nothing to evaluate when no other is found", () => {
+    const value = { ...proposal, id: null, agents: [], file: null, reason: 'All is there.' };
+    for (const result of [some, { ...none, listed: some.found }])
+      for (const shown of both({ looked: { at: 'done', outcome: { ok: true, value } } }, result)) {
+        expect(shown).toContain('Claude Code found no other agent in kiku All is there.');
+        expect(shown).not.toContain('nothing here to evaluate');
+        expect(shown).not.toContain('Choose another folder');
+      }
   });
 });

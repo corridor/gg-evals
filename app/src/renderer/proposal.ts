@@ -40,9 +40,16 @@ const failed = (err: unknown): Extract<Outcome<never>, { ok: false }> => ({
   error: String(err),
 });
 
+/** What is left of a look once the agents are looked for again: a proposal that can still be saved, and no more. */
+export const afterFinding = (looked: Looked): Looked =>
+  looked.at === 'done' && !(looked.outcome.ok && looked.outcome.value.agents.length > 0)
+    ? IDLE
+    : looked;
+
 export function useProposal(
   repo: string | null,
   status: Outcome<Status> | null,
+  finding: boolean,
   { onSaved, onFailed }: { onSaved: (repo: string) => void; onFailed: () => void },
 ): AddHelpState {
   const [looked, setLooked] = useState<Looked>(IDLE);
@@ -58,6 +65,10 @@ export function useProposal(
     setLooked(IDLE);
     setSaveError(null);
   }, [repo]);
+
+  useEffect(() => {
+    if (finding) setLooked(afterFinding);
+  }, [finding]);
 
   const onDismiss = useCallback(() => {
     turn.current += 1;

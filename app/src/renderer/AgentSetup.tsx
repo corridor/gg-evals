@@ -120,6 +120,7 @@ export function AgentSetup(props: Props) {
         <AddHelp
           repo={repo}
           help={found.value.help}
+          others={found.value.listed.length > 0}
           onChoose={onChoose}
           more={
             <>

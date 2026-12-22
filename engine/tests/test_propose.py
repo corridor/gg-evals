@@ -1,6 +1,10 @@
+import errno
 import json
 import os
 import sys
+import tokenize
+from io import BytesIO, StringIO
+from itertools import product
 from pathlib import Path
 
 import click
@@ -209,15 +213,13 @@ ELSEWHERE = "../outside/a.py"
         ({"python": "/bin/sh"}, FUNCTION, "with `python`"),
         ({"with_tools": "shop.plain:ask"}, FUNCTION, "with `with_tools`"),
         ({"surprise": 1}, FUNCTION, "with `surprise`"),
-        ({"name": "--repo"}, FUNCTION, "whose name isn't plain"),
-        ({"name": "supp\u043ert"}, FUNCTION, "whose name isn't plain"),
         ({"entry": "nowhere:answer"}, None, "nowhere:answer, which isn't in the repository"),
         ({"entry": "shop.plain:other"}, None, "there is no `other`"),
         ({"folder": "../outside"}, FUNCTION, "isn't written as gg-eval.yaml has them"),
         ({"folder": "missing"}, FUNCTION, "in a folder that isn't in the repository"),
         ({"python_path": ["../outside"]}, FUNCTION, "isn't written as gg-eval.yaml has them"),
         ({"type": "langgraph", "entry": None, "graph": f"{ELSEWHERE}:graph"}, None, "which isn't in the repository"),
-        ({"type": "langgraph", "entry": None, "graph": "graph"}, None, "doesn't name a file"),
+        ({"type": "langgraph", "entry": None, "graph": "graph"}, None, "graph, which isn't in the repository"),
         ({"entry": "gg_ev\u0430l_agent:answer"}, FUNCTION, "a path that isn't in plain ASCII"),
         ({"folder": "sh\u043ep"}, FUNCTION, "a path that isn't in plain ASCII"),
         ({"python_path": ["sh\u043ep"]}, FUNCTION, "a path that isn't in plain ASCII"),
@@ -225,7 +227,6 @@ ELSEWHERE = "../outside/a.py"
         # Which could be another file of that name.
         ({"folder": "shop"}, FUNCTION, "that runs in another folder"),
         ({"entry": "shop.gg_eval_agent:answer"}, FUNCTION, "which isn't in the repository"),
-        ({"entry": "shop.plain:ask"}, FUNCTION, "that none of its agents use"),
         ({}, "def other(q): ...", "there is no `answer`"),
         ({}, "def answer(q:", "isn't valid Python"),
         # The other way round, a letter that shows as nothing, one that looks like an a, and what a terminal obeys.
@@ -287,10 +288,27 @@ def test_nothing_may_be_in_the_way_of_the_new_file(repo, clis, there):
     # Made between the two.
     write(repo, {there: "mine = 1\n"})
     before = everything(repo)
-    for args in (("accept", repo, found["id"]), ("propose", repo)):
-        result = gg_eval(*args)
-        assert result.exit_code == 1 and "is in the way of a new gg_eval_agent.py" in result.stderr
+    result = gg_eval("accept", repo, found["id"])
+    assert result.exit_code == 1 and "is in the way of a new gg_eval_agent.py" in result.stderr
     assert everything(repo) == before
+    # Another look takes a name that is free, which Claude Code is told.
+    clis.answer = lambda spec: said(AGENT | {"entry": "gg_eval_agent_2:answer"}, file=FUNCTION)
+    found = proposed(repo)
+    assert found["file"] == {"path": "gg_eval_agent_2.py", "text": FUNCTION}
+    assert "`gg_eval_agent_2.py`" in clis.runs[1]["prompt"] and "`gg_eval_agent.py`" not in clis.runs[1]["prompt"]
+    assert gg_eval("accept", repo, found["id"]).exit_code == 0
+    assert everything(repo) == before | {
+        "gg_eval_agent_2.py": FUNCTION.encode(),
+        "gg-eval.yaml": found["addition"].encode(),
+    }
+
+
+def test_only_the_very_name_is_in_the_way(repo, clis):
+    write(
+        repo, {"gg_eval_agents/a.py": "", "gg_eval_agent_old.py": "", "__pycache__/gg_eval_agents.cpython-312.pyc": ""}
+    )
+    clis.answer = lambda spec: said(AGENT, file=FUNCTION)
+    assert proposed(repo)["file"]["path"] == "gg_eval_agent.py"
 
 
 @links
@@ -332,7 +350,7 @@ def test_only_what_was_shown_can_be_accepted(repo, clis, own_cache):
     assert "isn't here any more" in gg_eval("accept", other, found["id"]).stderr
     # An agent of that name since, so that it would get another.
     write(repo, {"gg-eval.yaml": "agents:\n  - {name: support, type: claude-code, model: m}\n"})
-    assert "gg-eval.yaml has changed since" in gg_eval("accept", repo, found["id"]).stderr
+    assert "The repository has changed since" in gg_eval("accept", repo, found["id"]).stderr
     assert not (repo / "gg_eval_agent.py").exists()
 
 
@@ -346,6 +364,201 @@ def test_a_new_file_goes_when_gg_eval_yaml_cannot_be_written(repo, clis, monkeyp
     monkeypatch.setattr(module, "save_agents", refused)
     assert gg_eval("accept", repo, found["id"]).exit_code == 1
     assert not (repo / "gg_eval_agent.py").exists()
+
+
+def test_an_agent_that_is_there_already_is_not_proposed_again(repo, clis):
+    write(repo, {"gg_eval_agent.py": FUNCTION, "langgraph.json": '{"graphs": {"desk": "./shop/graph.py:graph"}}'})
+    write(repo, {"shop/graph.py": "graph = 1\n"})
+    listed = """agents:
+  - {name: mine, type: python, entry: "shop.plain:ask", about: Echoes.}
+  - {name: wrapped, type: python, entry: "gg_eval_agent:answer"}
+  - {name: desk, type: langgraph, graph: desk}
+"""
+    write(repo, {"gg-eval.yaml": listed})
+    # The same ones, under other names and by other ways.
+    same = [
+        {"name": "echo", "type": "python", "entry": "plain:ask", "folder": "shop"},
+        {"name": "again", "type": "python", "entry": "gg_eval_agent:answer"},
+        {"name": "graph", "type": "langgraph", "graph": "shop/graph.py:graph"},
+    ]
+    clis.answer = lambda spec: said(*same)
+    found = proposed(repo)
+    assert (found["id"], found["agents"], found["addition"]) == (None, [], "")
+    assert found["reason"] == "All that it found is in gg-eval.yaml already."
+    told = clis.runs[0]["prompt"]
+    assert "gg-eval.yaml has these agents already" in told and '"entry": "shop.plain:ask"' in told
+    assert gg_eval("propose", repo).stdout.startswith("Claude Code found no other agent here. ")
+    # One that is new is kept, and once.
+    new = {"name": "new", "type": "python", "entry": "gg_eval_agent_2:answer"}
+    clis.answer = lambda spec: said(*same, new, new | {"name": "twice"}, file=FUNCTION)
+    assert [a["name"] for a in proposed(repo)["agents"]] == ["new"]
+
+
+def test_a_graph_can_be_a_name_in_langgraph_json(repo, clis):
+    graphs = {"desk": "./graph.py:graph", "gone": "./graph.py:other", "script": "./graph.ts:graph"}
+    write(repo, {"shop/langgraph.json": json.dumps({"graphs": graphs}), "shop/graph.py": "graph = 1\n"})
+    agent = {"name": "desk", "type": "langgraph", "graph": "desk", "folder": "shop"}
+    clis.answer = lambda spec: said(agent)
+    assert gg_eval("accept", repo, proposed(repo)["id"]).exit_code == 0
+    assert load_agents(repo)[0].model_dump(exclude_defaults=True) == agent
+    (repo / "gg-eval.yaml").unlink()
+    for graph, why in (("gone", "there is no `other`"), ("script", "isn't in"), ("missing", "isn't in")):
+        clis.answer = lambda spec, graph=graph: said(agent | {"graph": graph})
+        assert why in gg_eval("propose", repo).stderr
+
+
+def test_a_file_that_no_agent_needs_is_left_out(repo, clis):
+    clis.answer = lambda spec: said(AGENT | {"entry": "shop.plain:ask"}, file=FUNCTION)
+    found = proposed(repo)
+    assert found["file"] is None and found["agents"]
+    assert gg_eval("accept", repo, found["id"]).exit_code == 0
+    assert not (repo / "gg_eval_agent.py").exists()
+
+
+@pytest.mark.parametrize("empty", ["", "\n"])
+def test_an_empty_file_is_none(repo, clis, empty):
+    clis.answer = lambda spec: said(AGENT | {"entry": "shop.plain:ask"}, file=empty)
+    assert proposed(repo)["file"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "saved"),
+    [
+        ("Support: orders & returns", "Support- orders - returns"),
+        ("supp\u043ert", "supp-rt"),
+        ("--repo", "repo"),
+        ("..", "agent"),
+        ("\u65e5\u672c", "agent"),
+        ("a" * 80, "a" * 60),
+    ],
+)
+def test_a_name_is_made_plain(repo, clis, name, saved):
+    clis.answer = lambda spec: said(AGENT | {"name": name}, file=FUNCTION)
+    assert proposed(repo)["agents"][0]["name"] == saved
+    assert "A `name` has letters, digits, spaces and" in clis.runs[0]["prompt"]
+
+
+PYTHON = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+
+
+@pytest.mark.parametrize(
+    ("environments", "python_path", "python"),
+    [
+        (["apps/desk"], ["apps/desk"], f"apps/desk/.venv/{PYTHON}"),
+        # Also over one at the top, which it would run in otherwise.
+        (["", "apps/desk"], ["apps/desk/src"], f"apps/desk/.venv/{PYTHON}"),
+        ([""], ["apps/desk"], None),
+        (["apps/desk"], [], None),
+        ([], ["apps/desk"], None),
+        # Nothing says which.
+        (["apps/desk", "apps/other"], ["apps/desk", "apps/other"], None),
+    ],
+)
+def test_an_agent_of_a_project_with_its_own_python_runs_in_that(repo, clis, environments, python_path, python):
+    write(repo, {f"{folder}/.venv/{PYTHON}".lstrip("/"): "" for folder in environments})
+    write(repo, {"apps/desk/src/a.py": "", "apps/other/a.py": ""})
+    clis.answer = lambda spec: said(AGENT | {"python_path": python_path}, file=FUNCTION)
+    found = proposed(repo)
+    assert (f"python: {python}\n" in found["addition"]) if python else ("python: " not in found["addition"])
+    assert gg_eval("accept", repo, found["id"]).exit_code == 0
+    [agent] = load_agents(repo)
+    assert isinstance(agent, PythonAgent) and agent.python == python
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        "agents: []\n",
+        "agents: [{name: a, type: claude-code, model: m}]\n",
+        "agents:\n  - {name: a, type: claude-code, model: m}\n...\n",
+    ],
+)
+def test_a_file_that_cannot_be_added_to_is_said_before_the_look(repo, clis, listed):
+    write(repo, {"gg-eval.yaml": listed})
+    result = gg_eval("propose", repo)
+    assert result.exit_code == 1 and clis.runs == []
+    assert f"gg-eval can't add to {repo / 'gg-eval.yaml'} as it's laid out." in result.stderr
+    assert (repo / "gg-eval.yaml").read_text() == listed
+
+
+@links
+def test_a_linked_file_is_said_before_the_look(repo, clis):
+    write(repo, {"other.yaml": "agents:\n  - {name: a, type: claude-code, model: m}\n"})
+    (repo / "gg-eval.yaml").symlink_to(repo / "other.yaml")
+    result = gg_eval("propose", repo)
+    assert result.exit_code == 1 and clis.runs == [] and "gg-eval.yaml is a link to another file" in result.stderr
+
+
+def test_a_read_only_file_is_said_before_the_look(repo, clis):
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can write everywhere")
+    write(repo, {"gg-eval.yaml": "agents:\n  - {name: a, type: claude-code, model: m}\n"})
+    (repo / "gg-eval.yaml").chmod(0o444)
+    result = gg_eval("propose", repo)
+    (repo / "gg-eval.yaml").chmod(0o644)
+    assert result.exit_code == 1 and clis.runs == []
+    assert f"gg-eval can't write {repo / 'gg-eval.yaml'}: " in result.stderr
+
+
+def test_a_cache_that_cannot_be_written_is_said_before_the_look(repo, clis, tmp_path, monkeypatch):
+    # A file where its folder should be.
+    write(tmp_path, {"cache": ""})
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    result = gg_eval("propose", repo)
+    assert result.exit_code == 1 and clis.runs == []
+    assert f"gg-eval can't keep a proposal in {tmp_path / 'cache' / 'gg-eval' / 'proposals'}: " in result.stderr
+
+
+def test_an_encoding_is_looked_for_where_python_does():
+    lines = ["", " ", "x = 1", "# hi", "# coding: utf-7", "\t# vim: fileencoding=utf-7 :", "x = 1 # coding: utf-7"]
+    lines += ["encoding = 'utf-7'", "# coding utf-7", "# coding: ", "decoding: utf-7", '"""', "#coding=utf-7"]
+    for text in ("\n".join(three) + "\n" for three in product(lines, repeat=3)):
+        declared = tokenize.detect_encoding(BytesIO(text.encode()).readline)[0] != "utf-8"
+        assert bool(module.ENCODING.match(text)) == declared, text
+
+
+def failing_open(monkeypatch, failing: str, name: str | None, error: OSError) -> None:
+    """Has opening a file fail, one of this name or any."""
+    real = Path.open
+
+    def opened(self, mode="r", *args, **kwargs):
+        if mode == failing and name in (None, self.name):
+            raise error
+        return real(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", opened)
+
+
+def test_a_file_that_the_copy_cannot_have_is_left_out(repo, clis, monkeypatch):
+    failing_open(monkeypatch, "xb", "plain.py", OSError(errno.ENAMETOOLONG, "File name too long"))
+    clis.answer = lambda spec: said(AGENT, file=FUNCTION)
+    assert proposed(repo)["agents"]
+    assert set(clis.runs[0]["files"]) == {"README.md", "shop/bot.py"}
+
+
+def test_a_copy_without_room_is_said_plainly(repo, clis, monkeypatch):
+    failing_open(monkeypatch, "xb", None, OSError(errno.ENOSPC, "No space left on device"))
+    result = gg_eval("propose", repo)
+    assert result.exit_code == 1 and "There's no room for a copy of the code" in result.stderr and clis.runs == []
+
+
+def test_a_new_file_that_was_written_in_part_goes(repo, clis, monkeypatch):
+    clis.answer = lambda spec: said(AGENT, file=FUNCTION)
+    found = proposed(repo)
+    real = Path.open
+
+    class Full(StringIO):
+        def write(self, text):
+            with real(repo / "gg_eval_agent.py", "x") as file:
+                file.write(text[:10])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(
+        Path, "open", lambda self, mode="r", **more: Full() if mode == "x" else real(self, mode, **more)
+    )
+    result = gg_eval("accept", repo, found["id"])
+    assert result.exit_code == 1 and "gg_eval_agent.py: No space left on device" in result.stderr
+    assert not (repo / "gg_eval_agent.py").exists() and not (repo / "gg-eval.yaml").exists()
 
 
 def test_the_home_folder_is_not_copied(tmp_path, clis, monkeypatch):

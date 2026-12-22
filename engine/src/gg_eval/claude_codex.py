@@ -4,6 +4,7 @@
 # https://github.com/corridor/gg-login
 """Finds and runs the user's own Claude Code and Codex, and offers them to Inspect as models."""
 
+import errno
 import json
 import os
 import re
@@ -312,7 +313,16 @@ async def ask(
     while not _slots.acquire(blocking=False):
         await anyio.sleep(0.1)
     try:
-        ended = await _run(CLIS[cli], args, hear, prompt=prompt, files=files, programs=programs, seconds=RUN_TIMEOUT_S)
+        ended = await _run(
+            CLIS[cli],
+            args,
+            hear,
+            prompt=prompt,
+            files=files,
+            programs=programs,
+            some_will_do=copy_of is not None,
+            seconds=RUN_TIMEOUT_S,
+        )
     finally:
         _slots.release()
     if ended.code is None:
@@ -479,6 +489,7 @@ async def _run(
     prompt: str = "",
     files: dict[str, bytes] | None = None,
     programs: Collection[str] = (),
+    some_will_do: bool = False,
 ) -> _Ended:
     """Runs a CLI in a private folder of its own, under process_guard.py, and gives `hear` each line of its output.
 
@@ -492,7 +503,7 @@ async def _run(
     # Its real path, which is the one that a CLI gives for it.
     folder = Path(tempfile.mkdtemp(prefix=FOLDER_PREFIX)).resolve()
     try:
-        _write(folder, files or {}, programs)
+        _write(folder, files or {}, programs, some_will_do)
         env = environment(cli)
         job = {"command": _command_line(path, args), "folder": str(folder), "env": env, "prompt": prompt}
         guard = await anyio.open_process([sys.executable, "-I", str(GUARD)], env=env, start_new_session=True)
@@ -649,17 +660,28 @@ def _command_line(path: str, args: list[str]) -> list[str] | str:
     return [path, *args]
 
 
-def _write(folder: Path, files: dict[str, bytes], programs: Collection[str]) -> None:
-    """Writes an agent's files in its folder, which is new, so that there is no link in it to follow."""
+def _write(folder: Path, files: dict[str, bytes], programs: Collection[str], some_will_do: bool = False) -> None:
+    """Writes an agent's files in its folder, which is new, so that there is no link in it to follow.
+
+    With `some_will_do`, one that this disk can't have is left out, such as a name that is too long or that differs from
+    another's only in its capitals.
+    """
     for name, data in files.items():
         path = PurePath(name)
         if path.is_absolute() or path.drive or path.root or ".." in path.parts or not path.parts:
             raise CliError(f"{name!r} isn't a path inside the agent's folder.")
         target = folder / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Fails for anything that is there already.
-        with target.open("xb") as f:
-            f.write(data)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Fails for anything that is there already.
+            with target.open("xb") as f:
+                f.write(data)
+        except OSError as err:
+            if not some_will_do:
+                raise
+            if err.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise CliError(f"There's no room for a copy of the code in {folder.parent}.") from None
+            continue
         if name in programs:
             target.chmod(0o700)
 

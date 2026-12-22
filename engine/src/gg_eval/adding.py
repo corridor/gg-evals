@@ -85,7 +85,8 @@ Find the AI agent in this repository and set it up for gg-eval (https://github.c
 
 1. Look for an agent. If there is none, say so plainly in a sentence, with why, and stop without writing anything.
 2. If there are several, take the ones that people use, not each part of one.
-3. Write the function if the agent needs one. Change no other code.
+3. Write the function if the agent needs one. If `{new_file}` is there already, use another name, such as
+`{another_file}`. Change no other code.
 4. Add the agent to {file}. If the file is there already, keep what it has and add to its list.
 5. If the command `gg-eval` is available, run `gg-eval find` and fix what it says is wrong with your entry. Don't run an
 eval: that costs money.
@@ -93,14 +94,14 @@ eval: that costs money.
 """
 
 
-def what_to_add(*, leave_out: tuple[str, ...] = ()) -> str:
+def what_to_add(*, leave_out: tuple[str, ...] = (), new_file: str = NEW_FILE) -> str:
     shared = {**PythonAgent.model_fields, **LangGraphAgent.model_fields}
     said = {name: field.description for name, field in shared.items() if field.description}
     entry, graph = said.pop("entry"), said.pop("graph")
     return WHAT_TO_ADD.format(
         file=AGENTS_FILE,
-        new_file=NEW_FILE,
-        module=NEW_FILE.removesuffix(".py"),
+        new_file=new_file,
+        module=new_file.removesuffix(".py"),
         entry=entry,
         graph=graph,
         fields="\n".join(f"- `{name}`: {text}." for name, text in said.items() if name not in leave_out),
@@ -110,4 +111,5 @@ def what_to_add(*, leave_out: tuple[str, ...] = ()) -> str:
 
 def prompt() -> str:
     """For any coding agent that can change files, started in the repository."""
-    return COPIED.format(what_to_add=what_to_add(), file=AGENTS_FILE)
+    another = NEW_FILE.replace(".py", "_2.py")
+    return COPIED.format(what_to_add=what_to_add(), file=AGENTS_FILE, new_file=NEW_FILE, another_file=another)

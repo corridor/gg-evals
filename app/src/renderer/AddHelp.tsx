@@ -10,6 +10,8 @@ interface Props {
   repo: string;
   /** The engine's own words for it. Null from an engine that doesn't have them. */
   help: AgentHelp | null;
+  /** Whether gg-eval found or has other agents here, so that finding none is no reason to go elsewhere. */
+  others?: boolean;
   /** What is said before anyone has looked, such as that nothing was found. */
   children?: ReactNode;
   onChoose?: () => void;
@@ -21,7 +23,7 @@ interface Props {
  * How to add an agent that gg-eval didn't find: have Claude Code look, a prompt for any coding agent, or by hand. Once
  * Claude Code has looked, what it found is here to read, and is saved only when the person says so.
  */
-export function AddHelp({ repo, help, children, onChoose, more }: Props) {
+export function AddHelp({ repo, help, others = false, children, onChoose, more }: Props) {
   const { looked, onLook, onCancel, onDismiss } = useContext(AddHelpContext);
   const name = folderName(repo);
 
@@ -44,11 +46,16 @@ export function AddHelp({ repo, help, children, onChoose, more }: Props) {
     if (proposal.agents.length > 0) return <Proposed proposal={proposal} />;
     return (
       <div className="add-help" role="status">
-        <h2>Claude Code found no agent in {name}</h2>
-        <p>{proposal.reason} That leaves nothing here to evaluate.</p>
+        <h2>
+          Claude Code found no {others ? 'other ' : ''}agent in {name}
+        </h2>
+        <p>
+          {proposal.reason}
+          {!others && ' That leaves nothing here to evaluate.'}
+        </p>
         <LeftOut proposal={proposal} />
         <div className="setup-actions">
-          {onChoose && (
+          {onChoose && !others && (
             <button type="button" className="go" onClick={onChoose}>
               Choose another folder…
             </button>
@@ -64,7 +71,14 @@ export function AddHelp({ repo, help, children, onChoose, more }: Props) {
   return (
     <div className="add-help">
       {children}
-      {looked.at === 'done' && !looked.outcome.ok && <Failure outcome={looked.outcome} />}
+      {looked.at === 'done' && !looked.outcome.ok && (
+        <>
+          <Failure outcome={looked.outcome} />
+          <button type="button" className="text-button add-dismiss" onClick={onDismiss}>
+            Dismiss
+          </button>
+        </>
+      )}
       <Ways name={name} help={help} onLook={onLook} again={looked.at === 'done'} />
       {help && (
         <details className="disclosure">
@@ -182,14 +196,14 @@ function LeftOut({ proposal }: { proposal: Proposal }) {
 /** The same help, folded away, where some agents were found and the person's own may not be one of them. */
 export function MissingAgent({ repo, help }: { repo: string; help: AgentHelp | null }) {
   const { looked } = useContext(AddHelpContext);
-  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} />;
+  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} others />;
   return (
     <details className="disclosure">
       <summary className="pill">
         Is your agent missing?
         <ChevronIcon />
       </summary>
-      <AddHelp repo={repo} help={help}>
+      <AddHelp repo={repo} help={help} others>
         <p>
           gg-eval finds LangGraph, Deep Agents and Claude Code agents by itself. You can add any
           other agent that a Python function can call.

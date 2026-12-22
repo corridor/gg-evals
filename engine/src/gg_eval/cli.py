@@ -203,7 +203,6 @@ def propose(
 
     This sends code from your repository to Claude, on your subscription. A key written in the code would go with it.
     """
-    from gg_eval.adding import NEW_FILE
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.claude_codex import CliError
     from gg_eval.propose import ProposalError
@@ -227,16 +226,19 @@ def propose(
                 "reason": proposal.reason,
                 "agents": [{"name": a.name, "type": a.type, "about": a.about} for a in proposal.agents],
                 "addition": proposal.addition,
-                "file": {"path": NEW_FILE, "text": proposal.new_file} if proposal.new_file is not None else None,
+                "file": {"path": proposal.new_name, "text": proposal.new_file}
+                if proposal.new_file is not None
+                else None,
                 "left_out": proposal.left_out,
             }
         )
     if not proposal.agents:
-        typer.echo(f"Claude Code found no agent here to evaluate. {proposal.reason}")
+        what = "no other agent here" if proposal.others else "no agent here to evaluate"
+        typer.echo(f"Claude Code found {what}. {proposal.reason}")
     else:
         typer.echo(f"{proposal.reason}\n\nTo add to {AGENTS_FILE}:\n\n{proposal.addition}")
         if proposal.new_file is not None:
-            typer.echo(f"A new file, {NEW_FILE}:\n\n{proposal.new_file}")
+            typer.echo(f"A new file, {proposal.new_name}:\n\n{proposal.new_file}")
     if proposal.left_out:
         typer.echo("There was too much code here for Claude Code to be given all of it.", err=True)
     if proposal.id:

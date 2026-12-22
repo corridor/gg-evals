@@ -57,6 +57,11 @@
   margin-top: 28px;
 }
 
+.add-dismiss {
+  display: block;
+  margin: 8px 0 18px;
+}
+
 .disclosure > .add-help {
   margin-top: 14px;
 }

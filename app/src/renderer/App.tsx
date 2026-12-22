@@ -301,7 +301,7 @@ export function App() {
     return outcome;
   };
 
-  const addHelp = useProposal(repo, status, {
+  const addHelp = useProposal(repo, status, finding, {
     onSaved: (folder) => {
       if (openFolder.current === folder) find(folder);
     },
