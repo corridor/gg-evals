@@ -15,8 +15,9 @@
 // FAKE_ENGINE_RETRY=1: with run --progress, the first task fails, then is run again and gets its grade
 // FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
-// FAKE_GG_LOGIN: off (not running), none (running, but with neither CLI), claude, codex, or both (default)
-// FAKE_GG_LOGIN_FILE: a file holding one of those, read at each `status`, to change it while the app runs
+// FAKE_CLIS: which of Claude Code and Codex are installed: none, claude, codex, or both (default). With -out, such as
+//   claude-out, they are signed out
+// FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_OPENAI_KEY=1: run as if OPENAI_API_KEY were set, so an OpenAI grader can be used
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -493,7 +494,7 @@ function result({
     graded,
     likely: likely(correct, graded),
     errors,
-    grader: customer ? null : (grader ?? 'gg-login/claude-sonnet-5-5'),
+    grader: customer ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
@@ -606,25 +607,24 @@ function check(evalId, agent, userModel, grader) {
       refuse(
         `${grader} isn't the name of a model, which is PROVIDER/MODEL, such as openai/gpt-4.1-2025-04-14.`,
       );
-    // gg-login grades unless a grader is named, and runs a Claude Code agent, each with the CLI it needs.
-    const START = 'npx -y github:corridor/gg-login';
-    const connected = () => {
-      if (ggLogin() === 'off')
-        refuse(
-          `gg-login isn't running. Start it in another terminal and leave it open:\n\n  ${START}`,
-        );
-      return { none: [], claude: ['claude'], codex: ['codex'] }[ggLogin()] ?? ['claude', 'codex'];
-    };
+    // Claude Code or Codex grades unless a grader is named, and a Claude Code agent needs its own.
     const names = { claude: 'Claude Code', codex: 'Codex' };
+    const seen = clis();
     const need = (cli) => {
-      if (!connected().includes(cli))
-        refuse(`gg-login can't find ${names[cli]}. Install it, sign in, then restart gg-login.`);
+      if (!seen[cli].found)
+        refuse(`gg-eval can't find ${names[cli]}. Install it, sign in, then try again.`);
+      if (seen[cli].signed_in === false)
+        refuse(
+          `${names[cli]} isn't signed in. Run \`${cli}\` in a terminal and sign in, then try again.`,
+        );
     };
     if (agent === 'claude-code') need('claude');
-    if (grader === undefined && connected().length === 0)
-      refuse("gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.");
-    if (grader?.startsWith('gg-login/'))
-      need(grader.slice('gg-login/'.length).startsWith('gpt-') ? 'codex' : 'claude');
+    if (grader === undefined && !seen.claude.found && !seen.codex.found)
+      refuse("gg-eval can't find Claude Code or Codex. Install one, sign in, then try again.");
+    if (grader === undefined && !seen.claude.signed_in && !seen.codex.signed_in)
+      need(seen.claude.found ? 'claude' : 'codex');
+    if (grader?.startsWith('claude-code/')) need('claude');
+    if (grader?.startsWith('codex/')) need('codex');
     if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1')
       refuse(
         `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
@@ -637,11 +637,11 @@ function check(evalId, agent, userModel, grader) {
     refuse(
       `${e.title} hands the agent its own tools. ${CLAUDE_CODE_NO_TOOLS}. See the README for how.`,
     );
-  if (userModel === undefined || userModel.startsWith('gg-login/'))
+  if (userModel === undefined || /^(claude-code|codex|gg-login)\//.test(userModel))
     refuse(
       `${e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL. ` +
         `The published results used ${e.published_user_model}. The customer's tokens are billed to your API key.\n\n` +
-        "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own.",
+        "Claude Code and Codex can't play the customer: they take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own.",
     );
 }
 
@@ -835,26 +835,25 @@ async function show() {
   return print({ log: r.log, eval: r.eval, agent: r.agent, tasks });
 }
 
-function ggLogin() {
-  const file = env.FAKE_GG_LOGIN_FILE;
-  if (file && fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
-  return env.FAKE_GG_LOGIN ?? 'both';
+function clis() {
+  const file = env.FAKE_CLIS_FILE;
+  const said =
+    file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : (env.FAKE_CLIS ?? 'both');
+  const [which, out] = said.split('-');
+  const one = (name, version) =>
+    which === name || which === 'both'
+      ? { found: true, version, signed_in: out === undefined }
+      : { found: false, version: null, signed_in: null };
+  return {
+    claude: one('claude', '2.1.354 (Claude Code)'),
+    codex: one('codex', 'codex-cli 0.179.0'),
+  };
 }
 
 async function answer() {
   switch (command) {
     case 'status':
-      return print({
-        version: '0.1.0',
-        gg_login: {
-          running: ggLogin() !== 'off',
-          clis: { off: [], none: [], claude: ['claude'], codex: ['codex'] }[ggLogin()] ?? [
-            'claude',
-            'codex',
-          ],
-          start: 'npx -y github:corridor/gg-login',
-        },
-      });
+      return print({ version: '0.1.0', clis: clis() });
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
@@ -888,7 +887,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: 'gg-login/claude-sonnet-5-5',
+        model: 'claude-code/claude-sonnet-5-5',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

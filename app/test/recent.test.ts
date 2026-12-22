@@ -84,7 +84,7 @@ describe('running a shown run again', () => {
     here: true,
     sameAgent: true,
     running: false,
-    loginDown: false,
+    clisDown: false,
     tasks: 5,
     grader: null,
   };
@@ -99,7 +99,7 @@ describe('running a shown run again', () => {
   });
 
   it("can't with a customer model the engine would refuse", () => {
-    expect(canRunAgain({ ...ok, userModel: 'gg-login/claude' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(false);
     expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
   });
 

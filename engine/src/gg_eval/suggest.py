@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from gg_eval import gg_login
+from gg_eval import claude_codex
 from gg_eval.agents import (
     LANGGRAPH_FILE,
     Agent,
@@ -25,8 +25,8 @@ from gg_eval.agents import (
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.find import _target
 
-# Used when no model is named: the first whose CLI is connected.
-MODELS = {"claude": "gg-login/claude-sonnet-5-5", "codex": "gg-login/gpt-6.1-terra"}
+# Used when no model is named: the first whose CLI can be used.
+MODELS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
 
 # How much of the repository a model is shown, in characters. An agent's own file comes first and whole if it fits.
 MOST_PER_FILE = 20_000
@@ -93,7 +93,7 @@ class _Answer(BaseModel):
 
 
 def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False) -> Suggested:
-    """With no model named, whatever the user has connected does the reading."""
+    """With no model named, the user's own Claude Code or Codex does the reading."""
     catalog = load_catalog()
     files = read_agent(repo, agent)
     if not files and not agent.about:
@@ -107,9 +107,9 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         evals="\n".join(_listed(e) for e in catalog),
     )
     if model is None:
-        model = _connected_model()
-    elif model.startswith("gg-login/"):
-        gg_login.check(gg_login.cli_for(model.removeprefix("gg-login/")))
+        model = _own_model(repo)
+    elif own := claude_codex.own_model(model):
+        claude_codex.check(*own, repo)
     # The same agent and catalog get the same answer, so it is only asked for once. It's kept on the user's own
     # machine and not in the repository, where someone else could have put an answer of their own.
     key = hashlib.sha256(f"{model}\n{repo.resolve()}\n{prompt}".encode()).hexdigest()
@@ -263,15 +263,11 @@ def cant_run(e: Eval, agent: Agent | None = None) -> str | None:
     return None
 
 
-def _connected_model() -> str:
-    key = "To use an API key instead, add --model PROVIDER/MODEL"
+def _own_model(repo: Path) -> str:
     try:
-        connected = gg_login.connected()
-    except gg_login.GgLoginError as err:
-        raise SuggestError(f"{err}\n\n{key}") from None
-    if not connected:
-        raise SuggestError(f"gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.\n\n{key}")
-    return MODELS[connected[0]]
+        return MODELS[claude_codex.first_usable(repo)]
+    except claude_codex.CliError as err:
+        raise SuggestError(f"{err}\n\nTo use an API key instead, add --model PROVIDER/MODEL") from None
 
 
 def _ask(model: str, prompt: str) -> str:
@@ -283,7 +279,7 @@ def _ask(model: str, prompt: str) -> str:
 
     try:
         return anyio.run(ask)
-    except gg_login.GgLoginError:
+    except claude_codex.CliError:
         raise
     except Exception as err:
         raise SuggestError(f"{model} didn't answer: {err}") from None

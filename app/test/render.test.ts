@@ -9,6 +9,7 @@ import type {
   CatalogEntry,
   RunProgress,
   RunResult,
+  Status,
   TaskStep,
   TaskTranscript,
 } from '../src/shared/api';
@@ -20,7 +21,7 @@ let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
 let CompareView: typeof import('../src/renderer/CompareView').CompareView;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
-let LoginGuide: typeof import('../src/renderer/LoginGuide').LoginGuide;
+let SetupGuide: typeof import('../src/renderer/SetupGuide').SetupGuide;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
@@ -33,7 +34,7 @@ beforeAll(async () => {
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
   ({ CompareView } = await import('../src/renderer/CompareView'));
-  ({ LoginGuide } = await import('../src/renderer/LoginGuide'));
+  ({ SetupGuide } = await import('../src/renderer/SetupGuide'));
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
@@ -399,7 +400,6 @@ describe('Sidebar', () => {
           checking: false,
           onCheck: () => {},
           onPoll: () => Promise.resolve(),
-          loginStopped: false,
         }),
       ),
     );
@@ -516,7 +516,6 @@ describe('findings from the review of the screens for results', () => {
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
-        loginStopped: false,
       }),
     );
     expect(html.match(/class="recent-item[^"]*"/g)).toEqual([
@@ -621,58 +620,62 @@ describe('CompareView task by task', () => {
   });
 });
 
-describe('LoginGuide', () => {
-  const start = 'npx -y github:corridor/gg-login';
+const usable = (...names: string[]) => {
+  const one = (name: string) =>
+    names.includes(name)
+      ? { found: true, version: '1', signedIn: true }
+      : { found: false, version: null, signedIn: null };
+  return { claude: one('claude'), codex: one('codex') };
+};
+
+describe('SetupGuide', () => {
   const guide = (
-    running: boolean,
-    clis: string[],
-    more: { stopped?: boolean; onHide?: () => void } = {},
+    clis: Status['clis'],
+    more: { onHide?: () => void; need?: ('claude' | 'codex')[] } = {},
   ) =>
     renderToStaticMarkup(
-      createElement(LoginGuide, {
-        status: { ok: true, value: { version: '0.1.0', ggLogin: { running, clis, start } } },
+      createElement(SetupGuide, {
+        status: { ok: true, value: { version: '0.1.0', clis } },
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
         ...more,
       }),
     );
-  const marks = (html: string) => [...html.matchAll(/login-step (\w+)/g)].map((m) => m[1]);
+  const marks = (html: string) => [...html.matchAll(/guide-step (\w+)/g)].map((m) => m[1]);
 
-  it('says what gg-login is, and starts with the command to run', () => {
-    const html = guide(false, []);
-    expect(text(html)).toContain('Set up gg-login');
-    expect(text(html)).toContain(
-      "gg-login lets gg-eval use the Claude Code or Codex you're already signed in to",
-    );
-    expect(text(html)).toContain('127.0.0.1');
-    expect(text(html)).toContain(start);
-    expect(text(html)).toContain('Copy command');
-    expect(text(html)).toContain('Get Node.js');
-    expect(text(html)).toContain('Node.js 18 or later');
+  it('starts with installing Claude Code or Codex', () => {
+    const html = guide(usable());
+    expect(text(html)).toContain('Set up Claude Code or Codex');
+    expect(text(html)).toContain('your own subscription');
+    expect(text(html)).toContain('Get Claude Code');
+    expect(text(html)).toContain('Get Codex');
     expect(text(html)).toContain('Looks again every few seconds.');
-    expect(marks(html)).toEqual(['check', 'check', 'now', 'later']);
+    expect(marks(html)).toEqual(['now', 'later', 'later']);
   });
 
-  it('points at Claude Code or Codex when gg-login is running without either', () => {
-    const html = guide(true, []);
-    expect(marks(html)).toEqual(['done', 'now', 'done', 'later']);
-    expect(text(html)).toContain("gg-login can't find either.");
+  it('says where to sign in to one that is installed', () => {
+    const html = guide({ ...usable(), codex: { found: true, version: '1', signedIn: false } });
+    expect(marks(html)).toEqual(['done', 'now', 'later']);
+    expect(text(html)).toContain('Codex installed');
+    expect(html).toContain('<code>codex</code>');
+    expect(html).not.toContain('<code>claude</code>');
     expect(text(html)).toContain('Check again');
   });
 
-  it('turns green with what gg-login found, and can be put away', () => {
-    const html = guide(true, ['claude'], { onHide: () => {} });
-    expect(marks(html)).toEqual(['done', 'done', 'done', 'done']);
-    expect(text(html)).toContain('gg-login is running and found Claude Code');
-    expect(text(html)).toContain('Claude Code, signed in');
-    expect(text(html)).toContain('Done');
-    expect(text(html)).not.toContain('Check again');
-    expect(text(html)).not.toContain(start);
+  it('asks only for the one a run needs', () => {
+    const html = guide(usable('codex'), { need: ['claude'] });
+    expect(marks(html)).toEqual(['now', 'later', 'later']);
+    expect(text(html)).toContain('Set up Claude Code');
+    expect(text(html)).not.toContain('Get Codex');
   });
 
-  it('says gg-login stopped when it was running earlier', () => {
-    expect(text(guide(false, [], { stopped: true }))).toContain('gg-login stopped');
+  it('turns green with what can be used, and can be put away', () => {
+    const html = guide(usable('claude'), { onHide: () => {} });
+    expect(marks(html)).toEqual(['done', 'done', 'done']);
+    expect(text(html)).toContain('Ready to run evals with Claude Code');
+    expect(text(html)).toContain('Done');
+    expect(text(html)).not.toContain('Check again');
   });
 });
 
@@ -685,11 +688,7 @@ describe("the Run card's Start and the menu bar's", () => {
     publishedGrader: 'openai/gpt-4.1-2025-04-14',
     publishedUserModel: null,
   };
-  const status = (running: boolean, clis: string[]) => ({
-    ok: true as const,
-    value: { version: '1', ggLogin: { running, clis, start: 'node x' } },
-  });
-  const card = (o: { evalId: string; running: boolean; clis: string[]; agent?: string | null }) =>
+  const card = (o: { evalId: string; clis: string[]; agent?: string | null }) =>
     renderToStaticMarkup(
       createElement(Composer, {
         starting: false,
@@ -716,11 +715,10 @@ describe("the Run card's Start and the menu bar's", () => {
         suggestions: null,
         asking: false,
         onSuggest: () => {},
-        status: status(o.running, o.clis),
+        status: { ok: true, value: { version: '1', clis: usable(...o.clis) } },
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
-        loginStopped: false,
         running: false,
         onShowRunning: () => {},
         onStart: () => {},
@@ -738,23 +736,17 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(menuStart(false, start)).toBeNull();
   });
 
-  it("doesn't wait for gg-login for a run that doesn't need it", () => {
+  it("doesn't wait for Claude Code or Codex for a run that needs neither", () => {
     // τ²-bench checks the work itself.
-    expect(startEnabled(card({ evalId: 'tau2_retail', running: false, clis: [] }))).toBe(true);
+    expect(startEnabled(card({ evalId: 'tau2_retail', clis: [] }))).toBe(true);
   });
 
-  it('holds Start while gg-login is needed and not ready', () => {
-    expect(startEnabled(card({ evalId: 'simpleqa_verified', running: false, clis: [] }))).toBe(
+  it('holds Start while one is needed and neither is ready', () => {
+    expect(startEnabled(card({ evalId: 'simpleqa_verified', clis: [] }))).toBe(false);
+    expect(startEnabled(card({ evalId: 'simpleqa_verified', clis: ['claude'] }))).toBe(true);
+    expect(startEnabled(card({ evalId: 'simpleqa_verified', clis: ['claude'], agent: null }))).toBe(
       false,
     );
-    expect(
-      startEnabled(card({ evalId: 'simpleqa_verified', running: true, clis: ['claude'] })),
-    ).toBe(true);
-    expect(
-      startEnabled(
-        card({ evalId: 'simpleqa_verified', running: true, clis: ['claude'], agent: null }),
-      ),
-    ).toBe(false);
   });
 });
 
@@ -776,7 +768,7 @@ describe('the grader on the run card', () => {
   const qa: RunResult = {
     ...tau2,
     evalId: 'simpleqa_verified',
-    grader: 'gg-login/claude-sonnet-5-5',
+    grader: 'claude-code/claude-sonnet-5-5',
     publishedGrader: 'openai/gpt-4.1-2025-04-14',
     userModel: null,
     publishedUserModel: null,
@@ -841,7 +833,7 @@ describe("a run's tasks", () => {
     score: { value: t('I'), answer: t('3'), explanation: t('3 is not 2.'), graderReply: t('B') },
     error: null,
     tokens: [
-      { who: 'gg-login/claude-sonnet-5-5', total: 26214 },
+      { who: 'claude-code/claude-sonnet-5-5', total: 26214 },
       { who: 'bot', total: 12 },
     ],
     steps: [
@@ -874,7 +866,7 @@ describe("a run's tasks", () => {
       'Expected',
       'Grade wrong',
       "Grader's reason 3 is not 2.",
-      'Tokens gg-login/claude-sonnet-5-5 26,214, bot 12',
+      'Tokens claude-code/claude-sonnet-5-5 26,214, bot 12',
       'Cut at 20,000 characters. The log has the rest.',
     ])
       expect(text(html)).toContain(said);

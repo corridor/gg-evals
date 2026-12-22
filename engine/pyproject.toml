@@ -10,7 +10,6 @@ dependencies = [
     "anthropic>=0.80",
     # Apache-2.0. Inspect needs it to call DeepSearchQA's published grader.
     "google-genai>=3.3.0",
-    "httpx>=0.28",
     "inspect-ai>=0.3.298",
     "inspect-evals>=0.30.0",
     # BSD-3-Clause. BFCL's MathAPI backend, which its multi-turn tasks use, imports it.
@@ -18,6 +17,8 @@ dependencies = [
     "openai>=2.0",
     # MPL-2.0, used as it is. Reads .gitignore patterns.
     "pathspec>=1.0",
+    # BSD-3-Clause. Ends what Claude Code and Codex started.
+    "psutil>=7",
     "pydantic>=2.12",
     "python-dotenv>=1.0",
     "pyyaml>=6.0.3",
@@ -37,6 +38,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "deepagents>=0.7",
+    "httpx>=0.28",
     "langgraph>=1.0",
     "pytest>=9",
     "ruff>=0.15",

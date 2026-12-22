@@ -80,27 +80,27 @@ def grading(spec: dict) -> bool:
     return spec["model"] != "claude-test"
 
 
-def test_only_a_complete_answer_with_nothing_extra_is_correct(repo, gg_login):
+def test_only_a_complete_answer_with_nothing_extra_is_correct(repo, clis):
     replies = {
         "before C": rated({"A": True, "B": True}),
         "comes after C": rated({"D": True}, ["E"]),
         "after Z": rated({"None": False}),
     }
-    gg_login.answer = lambda s: next(r for q, r in replies.items() if q in s["prompt"]) if grading(s) else "Some answer"
+    clis.answer = lambda s: next(r for q, r in replies.items() if q in s["prompt"]) if grading(s) else "Some answer"
     result = gg_eval(repo, "--agent", "claude")
     assert result.exit_code == 0, result.output
     assert "1 of 3 correct, 2 wrong\n" in result.output
-    assert "Graded by gg-login/claude-sonnet-5-5." in result.output
+    assert "Graded by claude-code/claude-sonnet-5-5." in result.output
     assert "--grader google/gemini-3.8-flash\n" in result.output
     assert "meant for agents that can browse the web" in result.output
     assert "Tokens: agent 45, grader 45\n" in result.output
 
 
-def test_the_agent_gets_the_question_alone_and_the_grader_the_published_prompt(repo, gg_login):
-    gg_login.answer = lambda spec: rated({"x": True}) if grading(spec) else " An answer {with} braces\n"
+def test_the_agent_gets_the_question_alone_and_the_grader_the_published_prompt(repo, clis):
+    clis.answer = lambda spec: rated({"x": True}) if grading(spec) else " An answer {with} braces\n"
     assert "3 of 3 correct, 0 wrong\n" in gg_eval(repo, "--agent", "claude").output
-    assert {r["prompt"] for r in gg_login.runs if not grading(r)} == {question for question, *_ in QUESTIONS}
-    assert {r["prompt"] for r in gg_login.runs if grading(r)} == {
+    assert {r["prompt"] for r in clis.runs if not grading(r)} == {question for question, *_ in QUESTIONS}
+    assert {r["prompt"] for r in clis.runs if grading(r)} == {
         rater_prompt(question, answer, type_, "An answer {with} braces") for question, _, answer, type_ in QUESTIONS
     }
 
@@ -115,41 +115,41 @@ def test_the_graders_prompt_is_filled_in_as_the_notebook_does():
     assert prompt.endswith("<response>\nR {x}\n</response>\n\n--------------------\nRating:")
 
 
-def test_the_questions_are_the_pinned_file(repo, gg_login, source, monkeypatch):
+def test_the_questions_are_the_pinned_file(repo, clis, source, monkeypatch):
     """Whatever is in a folder of the dataset's name, which the datasets package would read in its place."""
     (repo / "google" / "deepsearchqa").mkdir(parents=True)
     (repo / "google" / "deepsearchqa" / "DSQA-full.csv").write_bytes(made([("Made up?", "x", "y", "Single Answer")]))
     monkeypatch.chdir(repo)
-    gg_login.answer = lambda spec: rated({"x": True})
+    clis.answer = lambda spec: rated({"x": True})
     assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
     assert source.asked == [deepsearchqa.DATA_URL]
     assert re.search(r"/google/deepsearchqa/resolve/[0-9a-f]{40}/", deepsearchqa.DATA_URL)
 
 
-def test_a_kept_file_is_used_without_a_download(repo, gg_login, source):
+def test_a_kept_file_is_used_without_a_download(repo, clis, source):
     source.kept.parent.mkdir(parents=True)
     source.kept.write_bytes(source.data)
     source.data = None
-    gg_login.answer = lambda spec: rated({"x": True})
+    clis.answer = lambda spec: rated({"x": True})
     assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
     assert source.asked == []
 
 
-def test_a_kept_file_that_has_changed_is_downloaded_again(repo, gg_login, source):
+def test_a_kept_file_that_has_changed_is_downloaded_again(repo, clis, source):
     source.kept.parent.mkdir(parents=True)
     source.kept.write_bytes(made(QUESTIONS[:1]))
-    gg_login.answer = lambda spec: rated({"x": True})
+    clis.answer = lambda spec: rated({"x": True})
     assert "3 of 3 correct" in gg_eval(repo, "--agent", "claude").output
     assert source.kept.read_bytes() == source.data
 
 
 @pytest.mark.parametrize("given", [None, made(QUESTIONS[:1])], ids=["nothing", "another file"])
-def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, given):
+def test_a_download_that_goes_wrong_is_said_plainly(repo, clis, source, given):
     source.data = given
     result = gg_eval(repo, "--agent", "claude")
     assert result.exit_code == 1
     assert result.output.startswith("Couldn't get the questions of google/deepsearchqa: ")
-    assert gg_login.runs == []
+    assert clis.runs == []
 
 
 @pytest.mark.parametrize(
@@ -161,17 +161,17 @@ def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, give
     ],
     ids=["too few", "one twice", "another column"],
 )
-def test_a_file_without_the_evals_questions_is_not_run(repo, gg_login, source, monkeypatch, data):
+def test_a_file_without_the_evals_questions_is_not_run(repo, clis, source, monkeypatch, data):
     source.data = data
     monkeypatch.setattr(deepsearchqa, "DATA_SHA256", hashlib.sha256(data).hexdigest())
     result = gg_eval(repo, "--agent", "claude")
     assert result.exit_code == 1
     assert "doesn't hold its 3 questions." in result.output
-    assert gg_login.runs == []
+    assert clis.runs == []
 
 
-def test_an_empty_answer_and_a_reply_that_cant_be_read_are_not_graded(repo, gg_login):
-    gg_login.answer = lambda spec: "NULL" if "comes after C" in spec["prompt"] else rated({"A": True, "B": True})
+def test_an_empty_answer_and_a_reply_that_cant_be_read_are_not_graded(repo, clis):
+    clis.answer = lambda spec: "NULL" if "comes after C" in spec["prompt"] else rated({"A": True, "B": True})
     said = json.loads(gg_eval(repo, "--agent", "bot", "--json").stdout)
     assert said["scores"] == {"correct": 1, "incorrect": 0}
     assert sorted(said["errors"]) == ["The agent's answer was empty.", "The grader's reply had no verdict."]
@@ -183,12 +183,12 @@ def test_an_empty_answer_and_a_reply_that_cant_be_read_are_not_graded(repo, gg_l
     assert [(s.scored_samples, s.unscored_samples) for s in results.scores] == [(1, 2)] * len(results.scores)
 
 
-def test_a_run_of_only_empty_answers_is_listed_and_shown(repo, gg_login):
+def test_a_run_of_only_empty_answers_is_listed_and_shown(repo, clis):
     (repo / "bot.py").write_text("def answer(q):\n    return ' '\n")
     said = json.loads(gg_eval(repo, "--agent", "bot", "--json").stdout)
     assert said["graded"] == 0 and said["errors"] == ["The agent's answer was empty."] * 3
     # The grader has nothing to grade.
-    assert gg_login.runs == []
+    assert clis.runs == []
     results = read_eval_log(said["log"], header_only=True).results
     assert results is not None and {s.unscored_samples for s in results.scores} == {3}
     # Read from its log, without the result that was kept beside it.
@@ -201,8 +201,8 @@ def test_a_run_of_only_empty_answers_is_listed_and_shown(repo, gg_login):
 
 
 @pytest.mark.parametrize("value", [{"fully_correct": None}, {"fully_correct": True}, {"fully_correct": 2}, {}, 1, "C"])
-def test_a_score_that_is_neither_right_nor_wrong_is_not_graded(repo, gg_login, value):
-    gg_login.answer = lambda spec: rated({"x": True})
+def test_a_score_that_is_neither_right_nor_wrong_is_not_graded(repo, clis, value):
+    clis.answer = lambda spec: rated({"x": True})
     ran = json.loads(gg_eval(repo, "--agent", "claude", "--limit", "1", "--json").stdout)
     assert ran["scores"] == {"correct": 1, "incorrect": 0}
     log = read_eval_log(ran["log"])
@@ -216,17 +216,17 @@ def test_a_score_that_is_neither_right_nor_wrong_is_not_graded(repo, gg_login, v
 
 
 @pytest.mark.parametrize("reply", ["9" * 5000, '{"a":' * 100_000], ids=["a long number", "deep nesting"])
-def test_a_reply_python_cant_read_is_still_shown(repo, gg_login, reply):
-    gg_login.answer = lambda spec: reply if grading(spec) else "Some answer"
+def test_a_reply_python_cant_read_is_still_shown(repo, clis, reply):
+    clis.answer = lambda spec: reply if grading(spec) else "Some answer"
     ran = json.loads(gg_eval(repo, "--agent", "claude", "--limit", "1", "--json").stdout)
     assert ran["errors"] == ["The grader's reply had no verdict."]
     shown = CliRunner().invoke(app, ["show", ran["log"], "--repo", str(repo)])
     assert f"  Grader: {reply[:1000]}" in shown.output
 
 
-def test_a_task_shows_its_f1_and_the_graders_reply(repo, gg_login):
+def test_a_task_shows_its_f1_and_the_graders_reply(repo, clis):
     reply = rated({"A": True, "B": False}, ["C"])
-    gg_login.answer = lambda spec: reply if grading(spec) else "A and C"
+    clis.answer = lambda spec: reply if grading(spec) else "A and C"
     ran = json.loads(gg_eval(repo, "--agent", "claude", "--limit", "1", "--json").stdout)
     [task] = ran["tasks"]
     args = ["show", ran["log"], "--task", task["id"], "--repo", str(repo), "--json"]

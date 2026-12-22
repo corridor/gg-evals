@@ -1,5 +1,6 @@
 """What a Claude Code agent did, as it is recorded from its stream."""
 
+import json
 import math
 
 import pytest
@@ -7,8 +8,8 @@ import pytest
 from gg_eval import agent_steps
 from gg_eval.agent_steps import MOST_CALLS, MOST_NAME, MOST_STEPS, MOST_TEXT, Paths, Steps
 
-FOLDER = "/tmp/gg-login/gg-eval-1"
-WINDOWS = "C:\\Users\\Jane Doe\\AppData\\Local\\Temp\\gg-login\\gg-eval-3"
+FOLDER = "/tmp/runs/gg-eval-1"
+WINDOWS = "C:\\Users\\Jane Doe\\AppData\\Local\\Temp\\runs\\gg-eval-3"
 
 
 @pytest.mark.parametrize(
@@ -19,7 +20,7 @@ WINDOWS = "C:\\Users\\Jane Doe\\AppData\\Local\\Temp\\gg-login\\gg-eval-3"
         (f"{FOLDER}\\a.md", ".\\a.md"),
         ("/Users/Jane Doe/notes.txt", "~/notes.txt"),
         # Only the folder itself, not one whose name starts the same way.
-        ("/tmp/gg-login/gg-eval-1-backup/foo", "/tmp/gg-login/gg-eval-1-backup/foo"),
+        ("/tmp/runs/gg-eval-1-backup/foo", "/tmp/runs/gg-eval-1-backup/foo"),
         ("/Users/Jane Doe2/notes.txt", "/Users/Jane Doe2/notes.txt"),
         # Only as it is written: in JSON with its slashes escaped, it stays.
         (f"{FOLDER}/a.md".replace("/", "\\/"), f"{FOLDER}/a.md".replace("/", "\\/")),
@@ -30,13 +31,14 @@ def test_the_folders_are_written_short(said, shown):
 
 
 def test_a_folder_named_like_the_start_of_another_is_left_as_it_is():
-    paths = Paths("/tmp/gg-login", home="/Users/jane")
-    assert paths("/tmp/gg-login-backup/foo /tmp/gg-login/foo /tmp/gg-login") == "/tmp/gg-login-backup/foo ./foo ."
+    paths = Paths("/tmp/runs", home="/Users/jane")
+    assert paths("/tmp/runs-backup/foo /tmp/runs/foo /tmp/runs") == "/tmp/runs-backup/foo ./foo ."
 
 
 def test_windows_paths_with_spaces():
     paths = Paths(WINDOWS, home="C:\\Users\\Jane Doe")
     assert paths(f"{WINDOWS}\\x.md") == ".\\x.md"
+    assert paths(json.dumps({"path": f"{WINDOWS}\\x.md"})) == json.dumps({"path": ".\\x.md"})
     assert paths("C:\\Users\\Jane Doe\\Desktop and C:\\Users\\Jane Doe") == "~\\Desktop and ~"
 
 
@@ -46,8 +48,8 @@ def test_a_folder_at_the_top_is_left_as_it_is():
 
 def test_a_long_text_takes_little_time():
     # As many places that start like the folder as there can be.
-    assert Paths(FOLDER, home="/Users/jane")("/tmp/gg-login/gg-eval-" * 200_000 + FOLDER) == (
-        "/tmp/gg-login/gg-eval-" * 200_000 + "."
+    assert Paths(FOLDER, home="/Users/jane")("/tmp/runs/gg-eval-" * 200_000 + FOLDER) == (
+        "/tmp/runs/gg-eval-" * 200_000 + "."
     )
 
 

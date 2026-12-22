@@ -7,8 +7,8 @@ import pytest
 from pydantic import ValidationError
 
 from gg_eval.agents import Agent, AgentError, LangGraphAgent
+from gg_eval.claude_codex import Answer
 from gg_eval.find import find_agents
-from gg_eval.gg_login import Answer
 
 # Shouts the last message back. Each call reports 12 tokens, 4 of them cached.
 MODEL = """

@@ -95,6 +95,7 @@ describe('engineArgs', () => {
     'openai/gpt;rm -rf',
     'openai/$(whoami)',
     'openai/gpt\n4',
+    'claude-code/claude-sonnet-5-5',
     'gg-login/claude-sonnet-5-5',
     `openai/${'a'.repeat(200)}`,
   ])('refuses the customer model %j', (bad) => {
@@ -125,10 +126,10 @@ describe('engineArgs', () => {
     expect(
       engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, null).join(' '),
     ).not.toContain('grader');
-    // As the engine names its own: gg-login is the person's Claude Code or Codex.
+    // As the engine names the person's own Codex.
     expect(
-      engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, 'gg-login/gpt-6.1-terra'),
-    ).toContain('--grader=gg-login/gpt-6.1-terra');
+      engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, 'codex/gpt-6.1-terra'),
+    ).toContain('--grader=codex/gpt-6.1-terra');
   });
 
   it.each([
@@ -141,6 +142,7 @@ describe('engineArgs', () => {
     'openai/$(whoami)',
     'openai/gpt\n4',
     'gg-agent/research',
+    'gg-login/claude-sonnet-5-5',
     `openai/${'a'.repeat(200)}`,
     42,
   ])('refuses the grader %j', (bad) => {

@@ -231,7 +231,7 @@ def _sample(
     data: dict, conversation: str | None
 ) -> tuple[EvalSample, ModelEvent | None, list[ChatMessage], dict | None]:
     """A task as far as it is shown, its customer's last call in an eval with one, the agent's conversation, and what a
-    Claude Code agent did, as gg_login keeps it."""
+    Claude Code agent did, as claude_codex keeps it."""
     from inspect_ai._util.constants import get_deserializing_context
     from inspect_ai.log import resolve_sample_attachments
 

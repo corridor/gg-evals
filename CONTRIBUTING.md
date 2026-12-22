@@ -27,6 +27,8 @@ uv run ty check
 uv run pytest
 ```
 
+gg-eval runs the user's own `claude` and `codex`, and each run spends their subscription, so tests never start the real ones. The `clis` fixture puts fakes in their place.
+
 For the desktop app, run `npm run lint`, `npm run typecheck` and `npm test` in `app/`. CI runs those too.
 
 ## Adding an eval

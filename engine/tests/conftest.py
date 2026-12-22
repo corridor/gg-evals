@@ -1,87 +1,126 @@
 import json
+import os
+import socketserver
+import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
+FAKE_CLI = Path(__file__).with_name("fake_cli.py")
+TITLES = {"claude": "Claude Code", "codex": "Codex"}
 
-class FakeGgLogin:
-    """Speaks gg-login's HTTP API. `answer` takes a run's spec and returns the CLI's answer, or an exit error."""
 
-    def __init__(self) -> None:
+class FakeClis:
+    """A `claude` and a `codex` on PATH that do what a test says. `answer` takes what a run was given, as fake_cli.py
+    tells it, and gives its answer, or {"error": the CLI's own words}, or what fake_cli.py is to do."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.port = 0
         self.runs: list[dict] = []
-        self.busy = 0
-        self.clis = ["claude"]
+        self.children: list[int] = []
+        """The process ids of what the runs started."""
+        self.signed_in: dict[str, bool] = {"claude": True, "codex": True}
         self.answer = lambda spec: "A"
         # Claude Code's lines before its result, as stream-json gives them: its messages and tool calls.
         self.steps = lambda spec: []
 
+    @property
+    def found(self) -> list[str]:
+        return [name for name in TITLES if self._file(name).exists()]
+
+    @found.setter
+    def found(self, names: list[str]) -> None:
+        for name in TITLES:
+            self._file(name).unlink(missing_ok=True)
+        for name in names:
+            line = f'"{sys.executable}" -I "{FAKE_CLI}" {self.port} {name}'
+            script = f"@{line} %*\n" if sys.platform == "win32" else f'#!/bin/sh\nexec {line} "$@"\n'
+            self._file(name).write_text(script)
+            self._file(name).chmod(0o755)
+
+    def _file(self, name: str) -> Path:
+        return self.folder / (f"{name}.cmd" if sys.platform == "win32" else name)
+
+    def told(self, seen: dict) -> dict:
+        """What the fake is to do, given what it was started with."""
+        name, args = seen["cli"], seen["args"]
+        if args == ["--version"]:
+            return {"out": f"1.2.3 ({TITLES[name]})\n"}
+        if args[-1] == "--help":
+            return {"out": f"Usage: {name} {' '.join(args[:-1])} [options]\n"}
+        if args == ["auth", "status"]:
+            said = {"loggedIn": self.signed_in[name], "email": "jane@example.com"}
+            return {"out": json.dumps(said, indent=2), "code": 0 if self.signed_in[name] else 1}
+        if args == ["login", "status"]:
+            return {} if self.signed_in[name] else {"stderr": "Not logged in\n", "code": 1}
+        spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
+        self.runs.append(spec)
+        answer = self.answer(spec)
+        # Where it runs, and how it is set up, which only its first line says.
+        init = {"type": "system", "subtype": "init", "cwd": seen["folder"], "apiKeySource": "x"}
+        steps = [init, *self.steps(spec)] if name == "claude" else []
+        if isinstance(answer, str):
+            return {"out": _lines(steps + (_claude(answer) if name == "claude" else _codex(answer)))}
+        if "error" not in answer:
+            return {**answer, "out": _lines(steps) + answer.get("out", "")}
+        failed = {"type": "turn.failed", "error": {"message": answer["error"]}}
+        if name == "claude":
+            failed = {"type": "result", "is_error": True, "result": answer["error"]}
+        return {"out": _lines([*steps, failed]), "code": 1}
+
+
+def _lines(lines: list[dict]) -> str:
+    return "".join(json.dumps(line) + "\n" for line in lines)
+
+
+# Both report 15 tokens, 10 of them cached, each in its own way.
+def _claude(answer: str) -> list[dict]:
+    usage = {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 10}
+    return [{"type": "result", "is_error": False, "result": answer, "usage": usage, "total_cost_usd": 0.01}]
+
+
+def _codex(answer: str) -> list[dict]:
+    usage = {"input_tokens": 13, "cached_input_tokens": 10, "output_tokens": 2, "reasoning_output_tokens": 1}
+    messages = [{"type": "agent_message", "text": text} for text in ("Let me see.", answer)]
+    return [
+        {"type": "thread.started"},
+        *({"type": "item.completed", "item": message} for message in messages),
+        {"type": "turn.completed", "usage": usage},
+    ]
+
+
+@pytest.fixture(autouse=True)
+def no_real_clis(monkeypatch):
+    """No test may start the real ones, which would spend the user's subscription."""
+    names = [name + ending for name in TITLES for ending in ("", ".exe", ".cmd", ".bat")]
+    folders = os.environ["PATH"].split(os.pathsep)
+    kept = [folder for folder in folders if not any(os.path.exists(os.path.join(folder, name)) for name in names)]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
 
 @pytest.fixture
-def gg_login(monkeypatch):
-    fake = FakeGgLogin()
+def clis(monkeypatch, no_real_clis, tmp_path_factory):
+    fake = FakeClis(tmp_path_factory.mktemp("a bin"))
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
-            pass
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            do = fake.told(json.loads(self.rfile.readline()))
+            self.wfile.write(json.dumps(do).encode() + b"\n")
+            fake.children += json.loads(self.rfile.readline())
 
-        def _send(self, status: int, *messages: dict) -> None:
-            self.send_response(status)
-            self.end_headers()
-            for message in messages:
-                self.wfile.write(json.dumps(message).encode() + b"\n")
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        request_queue_size = 20
 
-        def do_GET(self):
-            self._send(
-                200,
-                {"ok": True, "name": "gg-login", "clis": {x: {"found": x in fake.clis} for x in ("claude", "codex")}},
-            )
-
-        def do_POST(self):
-            spec = json.loads(self.rfile.read(int(self.headers["content-length"])))
-            if "x-gg-login-client" not in self.headers:
-                return self._send(403, {"error": "not_allowed"})
-            if fake.busy:
-                fake.busy -= 1
-                return self._send(429, {"error": "busy"})
-            fake.runs.append(spec)
-            answer = fake.answer(spec)
-            # Where gg-login runs it, and how the CLI is set up, which only its first line says.
-            init = {
-                "type": "system",
-                "subtype": "init",
-                "cwd": f"/tmp/gg-login/{spec['workspace']}",
-                "apiKeySource": "x",
-            }
-            steps = [init, *fake.steps(spec)] if spec["cli"] == "claude" else []
-            if isinstance(answer, dict):
-                return self._send(
-                    200, *({"type": "line", "line": json.dumps(x)} for x in steps), {"type": "exit", **answer}
-                )
-            # Both report 15 tokens, 10 of them cached, each in its own way.
-            if spec["cli"] == "claude":
-                usage = {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 10}
-                result = {"type": "result", "is_error": False, "result": answer, "usage": usage, "total_cost_usd": 0.01}
-                lines = [*steps, result]
-            else:
-                usage = {
-                    "input_tokens": 13,
-                    "cached_input_tokens": 10,
-                    "output_tokens": 2,
-                    "reasoning_output_tokens": 1,
-                }
-                messages = [{"type": "agent_message", "text": text} for text in ("Let me see.", answer)]
-                lines = [{"type": "thread.started"}, *({"type": "item.completed", "item": m} for m in messages)]
-                lines.append({"type": "turn.completed", "usage": usage})
-            self._send(200, *({"type": "line", "line": json.dumps(x)} for x in lines), {"type": "exit", "error": None})
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("GG_LOGIN_PORT", str(server.server_port))
-    monkeypatch.setattr("gg_eval.gg_login.BUSY_WAIT_S", 0.01)
-    yield fake
-    server.shutdown()
-    server.server_close()
+    with Server(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        fake.port = server.server_address[1]
+        fake.found = ["claude"]
+        monkeypatch.setenv("PATH", os.pathsep.join([str(fake.folder), os.environ["PATH"]]))
+        yield fake
+        server.shutdown()
 
 
 @pytest.fixture(autouse=True)

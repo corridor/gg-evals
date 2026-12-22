@@ -33,15 +33,11 @@ Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published sco
 
 Evals run exactly as published: only the agent changes. Anything that still differs from a published run, such as the grader, is said next to the score. An eval is only listed once its code and data are checked to have open licenses, and each keeps its own. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).
 
-## gg-login
+## Claude Code and Codex
 
-Grading and Claude Code agents need a model. [gg-login](https://github.com/corridor/gg-login) lets gg-eval use the Claude Code or Codex you're signed in to, on your own subscription. The app tells you when a run needs it and notices when it's running. Start it with Node.js 18 or later:
+Grading and Claude Code agents need a model. gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and on the subscription you're signed in to, without passing it your API keys. The app says when a run needs one that isn't installed or signed in.
 
-```sh
-npx -y github:corridor/gg-login
-```
-
-The τ²-bench evals and BFCL multi-turn check the work themselves and don't need it. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
+The τ²-bench evals and BFCL multi-turn check the work themselves and need neither. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
 
 ## Costs and privacy
 
@@ -61,7 +57,7 @@ uv run gg-eval suggest research --repo path/to/your/repo           # which evals
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
 uv run gg-eval show LOG [--task ID]                                # what each task asked and how it was graded
-uv run gg-eval status                                              # whether gg-login is running
+uv run gg-eval status                                              # whether Claude Code and Codex are ready
 ```
 
 `run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
@@ -96,8 +92,8 @@ agents:
 - **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
 - **Both kinds** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
-- **Claude Code agents** run through gg-login on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files. `web: true` lets one browse, for BrowseComp.
-- **Grading** uses whichever of Claude Code and Codex gg-login has found, or the model you pass with `--grader`. gg-eval names the published grader after each run.
+- **Claude Code agents** run on your own Claude plan. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files. `web: true` lets one browse, for BrowseComp.
+- **Grading** uses your Claude Code, or your Codex without it, or the model you pass with `--grader`, such as `codex/gpt-6.1-terra`. gg-eval names the published grader after each run.
 
 ### Evals that hand the agent their own tools
 

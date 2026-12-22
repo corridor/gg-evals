@@ -49,23 +49,20 @@ def _print_json(result: object) -> None:
 
 @app.command()
 def status(as_json: Json = False) -> None:
-    """Show whether gg-login is running and what it has found."""
-    from gg_eval import gg_login
+    """Show whether Claude Code and Codex are installed and signed in."""
+    from gg_eval import claude_codex
 
-    try:
-        clis, running = gg_login.connected(), True
-    except gg_login.GgLoginError:
-        clis, running = [], False
+    looks = claude_codex.look()
     if as_json:
-        login = {"running": running, "clis": clis, "start": gg_login.START}
-        return _print_json({"version": version("gg-eval"), "gg_login": login})
+        return _print_json({"version": version("gg-eval"), "clis": looks})
     typer.echo(f"gg-eval {version('gg-eval')}")
-    if not running:
-        typer.echo(f"gg-login isn't running. Start it in another terminal and leave it open:\n\n  {gg_login.START}")
-    elif clis:
-        typer.echo(f"gg-login is running, with {' and '.join(gg_login.CLIS[cli] for cli in clis)}.")
-    else:
-        typer.echo("gg-login is running, but can't find Claude Code or Codex. Install one, sign in, then restart it.")
+    for key, seen in looks.items():
+        title = claude_codex.CLIS[key].title
+        if not seen["found"]:
+            typer.echo(f"{title}: not found")
+            continue
+        signed_in = {True: "signed in", False: "not signed in", None: "couldn't tell if it's signed in"}
+        typer.echo(f"{title}: {', '.join(filter(None, (seen['version'], signed_in[seen['signed_in']])))}")
 
 
 @app.command()
@@ -180,9 +177,7 @@ def suggest(
     repo: Repo = Path("."),
     model: Annotated[
         str | None,
-        typer.Option(
-            help="The model that reads the agent. Without it, your Claude Code or Codex does, through gg-login."
-        ),
+        typer.Option(help="The model that reads the agent. Without it, your own Claude Code or Codex does."),
     ] = None,
     again: Annotated[
         bool, typer.Option("--again", help="Ask the model again, not use what it said last time.")
@@ -191,13 +186,13 @@ def suggest(
 ) -> None:
     """Suggest evals for one of your agents. A model reads the agent's files to do it."""
     from gg_eval.agents import AGENTS_FILE, AgentError, load_agent
-    from gg_eval.gg_login import GgLoginError
+    from gg_eval.claude_codex import CliError
     from gg_eval.suggest import SuggestError
     from gg_eval.suggest import suggest as suggest_evals
 
     try:
         found = suggest_evals(repo.resolve(), load_agent(repo.resolve(), agent), model=model, again=again)
-    except (AgentError, GgLoginError, SuggestError, ValidationError) as err:
+    except (AgentError, CliError, SuggestError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
@@ -241,9 +236,7 @@ def run(
     full: Annotated[bool, typer.Option("--full", help="Run every task.")] = False,
     grader: Annotated[
         str | None,
-        typer.Option(
-            help="The model that grades answers. Without it, your Claude Code or Codex does, through gg-login."
-        ),
+        typer.Option(help="The model that grades answers. Without it, your own Claude Code or Codex does."),
     ] = None,
     user_model: Annotated[
         str | None,
@@ -260,7 +253,7 @@ def run(
 
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
-    from gg_eval.gg_login import GgLoginError
+    from gg_eval.claude_codex import CliError
     from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
     from gg_eval.store import StoreError
@@ -278,7 +271,7 @@ def run(
                 user_model=user_model,
                 progress=tell,
             )
-    except (AgentError, GgLoginError, RunError, StoreError, ValidationError) as err:
+    except (AgentError, CliError, RunError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 

@@ -465,22 +465,22 @@ label:has(:checked) > .segment-count {
   }
 }
 
-/* Setting up gg-login, step by step. */
+/* Setting up Claude Code or Codex, step by step. */
 
-.login-title {
+.guide-title {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
 }
 
-.login-why {
+.guide-why {
   max-width: 600px;
   margin: 4px 0 0;
   color: var(--ink-2);
   text-wrap: pretty;
 }
 
-.login-steps {
+.guide-steps {
   display: grid;
   gap: 14px;
   margin: 16px 0 0;
@@ -488,7 +488,7 @@ label:has(:checked) > .segment-count {
   list-style: none;
 }
 
-.login-step {
+.guide-step {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   gap: 12px;
@@ -515,17 +515,12 @@ label:has(:checked) > .segment-count {
   stroke-width: 2.2;
 }
 
-.login-step.check .step-mark {
-  box-shadow: inset 0 0 0 1.5px var(--line-strong);
-  background: transparent;
-}
-
-.login-step.now .step-mark {
+.guide-step.now .step-mark {
   background: var(--mark);
   color: var(--on-mark);
 }
 
-.login-step.done .step-mark {
+.guide-step.done .step-mark {
   background: var(--success-high);
   color: var(--sheet);
 }
@@ -535,7 +530,7 @@ label:has(:checked) > .segment-count {
   font-weight: 500;
 }
 
-.login-step.later .step-title {
+.guide-step.later .step-title {
   color: var(--ink-2);
 }
 
@@ -545,16 +540,14 @@ label:has(:checked) > .segment-count {
   font-size: 13.5px;
 }
 
-.step-more pre.command {
-  margin-top: 4px;
-  font-size: 12.5px;
+.step-more p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 4px;
 }
 
-.step-more .guide-actions {
-  margin-top: 8px;
-}
-
-.login-poll {
+.guide-poll {
   align-self: center;
   font-size: 12.5px;
 }

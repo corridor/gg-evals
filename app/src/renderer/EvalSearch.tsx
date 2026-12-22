@@ -194,7 +194,7 @@ export function EvalSearch(props: Props) {
             </button>
             <span>
               Shows up to 8 of this agent&apos;s files, such as its code and README, to your Claude
-              Code or Codex through gg-login.
+              Code or Codex.
             </span>
           </>
         ) : (

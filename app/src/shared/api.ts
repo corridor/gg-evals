@@ -2,9 +2,20 @@ import type { WindowCommand, WindowState } from './window';
 
 // What the engine returns, after the main process has checked its shape.
 
+export const CLIS = ['claude', 'codex'] as const;
+export type CliName = (typeof CLIS)[number];
+
+/** Whether the person's own Claude Code or Codex can be used. */
+export interface CliStatus {
+  found: boolean;
+  version: string | null;
+  /** Null when the engine couldn't tell, which holds nothing back. */
+  signedIn: boolean | null;
+}
+
 export interface Status {
   version: string;
-  ggLogin: { running: boolean; clis: string[]; start: string };
+  clis: Record<CliName, CliStatus>;
 }
 
 export interface CatalogEntry {
@@ -247,7 +258,7 @@ export interface GgEvalApi {
   suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
   /**
    * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
-   * without one; null for the engine's own choice, the person's Claude Code or Codex through gg-login.
+   * without one; null for the engine's own choice, the person's Claude Code or Codex.
    */
   run(
     repo: string,
@@ -289,23 +300,38 @@ export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;
 export const MAX_MODEL_NAME = 200;
 
+/** The CLI that runs a model of the person's own Claude Code or Codex, or null for any other model. */
+export function cliOf(model: string): CliName | null {
+  if (/^claude-code\//i.test(model)) return 'claude';
+  return /^codex\//i.test(model) ? 'codex' : null;
+}
+
+/** What a model is called now: runs from before gg-eval ran the CLIs itself have both of theirs as gg-login/MODEL. */
+export function newName(model: string): string {
+  const old = /^gg-login\/(.*)$/is.exec(model)?.[1];
+  if (old === undefined) return model;
+  return `${old.startsWith('gpt-') ? 'codex' : 'claude-code'}/${old}`;
+}
+
 /**
  * Why a customer model can't go on the engine's command line, or null when it can. A conservative set of
  * characters, since it goes into `--user-model=`. The window says it by the field; the main process refuses with it.
  */
 export function customerModelProblem(name: string): string | null {
   if (name.trim() === '') return 'Enter the model that plays the customer, as PROVIDER/MODEL.';
-  if (/^gg-login\//i.test(name))
-    return "gg-login can't play the customer. Use a model you have an API key for.";
+  if (cliOf(newName(name)) !== null)
+    return "Claude Code and Codex can't play the customer. Use a model you have an API key for.";
   return modelProblem(name);
 }
 
 /**
  * Why a grader can't go on the engine's command line, or null when it can. The same characters as a customer model,
- * and, as the engine has it, any provider but gg-agent, which is the agent itself; gg-login is the person's own.
+ * and, as the engine has it, any provider but gg-agent, which is the agent itself.
  */
 export function graderModelProblem(name: string): string | null {
   if (/^gg-agent\//i.test(name)) return "gg-agent is your agent, so it can't grade itself.";
+  if (newName(name) !== name)
+    return `gg-eval runs Claude Code and Codex itself now, so this is called ${newName(name)}.`;
   return modelProblem(name);
 }
 

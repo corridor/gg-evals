@@ -1,4 +1,5 @@
-import type { CatalogEntry, Status } from '../shared/api';
+import { type CatalogEntry, type CliName, cliOf, newName, type Status } from '../shared/api';
+import { cliNames, setUp, usableClis } from './cli-setup';
 
 /**
  * What the grader pill says: the person's own Claude Code or Codex when none is named, as the engine picks Claude Code
@@ -11,10 +12,8 @@ export function graderLabel(
 ): string {
   const name = grader.trim();
   if (name === '') {
-    const clis = status?.ggLogin.clis ?? [];
-    if (clis.includes('claude')) return 'Grader: Claude Code';
-    if (clis.includes('codex')) return 'Grader: Codex';
-    return 'Grader: gg-login';
+    const first = status ? usableClis(status.clis).slice(0, 1) : [];
+    return `Grader: ${first.length > 0 ? cliNames(first) : 'Claude Code or Codex'}`;
   }
   if (name === published) return 'Grader: published';
   return `Grader: ${name.split('/').pop() || name}`;
@@ -35,44 +34,38 @@ export function graderNote(grader: string | null, published: string | null): str
  */
 export const hasGrader = (entry: Pick<CatalogEntry, 'kind'>): boolean => entry.kind !== 'tools';
 
-/** What a run needs of gg-login: Claude Code or Codex, whichever it finds, and these CLIs in particular. */
-export interface LoginNeeds {
+/** The CLIs a run needs: Claude Code or Codex, whichever can be used, and these in particular. */
+export interface CliNeeds {
   any: boolean;
-  clis: string[];
+  clis: CliName[];
 }
 
-/** The CLI that runs a gg-login model, as the engine picks it. */
-const cliFor = (model: string): string => (model.startsWith('gpt-') ? 'codex' : 'claude');
-
 /**
- * What a run needs of gg-login, as the engine checks it, or null for nothing. The default grader is whichever CLI
- * gg-login found; a gg-login grader needs the CLI that runs its model; a Claude Code agent needs Claude Code. An eval
- * that checks the work itself needs none of it, and the engine refuses Claude Code for it.
+ * The CLIs a run needs, as the engine checks it, or null for none. The default grader is whichever can be used; a
+ * claude-code or codex grader needs its own; a Claude Code agent needs Claude Code. An eval that checks the work itself
+ * needs neither, and the engine refuses Claude Code for it.
  */
-export function loginNeeds(
+export function cliNeeds(
   entry: Pick<CatalogEntry, 'kind'>,
   grader: string | null,
   agentType: string | null,
-): LoginNeeds | null {
+): CliNeeds | null {
   if (!hasGrader(entry)) return null;
-  const clis = agentType === 'claude-code' ? ['claude'] : [];
+  const clis: CliName[] = agentType === 'claude-code' ? ['claude'] : [];
   const name = grader?.trim() ?? '';
-  const model = /^gg-login\//i.exec(name) ? name.slice('gg-login/'.length) : null;
-  if (model !== null && !clis.includes(cliFor(model))) clis.push(cliFor(model));
+  const grading = cliOf(name);
+  if (grading !== null && !clis.includes(grading)) clis.push(grading);
   const any = name === '';
   return any || clis.length > 0 ? { any, clis } : null;
 }
 
-/** Whether gg-login, as it is, holds a run back. */
-export function loginBlocks(login: Status['ggLogin'], needs: LoginNeeds | null): boolean {
-  if (needs === null) return false;
-  if (!login.running || (needs.any && login.clis.length === 0)) return true;
-  return !needs.clis.every((c) => login.clis.includes(c));
-}
+/** Whether Claude Code and Codex, as they are, hold a run back. */
+export const clisBlock = (clis: Status['clis'], needs: CliNeeds | null): boolean =>
+  needs !== null && !setUp(clis, needs.clis);
 
 /**
- * Whether the Run card shows the gg-login guide: while gg-login isn't ready and the run needs it or the person asked
- * for it, and, once it is ready, until it is put away.
+ * Whether the Run card shows the guide to setting up Claude Code or Codex: while the run needs one that isn't ready or
+ * the person asked for it, and, once it is ready, until it is put away.
  */
 export function guideShown(o: {
   ready: boolean;
@@ -84,8 +77,12 @@ export function guideShown(o: {
 }
 
 /**
- * The grader to run a saved run again with. A result names the model that graded, not whether it was chosen: a
- * gg-login one is taken as the engine's own choice, which is what the person gets without choosing.
+ * The grader to run a saved run again with. A result names the model that graded, not whether it was chosen: one of
+ * the person's own Claude Code or Codex is taken as the engine's choice, which is what they get without choosing.
  */
 export const againGrader = (grader: string | null): string | null =>
-  grader !== null && /^gg-login\//i.test(grader) ? null : grader;
+  grader !== null && cliOf(newName(grader)) !== null ? null : grader;
+
+/** Whether two runs had the same grader, by whichever name each has it. */
+export const sameGrader = (a: string | null, b: string | null): boolean =>
+  (a === null ? null : newName(a)) === (b === null ? null : newName(b));

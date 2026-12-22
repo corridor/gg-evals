@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { dateTime, likelyText, percent, scoreText, share, shortDate, tokensText } from './format';
+import { sameGrader } from './grader';
 import {
   compareTasks,
   comparisonText,
@@ -106,7 +107,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
           />
           <Fact name="Started" a={dateTime(a.when)} b={dateTime(b.when)} />
         </dl>
-        {a.grader !== b.grader && (
+        {!sameGrader(a.grader, b.grader) && (
           <p className="compare-note">
             The two were graded by different models, which can move a score by itself.
           </p>

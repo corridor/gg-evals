@@ -11,12 +11,12 @@ import {
 } from '../shared/api';
 import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
+import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
-import { againGrader, loginBlocks, loginNeeds } from './grader';
+import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
-import { lostText, readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
 import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
@@ -134,25 +134,24 @@ export function App() {
   const checkQuietly = () => checkStatus(true);
   const ready = readyFrom(status);
 
-  // gg-login going away after it was ready is said where the person is, until it is ready again.
-  const [loginLost, setLoginLost] = useState(false);
+  // Claude Code and Codex going away after one was ready is said where the person is, until one is ready again.
+  const [clisLost, setClisLost] = useState(false);
   // Asked for from the bar: the Run card then shows the guide whatever the run needs.
   const [guideAsked, setGuideAsked] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
     if (ready) {
-      setLoginLost(false);
+      setClisLost(false);
       setGuideAsked(false);
-    } else if (wasReady.current) setLoginLost(true);
+    } else if (wasReady.current) setClisLost(true);
     wasReady.current = ready;
   }, [ready]);
-  const lost = loginLost && status ? lostText(status) : null;
-  const loginStopped = loginLost && status?.ok === true && !status.value.ggLogin.running;
-  // Coming back to the window, from a terminal perhaps, is when gg-login may have been stopped.
-  // And, once it has gone, whether it is back.
+  const lost = clisLost && status ? lostText(status) : null;
+  // Coming back to the window, from a terminal perhaps, is when the person may have signed out.
+  // And, once that is so, whether they are back in.
   const lookAgain = useRef<boolean | null>(ready);
-  lookAgain.current = ready || loginLost;
+  lookAgain.current = ready || clisLost;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
   useEffect(() => {
     const back = () => {
@@ -285,7 +284,7 @@ export function App() {
           list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
         );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
-        // A run that failed may have failed for gg-login.
+        // A run that failed may have failed for a sign-in that expired.
         if (!outcome.ok) void checkStatus(true);
       });
   };
@@ -408,7 +407,6 @@ export function App() {
           checking={checking}
           onCheck={() => void checkStatus()}
           onPoll={checkQuietly}
-          loginStopped={loginStopped}
           guideAsked={guideAsked}
           running={running !== null}
           onShowRunning={() => {
@@ -434,12 +432,12 @@ export function App() {
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
-      loginDown:
+      clisDown:
         status?.ok === true &&
         entry !== null &&
-        loginBlocks(
-          status.value.ggLogin,
-          loginNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
+        clisBlock(
+          status.value.clis,
+          cliNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
         ),
       tasks,
     });
@@ -502,7 +500,6 @@ export function App() {
         checking={checking}
         onCheck={() => void checkStatus()}
         onPoll={checkQuietly}
-        loginStopped={loginStopped}
       />
 
       <main className="content" ref={mainRef}>
@@ -529,7 +526,7 @@ export function App() {
           </div>
         )}
         {lost && !(section === 'run' && shown === null) && (
-          <div className="login-stopped" role="status">
+          <div className="clis-lost" role="status">
             <p>{lost.say}</p>
             <button
               type="button"
@@ -543,7 +540,7 @@ export function App() {
                 }
               }}
             >
-              {lost.recheck ? 'Check again' : loginStopped ? 'How to start it' : 'What to do'}
+              {lost.recheck ? 'Check again' : 'What to do'}
             </button>
           </div>
         )}

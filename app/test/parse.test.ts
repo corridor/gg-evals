@@ -18,7 +18,7 @@ const run = {
   graded: 5,
   likely: [0.23, 0.88],
   errors: [],
-  grader: 'gg-login/claude',
+  grader: 'claude-code/sonnet',
   published_grader: 'openai/gpt-4.1-2025-04-14',
   note: null,
   agent_tokens: null,
@@ -183,17 +183,24 @@ describe('parseResults', () => {
 });
 
 describe('parseStatus', () => {
-  it('reads gg-login', () => {
-    expect(
-      parseStatus({
-        version: '0.1.0',
-        gg_login: { running: false, clis: [], start: 'curl x | node' },
-      }),
-    ).toEqual({ version: '0.1.0', ggLogin: { running: false, clis: [], start: 'curl x | node' } });
+  const claude = { found: true, version: '2.1.354 (Claude Code)', signed_in: true };
+  const codex = { found: false, version: null, signed_in: null };
+
+  it('reads whether each CLI can be used', () => {
+    expect(parseStatus({ version: '0.1.0', clis: { claude, codex } })).toEqual({
+      version: '0.1.0',
+      clis: {
+        claude: { found: true, version: '2.1.354 (Claude Code)', signedIn: true },
+        codex: { found: false, version: null, signedIn: null },
+      },
+    });
   });
 
-  it('refuses a status without running', () => {
-    expect(() => parseStatus({ version: '0.1.0', gg_login: {} })).toThrow(/gg_login.running/);
+  it('refuses a status without either, or with a sign-in that is neither yes, no nor unknown', () => {
+    expect(() => parseStatus({ version: '0.1.0', clis: { claude } })).toThrow(/clis.codex/);
+    expect(() =>
+      parseStatus({ version: '0.1.0', clis: { claude: { ...claude, signed_in: 'x' }, codex } }),
+    ).toThrow(/clis.claude.signed_in/);
   });
 });
 

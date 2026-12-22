@@ -505,5 +505,5 @@ def _claude_model(repo: Path) -> str:
     # Not text that can't be shown, such as half of a character.
     if not isinstance(model, str) or not model.isprintable():
         return CLAUDE_MODEL
-    # gg-login refuses Claude Code's suffix for the longer context window.
+    # claude_codex.MODEL doesn't take Claude Code's suffix for the longer context window.
     return model.removesuffix("[1m]") or CLAUDE_MODEL

@@ -1,4 +1,4 @@
-"""What a Claude Code agent did on the way to its answer, read from its stream-json output as gg-login passes it on.
+"""What a Claude Code agent did on the way to its answer, read from its stream-json output.
 
 A task keeps it in its store, which Inspect writes to the log, under AGENT_STEPS:
 {"steps": [...], "cut": bool, "answer": str | None, "cost_usd": float | None, "usage": dict | None}. Each step is an
@@ -39,8 +39,13 @@ class Paths:
     def __init__(self, folder: str | None = None, home: str | None = None) -> None:
         home = home if home is not None else str(Path.home())
         # The run's folder first: it is inside the home folder, or could be.
-        pairs = [(folder, "."), (home, "~")]
-        self.pairs = [(p, name) for path, name in pairs if path and len(p := path.rstrip("/\\")) > 1]
+        pairs = [(p, name) for path, name in [(folder, "."), (home, "~")] if path and len(p := path.rstrip("/\\")) > 1]
+        # And as JSON has them, in a tool call's arguments, where a Windows path has its backslashes doubled.
+        self.pairs = [
+            (form, name)
+            for path, name in pairs
+            for form in dict.fromkeys([path, json.dumps(path, ensure_ascii=False)[1:-1]])
+        ]
 
     def __call__(self, text: str) -> str:
         for path, name in self.pairs:

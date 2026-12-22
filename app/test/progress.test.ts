@@ -143,7 +143,7 @@ describe('ProgressReader', () => {
       graded: 1,
       likely: [0.2, 1],
       errors: [],
-      grader: 'gg-login/claude',
+      grader: 'claude-code/sonnet',
       published_grader: null,
       note: null,
       agent_tokens: null,
