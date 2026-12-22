@@ -94,6 +94,7 @@ class _Answer(BaseModel):
 
 def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False) -> Suggested:
     """With no model named, the user's own Claude Code or Codex does the reading."""
+    claude_codex.for_agents_of(repo)
     catalog = load_catalog()
     files = read_agent(repo, agent)
     if not files and not agent.about:
@@ -106,7 +107,6 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
         files="\n".join(f"<file path={json.dumps(path)}>\n{text}\n</file>" for path, text in files.items()),
         evals="\n".join(_listed(e) for e in catalog),
     )
-    claude_codex.for_agents_of(repo)
     own = claude_codex.own_model(model) if model else None
     # The same agent and catalog get the same answer, so it is only asked for once. It's kept on the user's own
     # machine and not in the repository, where someone else could have put an answer of their own.

@@ -17,7 +17,7 @@ import pytest
 from inspect_ai.model import get_model
 from typer.testing import CliRunner
 
-from gg_eval import claude_codex, process_guard
+from gg_eval import claude_codex, models, process_guard
 from gg_eval.claude_codex import CLIS, CliError, _claude_answer, _codex_answer, ask
 from gg_eval.cli import app
 
@@ -31,6 +31,12 @@ def codex(usage: object) -> list[dict]:
         {"type": "item.completed", "item": {"type": "agent_message", "text": "A"}},
         {"type": "turn.completed", "usage": usage},
     ]
+
+
+@pytest.fixture(autouse=True)
+def no_repository(no_real_clis):
+    """As a command says first. Without it, the CLIs aren't looked for at all."""
+    claude_codex.for_agents_of(None)
 
 
 @pytest.mark.parametrize(
@@ -371,7 +377,7 @@ def test_a_cli_in_the_repository_is_not_used_or_passed_on(clis, monkeypatch, tmp
     else:
         shutil.copytree(clis.folder, theirs)
     monkeypatch.setenv("PATH", os.pathsep.join([str(theirs), *outside[1:]]))
-    monkeypatch.setattr(claude_codex, "_repo", None)
+    claude_codex.for_agents_of(None)
     assert claude_codex.look()["claude"]["found"] is True
     claude_codex.for_agents_of(repo)
     with pytest.raises(CliError, match="can't find Claude Code"):
@@ -382,7 +388,18 @@ def test_a_cli_in_the_repository_is_not_used_or_passed_on(clis, monkeypatch, tmp
 
 
 @pytest.mark.parametrize("folder", ["node_modules/.bin", "tools"])
-@pytest.mark.parametrize("command", ["status", "status --repo", "run", "suggest"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "status",
+        "status --repo",
+        "run claude",
+        "run bot",
+        "run bot --grader claude-code/sonnet",
+        "suggest claude",
+        "suggest claude --model claude-code/sonnet",
+    ],
+)
 def test_no_command_starts_a_cli_of_the_repository(clis, monkeypatch, tmp_path, command, folder):
     # In a folder of a larger repository, whose own programs are on PATH.
     repo = tmp_path / "packages" / "a"
@@ -391,25 +408,42 @@ def test_no_command_starts_a_cli_of_the_repository(clis, monkeypatch, tmp_path, 
     # Itself a repository in the larger one, as a submodule is.
     (repo.parent / ".git").write_text("gitdir: ../.git/modules/packages\n")
     (repo / "CLAUDE.md").write_text("Be brief.")
-    (repo / "gg-eval.yaml").write_text("agents:\n  - {name: claude, type: claude-code, model: sonnet}\n")
+    (repo / "gg-eval.yaml").write_text(
+        "agents:\n"
+        "  - {name: claude, type: claude-code, model: sonnet}\n"
+        '  - {name: bot, type: python, entry: "bot:answer"}\n'
+    )
     shutil.copytree(clis.folder, tmp_path / folder)
     path = os.environ["PATH"].split(os.pathsep)[1:]
     monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / folder), *path]))
     started = []
     told = clis.told
     monkeypatch.setattr(clis, "told", lambda seen: started.append(seen["args"]) or told(seen))
-    args = {
-        "status": [],
-        "status --repo": [],
-        "run": ["simpleqa_verified", "--agent", "claude"],
-        "suggest": ["claude"],
-    }[command]
+    name, *args = command.replace("run ", "run simpleqa_verified --agent ").split()
     # Without --repo, the one it is started in. The app starts it from the home folder.
     monkeypatch.chdir(repo if command == "status" else clis.folder)
     if command != "status":
-        args += ["--repo", str(repo)]
-    result = CliRunner().invoke(app, [command.split()[0], *args])
+        args = [arg for arg in args if arg != "--repo"] + ["--repo", str(repo)]
+    result = CliRunner().invoke(app, [name, *args])
     assert ("Claude Code: not found" if "status" in command else "can't find Claude Code") in result.output
+    assert started == []
+
+
+def test_no_cli_is_looked_for_before_the_repository_is_known(clis, monkeypatch):
+    started = []
+    monkeypatch.setattr(clis, "told", lambda seen: started.append(seen) or {})
+    ways = (
+        claude_codex.look,
+        lambda: claude_codex.billing("claude"),
+        lambda: claude_codex.first_usable(Path("elsewhere")),
+        lambda: claude_codex.check("claude", "sonnet", Path("elsewhere")),
+        lambda: models.payer("claude-code/sonnet"),
+        asked,
+    )
+    for way in ways:
+        monkeypatch.setattr(claude_codex, "_repo", "not said")
+        with pytest.raises(RuntimeError, match="for_agents_of comes before"):
+            way()
     assert started == []
 
 
@@ -447,7 +481,7 @@ def test_a_cli_of_a_nodejs_project_is_not_used(clis, monkeypatch, tmp_path):
     # Also before a repository is known, as for `status`.
     theirs = tmp_path / "node_modules" / ".bin"
     shutil.copytree(clis.folder, theirs)
-    monkeypatch.setattr(claude_codex, "_repo", None)
+    claude_codex.for_agents_of(None)
     monkeypatch.setenv("PATH", str(theirs))
     assert claude_codex.look()["claude"]["found"] is False
 
@@ -458,7 +492,7 @@ def test_a_repository_that_holds_the_home_folder_doesnt_hide_the_clis(clis, monk
     claude_codex.for_agents_of(clis.folder)
     assert claude_codex._find(CLIS["claude"])
     # Nor when gg-eval is only in it.
-    monkeypatch.setattr(claude_codex, "_repo", None)
+    claude_codex.for_agents_of(None)
     monkeypatch.chdir(clis.folder)
     assert claude_codex._find(CLIS["claude"])
 
@@ -597,8 +631,9 @@ def test_a_cancelled_run_is_ended_with_all_it_started(clis):
 ENGINE = f"""
 import signal
 import anyio
-from gg_eval.claude_codex import ask
+from gg_eval.claude_codex import ask, for_agents_of
 
+for_agents_of(None)
 # As in a terminal. A shell has what it runs in the background ignore this.
 signal.signal(signal.SIGINT, signal.default_int_handler)
 

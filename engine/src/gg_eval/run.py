@@ -421,10 +421,10 @@ def run(
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them.
     """
+    claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
-    claude_codex.for_agents_of(repo)
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
     elif agent_on:

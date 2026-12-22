@@ -663,18 +663,24 @@ def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
     return env | {"PATH": os.pathsep.join(_folders())}
 
 
-_repo: Path | None = None
+_repo: Path | Literal["not said"] | None = "not said"
 """The folder whose agents gg-eval runs, or None when it wasn't given one."""
 
 
-def for_agents_of(repo: Path) -> None:
-    """Keeps programs in this repository, which can be anyone's, from being taken for the user's own CLIs."""
+def for_agents_of(repo: Path | None) -> None:
+    """Keeps programs in this repository, which can be anyone's, from being taken for the user's own CLIs.
+
+    First in every command: looking for a CLI before it fails, so that none can be started in the wrong order."""
     global _repo
-    _repo = repo.resolve()
+    _repo = repo.resolve() if repo else None
+    # What the CLI of another repository's user said isn't this one's.
+    _sign_ins.clear()
 
 
 def _untrusted() -> list[Path]:
     """The folder that gg-eval was given, or else is in, and every repository around it, as one can be in another."""
+    if _repo == "not said":
+        raise RuntimeError("for_agents_of comes before anything that looks for a CLI")
     try:
         here, home = _repo or Path.cwd().resolve(), Path.home().resolve()
     except (OSError, RuntimeError):

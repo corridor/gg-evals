@@ -236,6 +236,7 @@ def test_a_local_model_that_isnt_there_is_said_plainly(ollama, monkeypatch):
 
 
 def test_who_pays(clis, monkeypatch):
+    claude_codex.for_agents_of(None)
     clis.found = ["claude", "codex"]
     clis.by_key = {"codex"}
     paid = {

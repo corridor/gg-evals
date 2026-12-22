@@ -60,8 +60,7 @@ def status(
     """Show which models can be used: Claude Code and Codex, the API keys that are set, and models on this computer."""
     from gg_eval import claude_codex, models
 
-    if repo:
-        claude_codex.for_agents_of(repo)
+    claude_codex.for_agents_of(repo)
     looks = claude_codex.look()
     if as_json:
         return _print_json(

@@ -138,7 +138,7 @@ def own_environment():
 @pytest.fixture(autouse=True)
 def no_real_clis(monkeypatch):
     """No test may start the real ones, which would spend the user's subscription."""
-    monkeypatch.setattr("gg_eval.claude_codex._repo", None)
+    monkeypatch.setattr("gg_eval.claude_codex._repo", "not said")
     monkeypatch.setattr("gg_eval.claude_codex._sign_ins", {})
     names = [name + ending for name in TITLES for ending in ("", ".exe", ".cmd", ".bat")]
     folders = os.environ["PATH"].split(os.pathsep)
