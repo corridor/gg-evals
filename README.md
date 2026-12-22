@@ -168,7 +168,7 @@ uv run gg-eval check terminal_bench_4_1_cpu   # what this computer can run, and 
 uv run gg-eval run terminal_bench_4_1_cpu --agent claude-code --run-on api-key --limit 5 --repo path/to/your/repo
 ```
 
-**While a run goes on, other users of the same computer could see your API key**, because Harbor passes it to Docker on the command line. Use a separate key with a low spending limit. When Harbor is done, gg-eval takes the key out of the run's files. Other API keys and tokens in your environment don't reach Harbor.
+**Use a separate API key with a low spending limit.** The agent's commands can read it, because Harbor puts it in each task's container, and so can other users of the same computer while a run goes on, because Harbor passes it to Docker on the command line. When Harbor is done, gg-eval takes the key out of the run's files. Other API keys and tokens in your environment don't reach Harbor.
 
 gg-eval doesn't leave tasks out of an eval, so a run with a task that asks for more than Docker has doesn't start, and says which task it is and the most tasks that can run. The app says so before you press Start. Tasks are always taken in the same order:
 
@@ -180,7 +180,7 @@ gg-eval doesn't leave tasks out of an eval, so a run with a task that asks for m
 
 Each task can take up to 8 hours, and four run at once, or fewer if Docker hasn't the memory for four. The images come to about 3 GB for the first 5 tasks, 21 GB for 20 and 65 GB for all 63, and stay in Docker afterwards. They are made for amd64, so on Apple silicon they are emulated, which is slower, against the same time limits.
 
-Claude Code gets your repository's `CLAUDE.md` and `.claude` agents, commands, rules and skills as its user-level memory, and not its settings, hooks or MCP servers. With `web: false`, it can't use web search or fetch, though the tasks' containers can reach the internet.
+Claude Code gets your repository's `CLAUDE.md` and `.claude` agents, commands, rules and skills as its user-level memory, and not its settings, hooks or MCP servers. Hooks in a skill don't run either. With `web: false`, it can't use web search or fetch, though the tasks' containers can reach the internet.
 
 What differs from the leaderboard is said next to the score. A task that ran out of time is graded on what the agent left, as published. One whose run failed for another reason, such as the API or the container, counts as failed and not as a wrong answer.
 

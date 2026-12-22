@@ -220,7 +220,7 @@ def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: boo
     _check_temp_folder(repo)
     if _find(cli) is None:
         raise CliError(_missing(cli.title))
-    if tools and key == "claude" and PLATFORM == "linux" and not all(map(_on_path, SANDBOX_NEEDS)):
+    if tools and key == "claude" and PLATFORM == "linux" and not all(map(find_program, SANDBOX_NEEDS)):
         raise CliError(_no_sandbox())
     if api_key:
         if problem := agent_key_problem():
@@ -677,7 +677,7 @@ def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
     if api_key:
         names = (names | {API_KEY}) - {TOKEN}
     env = {name: value for name, value in os.environ.items() if name in names}
-    return env | {"PATH": os.pathsep.join(_folders())}
+    return env | {"PATH": os.pathsep.join(program_folders())}
 
 
 _repo: Path | Literal["not said"] | None = "not said"
@@ -709,8 +709,8 @@ def _untrusted() -> list[Path]:
     return [folder for folder in {_repo, *around} if folder and _id_on_disk(folder) not in holds_home]
 
 
-def _folders() -> list[str]:
-    """The folders on PATH that a CLI is looked for in, and gets.
+def program_folders() -> list[str]:
+    """The folders on PATH that a program is looked for in, and gets.
 
     Without those whose place depends on the folder a program runs in, those of the repository or of any Node.js
     project, and gg-eval's own Python environment, which uv puts first: an agent that ran `python` would use that.
@@ -743,13 +743,14 @@ def _id_on_disk(path: Path) -> tuple[int, int] | None:
 
 
 def _find(cli: Cli) -> str | None:
-    return _on_path(cli.command)
+    return find_program(cli.command)
 
 
-def _on_path(command: str) -> str | None:
+def find_program(command: str) -> str | None:
+    """The user's own program of this name, by its full path, and never one that a repository or a project has."""
     # Not shutil.which, which on Windows looks in the current folder first, and that can be someone else's repository.
     untrusted = _untrusted()
-    for folder in _folders():
+    for folder in program_folders():
         for ending in (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",):
             path = os.path.join(folder, command + ending)
             # One that is a link into a repository is the repository's.

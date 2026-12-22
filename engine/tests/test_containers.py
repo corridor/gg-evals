@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -195,7 +196,8 @@ def test_the_command_and_environment_given_to_harbor(machine, repo, monkeypatch)
     assert value("--model") == "anthropic/claude-sonnet-5-5"
     assert (value("--n-attempts"), value("--max-retries"), value("--n-concurrent")) == ("1", "0", "4")
     assert value("--env") == "docker" and "--delete" in run
-    assert value("--agent-kwarg") == "disallowed_tools=WebSearch,WebFetch"
+    kwargs = [run[i + 1] for i, arg in enumerate(run) if arg == "--agent-kwarg"]
+    assert kwargs == ['config={"disableAllHooks": true}', "disallowed_tools=WebSearch,WebFetch"]
     assert Path(value("--path")).name == "terminal-bench" and Path(value("--path"), "task-00", "task.toml").is_file()
     picked = [run[i + 1] for i, arg in enumerate(run) if arg == "--include-task-name"]
     assert len(picked) == 3 and all(name.startswith("task-") for name in picked)
@@ -247,7 +249,7 @@ def test_harbor_and_docker_get_only_what_they_need_of_the_environment(machine, r
 def test_an_agent_with_web_access_keeps_it(machine, repo):
     gg_eval(machine, repo, "--agent", "browsing", "--limit", "1")
     run = machine.harbor_was_given["args"]
-    assert "--agent-kwarg" not in run
+    assert not any("disallowed_tools" in arg for arg in run) and 'config={"disableAllHooks": true}' in run
     assert run[run.index("--model") + 1] == "anthropic/claude-sonnet-5-6"
 
 
@@ -285,8 +287,8 @@ def test_says_what_it_will_do_before_it_starts(machine, repo):
     where = "On Apple silicon" if sys.platform == "darwin" else "On this computer"
     assert f"{where} the tasks' images are emulated, so they run slower. The images are made for linux/amd64" in before
     assert "billed to your ANTHROPIC_API_KEY" in before
-    assert "Use a separate, low-limit API key: other users of this computer could see it." in before
-    assert "Harbor gives the key to Docker on the command line" in before
+    assert "Use a separate, low-limit API key: the agent and others on this computer can read it." in before
+    assert "where the agent's commands can read it, and does so on Docker's command line" in before
     assert "GB free" not in before
 
 
@@ -727,6 +729,22 @@ def test_a_key_that_is_not_one_for_anthropics_api_is_refused_as_everywhere(
     assert check(machine, repo)["key_problem"] == shared
 
 
+def test_a_key_left_in_the_dotenv_for_its_address_is_said_to_be(machine, repo, monkeypatch, tmp_path_factory):
+    here = tmp_path_factory.mktemp("here")
+    (here / ".env").write_text(
+        f"ANTHROPIC_API_KEY={KEY}\nANTHROPIC_BASE_URL=https://gateway.example.com\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(here)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr("gg_eval.dotenv_keys.left_out", {})
+    why = "ANTHROPIC_API_KEY isn't set. The .env has ANTHROPIC_API_KEY next to ANTHROPIC_BASE_URL."
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1")
+    assert result.exit_code == 1 and why in result.output and KEY not in result.output
+    checked = check(machine, repo)
+    assert why in checked["key_problem"]
+    assert not Path(machine.harbor["record"]).exists()
+
+
 def test_a_model_of_another_providers_never_gets_the_key(machine, repo):
     agents = repo / "gg-eval.yaml"
     text = agents.read_text(encoding="utf-8")
@@ -775,7 +793,8 @@ def test_the_catalog_says_what_to_know_before_a_run():
     listed = json.loads(CliRunner().invoke(app, ["catalog", "--json"]).stdout)
     said = {e["id"]: e["before_run"] for e in listed}
     about = said.pop(EVAL)
-    assert "a separate, low-limit API key" in about["what"] and "command line" in about["why"]
+    assert "a separate, low-limit API key" in about["what"] and "the agent" in about["what"]
+    assert "container" in about["why"] and "command line" in about["why"]
     assert set(said.values()) == {None}
 
 
@@ -891,21 +910,39 @@ def _program(folder: Path, name: str) -> Path:
     return program
 
 
-def test_commands_are_found_in_full_path_folders_outside_the_repository(repo, tmp_path_factory, monkeypatch):
-    elsewhere = tmp_path_factory.mktemp("installed")
-    here = tmp_path_factory.mktemp("here")
-    monkeypatch.chdir(here)
-    _program(here / "bin", "gg-tool")
-    _program(repo / "bin", "gg-tool")
-    _program(here, "gg-tool")
-    installed = _program(elsewhere / "bin", "gg-tool")
-    path = ["", "bin", str(repo / "bin"), str(here / "bin"), str(here), str(elsewhere / "bin")]
+def test_commands_are_found_as_the_users_own_claude_code_is(tmp_path, monkeypatch):
+    """By the same rules: nothing of the repository's, of one around it or of a Node.js project's."""
+    around = tmp_path / "around"
+    repo = around / "inner"
+    installed = _program(tmp_path / "installed" / "bin", "gg-tool")
+    (around / ".git").mkdir(parents=True)
+    theirs = [repo / "bin", around / "bin", tmp_path / "other" / "node_modules" / ".bin"]
+    for folder in theirs:
+        _program(folder, "gg-tool")
+    if sys.platform != "win32":
+        # A folder and a program that are links into the repository.
+        (tmp_path / "linked").symlink_to(repo / "bin", target_is_directory=True)
+        (tmp_path / "links").mkdir()
+        (tmp_path / "links" / "gg-tool").symlink_to(repo / "bin" / "gg-tool")
+        theirs += [tmp_path / "linked", tmp_path / "links"]
+    capitals = Path(str(tmp_path), "AROUND", "INNER", "BIN")
+    if capitals.exists():
+        theirs.append(capitals)
+    claude_codex.for_agents_of(repo)
+    monkeypatch.chdir(tmp_path)
+    path = ["", "installed/bin", *map(str, theirs)]
     monkeypatch.setenv("PATH", os.pathsep.join(path))
-    assert containers.find(["gg-tool", "--flag"], repo) == [str(installed), "--flag"]
-    monkeypatch.setenv("PATH", os.pathsep.join(path[:-1]))
-    assert containers.find(["gg-tool"], repo) is None
+    assert containers.find(["gg-tool"]) is None
+    kept = containers.safe_path([]).split(os.pathsep)
+    # A link to a program is only told from the program.
+    assert set(kept) <= {str(tmp_path / "links"), ""}
+    monkeypatch.setenv("PATH", os.pathsep.join([*path, str(installed.parent)]))
+    [found, flag] = containers.find(["gg-tool", "--flag"]) or ["", ""]
+    assert (Path(found).samefile(installed), flag) == (True, "--flag")
+    # Its folder comes first, for what finds it by name.
+    assert containers.safe_path([found]).split(os.pathsep)[0] == str(installed.parent)
     # A command given in full is kept.
-    assert containers.find([sys.executable, "x.py"], repo) == [sys.executable, "x.py"]
+    assert containers.find([sys.executable, "x.py"]) == [sys.executable, "x.py"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the made-up docker is a shell script")
@@ -915,7 +952,6 @@ def test_what_gg_eval_runs_looks_for_commands_where_find_does(machine, repo, tmp
     monkeypatch.chdir(here)
     docker = _program(elsewhere, "docker")
     docker.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_docker.py"}" "$@"\n', encoding="utf-8")
-    _program(here / "bin", "docker")
     _program(repo / "bin", "docker")
     monkeypatch.setenv("PATH", os.pathsep.join(["bin", str(repo / "bin"), "", str(elsewhere), "/usr/bin:/bin"]))
     monkeypatch.setattr(containers, "DOCKER", ["docker"])
@@ -1498,9 +1534,10 @@ def _harbor_python() -> str | None:
 
 
 CHECK_HARBOR = """
-import inspect, io, json, os, sys
+import asyncio, inspect, io, json, os, sys
 from importlib.metadata import version
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 sys.path.insert(0, sys.argv[1])
 import dotenv
@@ -1508,6 +1545,7 @@ import harbor_agent
 from harbor.agents.installed.claude_code import ClaudeCode
 from harbor.cli.main import app
 from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
 from harbor.agents.installed import base
 from harbor.publisher.packager import Packager
 from harbor.trial.errors import AgentTimeoutError
@@ -1527,6 +1565,23 @@ except SystemExit as stopped:
 built = AgentFactory.create_agent_from_config(agent_config, logs_dir=Path(sys.argv[2]))
 
 agent = ClaudeCode(logs_dir=Path(sys.argv[2]), model_name="anthropic/claude-sonnet-5-5")
+
+
+class Container:
+    # Takes what Harbor's agent would run and copy into a task's container, and does nothing.
+    default_user = None
+    ran, copied = [], {}
+
+    async def exec(self, command, env=None, **options):
+        self.ran.append({"command": command, "env": sorted(env or {})})
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    async def upload_file(self, source_path, target_path):
+        self.copied[str(target_path)] = Path(source_path).read_text(encoding="utf-8")
+
+
+asyncio.run(built.run("Do it.", Container(), AgentContext()))
+[started] = [said for said in Container.ran if "claude --verbose" in said["command"]]
 print(json.dumps({
     "config": {
         "n_attempts": config.n_attempts,
@@ -1553,6 +1608,8 @@ print(json.dumps({
     "timed_out": AgentTimeoutError.__name__,
     "digest": Packager.compute_content_hash(Path(sys.argv[5]))[0],
     "app": callable(app),
+    "started": started,
+    "copied": {name: json.loads(text) for name, text in Container.copied.items()},
     "reads_dotenv": dotenv.load_dotenv(stream=io.StringIO("GG_FROM_DOTENV=1")) or "GG_FROM_DOTENV" in os.environ,
 }))
 """
@@ -1581,6 +1638,12 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
     found = json.loads(done.stdout.splitlines()[-1])
     assert found["version"] == containers.EVALS[EVAL].harbor
     assert found["reads_dotenv"] is False
+    # What Claude Code is started with in a container: no hooks, and no sign-in but the API key.
+    settings = "/tmp/claude-code-settings/settings.json"
+    assert found["copied"] == {settings: {"disableAllHooks": True}}
+    assert f"--settings {settings} " in found["started"]["command"]
+    given = [name for name in found["started"]["env"] if re.search("KEY|TOKEN|OAUTH|BASE_URL", name)]
+    assert given == ["ANTHROPIC_API_KEY"]
     assert found["subclass"] and found["app"] and found["default_user"]
     assert found["sessions"] == "/logs/agent/sessions" and found["sessions_is_posix"]
     assert found["run"] == ["self", "instruction", "environment", "context"]

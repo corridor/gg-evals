@@ -437,8 +437,8 @@ const catalog = [
     licenses: ['Apache-2.0'],
     cant_run: null,
     before_run: {
-      what: 'Use a separate, low-limit API key: other users of this computer could see it.',
-      why: 'During a run, Harbor gives the key to Docker on the command line, which every user of a computer can list.',
+      what: 'Use a separate, low-limit API key: the agent and others on this computer can read it.',
+      why: "Harbor gives the key to each task's container, where the agent's commands can read it, and does so on Docker's command line, which every user of this computer can list.",
     },
   },
 ];

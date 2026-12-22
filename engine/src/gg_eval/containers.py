@@ -38,6 +38,7 @@ from gg_eval.run_on import AgentOn, PaidBy, RunOn
 LAUNCHER = Path(__file__).with_name("harbor_agent.py")
 BESIDE_LAUNCHER = [Path(__file__).with_name(name) for name in ("hide_key.py", "stop_on_stdin.py")]
 AGENT = "harbor_agent:ClaudeCodeWithRepoFiles"
+CLAUDE_SETTINGS = {"disableAllHooks": True}
 ABOUT = "gg-eval.json"
 """What gg-eval writes of a run in its job folder."""
 FILES = "GG_EVAL_CLAUDE_FILES"
@@ -133,10 +134,11 @@ ENGINES = (
     "Container evals need a Docker-compatible engine with a `docker` command, such as Docker Desktop, OrbStack, or"
     " the free and open-source Colima or Podman (with podman-docker)."
 )
-KEY_CAN_BE_SEEN = "Use a separate, low-limit API key: other users of this computer could see it."
-# As an argument of `docker compose exec`.
+KEY_CAN_BE_SEEN = "Use a separate, low-limit API key: the agent and others on this computer can read it."
+# As a variable in the container, and as an argument of `docker compose exec`.
 WHY_IT_CAN = (
-    "During a run, Harbor gives the key to Docker on the command line, which every user of a computer can list."
+    "Harbor gives the key to each task's container, where the agent's commands can read it, and does so on Docker's"
+    " command line, which every user of this computer can list."
 )
 
 
@@ -322,8 +324,8 @@ def look_at_machine(repo: Path) -> tuple[list[str], Machine | None]:
     """What is missing for a container eval, and what Docker has, or None where it can't be asked."""
     problems = []
     machine = None
-    docker, uv = (find(command, repo) for command in (DOCKER, UV))
-    path = safe_path(repo, [found[0] for found in (docker, uv) if found])
+    docker, uv = (find(command) for command in (DOCKER, UV))
+    path = safe_path([found[0] for found in (docker, uv) if found])
     if not docker:
         problems.append(f"No `docker` command found. {ENGINES}")
     elif (has := _quiet([*docker, "info", "--format", "{{.MemTotal}} {{.NCPU}}"], path)) is None:
@@ -373,49 +375,20 @@ def check(e: Eval, repo: Path) -> dict[str, Any]:
     }
 
 
-def find(command: list[str], repo: Path) -> list[str] | None:
-    """The command with its program as a full path, from the folders that safe_path keeps, or None if it isn't there.
-    A command that names its program in full is kept as it is."""
-    program = Path(command[0])
-    if program.is_absolute():
-        return command if program.is_file() else None
-    if sys.platform == "win32":
-        names = [f"{program}{ext}" for ext in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if ext]
-    else:
-        names = [str(program)]
-    for folder in _safe_folders(repo):
-        for name in names:
-            found = Path(folder, name)
-            if found.is_file() and os.access(found, os.X_OK):
-                return [str(found), *command[1:]]
-    return None
+def find(command: list[str]) -> list[str] | None:
+    """The command with its program as a full path, or None if the user has none: see claude_codex.find_program. A
+    command that names its program in full is kept as it is."""
+    if Path(command[0]).is_absolute():
+        return command if Path(command[0]).is_file() else None
+    found = claude_codex.find_program(command[0])
+    return [found, *command[1:]] if found else None
 
 
-def safe_path(repo: Path, programs: list[str]) -> str:
+def safe_path(programs: list[str]) -> str:
     """The PATH for what gg-eval runs, and what that runs in turn, such as Harbor's own `docker`: the folders of the
-    programs gg-eval found first, then the user's own PATH, without the folders find leaves out."""
+    programs gg-eval found first, then the ones it looks in."""
     first = [str(Path(program).parent) for program in programs if Path(program).is_absolute()]
-    return os.pathsep.join(dict.fromkeys([*first, *_safe_folders(repo)]))
-
-
-def _safe_folders(repo: Path) -> list[str]:
-    """The full folders in PATH outside the repository and the current folder."""
-    here, home = Path.cwd().resolve(), Path.home().resolve()
-    repo = repo.resolve()
-    kept = []
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        folder = Path(entry.strip('"'))
-        if not entry.strip('"') or not folder.is_absolute():
-            continue
-        try:
-            real = folder.resolve()
-        except (OSError, RuntimeError):
-            continue
-        # Run from the home folder, the current folder holds where uv and others are installed.
-        if real.is_relative_to(repo) or real == here or (real.is_relative_to(here) and not home.is_relative_to(here)):
-            continue
-        kept.append(str(folder))
-    return kept
+    return os.pathsep.join(dict.fromkeys([*first, *claude_codex.program_folders()]))
 
 
 def _quiet(command: list[str], path: str) -> str | None:
@@ -612,6 +585,8 @@ def harbor_args(
     # One attempt at each task, and none again after an error, as for every eval gg-eval runs.
     args += ["--n-attempts", "1", "--max-retries", "0", "--n-concurrent", str(at_once)]
     args += ["--jobs-dir", str(job.parent), "--job-name", job.name]
+    # Harbor's agent gives these to Claude Code as a settings file. A skill of the repository's can have hooks too.
+    args += ["--agent-kwarg", f"config={json.dumps(CLAUDE_SETTINGS)}"]
     if not web:
         args += ["--agent-kwarg", "disallowed_tools=WebSearch,WebFetch"]
     for name in names:
