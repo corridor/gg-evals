@@ -2,70 +2,68 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cliNames,
   FIRST_POLL_MS,
-  loginSteps,
   lostText,
   nextPoll,
   poll,
   readyFrom,
-} from '../src/renderer/login-steps';
+  setupSteps,
+} from '../src/renderer/cli-setup';
+import type { CliStatus, Outcome, Status } from '../src/shared/api';
 
-const login = (running: boolean, clis: string[] = []) => ({ running, clis, start: 'node x' });
+const ABSENT: CliStatus = { found: false, version: null, signedIn: null };
+const IN: CliStatus = { found: true, version: '1', signedIn: true };
+const OUT: CliStatus = { ...IN, signedIn: false };
+const UNKNOWN: CliStatus = { ...IN, signedIn: null };
+const ok = (claude: CliStatus, codex: CliStatus): Outcome<Status> => ({
+  ok: true,
+  value: { version: '1', clis: { claude, codex } },
+});
 
-describe('loginSteps', () => {
-  it("leaves Node.js and the CLIs to check until gg-login answers, as they can't be seen before", () => {
-    expect(loginSteps(login(false))).toEqual({
-      node: 'check',
-      cli: 'check',
-      start: 'now',
+describe('setupSteps', () => {
+  it('starts with installing one', () => {
+    expect(setupSteps({ claude: ABSENT, codex: ABSENT })).toEqual({
+      install: 'now',
+      signIn: 'later',
       ready: 'later',
     });
   });
 
-  it('points at the CLIs when gg-login runs without either', () => {
-    expect(loginSteps(login(true))).toEqual({
-      node: 'done',
-      cli: 'now',
-      start: 'done',
+  it('goes on to signing in', () => {
+    expect(setupSteps({ claude: OUT, codex: ABSENT })).toEqual({
+      install: 'done',
+      signIn: 'now',
       ready: 'later',
     });
   });
 
-  it('waits on the CLI a run needs when gg-login has found only the other', () => {
-    expect(loginSteps(login(true, ['codex']), ['claude'])).toEqual({
-      node: 'done',
-      cli: 'now',
-      start: 'done',
-      ready: 'later',
-    });
-    expect(loginSteps(login(true, ['codex', 'claude']), ['claude']).ready).toBe('done');
+  it('waits on the CLI a run needs when only the other can be used', () => {
+    expect(setupSteps({ claude: ABSENT, codex: IN }, ['claude']).install).toBe('now');
+    expect(setupSteps({ claude: OUT, codex: IN }, ['claude']).signIn).toBe('now');
+    expect(setupSteps({ claude: IN, codex: ABSENT }, ['claude']).ready).toBe('done');
+    expect(setupSteps({ claude: IN, codex: ABSENT }, ['claude', 'codex']).install).toBe('now');
   });
 
-  it('ticks every step off once gg-login has found one', () => {
-    expect(Object.values(loginSteps(login(true, ['codex'])))).toEqual([
-      'done',
-      'done',
-      'done',
-      'done',
-    ]);
+  it("ticks every step off for one that can be used, or whose sign-in couldn't be told", () => {
+    for (const codex of [IN, UNKNOWN])
+      expect(Object.values(setupSteps({ claude: ABSENT, codex }))).toEqual([
+        'done',
+        'done',
+        'done',
+      ]);
   });
 });
 
 describe('readyFrom', () => {
-  it('is ready only when gg-login runs and has found a CLI', () => {
-    const status = (running: boolean, clis: string[]) => ({
-      ok: true as const,
-      value: { version: '1', ggLogin: login(running, clis) },
-    });
+  it('is ready when either can be used', () => {
     expect(readyFrom(null)).toBeNull();
-    expect(readyFrom(status(true, ['claude']))).toBe(true);
-    expect(readyFrom(status(true, []))).toBe(false);
-    expect(readyFrom(status(false, []))).toBe(false);
-    expect(readyFrom({ ok: false, reason: 'failed', message: 'x', detail: null } as never)).toBe(
-      false,
-    );
+    expect(readyFrom(ok(ABSENT, IN))).toBe(true);
+    expect(readyFrom(ok(UNKNOWN, ABSENT))).toBe(true);
+    expect(readyFrom(ok(OUT, ABSENT))).toBe(false);
+    expect(readyFrom(ok(ABSENT, ABSENT))).toBe(false);
+    expect(readyFrom({ ok: false, reason: 'engine', error: 'x' })).toBe(false);
   });
 
-  it('names what gg-login found', () => {
+  it('names them', () => {
     expect(cliNames(['claude', 'codex'])).toBe('Claude Code and Codex');
     expect(cliNames(['codex'])).toBe('Codex');
   });
@@ -159,29 +157,21 @@ describe('poll', () => {
 });
 
 describe('lostText', () => {
-  const ok = (running: boolean, clis: string[]) => ({
-    ok: true as const,
-    value: { version: '1', ggLogin: login(running, clis) },
+  it('says which one is signed out', () => {
+    expect(lostText(ok(OUT, ABSENT))?.say).toMatch(/^You're signed out of Claude Code, so/);
   });
 
-  it('says gg-login stopped only when it is no longer running', () => {
-    expect(lostText(ok(false, []))?.say).toMatch(/^gg-login stopped/);
-  });
-
-  it('says gg-login lost its CLI when it runs without one', () => {
-    const lost = lostText(ok(true, []));
-    expect(lost?.say).toMatch(/can't find Claude Code or Codex/);
-    expect(lost?.say).not.toMatch(/stopped/);
+  it('says when neither is there any more', () => {
+    expect(lostText(ok(ABSENT, ABSENT))?.say).toMatch(/aren't on this computer any more/);
   });
 
   it("says the engine didn't answer when the check failed", () => {
-    const lost = lostText({ ok: false, reason: 'failed', message: 'x', detail: null } as never);
+    const lost = lostText({ ok: false, reason: 'engine', error: 'x' });
     expect(lost?.say).toMatch(/engine didn't answer/);
-    expect(lost?.say).not.toMatch(/stopped/);
     expect(lost?.recheck).toBe(true);
   });
 
-  it('says nothing once gg-login is ready', () => {
-    expect(lostText(ok(true, ['claude']))).toBeNull();
+  it('says nothing while one can be used', () => {
+    expect(lostText(ok(IN, OUT))).toBeNull();
   });
 });

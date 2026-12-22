@@ -14,18 +14,18 @@ import {
 } from '../shared/api';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { cliNames, readyFrom, setUp } from './cli-setup';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
-import { graderLabel, graderNote, guideShown, hasGrader, loginBlocks, loginNeeds } from './grader';
+import { cliNeeds, clisBlock, graderLabel, graderNote, guideShown, hasGrader } from './grader';
 import { ArrowIcon, ChevronIcon, CloseIcon } from './icons';
-import { LoginGuide } from './LoginGuide';
-import { loginReady, readyFrom } from './login-steps';
 import { Picker, type PickerItem } from './Picker';
 import { Popover } from './Popover';
 import { PUBLISHED_CAPTION } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
+import { SetupGuide } from './SetupGuide';
 import { startsRun } from './shortcut';
 import { Failure, formatCount } from './ui';
 
@@ -64,8 +64,7 @@ export interface ComposerProps {
   checking: boolean;
   onCheck: () => void;
   onPoll: () => Promise<void>;
-  loginStopped: boolean;
-  /** The person asked to see how to set gg-login up, whatever the run needs. */
+  /** The person asked to see how to set Claude Code or Codex up, whatever the run needs. */
   guideAsked: boolean;
   running: boolean;
   onShowRunning: () => void;
@@ -109,29 +108,27 @@ export function Composer(props: ComposerProps) {
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
   const ready = readyFrom(status);
   const down = ready === false;
-  // Before an eval is chosen, gg-login is what suggests one.
   const agentType = agents.find((a) => a.name === choice.agent)?.type ?? null;
-  // Before an eval is chosen, gg-login is what suggests one, with either CLI.
+  // Before an eval is chosen, either CLI can suggest one.
   const needs =
-    entry === null ? { any: true, clis: [] } : loginNeeds(entry, grader || null, agentType);
-  const login = status?.ok ? status.value.ggLogin : null;
-  // Ready as this run needs it: the CLIs it needs in particular, as well as either.
-  const loginFits =
-    login !== null && loginReady(login) && (needs?.clis ?? []).every((c) => login.clis.includes(c));
-  // Once the guide has been up, it stays to show gg-login turning ready, until it is put away.
+    entry === null ? { any: true, clis: [] } : cliNeeds(entry, grader || null, agentType);
+  const clis = status?.ok ? status.value.clis : null;
+  const fits = clis !== null && setUp(clis, needs?.clis);
+  // Once the guide has been up, it stays to show the last step done, until it is put away.
   const [guided, setGuided] = useState(false);
   const wanted = needs !== null || props.guideAsked;
-  if (status !== null && !loginFits && wanted && !guided) setGuided(true);
+  if (status !== null && !fits && wanted && !guided) setGuided(true);
   const guide =
     status !== null &&
-    guideShown({ ready: loginFits, needed: needs !== null, asked: props.guideAsked, guided });
+    guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (customerProblem) waiting = 'The customer model needs a look';
   else if (graderProblem) waiting = 'The grader needs a look';
-  else if (login !== null && loginBlocks(login, needs)) waiting = 'Waiting for gg-login';
+  else if (clis !== null && clisBlock(clis, needs))
+    waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
   const canStart = waiting === null && !running;
 
   const start = () => {
@@ -243,12 +240,11 @@ export function Composer(props: ComposerProps) {
         }}
       >
         {guide && status && (status.ok || catalog?.ok) && (
-          <LoginGuide
+          <SetupGuide
             status={status}
             checking={props.checking}
             onCheck={props.onCheck}
             onPoll={props.onPoll}
-            stopped={props.loginStopped}
             need={needs?.clis ?? []}
             onHide={() => {
               setGuided(false);
@@ -575,7 +571,7 @@ function GraderPill({
         role="status"
       >
         {problem ??
-          'A model grades each answer. Leave this empty for your Claude Code or Codex, through gg-login, or name one you have an API key for.'}
+          'A model grades each answer. Leave this empty for your Claude Code or Codex, or name one you have an API key for.'}
       </p>
       <input
         ref={field}
@@ -607,7 +603,7 @@ function GraderPill({
           }}
         >
           <span className="model-choice-name">Your Claude Code or Codex</span>
-          <span>through gg-login, on your subscription</span>
+          <span>on your subscription</span>
         </button>
         {published !== null && (
           <button

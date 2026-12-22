@@ -11,12 +11,12 @@ import {
 } from '../shared/api';
 import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
+import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
 import { folderName } from './format';
-import { againGrader, loginBlocks, loginNeeds } from './grader';
+import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
-import { lostText, readyFrom } from './login-steps';
 import { advance, STARTING } from './progress';
 import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
@@ -30,6 +30,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
+import { statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 import { useWindowBridge } from './window-bridge';
@@ -110,49 +111,52 @@ export function App() {
     [],
   );
 
-  // One look at the status at a time: a second ask while one is out waits for that one.
-  const statusCheck = useRef<Promise<void> | null>(null);
   const catalogNow = useRef(catalog);
   catalogNow.current = catalog;
-  /** A quiet check doesn't say it is checking, for the looks the app takes by itself. */
-  const checkStatus = (quiet = false): Promise<void> => {
-    if (!quiet) setChecking(true);
-    statusCheck.current ??= api
-      .status()
-      .catch(failed)
-      .then((outcome) => {
-        statusCheck.current = null;
+  const loadCatalog = useCallback(() => {
+    setCatalog(null);
+    void api.catalog().then(setCatalog);
+  }, []);
+  // About the repository that is open, as a CLI in it isn't the person's own.
+  const [look] = useState(() =>
+    statusLooks(
+      (folder) => api.status(folder).catch(failed),
+      (outcome) => {
         setStatus(outcome);
         // An engine that answers again has a catalog to read again.
         const known = catalogNow.current;
         if (outcome.ok && known && !known.ok) loadCatalog();
-      });
-    return statusCheck.current.finally(() => {
+      },
+    ),
+  );
+  /** A quiet check doesn't say it is checking, for the looks the app takes by itself. */
+  const checkStatus = (quiet = false): Promise<void> => {
+    if (!quiet) setChecking(true);
+    return look(openFolder.current).finally(() => {
       if (!quiet) setChecking(false);
     });
   };
   const checkQuietly = () => checkStatus(true);
   const ready = readyFrom(status);
 
-  // gg-login going away after it was ready is said where the person is, until it is ready again.
-  const [loginLost, setLoginLost] = useState(false);
+  // Claude Code and Codex going away after one was ready is said where the person is, until one is ready again.
+  const [clisLost, setClisLost] = useState(false);
   // Asked for from the bar: the Run card then shows the guide whatever the run needs.
   const [guideAsked, setGuideAsked] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
     if (ready) {
-      setLoginLost(false);
+      setClisLost(false);
       setGuideAsked(false);
-    } else if (wasReady.current) setLoginLost(true);
+    } else if (wasReady.current) setClisLost(true);
     wasReady.current = ready;
   }, [ready]);
-  const lost = loginLost && status ? lostText(status) : null;
-  const loginStopped = loginLost && status?.ok === true && !status.value.ggLogin.running;
-  // Coming back to the window, from a terminal perhaps, is when gg-login may have been stopped.
-  // And, once it has gone, whether it is back.
+  const lost = clisLost && status ? lostText(status) : null;
+  // Coming back to the window, from a terminal perhaps, is when the person may have signed out.
+  // And, once that is so, whether they are back in.
   const lookAgain = useRef<boolean | null>(ready);
-  lookAgain.current = ready || loginLost;
+  lookAgain.current = ready || clisLost;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
   useEffect(() => {
     const back = () => {
@@ -163,11 +167,6 @@ export function App() {
       window.removeEventListener('focus', back);
     };
   }, []);
-
-  const loadCatalog = () => {
-    setCatalog(null);
-    void api.catalog().then(setCatalog);
-  };
 
   const find = useCallback((folder: string) => {
     setFinding(true);
@@ -200,10 +199,11 @@ export function App() {
       const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
       setChoice(kept.choice);
       setDraft(kept.draft);
+      if (left !== folder) void look(folder);
       find(folder);
       loadResults(folder);
     },
-    [find, loadResults],
+    [find, loadResults, look],
   );
 
   useEffect(() => {
@@ -212,22 +212,25 @@ export function App() {
       if (!answered) setSettingUp(true);
     }, SETUP_HINT_MS);
     // The first engine call may set the engine up, so the others wait for it rather than each waiting on uv.
-    void api.status().then((outcome) => {
-      answered = true;
-      clearTimeout(hint);
-      setSettingUp(false);
-      setStatus(outcome);
-      void api.catalog().then(setCatalog);
-      void api.recentRepos().then((list) => {
+    void api.recentRepos().then((list) => {
+      const folder = list[0] ?? null;
+      // Known from here on to be the one that is open, which openRepo doesn't ask about again.
+      openFolder.current = folder;
+      return look(folder).then(() => {
+        answered = true;
+        clearTimeout(hint);
+        setSettingUp(false);
+        void api.catalog().then(setCatalog);
         setRecent(list);
         setStarting(false);
-        if (list[0] !== undefined) openRepo(list[0]);
+        // Unless another was opened meanwhile.
+        if (folder !== null && openFolder.current === folder) openRepo(folder);
       });
     });
     return () => {
       clearTimeout(hint);
     };
-  }, [openRepo]);
+  }, [openRepo, look]);
 
   const chooseRepo = async () => {
     const folder = await api.chooseRepo();
@@ -285,7 +288,7 @@ export function App() {
           list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
         );
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
-        // A run that failed may have failed for gg-login.
+        // A run that failed may have failed for a sign-in that expired.
         if (!outcome.ok) void checkStatus(true);
       });
   };
@@ -408,7 +411,6 @@ export function App() {
           checking={checking}
           onCheck={() => void checkStatus()}
           onPoll={checkQuietly}
-          loginStopped={loginStopped}
           guideAsked={guideAsked}
           running={running !== null}
           onShowRunning={() => {
@@ -434,12 +436,12 @@ export function App() {
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
-      loginDown:
+      clisDown:
         status?.ok === true &&
         entry !== null &&
-        loginBlocks(
-          status.value.ggLogin,
-          loginNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
+        clisBlock(
+          status.value.clis,
+          cliNeeds(entry, grader, listed.find((a) => a.name === agentName)?.type ?? null),
         ),
       tasks,
     });
@@ -502,7 +504,6 @@ export function App() {
         checking={checking}
         onCheck={() => void checkStatus()}
         onPoll={checkQuietly}
-        loginStopped={loginStopped}
       />
 
       <main className="content" ref={mainRef}>
@@ -529,7 +530,7 @@ export function App() {
           </div>
         )}
         {lost && !(section === 'run' && shown === null) && (
-          <div className="login-stopped" role="status">
+          <div className="clis-lost" role="status">
             <p>{lost.say}</p>
             <button
               type="button"
@@ -543,7 +544,7 @@ export function App() {
                 }
               }}
             >
-              {lost.recheck ? 'Check again' : loginStopped ? 'How to start it' : 'What to do'}
+              {lost.recheck ? 'Check again' : 'What to do'}
             </button>
           </div>
         )}

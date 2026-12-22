@@ -47,12 +47,12 @@ const alive = (pid: number) => {
 describe.skipIf(process.platform === 'win32')('readLoginEnv', () => {
   it('takes the whole environment but the shell’s own session, past noise, with newlines and =', async () => {
     const shell = fakeShell(
-      `echo "welcome noise"\n${withEnv('"OPENAI_API_KEY=sk=a\nb" TAVILY_API_KEY=t GG_LOGIN_PORT=99 TERM=xterm SHLVL=3 ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS=--x DYLD_LIBRARY_PATH=/d TERM_PROGRAM=Apple_Terminal')}`,
+      `echo "welcome noise"\n${withEnv('"OPENAI_API_KEY=sk=a\nb" TAVILY_API_KEY=t MADE_UP_PORT=99 TERM=xterm SHLVL=3 ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS=--x DYLD_LIBRARY_PATH=/d TERM_PROGRAM=Apple_Terminal')}`,
     );
     const got = await run(shell).result;
     expect(got.OPENAI_API_KEY).toBe('sk=a\nb');
     expect(got.TAVILY_API_KEY).toBe('t');
-    expect(got.GG_LOGIN_PORT).toBe('99');
+    expect(got.MADE_UP_PORT).toBe('99');
     expect(got.PATH).toBe('/usr/bin:/bin:/x/bin');
     for (const dropped of [
       'TERM',

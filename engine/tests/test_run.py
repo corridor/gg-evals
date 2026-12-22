@@ -1,4 +1,3 @@
-import base64
 import importlib
 import os
 import sys
@@ -10,6 +9,7 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
+from gg_eval import claude_codex
 from gg_eval import run as run_module
 from gg_eval.cli import app
 
@@ -44,8 +44,7 @@ def gg_eval(repo, *args):
     return CliRunner().invoke(app, ["run", "simpleqa_verified", "--repo", str(repo), *args])
 
 
-def test_python_agent_graded_through_gg_login(repo, gg_login):
-    gg_login.busy = 2
+def test_python_agent_graded_by_claude_code(repo, clis):
     result = gg_eval(repo, "--agent", "bot")
     assert result.exit_code == 0, result.output
     assert "3 of 3 correct, 0 wrong, 0 not attempted" in result.output
@@ -54,71 +53,73 @@ def test_python_agent_graded_through_gg_login(repo, gg_login):
     # 15 tokens a call, 3 calls, and the eval has 1,000 tasks.
     assert "Tokens: agent not reported, grader 45\n" in result.output
     assert "All 1,000 tasks would take about 15,000 tokens for grading." in result.output
-    assert len(gg_login.runs) == 3
+    assert len(clis.runs) == 3
     assert (repo / ".gg-eval/.gitignore").read_text() == "*\n"
 
 
-def test_claude_code_agent_gets_its_own_files(repo, gg_login):
+def test_claude_code_agent_gets_its_own_files(repo, clis):
     def grading(spec: dict) -> bool:
         return spec["model"] != "claude-test"
 
-    gg_login.answer = lambda spec: "B" if grading(spec) else "7"
+    clis.answer = lambda spec: "B" if grading(spec) else "7"
     result = gg_eval(repo, "--agent", "claude")
     assert "0 of 3 correct, 3 wrong" in result.output
     assert "Tokens: agent 45, grader 45\n" in result.output
     assert "All 1,000 tasks would take about 30,000 tokens." in result.output
-    asked = [r for r in gg_login.runs if not grading(r)]
-    graded = [r for r in gg_login.runs if grading(r)]
-    assert [r["files"] for r in asked] == [{"CLAUDE.md": base64.b64encode(b"Be brief.").decode()}] * 3
+    asked = [r for r in clis.runs if not grading(r)]
+    graded = [r for r in clis.runs if grading(r)]
+    assert [r["files"] for r in asked] == [{"CLAUDE.md": "Be brief."}] * 3
     assert [r["files"] for r in graded] == [{}] * 3
-    assert len({r["workspace"] for r in gg_login.runs}) == 6
+    # The agent works with its tools, and the grader only reads.
+    assert ["--tools" in r["args"] for r in [*asked, *graded]] == [False] * 3 + [True] * 3
+    assert len({r["folder"] for r in clis.runs}) == 6
 
 
-def test_limit_picks_the_same_tasks_every_time(repo, gg_login):
+def test_limit_picks_the_same_tasks_every_time(repo, clis):
     for _ in range(2):
         gg_eval(repo, "--agent", "claude", "--limit", "1")
-    first, _, second, _ = gg_login.runs
+    first, _, second, _ = clis.runs
     assert first["prompt"] == second["prompt"]
 
 
-def test_full_and_limit_together_are_refused(repo, gg_login):
+def test_full_and_limit_together_are_refused(repo, clis):
     result = gg_eval(repo, "--agent", "bot", "--full", "--limit", "1")
     assert result.exit_code == 2
-    assert gg_login.runs == []
+    assert clis.runs == []
 
 
-def test_the_users_own_ignore_rules_are_kept(repo, gg_login):
+def test_the_users_own_ignore_rules_are_kept(repo, clis):
     (repo / ".gg-eval").mkdir()
     (repo / ".gg-eval/.gitignore").write_text("logs\n")
     assert gg_eval(repo, "--agent", "bot").exit_code == 0
     assert (repo / ".gg-eval/.gitignore").read_text() == "logs\n"
 
 
-def test_no_estimate_when_some_tasks_failed(repo, gg_login):
-    failed = {"error": "failed", "message": "Usage limit reached"}
-    gg_login.answer = lambda spec: failed if "What is 2" in spec["prompt"] else "A"
+def test_no_estimate_when_some_tasks_failed(repo, clis):
+    failed = {"error": "Usage limit reached"}
+    clis.answer = lambda spec: failed if "What is 2" in spec["prompt"] else "A"
     result = gg_eval(repo, "--agent", "bot")
     assert "2 of 2 correct" in result.output
     assert "would take" not in result.output
 
 
-def test_agent_tokens_count_when_grading_fails(repo, gg_login):
-    failed = {"error": "failed", "message": "Usage limit reached"}
-    gg_login.answer = lambda spec: "4" if spec["model"] == "claude-test" else failed
+def test_agent_tokens_count_when_grading_fails(repo, clis):
+    failed = {"error": "Usage limit reached"}
+    clis.answer = lambda spec: "4" if spec["model"] == "claude-test" else failed
     assert "Tokens: agent 45, grader 0\n" in gg_eval(repo, "--agent", "claude").output
 
 
-def test_failed_tasks_are_reported_and_not_graded(repo, gg_login):
+def test_failed_tasks_are_reported_and_not_graded(repo, clis):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
     assert "0 of 0 correct" in result.output
     assert "would take" not in result.output
     assert "3 tasks failed and were not graded" in result.output
     assert "no key" in result.output
-    assert gg_login.runs == []
+    assert clis.runs == []
 
 
-def test_an_agents_secrets_are_left_out_of_its_errors(repo, gg_login, monkeypatch):
+def test_an_agents_secrets_are_left_out_of_its_errors(repo, clis, monkeypatch):
     import json
     import zipfile
 
@@ -135,57 +136,93 @@ def test_an_agents_secrets_are_left_out_of_its_errors(repo, gg_login, monkeypatc
         assert all(key.encode() not in log.read(name) for name in log.namelist())
 
 
-def test_an_empty_answer_is_still_graded(repo, gg_login):
-    gg_login.answer = lambda spec: "" if spec["model"] == "claude-test" else "C"
+def test_an_empty_answer_is_still_graded(repo, clis):
+    clis.answer = lambda spec: "" if spec["model"] == "claude-test" else "C"
     assert "3 not attempted" in gg_eval(repo, "--agent", "claude").output
 
 
-def test_claude_codes_own_error_is_shown(repo, gg_login):
-    gg_login.answer = lambda spec: {"error": "failed", "message": "Usage limit reached"}
+def test_claude_codes_own_error_is_shown(repo, clis):
+    clis.answer = lambda spec: {"error": "Usage limit reached"}
     result = gg_eval(repo, "--agent", "claude")
     assert result.exit_code == 1
     assert "Usage limit reached" in result.output
 
 
-def test_says_how_to_start_gg_login(repo, monkeypatch):
-    monkeypatch.setenv("GG_LOGIN_PORT", "1")
-    result = gg_eval(repo, "--agent", "bot")
-    assert result.exit_code == 1
-    assert "gg-login isn't running" in result.output
-    assert "--grader openai/gpt-4.1-2025-04-14" in result.output
-
-
-def test_says_when_claude_code_is_missing(repo, gg_login):
-    gg_login.clis = ["codex"]
+def test_says_when_claude_code_is_missing(repo, clis):
+    clis.found = ["codex"]
     assert "can't find Claude Code." in gg_eval(repo, "--agent", "claude").output
-    assert "can't find Claude Code." in gg_eval(repo, "--agent", "bot", "--grader", "gg-login/sonnet").output
+    assert "can't find Claude Code." in gg_eval(repo, "--agent", "bot", "--grader", "claude-code/sonnet").output
 
 
-def test_codex_grades_when_claude_code_is_missing(repo, gg_login):
-    gg_login.clis = ["codex"]
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("gg-login/claude-sonnet-5-5", "claude-code/claude-sonnet-5-5"),
+        ("gg-login/gpt-6.1-terra", "codex/gpt-6.1-terra"),
+    ],
+)
+def test_the_name_a_model_had_before_starts_nothing(repo, clis, old, new):
+    clis.found = ["claude", "codex"]
+    result = gg_eval(repo, "--agent", "bot", "--grader", old)
+    assert result.exit_code == 1 and f"so {old} is called {new}." in result.output
+    assert clis.runs == [] and not (repo / ".gg-eval").exists()
+
+
+def test_a_claude_code_agent_on_a_model_with_an_odd_name_starts_nothing(repo, clis):
+    (repo / "gg-eval.yaml").write_text("agents:\n  - {name: odd, type: claude-code, model: 'sonnet & calc'}\n")
+    result = gg_eval(repo, "--agent", "odd")
+    assert result.exit_code == 1 and "'sonnet & calc' isn't the name of a model" in result.output
+    assert clis.runs == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_a_run_says_when_its_agent_couldnt_run_commands(repo, clis, monkeypatch, platform):
+    monkeypatch.setattr(claude_codex, "PLATFORM", platform)
+    clis.answer = lambda spec: "A"
+    said = "On Windows a Claude Code agent can't run commands"
+    assert (said in gg_eval(repo, "--agent", "claude", "--limit", "1").output) is (platform == "win32")
+    # Not for an agent of another kind, which Claude Code only grades.
+    assert said not in gg_eval(repo, "--agent", "bot", "--limit", "1").output
+    # As it was where it ran, both kept and read from its log.
+    monkeypatch.setattr(claude_codex, "PLATFORM", "linux")
+    for _ in range(2):
+        notes = {run.agent: run.note or "" for run in run_module.results(repo)}
+        assert (said in notes["claude"], said in notes["bot"]) == (platform == "win32", False)
+        for kept in (repo / ".gg-eval/results").glob("*.json"):
+            kept.unlink()
+
+
+def test_says_when_claude_code_is_signed_out(repo, clis):
+    clis.signed_in["claude"] = False
+    result = gg_eval(repo, "--agent", "bot")
+    assert result.exit_code == 1 and "Claude Code isn't signed in. Run `claude` in a terminal" in result.output
+    assert "--grader openai/gpt-4.1-2025-04-14" in result.output and "jane" not in result.output
+    assert clis.runs == []
+
+
+def test_codex_grades_when_claude_code_is_missing(repo, clis):
+    clis.found = ["codex"]
     result = gg_eval(repo, "--agent", "bot")
     assert result.exit_code == 0, result.output
     assert "3 of 3 correct" in result.output
-    assert "Graded by gg-login/gpt-6.1-terra." in result.output
+    assert "Graded by codex/gpt-6.1-terra." in result.output
     assert "grader 45\n" in result.output
-    assert {(r["cli"], r["model"]) for r in gg_login.runs} == {("codex", "gpt-6.1-terra")}
+    assert {(r["cli"], r["model"]) for r in clis.runs} == {("codex", "gpt-6.1-terra")}
 
 
-def test_claude_code_grades_when_both_are_connected(repo, gg_login):
-    gg_login.clis = ["claude", "codex"]
-    assert "Graded by gg-login/claude-sonnet-5-5." in gg_eval(repo, "--agent", "bot").output
+def test_claude_code_grades_when_both_are_installed(repo, clis):
+    clis.found = ["claude", "codex"]
+    assert "Graded by claude-code/claude-sonnet-5-5." in gg_eval(repo, "--agent", "bot").output
 
 
-def test_offers_an_api_key_when_nothing_is_connected(repo, gg_login):
-    gg_login.clis = []
+def test_offers_an_api_key_when_neither_is_installed(repo):
     result = gg_eval(repo, "--agent", "bot")
     assert result.exit_code == 1
     assert "can't find Claude Code or Codex" in result.output
     assert "--grader openai/gpt-4.1-2025-04-14" in result.output
 
 
-def test_another_grader_needs_no_gg_login(repo, monkeypatch):
-    monkeypatch.setenv("GG_LOGIN_PORT", "1")
+def test_another_grader_needs_neither(repo):
     result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")
     assert result.exit_code == 0, result.output
     assert "0 of 3 correct, 0 wrong, 3 not attempted" in result.output
@@ -202,7 +239,7 @@ def test_a_grader_with_no_api_key_is_an_error_in_plain_words(repo, monkeypatch, 
     assert "openai/gpt-4.1-2025-04-14 can't grade: " in result.output and "OPENAI_API_KEY" in result.output
 
 
-def test_recommends_the_published_grader_only_when_another_was_used(repo, monkeypatch, gg_login):
+def test_recommends_the_published_grader_only_when_another_was_used(repo, monkeypatch, clis):
     recommendation = "To compare with the published results, use their grader"
     output = gg_eval(repo, "--agent", "bot").output
     assert recommendation in output
@@ -219,7 +256,7 @@ def test_an_eval_that_cannot_run_yet(repo):
 
 
 @pytest.mark.parametrize("linked", [".gg-eval", ".gg-eval/logs"])
-def test_logs_are_not_written_through_a_link(repo, gg_login, tmp_path_factory, linked):
+def test_logs_are_not_written_through_a_link(repo, clis, tmp_path_factory, linked):
     if sys.platform == "win32":
         pytest.skip("links need a permission on Windows")
     outside = tmp_path_factory.mktemp("outside")
@@ -230,7 +267,7 @@ def test_logs_are_not_written_through_a_link(repo, gg_login, tmp_path_factory, l
     assert list(outside.iterdir()) == []
 
 
-def test_logs_are_left_out_of_git_even_with_the_users_own_gitignore(repo, gg_login):
+def test_logs_are_left_out_of_git_even_with_the_users_own_gitignore(repo, clis):
     (repo / ".gg-eval").mkdir()
     (repo / ".gg-eval/.gitignore").write_text("*.tmp\n")
     assert gg_eval(repo, "--agent", "bot").exit_code == 0
@@ -238,7 +275,7 @@ def test_logs_are_left_out_of_git_even_with_the_users_own_gitignore(repo, gg_log
     assert (repo / ".gg-eval/logs/.gitignore").read_text() == "*\n"
 
 
-def test_a_log_folder_that_cannot_be_written_to_is_an_error_in_plain_words(repo, gg_login):
+def test_a_log_folder_that_cannot_be_written_to_is_an_error_in_plain_words(repo, clis):
     if sys.platform == "win32" or os.geteuid() == 0:
         pytest.skip("the folder can be written to all the same")
     (repo / ".gg-eval/logs").mkdir(parents=True)

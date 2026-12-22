@@ -101,10 +101,10 @@ export function canRunAgain(o: {
   here: boolean;
   sameAgent: boolean;
   running: boolean;
-  loginDown: boolean;
+  clisDown: boolean;
   tasks: TaskCount;
 }): boolean {
-  if (!o.here || !o.sameAgent || o.running || o.loginDown || o.tasks === 0) return false;
+  if (!o.here || !o.sameAgent || o.running || o.clisDown || o.tasks === 0) return false;
   if (o.entry === null || o.entry.cantRun !== null) return false;
   if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
   // The engine refuses a customer it can't use, so the run would only fail.

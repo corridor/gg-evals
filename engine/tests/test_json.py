@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import zipfile
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
@@ -44,18 +45,26 @@ def printed(*args) -> Any:
     return json.loads(result.stdout)
 
 
-def test_status(gg_login):
-    status = printed("status")
-    assert isinstance(status, dict) and set(status) == {"version", "gg_login"}
-    assert status["gg_login"] == {"running": True, "clis": ["claude"], "start": status["gg_login"]["start"]}
-    assert status["gg_login"]["start"] == "npx -y github:corridor/gg-login"
+def test_status(clis):
+    clis.found = ["claude", "codex"]
+    clis.signed_in["codex"] = False
+    assert printed("status") == {
+        "version": version("gg-eval"),
+        "clis": {
+            "claude": {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": True},
+            "codex": {"found": True, "version": "1.2.3 (Codex)", "signed_in": False},
+        },
+    }
+    said = CliRunner().invoke(app, ["status"]).output
+    assert "Claude Code: 1.2.3 (Claude Code), signed in\nCodex: 1.2.3 (Codex), not signed in\n" in said
+    # Neither says whose sign-in it is.
+    assert "jane" not in said and clis.runs == []
 
 
-def test_status_without_gg_login(monkeypatch):
-    monkeypatch.setenv("GG_LOGIN_PORT", "1")
-    status = printed("status")
-    assert isinstance(status, dict) and status["gg_login"]["running"] is False and status["gg_login"]["clis"] == []
-    assert "gg-login isn't running" in CliRunner().invoke(app, ["status"]).output
+def test_status_with_neither_installed():
+    nothing = {"found": False, "version": None, "signed_in": None}
+    assert printed("status")["clis"] == {"claude": nothing, "codex": nothing}
+    assert "Claude Code: not found\nCodex: not found\n" in CliRunner().invoke(app, ["status"]).output
 
 
 def test_catalog_carries_published_scores():
@@ -111,18 +120,18 @@ def test_find(repo):
     }
 
 
-def test_suggest(repo, gg_login):
+def test_suggest(repo, clis):
     said = {
         "profile": "Adds numbers.",
         "suggestions": [{"eval": e, "reason": "Fits."} for e in ("agent_bench_os", "tau2_retail")],
     }
-    gg_login.answer = lambda spec: json.dumps(
+    clis.answer = lambda spec: json.dumps(
         said | {"suggestions": [*said["suggestions"][:1], {"eval": "simpleqa_verified", "reason": "Fits."}]}
     )
     suggested = printed("suggest", "bot", "--repo", str(repo))
     assert suggested == {
         "profile": "Adds numbers.",
-        "model": "gg-login/claude-sonnet-5-5",
+        "model": "claude-code/claude-sonnet-5-5",
         "read": ["bot.py"],
         "suggestions": [
             {
@@ -143,13 +152,13 @@ def small_eval(_grader: str) -> Task:
     return Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
 
 
-def test_run(repo, gg_login, monkeypatch):
+def test_run(repo, clis, monkeypatch):
     from dataclasses import replace
 
     monkeypatch.setitem(
         run_module.TASKS, "simpleqa_verified", replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     )
-    gg_login.answer = lambda spec: "A" if "What is 2" in spec["prompt"] else "B"
+    clis.answer = lambda spec: "A" if "What is 2" in spec["prompt"] else "B"
     result = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
     assert result == {
         "eval": "simpleqa_verified",
@@ -160,7 +169,7 @@ def test_run(repo, gg_login, monkeypatch):
         "likely": [pytest.approx(0.061, abs=0.001), pytest.approx(0.792, abs=0.001)],
         "errors": [],
         "tasks": result["tasks"],
-        "grader": "gg-login/claude-sonnet-5-5",
+        "grader": "claude-code/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
         "user_model": None,
         "published_user_model": None,
@@ -186,7 +195,7 @@ def test_run(repo, gg_login, monkeypatch):
     ]
 
 
-def test_tasks_that_failed_are_in_the_result(repo, gg_login, monkeypatch):
+def test_tasks_that_failed_are_in_the_result(repo, clis, monkeypatch):
     from dataclasses import replace
 
     monkeypatch.setitem(
@@ -203,14 +212,14 @@ def test_an_error_is_plain_text_and_not_json(repo):
     assert result.exit_code == 1 and result.stdout == "" and "nobody" in result.stderr
 
 
-def test_results(repo, gg_login, monkeypatch):
+def test_results(repo, clis, monkeypatch):
     assert printed("results", "--repo", str(repo)) == []
     assert "No runs yet." in CliRunner().invoke(app, ["results", "--repo", str(repo)]).output
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
-    gg_login.answer = lambda spec: "A"
+    clis.answer = lambda spec: "A"
     first = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
-    gg_login.answer = lambda spec: "B"
+    clis.answer = lambda spec: "B"
     second = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), "--limit", "2")
     # The newest first, each as its own run printed it.
     assert printed("results", "--repo", str(repo)) == [second, first]
@@ -221,7 +230,7 @@ def test_results(repo, gg_login, monkeypatch):
     ]
 
 
-def test_results_leaves_out_what_is_not_a_run(repo, gg_login, monkeypatch):
+def test_results_leaves_out_what_is_not_a_run(repo, clis, monkeypatch):
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
     [run] = [printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))]
@@ -231,7 +240,7 @@ def test_results_leaves_out_what_is_not_a_run(repo, gg_login, monkeypatch):
 
 
 @pytest.mark.parametrize("name", ["a#b", "a%41b", "a?b", "sp ace", "ü"])
-def test_results_in_a_folder_with_an_odd_name(tmp_path, gg_login, monkeypatch, name):
+def test_results_in_a_folder_with_an_odd_name(tmp_path, clis, monkeypatch, name):
     if sys.platform == "win32" and "?" in name:
         pytest.skip("Windows doesn't allow such a folder name")
     repo = tmp_path / name
@@ -253,7 +262,7 @@ def from_before_results_were_kept(repo) -> None:
             file.unlink()
 
 
-def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_login, monkeypatch):
+def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, clis, monkeypatch):
     from inspect_ai.log import read_eval_log, write_eval_log
 
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
@@ -270,7 +279,7 @@ def test_results_reads_a_log_from_before_the_evals_id_was_recorded(repo, gg_logi
     assert printed("results", "--repo", str(repo)) == [{**run, "gg_eval_version": None}]
 
 
-def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login, monkeypatch):
+def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, clis, monkeypatch):
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
     run = printed("run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo))
@@ -281,7 +290,7 @@ def test_results_leaves_out_a_log_that_unpacks_into_far_too_much(repo, gg_login,
     assert printed("results", "--repo", str(repo)) == [run]
 
 
-def test_a_log_that_understates_its_own_size_is_not_read(repo, gg_login, monkeypatch):
+def test_a_log_that_understates_its_own_size_is_not_read(repo, clis, monkeypatch):
     import zipfile
 
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
@@ -304,7 +313,7 @@ def test_a_log_that_understates_its_own_size_is_not_read(repo, gg_login, monkeyp
     assert printed("results", "--repo", str(repo)) == []
 
 
-def test_results_reads_a_log_kept_as_json(repo, gg_login, monkeypatch):
+def test_results_reads_a_log_kept_as_json(repo, clis, monkeypatch):
     from inspect_ai.log import read_eval_log, write_eval_log
 
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
@@ -317,7 +326,7 @@ def test_results_reads_a_log_kept_as_json(repo, gg_login, monkeypatch):
     assert printed("results", "--repo", str(repo)) == [run | {"log": str(as_json)}]
 
 
-def kept_result(repo, gg_login, monkeypatch) -> tuple[dict, Path]:
+def kept_result(repo, clis, monkeypatch) -> tuple[dict, Path]:
     """A run, and the file its result is kept in."""
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small_eval)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
@@ -338,8 +347,8 @@ def logs_read(monkeypatch) -> list[str]:
     return read
 
 
-def test_a_run_keeps_its_result_beside_its_log(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
         "format": 3,
@@ -403,16 +412,37 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("log_mtime_ns", 1),
     ],
 )
-def test_a_kept_result_that_cant_be_trusted_is_read_from_its_log(repo, gg_login, monkeypatch, path, value):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_kept_result_that_cant_be_trusted_is_read_from_its_log(repo, clis, monkeypatch, path, value):
+    run, kept = kept_result(repo, clis, monkeypatch)
     kept_as(kept, path, value)
     read = logs_read(monkeypatch)
     assert printed("results", "--repo", str(repo)) == [run]
     assert read == [Path(run["log"]).name]
 
 
-def test_a_result_kept_before_the_versions_were_is_listed_without_them(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_run_from_before_gg_eval_ran_claude_code_itself_is_listed_and_shown(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
+    old, new = "gg-login/claude-sonnet-5-5", "claude-code/claude-sonnet-5-5"
+    log = Path(run["log"])
+    with zipfile.ZipFile(log) as parts:
+        written = {name: parts.read(name).replace(new.encode(), old.encode()) for name in parts.namelist()}
+    with zipfile.ZipFile(log, "w", zipfile.ZIP_DEFLATED) as parts:
+        for name, data in written.items():
+            parts.writestr(name, data)
+    # From its log, and from the result kept beside it.
+    size, changed = log.stat().st_size, log.stat().st_mtime_ns
+    said = json.loads(kept.read_text(encoding="utf-8")) | {"grader": old, "log_size": size, "log_mtime_ns": changed}
+    kept.unlink()
+    [from_log] = printed("results", "--repo", str(repo))
+    kept.write_text(json.dumps(said), encoding="utf-8")
+    [from_kept] = printed("results", "--repo", str(repo))
+    assert from_log == from_kept == run | {"grader": old}
+    shown = printed("show", str(log), "--repo", str(repo))
+    assert {name for task in shown["tasks"] for name in task["tokens"]} == {old}
+
+
+def test_a_result_kept_before_the_versions_were_is_listed_without_them(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     data = json.loads(kept.read_text(encoding="utf-8"))
     new = ("agent_type", "agent_model", "eval_version", "gg_eval_version")
     kept.write_text(json.dumps({k: v for k, v in data.items() if k not in new} | {"format": 2}), encoding="utf-8")
@@ -421,17 +451,17 @@ def test_a_result_kept_before_the_versions_were_is_listed_without_them(repo, gg_
     assert read == []
 
 
-def test_a_task_kept_twice_is_read_from_the_log(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_task_kept_twice_is_read_from_the_log(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     kept_as(kept, "tasks.1.id", run["tasks"][0]["id"])
     read = logs_read(monkeypatch)
     assert printed("results", "--repo", str(repo)) == [run]
     assert read == [Path(run["log"]).name]
 
 
-def test_a_result_kept_before_tasks_were_says_they_arent_known(repo, gg_login, monkeypatch):
+def test_a_result_kept_before_tasks_were_says_they_arent_known(repo, clis, monkeypatch):
     """Not read from its log again, which for a long run of tau2-bench is too large to read, and listed as it is."""
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+    run, kept = kept_result(repo, clis, monkeypatch)
     data = json.loads(kept.read_text(encoding="utf-8"))
     del data["tasks"]
     kept.write_text(json.dumps({**data, "format": 1}), encoding="utf-8")
@@ -444,7 +474,7 @@ def test_a_result_kept_before_tasks_were_says_they_arent_known(repo, gg_login, m
     assert read == [Path(run["log"]).name]
 
 
-def test_runs_of_different_sizes_give_the_same_task_the_same_id(repo, gg_login, monkeypatch):
+def test_runs_of_different_sizes_give_the_same_task_the_same_id(repo, clis, monkeypatch):
     """A run of a few tasks picks them in the same order every time, and a task's id goes with its question."""
     from inspect_ai.log import read_eval_log
 
@@ -582,7 +612,7 @@ def test_an_error_that_utf_8_cant_take_doesnt_stop_the_run(tmp_path):
     run_module._keep(tmp_path, result, log)
 
 
-def test_a_tasks_id_is_the_same_however_its_result_is_read(repo, gg_login, monkeypatch):
+def test_a_tasks_id_is_the_same_however_its_result_is_read(repo, clis, monkeypatch):
     def with_odd_ids(grader: str) -> Task:
         task = small_eval(grader)
         task.dataset[0].id = "x\u00a0y"
@@ -602,19 +632,19 @@ def test_a_tasks_id_is_the_same_however_its_result_is_read(repo, gg_login, monke
     assert len(read) == 1
 
 
-def test_scores_past_the_evals_own_tasks_are_read_from_the_log(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_scores_past_the_evals_own_tasks_are_read_from_the_log(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     # 1,001 correct of SimpleQA Verified's 1,000.
     kept_as(kept, "scores.correct", 1001)
     kept_as(kept, "graded", 1001)
     assert printed("results", "--repo", str(repo)) == [run]
 
 
-def test_a_log_that_changed_is_read_again(repo, gg_login, monkeypatch):
+def test_a_log_that_changed_is_read_again(repo, clis, monkeypatch):
     from inspect_ai.log import read_eval_log, write_eval_log
     from inspect_ai.scorer import Score
 
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+    run, kept = kept_result(repo, clis, monkeypatch)
     log = read_eval_log(run["log"])
     assert log.samples
     for sample in log.samples:
@@ -626,8 +656,8 @@ def test_a_log_that_changed_is_read_again(repo, gg_login, monkeypatch):
     assert printed("results", "--repo", str(repo)) == []
 
 
-def test_a_moved_repository_still_lists_its_runs(repo, gg_login, monkeypatch, tmp_path_factory):
-    run, _ = kept_result(repo, gg_login, monkeypatch)
+def test_a_moved_repository_still_lists_its_runs(repo, clis, monkeypatch, tmp_path_factory):
+    run, _ = kept_result(repo, clis, monkeypatch)
     moved = tmp_path_factory.mktemp("moved") / "repo"
     repo.rename(moved)
     read = logs_read(monkeypatch)
@@ -636,8 +666,8 @@ def test_a_moved_repository_still_lists_its_runs(repo, gg_login, monkeypatch, tm
     assert read == []
 
 
-def test_a_kept_result_is_only_for_the_log_it_names(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_kept_result_is_only_for_the_log_it_names(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"])
     # Beside the log, with the same name but another suffix: not a log, and not the run again.
     log.with_suffix(".json").write_text("{}")
@@ -648,17 +678,15 @@ def test_a_kept_result_is_only_for_the_log_it_names(repo, gg_login, monkeypatch)
     assert printed("results", "--repo", str(repo)) == [run]
 
 
-def test_a_result_too_large_to_keep_isnt_kept(repo, gg_login, monkeypatch):
+def test_a_result_too_large_to_keep_isnt_kept(repo, clis, monkeypatch):
     monkeypatch.setattr(run_module, "MOST_RESULT_BYTES", 500)
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+    run, kept = kept_result(repo, clis, monkeypatch)
     assert not kept.exists()
     assert printed("results", "--repo", str(repo)) == [run]
 
 
-def test_a_kept_result_that_is_too_large_or_not_a_file_is_read_from_its_log(
-    repo, gg_login, monkeypatch, tmp_path_factory
-):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_kept_result_that_is_too_large_or_not_a_file_is_read_from_its_log(repo, clis, monkeypatch, tmp_path_factory):
+    run, kept = kept_result(repo, clis, monkeypatch)
     data = kept.read_text()
     read = logs_read(monkeypatch)
     kept.write_text(data + " " * run_module.MOST_RESULT_BYTES)
@@ -678,8 +706,8 @@ def test_a_kept_result_that_is_too_large_or_not_a_file_is_read_from_its_log(
 
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="Needs a folder its owner can't read")
-def test_a_results_folder_that_cant_be_read_is_as_none(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_a_results_folder_that_cant_be_read_is_as_none(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     kept.parent.chmod(0)
     try:
         assert printed("results", "--repo", str(repo)) == [run]
@@ -687,8 +715,8 @@ def test_a_results_folder_that_cant_be_read_is_as_none(repo, gg_login, monkeypat
         kept.parent.chmod(0o700)
 
 
-def test_names_in_a_kept_result_are_plain_text(repo, gg_login, monkeypatch):
-    run, kept = kept_result(repo, gg_login, monkeypatch)
+def test_names_in_a_kept_result_are_plain_text(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
     kept_as(kept, "agent", "bot\x1b[2J")
     kept_as(kept, "errors", ["line one\nline two\x07"])
     kept_as(kept, "tasks", [*run["tasks"], {"id": "4\x1b[2J", "outcome": "error"}])

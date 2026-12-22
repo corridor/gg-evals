@@ -57,7 +57,10 @@ describe('callEngine', () => {
       ok: true,
       value: {
         version: '0.1.0',
-        ggLogin: expect.objectContaining({ running: true, clis: ['claude', 'codex'] }),
+        clis: {
+          claude: { found: true, version: '2.1.354 (Claude Code)', signedIn: true },
+          codex: { found: true, version: 'codex-cli 0.179.0', signedIn: true },
+        },
       },
     });
   });
@@ -431,25 +434,27 @@ describe('interpret', () => {
 });
 
 describe('the fake engine, refusing as the engine does', () => {
-  const run = (grader: string | null, agent: string, ggLogin: string) => {
+  const run = (grader: string | null, agent: string, clis: string) => {
     const args = engineArgs.run('/repo', 'simpleqa_verified', agent, 5, null, grader);
     return callEngine(
-      engine({ FAKE_GG_LOGIN: ggLogin, FAKE_ENGINE_STATE: path.join(dir, 'state.json') }),
+      engine({ FAKE_CLIS: clis, FAKE_ENGINE_STATE: path.join(dir, 'state.json') }),
       args,
       { cwd: dir, parse: parseRun, reader: reading(args) },
     ).done;
   };
 
-  it('refuses a gg-login grader whose CLI gg-login has not found', async () => {
-    const out = await run('gg-login/claude-sonnet-5-5', 'research', 'codex');
+  it('refuses a grader of a CLI that is not installed, or not signed in', async () => {
+    const out = await run('claude-code/claude-sonnet-5-5', 'research', 'codex');
     expect(out.ok).toBe(false);
-    expect(out.ok ? '' : out.error).toMatch(/gg-login can't find Claude Code/);
-    const fine = await run('gg-login/gpt-6.1-terra', 'research', 'codex');
+    expect(out.ok ? '' : out.error).toMatch(/gg-eval can't find Claude Code/);
+    const fine = await run('codex/gpt-6.1-terra', 'research', 'codex');
     expect(fine.ok ? '' : fine.error).toBe('');
+    const signedOut = await run(null, 'research', 'claude-out');
+    expect(signedOut.ok ? '' : signedOut.error).toMatch(/Claude Code isn't signed in/);
   });
 
   it('refuses a Claude Code agent without Claude Code', async () => {
     const out = await run('openai/gpt-4.1-2025-04-14', 'claude-code', 'codex');
-    expect(out.ok ? '' : out.error).toMatch(/gg-login can't find Claude Code/);
+    expect(out.ok ? '' : out.error).toMatch(/gg-eval can't find Claude Code/);
   });
 });

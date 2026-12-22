@@ -28,7 +28,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, with_config
 
-from gg_eval import gg_login, store
+from gg_eval import claude_codex, store
 from gg_eval.agent_model import CALLS, agent_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
@@ -38,8 +38,8 @@ from gg_eval.pinned import DatasetError
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
 
-# Used when no grader is named: the first whose CLI is connected. Every ChatGPT plan with Codex has gpt-6.1-terra.
-GRADERS = {"claude": "gg-login/claude-sonnet-5-5", "codex": "gg-login/gpt-6.1-terra"}
+# Used when no grader is named: the first whose CLI can be used. Every ChatGPT plan with Codex has gpt-6.1-terra.
+GRADERS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
 
 
 class RunError(Exception):
@@ -76,7 +76,7 @@ def _simpleqa_verified(_grader: str | None) -> Task:
     return Task(
         name="simpleqa_verified",
         dataset=simpleqa_verified_dataset(),
-        # The paper's grading. Inspect's default gives the grader a tool, which gg-login can't do.
+        # The paper's grading. Inspect's default gives the grader a tool, which Claude Code can't take.
         scorer=simpleqa_scorer(grader_template=SIMPLEQA_VERIFIED_GRADER_TEMPLATE),
     )
 
@@ -237,9 +237,14 @@ NO_MESSAGE = "A task failed without saying why."
 # Set in a task's store by gg-eval before it read each call's tokens, when the agent didn't report a turn's tokens.
 UNREPORTED = "gg-eval:tokens_unreported"
 
-GG_LOGIN_CANT_BE_THE_CUSTOMER = (
-    "gg-login can't play the customer: Claude Code and Codex take one message and give back text, and the customer"
-    " needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
+NO_COMMANDS = (
+    "On Windows a Claude Code agent can't run commands, as Claude Code has no sandbox there to run them in, so its"
+    " score can be lower than on another system. In WSL2 it can."
+)
+
+CLIS_CANT_BE_THE_CUSTOMER = (
+    "Claude Code and Codex can't play the customer: they take one message and give back text, and the customer needs"
+    " a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
 )
 
 
@@ -374,15 +379,12 @@ def find_eval(eval_id: str) -> Eval:
     raise RunError(f"No eval called {eval_id}. `gg-eval catalog` lists them.")
 
 
-def _connected_grader(e: Eval) -> str:
-    key = f"To grade with an API key instead, add --grader {e.published_grader or 'PROVIDER/MODEL'}"
+def _own_grader(e: Eval, repo: Path) -> str:
     try:
-        connected = gg_login.connected()
-    except gg_login.GgLoginError as err:
+        return GRADERS[claude_codex.first_usable(repo)]
+    except claude_codex.CliError as err:
+        key = f"To grade with an API key instead, add --grader {e.published_grader or 'PROVIDER/MODEL'}"
         raise RunError(f"{err}\n\n{key}") from None
-    if not connected:
-        raise RunError(f"gg-login can't find Claude Code or Codex. Install one, sign in, then restart it.\n\n{key}")
-    return GRADERS[connected[0]]
 
 
 def run(
@@ -395,7 +397,7 @@ def run(
     user_model: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> Result:
-    """With no grader named, whatever the user has connected does the grading.
+    """With no grader named, the user's own Claude Code or Codex does the grading.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them.
@@ -403,6 +405,7 @@ def run(
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    claude_codex.for_agents_of(repo)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -416,13 +419,13 @@ def run(
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
         if isinstance(agent, ClaudeCodeAgent):
-            gg_login.check("claude")
+            claude_codex.check("claude", agent.model, repo, tools=True)
         if grader is None:
-            grader = _connected_grader(e)
+            grader = _own_grader(e, repo)
+        elif own := claude_codex.own_model(grader):
+            claude_codex.check(*own, repo)
         else:
             _check_model(grader, "grade")
-            if grader.startswith("gg-login/"):
-                gg_login.check(gg_login.cli_for(grader.removeprefix("gg-login/")))
         if isinstance(agent, ClaudeCodeAgent):
             # What it did is kept in the task's store, which neither the eval nor its grader reads.
             ask = agent.connect(repo, keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps))
@@ -450,6 +453,9 @@ def run(
                     "grader": grader,
                     "user_model": user_model,
                     "gg_eval": version("gg-eval"),
+                    # Whether it could, as the log can be read on another system.
+                    "agent_no_commands": isinstance(agent, ClaudeCodeAgent)
+                    and not claude_codex.agents_can_run_commands(),
                 },
                 # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
                 log_header_only=True,
@@ -498,12 +504,12 @@ def _check_tools(e: Eval, runner: Runner, agent: Agent, grader: str | None) -> N
 
 def _check_customer(e: Eval, user_model: str | None) -> str:
     """The model that plays the customer."""
-    if user_model is None or user_model.startswith("gg-login/"):
+    if user_model is None or user_model.partition("/")[0] in claude_codex.PROVIDERS:
         published = e.published_user_model or "PROVIDER/MODEL"
         raise RunError(
             f"{e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL."
             f" The published results used {published}. The customer's tokens are billed to your API key."
-            f"\n\n{GG_LOGIN_CANT_BE_THE_CUSTOMER}"
+            f"\n\n{CLIS_CANT_BE_THE_CUSTOMER}"
         )
     _check_model(user_model, "play the customer")
     return user_model
@@ -822,13 +828,17 @@ def _result(
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
-        note=e.note,
+        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None))) or None,
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
         tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
         **_recorded(log),
     )
+
+
+def _had_no_commands(log: EvalLog) -> bool:
+    return (log.eval.metadata or {}).get("agent_no_commands") is True
 
 
 def _recorded(log: EvalLog) -> dict[str, str | None]:

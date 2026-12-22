@@ -1,5 +1,6 @@
 import {
   type CatalogEntry,
+  type CliStatus,
   type FindResult,
   type FoundAgent,
   type LogText,
@@ -61,16 +62,23 @@ const optionalText = optional(text);
 const optionalCount = optional(count);
 const textsOrNone = list(text, true);
 
+function cliStatus(v: unknown, at: string): CliStatus {
+  const o = object(v, at);
+  if (typeof o.found !== 'boolean') fail(`${at}.found`, 'true or false');
+  const signedIn = o.signed_in ?? null;
+  if (signedIn !== null && typeof signedIn !== 'boolean')
+    fail(`${at}.signed_in`, 'true, false or null');
+  return { found: o.found, version: optionalText(o.version, `${at}.version`), signedIn };
+}
+
 export function parseStatus(doc: unknown): Status {
   const o = object(doc, 'status');
-  const login = object(o.gg_login, 'gg_login');
-  if (typeof login.running !== 'boolean') fail('gg_login.running', 'true or false');
+  const clis = object(o.clis, 'clis');
   return {
     version: text(o.version, 'version'),
-    ggLogin: {
-      running: login.running,
-      clis: textsOrNone(login.clis, 'gg_login.clis'),
-      start: optionalText(login.start, 'gg_login.start') ?? '',
+    clis: {
+      claude: cliStatus(clis.claude, 'clis.claude'),
+      codex: cliStatus(clis.codex, 'clis.codex'),
     },
   };
 }

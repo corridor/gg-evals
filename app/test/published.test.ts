@@ -124,7 +124,8 @@ describe('customerModelProblem', () => {
   it('says what is wrong with anything else', () => {
     expect(customerModelProblem('')).toMatch(/Enter the model/);
     expect(customerModelProblem('gpt-4.1')).toMatch(/PROVIDER\/MODEL/);
-    expect(customerModelProblem('gg-login/claude-sonnet-5-5')).toMatch(/gg-login can't/);
+    for (const own of ['claude-code/claude-sonnet-5-5', 'codex/gpt-6.1-terra', 'gg-login/sonnet'])
+      expect(customerModelProblem(own)).toMatch(/Claude Code and Codex can't/);
     expect(customerModelProblem('openai/gpt 4')).toMatch(/PROVIDER\/MODEL/);
     expect(customerModelProblem('--full/x')).toMatch(/PROVIDER\/MODEL/);
     expect(customerModelProblem(`a/${'b'.repeat(250)}`)).toMatch(/too long/);
@@ -166,9 +167,9 @@ describe('tokensText', () => {
   });
 
   it("shows the grader's tokens otherwise", () => {
-    expect(tokensText(run({ grader: 'gg-login/claude', graderTokens: 5, agentTokens: 1200 }))).toBe(
-      'Agent 1,200, grader 5',
-    );
+    expect(
+      tokensText(run({ grader: 'claude-code/sonnet', graderTokens: 5, agentTokens: 1200 })),
+    ).toBe('Agent 1,200, grader 5');
   });
 
   it('never says null when there is neither grader nor customer', () => {

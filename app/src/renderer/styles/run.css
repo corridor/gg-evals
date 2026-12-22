@@ -355,10 +355,6 @@ button.blank:active {
   background: var(--sunken);
 }
 
-.composer .guide pre.command {
-  background: var(--sheet);
-}
-
 .custom-tasks {
   display: flex;
   flex-wrap: wrap;

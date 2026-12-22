@@ -103,6 +103,9 @@ const HOSTED = new Set([
   'perplexity',
   'cloudflare',
   'deepseek',
+  'claude-code',
+  'codex',
+  // The two before, in the runs of older versions.
   'gg-login',
 ]);
 

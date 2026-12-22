@@ -73,7 +73,7 @@ def shown(repo: Path, *args: str) -> dict:
     return json.loads(result.output)
 
 
-def test_each_task_with_its_question_answer_and_grade(repo, gg_login):
+def test_each_task_with_its_question_answer_and_grade(repo, clis):
     log = run(repo)
     found = shown(repo, log)
     assert (found["log"], found["eval"], found["agent"]) == (log, "simpleqa_verified", "bot")
@@ -89,7 +89,7 @@ def test_each_task_with_its_question_answer_and_grade(repo, gg_login):
     # SimpleQA's scorer keeps only the grader's verdict, in the value.
     assert first["score"]["explanation"] is None
     assert first["error"] is None
-    assert first["tokens"] == {"gg-login/claude-sonnet-5-5": 15}
+    assert first["tokens"] == {"claude-code/claude-sonnet-5-5": 15}
     assert [(s["role"], s["text"]["text"]) for s in first["steps"]] == [
         ("user", "What is 1 plus 1?"),
         ("assistant", "2"),
@@ -98,18 +98,16 @@ def test_each_task_with_its_question_answer_and_grade(repo, gg_login):
     assert first["left_out"] is False
 
 
-def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, gg_login):
+def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, clis):
     found = shown(repo, run(repo))
     assert set(found) == {"log", "eval", "agent", "tasks"}
     keys = {"id", "epoch", "outcome", "input", "answer", "target", "score", "error", "tokens", "steps", "steps_cut"}
     keys |= {"steps_recorded", "steps_not_kept"}
     assert set(found["tasks"][0]) == keys | {"left_out"}
-    # The grader's request, as it was sent to gg-login, stays in the log.
-    assert "x-gg-login-client" not in json.dumps(found)
     assert "events" not in json.dumps(found)
 
 
-def test_one_task_by_its_id_from_the_logs_name(repo, gg_login):
+def test_one_task_by_its_id_from_the_logs_name(repo, clis):
     log = Path(run(repo))
     found = shown(repo, log.name, "--task", "2")
     assert [(t["id"], t["epoch"], t["answer"]["text"]) for t in found["tasks"]] == [("2", 1, "4")]
@@ -120,7 +118,7 @@ def test_one_task_by_its_id_from_the_logs_name(repo, gg_login):
     assert "The run has no task 2 in epoch 2." in show(repo, log.name, "--task", "2", "--epoch", "2").output
 
 
-def test_a_task_that_failed_says_why(repo, gg_login):
+def test_a_task_that_failed_says_why(repo, clis):
     found = shown(repo, run(repo, "broken"))
     first = found["tasks"][0]
     assert first["outcome"] == "error"
@@ -129,7 +127,7 @@ def test_a_task_that_failed_says_why(repo, gg_login):
     assert first["score"] is None
 
 
-def test_only_logs_of_this_repositorys_runs(repo, gg_login, tmp_path_factory):
+def test_only_logs_of_this_repositorys_runs(repo, clis, tmp_path_factory):
     log = Path(run(repo))
     elsewhere = tmp_path_factory.mktemp("elsewhere")
     copy = elsewhere / log.name
@@ -146,7 +144,7 @@ def test_only_logs_of_this_repositorys_runs(repo, gg_login, tmp_path_factory):
     assert show(repo, str(log.parent / "sub" / ".." / log.name)).exit_code == 1
 
 
-def test_not_a_log(repo, gg_login):
+def test_not_a_log(repo, clis):
     log = Path(run(repo))
     (log.parent / "junk.eval").write_bytes(b"not a zip")
     result = show(repo, "junk.eval")
@@ -180,7 +178,7 @@ def steps_log(repo: Path, log: Path) -> Path:
     return made
 
 
-def test_the_steps_with_tool_calls_and_long_text_cut(repo, gg_login):
+def test_the_steps_with_tool_calls_and_long_text_cut(repo, clis):
     made = steps_log(repo, Path(run(repo)))
     task = shown(repo, made.name, "--task", "1")["tasks"][0]
     assert task["score"]["explanation"] == {"text": "The answer matches.", "cut": False}
@@ -200,7 +198,7 @@ def test_the_steps_with_tool_calls_and_long_text_cut(repo, gg_login):
     assert "tool_calls" not in steps[0]
 
 
-def test_a_large_run_leaves_out_what_doesnt_fit(repo, gg_login, monkeypatch):
+def test_a_large_run_leaves_out_what_doesnt_fit(repo, clis, monkeypatch):
     log = run(repo)
     monkeypatch.setattr(show_module, "MOST_CHARS", 1)
     tasks = shown(repo, log)["tasks"]
@@ -214,7 +212,7 @@ def test_a_large_run_leaves_out_what_doesnt_fit(repo, gg_login, monkeypatch):
     assert (first["steps"], first["steps_cut"]) == ([{"role": "user", "text": None}], True)
 
 
-def test_shown_as_text(repo, gg_login):
+def test_shown_as_text(repo, clis):
     result = show(repo, run(repo), "--task", "1")
     assert result.exit_code == 0, result.output
     assert "Task 1: correct\n  Question: What is 1 plus 1?\n  Answer: 2\n  Expected: 2\n" in result.output
@@ -283,7 +281,7 @@ def test_tau2_bench_shows_the_agents_side_of_the_conversation(tmp_path):
     assert "users" not in {s["text"]["text"] for s in steps if s["text"]}
 
 
-def test_a_log_larger_than_results_reads_is_shown_a_task_at_a_time(repo, gg_login, monkeypatch):
+def test_a_log_larger_than_results_reads_is_shown_a_task_at_a_time(repo, clis, monkeypatch):
     log = Path(run(repo))
     monkeypatch.setattr(run_module, "MOST_LOG_BYTES", 1000)
     assert [t["id"] for t in shown(repo, log.name)["tasks"]] == ["2", "3", "1"]
@@ -296,7 +294,7 @@ def test_a_log_larger_than_results_reads_is_shown_a_task_at_a_time(repo, gg_logi
     assert "broken-task.eval can't be read as a log." in show(repo, broken.name).output
 
 
-def test_tasks_are_named_as_results_names_them(repo, gg_login):
+def test_tasks_are_named_as_results_names_them(repo, clis):
     long = "q\t" + "x" * 250
 
     def rename(log: EvalLog) -> None:
@@ -315,7 +313,7 @@ def test_tasks_are_named_as_results_names_them(repo, gg_login):
     assert "Task q?xxx" in show(repo, made.name).output
 
 
-def test_each_epoch_is_named_in_a_run_of_more_than_one(repo, gg_login):
+def test_each_epoch_is_named_in_a_run_of_more_than_one(repo, clis):
     def twice(log: EvalLog) -> None:
         assert log.samples
         log.samples += [s.model_copy(update={"epoch": 2}) for s in log.samples]
@@ -325,7 +323,7 @@ def test_each_epoch_is_named_in_a_run_of_more_than_one(repo, gg_login):
     assert "Task 2, epoch 2: correct" in output
 
 
-def test_a_log_swapped_for_a_link_after_it_was_checked_isnt_read(repo, gg_login, monkeypatch, tmp_path_factory):
+def test_a_log_swapped_for_a_link_after_it_was_checked_isnt_read(repo, clis, monkeypatch, tmp_path_factory):
     log = Path(run(repo))
     elsewhere = tmp_path_factory.mktemp("elsewhere") / "other.eval"
     shutil.copy(steps_log(repo, log), elsewhere)
@@ -366,7 +364,7 @@ def test_a_file_swapped_as_it_is_opened_isnt_read(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't allow control characters in file names")
-def test_a_logs_name_is_shown_without_what_could_change_a_terminal(repo, gg_login):
+def test_a_logs_name_is_shown_without_what_could_change_a_terminal(repo, clis):
     run(repo)
     (repo / ".gg-eval/logs/bad\x1b[2J.eval").write_bytes(b"not a zip")
     result = show(repo, "bad\x1b[2J.eval")
@@ -375,7 +373,7 @@ def test_a_logs_name_is_shown_without_what_could_change_a_terminal(repo, gg_logi
     assert "bad?[2J.eval can't be read as a log." in result.output
 
 
-def test_an_agent_named_otherwise_than_gg_eval_names_it(repo, gg_login):
+def test_an_agent_named_otherwise_than_gg_eval_names_it(repo, clis):
     def unnamed(log: EvalLog) -> None:
         assert log.eval.metadata
         log.eval.metadata["agent"] = "bot"
@@ -384,7 +382,7 @@ def test_an_agent_named_otherwise_than_gg_eval_names_it(repo, gg_login):
     assert (found["agent"], len(found["tasks"])) == (None, 3)
 
 
-def test_a_tasks_models_are_capped(repo, gg_login):
+def test_a_tasks_models_are_capped(repo, clis):
     def many(log: EvalLog) -> None:
         assert log.samples
         for s in log.samples:
@@ -395,7 +393,7 @@ def test_a_tasks_models_are_capped(repo, gg_login):
     assert all(len(name) <= show_module.MOST_NAME for name in tokens)
 
 
-def test_a_task_larger_than_any_is_not_read(repo, gg_login, monkeypatch):
+def test_a_task_larger_than_any_is_not_read(repo, clis, monkeypatch):
     log = run(repo)
     monkeypatch.setattr(show_module, "MOST_TASK_BYTES", 100)
     assert "can't be read as a log." in show(repo, log).output
@@ -450,7 +448,7 @@ def remade(log: Path, name: str, make: Callable[[ZipMaker, dict[str, bytes]], No
     return made
 
 
-def test_one_part_listed_as_many_tasks_is_turned_down(repo, gg_login):
+def test_one_part_listed_as_many_tasks_is_turned_down(repo, clis):
     def aliased(maker: ZipMaker, parts: dict[str, bytes]) -> None:
         record = maker.add("samples/1_epoch_1.json", parts["samples/1_epoch_1.json"] + b" " * 100_000)
         for n in range(40):
@@ -461,7 +459,7 @@ def test_one_part_listed_as_many_tasks_is_turned_down(repo, gg_login):
     assert "aliased.eval can't be read as a log." in result.output
 
 
-def test_a_part_named_otherwise_in_its_own_header_is_turned_down(repo, gg_login):
+def test_a_part_named_otherwise_in_its_own_header_is_turned_down(repo, clis):
     def renamed(maker: ZipMaker, parts: dict[str, bytes]) -> None:
         for n, data in parts.items():
             if n.startswith("samples/"):
@@ -472,7 +470,7 @@ def test_a_part_named_otherwise_in_its_own_header_is_turned_down(repo, gg_login)
     assert "renamed.eval can't be read as a log." in show(repo, made.name, "--task", "1").output
 
 
-def test_a_log_that_unpacks_to_more_than_any_run_is_turned_down(repo, gg_login, monkeypatch):
+def test_a_log_that_unpacks_to_more_than_any_run_is_turned_down(repo, clis, monkeypatch):
     def padded(maker: ZipMaker, parts: dict[str, bytes]) -> None:
         sample = parts["samples/1_epoch_1.json"] + b" " * 100_000
         for n in range(40):
@@ -506,7 +504,7 @@ def claude_steps(spec: dict) -> list[dict]:
     """What a Claude Code agent does for a question, as its stream says: a search it may not make, and a file read."""
     if asked(spec) is None:
         return []
-    where = f"/tmp/gg-login/{spec['workspace']}"
+    where = spec["folder"]
     search = {"type": "tool_use", "id": "t1", "name": "WebSearch", "input": {"query": "plus"}}
     read = {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": f"{where}/notes.md"}}
     blocked = {"type": "tool_result", "tool_use_id": "t1", "content": "Web search isn't allowed.", "is_error": True}
@@ -521,9 +519,9 @@ def claude_steps(spec: dict) -> list[dict]:
     ]
 
 
-def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
-    gg_login.steps = claude_steps
-    gg_login.answer = answered
+def test_a_claude_code_agents_steps_and_the_graders_reply(repo, clis):
+    clis.steps = claude_steps
+    clis.answer = answered
     log = run(repo, "claude")
     first = shown(repo, log, "--task", "1")["tasks"][0]
     # What the eval saw and graded is the answer alone.
@@ -559,7 +557,7 @@ def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
     assert (kept["cost_usd"], kept["usage"]["output_tokens"]) == (0.01, 2)
     # Nothing of where it ran, or of how the CLI was set up, or of its thinking.
     written = json.dumps(sample.store)
-    assert "gg-login/" not in written and "apiKeySource" not in written and "A plan." not in written
+    assert "gg-eval-private-" not in written and "apiKeySource" not in written and "A plan." not in written
     assert sample.messages[-1].text == "2"
     printed = show(repo, log, "--task", "1").output
     assert "  Grader: A\n" in printed
@@ -574,23 +572,23 @@ def test_a_claude_code_agents_steps_and_the_graders_reply(repo, gg_login):
     ) in printed
 
 
-def test_a_claude_code_agent_that_failed_still_has_its_steps(repo, gg_login):
-    gg_login.steps = claude_steps
-    gg_login.answer = lambda spec: {"error": "timeout", "message": "It took too long."} if asked(spec) else "A"
+def test_a_claude_code_agent_that_failed_still_has_its_steps(repo, clis):
+    clis.steps = claude_steps
+    clis.answer = lambda spec: {"error": "It took too long."} if asked(spec) else "A"
     first = shown(repo, run(repo, "claude"), "--task", "1")["tasks"][0]
     assert first["outcome"] == "error" and "It took too long." in first["error"]["text"]
     assert [s["role"] for s in first["steps"]] == ["assistant", "tool", "assistant", "tool"]
 
 
-def test_a_claude_code_agents_steps_are_capped(repo, gg_login):
+def test_a_claude_code_agents_steps_are_capped(repo, clis):
     def many(spec: dict) -> list[dict]:
         if asked(spec) is None:
             return []
         said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 30_000}]}}
         return [said] * 600
 
-    gg_login.steps = many
-    gg_login.answer = answered
+    clis.steps = many
+    clis.answer = answered
     log = run(repo, "claude")
     [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
     kept = sample.store["gg-eval:agent-steps"]
@@ -617,14 +615,15 @@ def test_steps_kept_in_a_log_are_checked_before_they_are_shown():
     }
 
 
-def test_a_claude_code_agents_answer_is_shown_as_its_steps_are(repo, gg_login):
-    gg_login.answer = lambda spec: f"2, from /tmp/gg-login/{spec['workspace']}/sum" if asked(spec) else "A"
+def test_a_claude_code_agents_answer_is_shown_as_its_steps_are(repo, clis):
+    clis.answer = lambda spec: f"2, from {spec['folder']}/sum" if asked(spec) else "A"
     log = run(repo, "claude")
     [first] = shown(repo, log, "--task", "1")["tasks"]
     assert first["answer"] == {"text": "2, from ./sum", "cut": False}
     # The scorer had the answer as the agent gave it.
+    [folder] = [spec["folder"] for spec in clis.runs if asked(spec) == 1]
     [sample] = [s for s in read_eval_log(log).samples or [] if s.id == 1]
-    assert sample.output.completion.startswith("2, from /tmp/gg-login/gg-eval-")
+    assert sample.output.completion == f"2, from {folder}/sum"
 
 
 def recorded_log(log: Path, record: dict | None = None, explanation: str | None = None, reply: str = "") -> Path:
@@ -642,7 +641,7 @@ def recorded_log(log: Path, record: dict | None = None, explanation: str | None 
     return made
 
 
-def test_steps_left_out_of_what_is_shown_are_said_to_be(repo, gg_login):
+def test_steps_left_out_of_what_is_shown_are_said_to_be(repo, clis):
     log = Path(run(repo))
     # A log from before the recording had its limits holds more calls, and steps, than it keeps now.
     calls = [{"name": "Read", "arguments": "{}"}] * 51
@@ -663,7 +662,7 @@ def test_steps_left_out_of_what_is_shown_are_said_to_be(repo, gg_login):
     assert first["steps"][0]["text"]["text"] == "t" and 0 < len(first["steps"][0]["tool_calls"]) < 50
 
 
-def test_steps_that_werent_kept_are_told_apart_from_those_not_shown(repo, gg_login):
+def test_steps_that_werent_kept_are_told_apart_from_those_not_shown(repo, clis):
     log = Path(run(repo))
     cut = recorded_log(log, {"steps": [{"role": "assistant", "text": "t", "tool_calls": []}], "cut": True})
     [first] = shown(repo, str(cut), "--task", "1")["tasks"]
@@ -673,8 +672,8 @@ def test_steps_that_werent_kept_are_told_apart_from_those_not_shown(repo, gg_log
     assert "aren't shown here" not in printed
 
 
-def test_the_graders_reply_without_where_it_ran(repo, gg_login):
-    gg_login.answer = lambda spec: f"A, from {Path.home()}/notes"
+def test_the_graders_reply_without_where_it_ran(repo, clis):
+    clis.answer = lambda spec: f"A, from {Path.home()}/notes"
     log = run(repo)
     [first] = shown(repo, log, "--task", "1")["tasks"]
     assert first["score"]["grader_reply"] == {"text": "A, from ~/notes", "cut": False}

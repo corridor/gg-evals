@@ -354,8 +354,8 @@
   border-top: 1px solid var(--line);
 }
 
-/* gg-login stopping, said above whatever is shown. */
-.login-stopped {
+/* Claude Code and Codex going away, said above whatever is shown. */
+.clis-lost {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -368,12 +368,12 @@
   background: var(--sheet);
 }
 
-.login-stopped p {
+.clis-lost p {
   margin: 0;
   color: var(--ink-2);
 }
 
-.login-stopped p::before {
+.clis-lost p::before {
   content: "";
   display: inline-block;
   width: 8px;
@@ -384,6 +384,6 @@
   vertical-align: 1px;
 }
 
-.login-stopped + .view {
+.clis-lost + .view {
   padding-top: 24px;
 }

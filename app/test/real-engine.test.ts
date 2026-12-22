@@ -8,7 +8,7 @@ import { splitCommand } from '../src/main/engine-command';
 import { parseRun, parseSuggest } from '../src/main/parse';
 
 // Runs only with a real engine, such as GG_EVAL_ENGINE="uv run --project /full/path/to/engine gg-eval".
-// Each call fails on the name before it would reach gg-login or a model.
+// Each call fails on the name before it would reach a model.
 const command = process.env.GG_EVAL_ENGINE;
 
 describe.runIf(command)('the real engine', () => {

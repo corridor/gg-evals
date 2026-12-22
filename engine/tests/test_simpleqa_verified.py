@@ -87,7 +87,7 @@ def test_the_samples_are_as_inspect_evals_makes_them():
     assert list(samples[0].metadata) == SIMPLEQA_VERIFIED_FIELDS.metadata
 
 
-def test_the_questions_are_the_pinned_file(repo, gg_login, source, monkeypatch):
+def test_the_questions_are_the_pinned_file(repo, clis, source, monkeypatch):
     """Whatever is in a folder of the dataset's name, which the datasets package would read in its place."""
     folder = repo / "google" / "simpleqa-verified"
     folder.mkdir(parents=True)
@@ -104,7 +104,7 @@ def test_the_questions_are_the_pinned_file(repo, gg_login, source, monkeypatch):
     assert re.search(r"/google/simpleqa-verified/resolve/[0-9a-f]{40}/", simpleqa_verified.DATA_URL)
 
 
-def test_a_kept_file_is_used_without_a_download(repo, gg_login, source):
+def test_a_kept_file_is_used_without_a_download(repo, clis, source):
     source.kept.parent.mkdir(parents=True)
     source.kept.write_bytes(source.data)
     source.data = None
@@ -112,7 +112,7 @@ def test_a_kept_file_is_used_without_a_download(repo, gg_login, source):
     assert source.asked == []
 
 
-def test_a_kept_file_that_has_changed_is_downloaded_again(repo, gg_login, source):
+def test_a_kept_file_that_has_changed_is_downloaded_again(repo, clis, source):
     source.kept.parent.mkdir(parents=True)
     source.kept.write_bytes(made(FAKE))
     assert "3 of 3 correct" in gg_eval(repo).output
@@ -120,12 +120,12 @@ def test_a_kept_file_that_has_changed_is_downloaded_again(repo, gg_login, source
 
 
 @pytest.mark.parametrize("given", [None, made(FAKE)], ids=["nothing", "another file"])
-def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, given):
+def test_a_download_that_goes_wrong_is_said_plainly(repo, clis, source, given):
     source.data = given
     result = gg_eval(repo)
     assert result.exit_code == 1
     assert result.output.startswith("Couldn't get the questions of google/simpleqa-verified: ")
-    assert gg_login.runs == []
+    assert clis.runs == []
 
 
 @pytest.mark.parametrize(
@@ -140,10 +140,10 @@ def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, give
     ],
     ids=["too few", "one twice", "another column", "an index in words", "a short row", "another flag"],
 )
-def test_a_file_without_the_evals_questions_is_not_run(repo, gg_login, source, monkeypatch, data):
+def test_a_file_without_the_evals_questions_is_not_run(repo, clis, source, monkeypatch, data):
     source.data = data
     monkeypatch.setattr(simpleqa_verified, "DATA_SHA256", hashlib.sha256(data).hexdigest())
     result = gg_eval(repo)
     assert result.exit_code == 1
     assert "doesn't hold its 3 questions." in result.output
-    assert gg_login.runs == []
+    assert clis.runs == []

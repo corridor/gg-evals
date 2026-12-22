@@ -279,9 +279,13 @@ export function registerIpc(ctx: IpcContext): void {
       : Promise.resolve(refuse('invalid', 'Choose the repository folder again.'));
   };
 
-  handle(CHANNELS.status, () =>
-    call(ctx, engineArgs.status, { parse: parseStatus, timeoutMs: SHORT, slot: sameQuestion }),
-  );
+  const status = (repo: string | null) =>
+    call(ctx, () => engineArgs.status(repo), {
+      parse: parseStatus,
+      timeoutMs: SHORT,
+      slot: sameQuestion,
+    });
+  handle(CHANNELS.status, (repo = null) => (repo === null ? status(null) : inRepo(repo, status)));
   handle(CHANNELS.catalog, () =>
     call(ctx, engineArgs.catalog, { parse: parseCatalog, timeoutMs: SHORT, slot: sameQuestion }),
   );
@@ -384,17 +388,17 @@ export function registerIpc(ctx: IpcContext): void {
       const result = results.value.find((x) => x.log === log);
       if (!result)
         return refuse('invalid', "The repository's results don't have this run any more.");
-      const [catalog, status] = await Promise.all([
+      const [catalog, engine] = await Promise.all([
         call(ctx, engineArgs.catalog, {
           parse: parseCatalog,
           timeoutMs: SHORT,
           slot: sameQuestion,
         }),
-        call(ctx, engineArgs.status, { parse: parseStatus, timeoutMs: SHORT, slot: sameQuestion }),
+        status(r),
       ]);
       if (!catalog.ok) return catalog;
       const entry = catalog.value.find((e) => e.id === result.evalId) ?? null;
-      const run = sharedRun(result, entry, status.ok ? status.value.version : null, r, chosen);
+      const run = sharedRun(result, entry, engine.ok ? engine.value.version : null, r, chosen);
       const page = { html: shareHtml(run), fileName: shareFileName(run) };
       return { ok: true, value: { token: pages.keep(page), ...page } };
     }),

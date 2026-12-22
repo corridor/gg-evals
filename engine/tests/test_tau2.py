@@ -485,13 +485,14 @@ def test_a_customer_whose_model_fails_is_an_error(repo):
 
 
 def test_the_customer_needs_a_model_with_an_api_key(repo, started):
-    for args in ([], ["--user-model", "gg-login/claude-sonnet-5-5"]):
+    for name in (None, "claude-code/claude-sonnet-5-5", "codex/gpt-6.1-terra", "gg-login/claude-sonnet-5-5"):
+        args = [] if name is None else ["--user-model", name]
         result = gg_eval(repo, "with_tools", *args)
         assert result.exit_code == 1
         assert "--user-model PROVIDER/MODEL" in result.output
         assert "The published results used openai/gpt-4.1-2025-04-14" in result.output
         assert "billed to your API key" in result.output
-        assert "gg-login can't play the customer" in result.output
+        assert "Claude Code and Codex can't play the customer" in result.output
     assert started == []
 
 

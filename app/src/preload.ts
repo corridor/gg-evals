@@ -4,7 +4,7 @@ import { CHANNELS } from './shared/channels';
 import { parseCommand } from './shared/window';
 
 const api: GgEvalApi = {
-  status: () => ipcRenderer.invoke(CHANNELS.status),
+  status: (repo) => ipcRenderer.invoke(CHANNELS.status, repo),
   catalog: () => ipcRenderer.invoke(CHANNELS.catalog),
   recentRepos: () => ipcRenderer.invoke(CHANNELS.recentRepos),
   chooseRepo: () => ipcRenderer.invoke(CHANNELS.chooseRepo),

@@ -37,7 +37,7 @@ const result: RunResult = {
   errors: [
     'Task 9 failed: sk-ant-SECRET-KEY in /Users/alice-secret/code/acme-secret-repo/agent.py',
   ],
-  grader: 'gg-login/claude-sonnet-5-5',
+  grader: 'claude-code/claude-sonnet-5-5',
   publishedGrader: 'openai/gpt-4.1-2025-04-14',
   userModel: null,
   publishedUserModel: null,
@@ -248,6 +248,8 @@ describe('a shared result', () => {
   it('shares a model only from a hosted provider, and an agent or version name only when plain', () => {
     for (const ok of [
       'openai/gpt-4.1-2025-04-14',
+      'claude-code/claude-sonnet-5-5',
+      'codex/gpt-6.1-terra',
       'gg-login/claude-sonnet-5-5',
       'anthropic/claude-opus-5-5',
       'openrouter/meta-llama/llama-3.1-8b',
@@ -414,7 +416,7 @@ describe('a shared result', () => {
     for (const part of [
       'SimpleQA Verified (simpleqa_verified), version 1-A',
       'research (langgraph)',
-      'gg-login/claude-sonnet-5-5',
+      'claude-code/claude-sonnet-5-5',
       "2026-12-20, 8 of the eval's 1,000 tasks",
       '67%',
       '4 of 6 graded tasks correct',
@@ -481,7 +483,7 @@ describe('a shared result', () => {
         {
           ...result,
           grader: null,
-          userModel: 'gg-login/claude-sonnet-5-5',
+          userModel: 'openai/gpt-4.1',
           agentModel: 'claude-opus-5-5',
         },
         entry,
@@ -490,7 +492,7 @@ describe('a shared result', () => {
         { repository: false },
       ),
     );
-    expect(html).toContain('<dt>Customer played by</dt><dd>gg-login/claude-sonnet-5-5</dd>');
+    expect(html).toContain('<dt>Customer played by</dt><dd>openai/gpt-4.1</dd>');
     expect(html).toContain('<dt>Model</dt><dd>claude-opus-5-5</dd>');
     expect(html).not.toContain('<dt>Grader</dt>');
     expect(html).toContain('<p>Made with gg-eval, file format 1. ');

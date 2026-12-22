@@ -41,11 +41,11 @@ agents:
 
 
 @pytest.fixture
-def mixed(gg_login):
+def mixed(clis):
     """A grader that finds two answers right, one wrong and one not attempted, and fails on one."""
-    failed = {"error": "failed", "message": "Usage limit reached"}
+    failed = {"error": "Usage limit reached"}
     grades = {"What is 2 plus": "B", "What is 3 plus": "C", "What is 4 plus": failed}
-    gg_login.answer = lambda spec: next((grade for q, grade in grades.items() if q in spec["prompt"]), "A")
+    clis.answer = lambda spec: next((grade for q, grade in grades.items() if q in spec["prompt"]), "A")
 
 
 MIXED = {"correct": 2, "incorrect": 1, "not_attempted": 1, "errors": 1}
@@ -83,7 +83,7 @@ def test_each_event_is_a_line_of_json(repo, mixed):
     assert last == {"event": "result", **json.loads(alone.stdout), "when": last["when"], "log": last["log"]}
 
 
-def test_the_tasks_to_run_are_those_of_the_limit(repo, gg_login):
+def test_the_tasks_to_run_are_those_of_the_limit(repo, clis):
     start, *tasks, _ = events(gg_eval(repo, "--json", "--progress", "--limit", "2").stdout)
     assert start["tasks"] == 2
     assert tasks == [
@@ -148,7 +148,7 @@ def test_a_failure_while_counting_doesnt_change_the_run(repo, mixed, monkeypatch
     assert counts(result) == MIXED
 
 
-def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, gg_login, monkeypatch):
+def test_a_task_with_no_grade_and_no_error_is_done_and_not_counted(repo, clis, monkeypatch):
     add = run_module._Tally.add
 
     def no_grade_for_one(self, s, customer):
@@ -253,7 +253,7 @@ def test_one_runs_progress_says_nothing_of_another(repo, mixed):
     assert second[-2] == {"event": "task", "done": 5, "tasks": 5, **MIXED}
 
 
-def test_no_run_is_watched_once_it_has_failed(repo, gg_login, monkeypatch):
+def test_no_run_is_watched_once_it_has_failed(repo, clis, monkeypatch):
     def fails(*args, **kwargs):
         assert run_module._watched is not None
         raise run_module.PrerequisiteError("made up")
@@ -283,7 +283,7 @@ def fresh(repo, *args) -> list[str]:
     return [sys.executable, "-c", FRESH, "run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), *args]
 
 
-def test_inspect_says_nothing_of_its_own_in_a_python_that_has_just_started(repo, gg_login):
+def test_inspect_says_nothing_of_its_own_in_a_python_that_has_just_started(repo, clis):
     """The first time Inspect starts in a Python, it prints a line about its hooks if any is registered by then."""
 
     def printed(*args) -> tuple[list[str], list[str]]:
@@ -300,7 +300,7 @@ def test_inspect_says_nothing_of_its_own_in_a_python_that_has_just_started(repo,
     assert said == [f"{n} of 5 done: {n} correct, 0 wrong, 0 not attempted" for n in range(1, 6)]
 
 
-def test_a_closed_standard_error_doesnt_change_how_the_run_ends(repo, gg_login):
+def test_a_closed_standard_error_doesnt_change_how_the_run_ends(repo, clis):
     if sys.platform == "win32":
         pytest.skip("a closed pipe is another error on Windows")
     first, rest = threading.Lock(), threading.Event()
@@ -310,7 +310,7 @@ def test_a_closed_standard_error_doesnt_change_how_the_run_ends(repo, gg_login):
         assert first.acquire(blocking=False) or rest.wait(60)
         return "A"
 
-    gg_login.answer = grade
+    clis.answer = grade
     command = fresh(repo, "--progress")
     with subprocess.Popen(command, cwd=Path(__file__).parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as going:
         assert going.stdout and going.stderr
@@ -323,7 +323,7 @@ def test_a_closed_standard_error_doesnt_change_how_the_run_ends(repo, gg_login):
     assert going.returncode == 0
 
 
-def test_a_closed_standard_output_doesnt_change_the_run(repo, gg_login):
+def test_a_closed_standard_output_doesnt_change_the_run(repo, clis):
     if sys.platform == "win32":
         pytest.skip("a closed pipe is another error on Windows")
     command = fresh(repo, "--json", "--progress")

@@ -17,8 +17,8 @@ from inspect_ai.model import ModelUsage
 from inspect_ai.util import subprocess
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from gg_eval import gg_login
-from gg_eval.gg_login import Answer
+from gg_eval import claude_codex
+from gg_eval.claude_codex import Answer
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
@@ -301,12 +301,21 @@ class ClaudeCodeAgent(BaseModel):
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
     def connect(self, repo: Path, keep_steps: Callable[[dict], None] | None = None) -> Ask:
-        """With `keep_steps`, given what the agent does on the way to each answer, as gg_login.ask gives it."""
+        """With `keep_steps`, given what the agent does on the way to each answer, as claude_codex.ask gives it."""
         files = claude_files(repo)
+        # Such as the scripts of its skills.
+        programs = [name for name in files if os.access(repo / name, os.X_OK)]
 
         async def ask(question: str) -> Answer:
-            return await gg_login.ask(
-                question, cli="claude", model=self.model, files=files, web=self.web, keep_steps=keep_steps
+            return await claude_codex.ask(
+                question,
+                cli="claude",
+                model=self.model,
+                files=files,
+                programs=programs,
+                tools=True,
+                web=self.web,
+                keep_steps=keep_steps,
             )
 
         return ask
