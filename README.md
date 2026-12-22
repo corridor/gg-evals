@@ -22,6 +22,7 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----: | ------------------------------------------- | ---------- |
 | [SimpleQA Verified](https://huggingface.co/datasets/google/simpleqa-verified) | Short factual questions, for agents without web search                      |  1000 | LangGraph, Deep Agents, Claude Code, Python | MIT        |
 | BrowseComp                                                                    | Hard questions that take persistent web research                            |  1266 | LangGraph, Deep Agents, Claude Code, Python | MIT        |
+| [DeepSearchQA](https://huggingface.co/datasets/google/deepsearchqa)           | Web research in many steps, mostly for a complete list of answers           |   900 | LangGraph, Deep Agents, Claude Code, Python | Apache-2.0 |
 | τ²-bench retail                                                               | Customer service for a shop, following a policy over many turns             |   114 | LangGraph, Deep Agents, Python              | MIT        |
 | τ²-bench airline                                                              | Customer service for an airline                                             |    50 | LangGraph, Deep Agents, Python              | MIT        |
 | τ²-bench telecom                                                              | Technical support for a phone company, guiding a customer who has tools too |   114 | LangGraph, Deep Agents, Python              | MIT        |
@@ -40,7 +41,7 @@ Grading and Claude Code agents need a model. [gg-login](https://github.com/corri
 npx -y github:corridor/gg-login
 ```
 
-The τ²-bench evals and BFCL multi-turn check the work themselves and don't need it. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
+The τ²-bench evals and BFCL multi-turn check the work themselves and don't need it. You can also grade with an API key: set `OPENAI_API_KEY` and choose the grader on the Run screen. The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. τ²-bench's customer needs a model you have an API key for; the published results used GPT-4.1.
 
 ## Costs and privacy
 

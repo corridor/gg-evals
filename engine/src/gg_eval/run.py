@@ -117,6 +117,23 @@ def _browse_comp_grade(value: Any) -> str | None:
     return "correct" if value["score"] == CORRECT else "incorrect"
 
 
+def _deepsearchqa(_grader: str | None) -> Task:
+    from gg_eval.deepsearchqa import DatasetError, deepsearchqa
+
+    try:
+        return deepsearchqa()
+    except DatasetError as err:
+        raise RunError(str(err)) from None
+
+
+def _deepsearchqa_grade(value: Any) -> str | None:
+    given = value.get("fully_correct") if isinstance(value, dict) else None
+    # 1 or 0, and never True or False, which are equal to them too.
+    if isinstance(given, bool):
+        return None
+    return "correct" if given == 1 else "incorrect" if given == 0 else None
+
+
 def _tau2(domain: str) -> Callable[[str | None], Task]:
     def task(_grader: str | None) -> Task:
         from inspect_evals.tau2 import tau2
@@ -198,6 +215,7 @@ def _bfcl_grade(value: Any) -> str | None:
 TASKS = {
     "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
     "browse_comp": Runner(_browse_comp, _browse_comp_grade),
+    "deepsearchqa": Runner(_deepsearchqa, _deepsearchqa_grade),
     **{
         f"tau2_{d}": Runner(_tau2(d), _tau2_grade, tools=True, customer=True)
         for d in ("retail", "airline", "telecom", "banking")
@@ -222,6 +240,7 @@ RESULT_FORMAT = 3
 MOST_RESULT_BYTES = 4_200_000
 
 NO_VERDICT = "The grader's reply had no verdict."
+NO_RESPONSE = "The agent's answer was empty."
 NO_MESSAGE = "A task failed without saying why."
 # Set in a task's store by gg-eval before it read each call's tokens, when the agent didn't report a turn's tokens.
 UNREPORTED = "gg-eval:tokens_unreported"
@@ -839,11 +858,13 @@ def _recorded(log: EvalLog) -> dict[str, str | None]:
 
 @dataclass(frozen=True)
 class _Ending:
-    """How a task ended: it failed, or it was graded, or neither. A grade of None is a reply with no verdict."""
+    """How a task ended: it failed, or it was graded, or neither. A grade of None is a reply with no verdict, or an
+    empty answer that the eval doesn't grade, as `ungraded` says."""
 
     failed: str | None = None
     graded: bool = False
     grade: str | None = None
+    ungraded: str = NO_VERDICT
 
     @property
     def outcome(self) -> Outcome:
@@ -875,7 +896,9 @@ class _Tally:
         if failed:
             ending = _Ending(failed=failed)
         elif s.scores:
-            ending = _Ending(graded=True, grade=self.runner.grade(next(iter(s.scores.values())).value))
+            score = next(iter(s.scores.values()))
+            ungraded = NO_RESPONSE if score.reason == "no_response" else NO_VERDICT
+            ending = _Ending(graded=True, grade=self.runner.grade(score.value), ungraded=ungraded)
         else:
             ending = _Ending()
         # Inspect can run a task again after it has ended, and the log then keeps only the last time, as this does.
@@ -889,7 +912,7 @@ class _Tally:
     def errors(self) -> list[str]:
         failed = [ending.failed for ending in self.ended.values() if ending.failed]
         # A scorer that can't read its grader's reply gives no verdict, and the answer counts as not graded.
-        return failed + [NO_VERDICT] * self.grades[None]
+        return failed + [e.ungraded for e in self.ended.values() if e.graded and e.grade is None]
 
     def outcomes(self, order: Iterable[int | str], *, epochs: bool) -> list[TaskOutcome]:
         """Each task once, as it last ended. With `epochs`, for a run of more than one, each says which it was, as it

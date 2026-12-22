@@ -887,6 +887,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "google-genai" },
     { name = "httpx" },
     { name = "inspect-ai" },
     { name = "inspect-evals" },
@@ -911,6 +912,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.80" },
+    { name = "google-genai", specifier = ">=3.3.0" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "inspect-ai", specifier = ">=0.3.298" },
     { name = "inspect-evals", specifier = ">=0.30.0" },
