@@ -14,10 +14,17 @@ import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/ap
 import { CHANNELS } from '../shared/channels';
 import { parseWindowState, type WindowState } from '../shared/window';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
-import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
+import {
+  CONTAINER_GRACE_MS,
+  callEngine,
+  type EngineCall,
+  type StdoutReader,
+  UV_MISSING,
+} from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
   parseCatalog,
+  parseCheck,
   parseFind,
   parsePropose,
   parseResults,
@@ -81,6 +88,10 @@ const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stoppe
 let starting = false;
 let runCancelled = false;
 let currentRun: EngineCall<unknown> | null = null;
+/** Whether the running eval has containers to remove before it has stopped, which can take minutes. */
+let inContainers = false;
+/** The evals that run in containers, as the engine's catalog has them. The window has read it before it can start one. */
+const containerEvals = new Set<string>();
 /** Until the first engine call after launch settles, short calls get the setup's time. */
 let setupStarted = false;
 let setupDone = false;
@@ -97,8 +108,13 @@ export function stopAll(): void {
 /** Whether an eval is running. */
 export const runGoing = (): boolean => currentRun !== null;
 
+/** Whether a running eval takes minutes to stop. */
+export const runStopsSlowly = (): boolean => currentRun !== null && inContainers;
+
 /** Stops the running eval, if there is one, and waits until it has stopped, or `waitMs` at most. */
-export async function stopRun(waitMs = 8000): Promise<void> {
+export async function stopRun(
+  waitMs = runStopsSlowly() ? CONTAINER_GRACE_MS + 3000 : 8000,
+): Promise<void> {
   const run = currentRun;
   if (!run) return;
   run.cancel();
@@ -142,6 +158,8 @@ interface Options<T> {
   reader?: StdoutReader;
   timeoutMs?: number;
   ifTooLong?: string;
+  graceMs?: number;
+  stopOnStdin?: boolean;
   leaves?: string;
   proposing?: boolean;
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
@@ -171,6 +189,8 @@ function start<T>(
       reader: options.reader,
       timeoutMs,
       ifTooLong: options.ifTooLong,
+      graceMs: options.graceMs,
+      stopOnStdin: options.stopOnStdin,
     });
   } catch (err) {
     return failure(err);
@@ -289,9 +309,16 @@ export function registerIpc(ctx: IpcContext): void {
       slot: sameQuestion,
     });
   handle(CHANNELS.status, (repo = null) => (repo === null ? status(null) : inRepo(repo, status)));
-  handle(CHANNELS.catalog, () =>
-    call(ctx, engineArgs.catalog, { parse: parseCatalog, timeoutMs: SHORT, slot: sameQuestion }),
-  );
+  handle(CHANNELS.catalog, async () => {
+    const outcome = await call(ctx, engineArgs.catalog, {
+      parse: parseCatalog,
+      timeoutMs: SHORT,
+      slot: sameQuestion,
+    });
+    if (outcome.ok)
+      for (const e of outcome.value) if (e.kind === 'container') containerEvals.add(e.id);
+    return outcome;
+  });
   handle(CHANNELS.recentRepos, () => ctx.repos.list());
 
   handle(CHANNELS.chooseRepo, async () => {
@@ -488,13 +515,25 @@ export function registerIpc(ctx: IpcContext): void {
     stopCalls((t) => t.proposing === true);
   });
 
+  handle(CHANNELS.checkContainers, (repo, evalId) =>
+    inRepo(repo, (r) =>
+      call(ctx, () => engineArgs.check(r, evalId), {
+        parse: parseCheck,
+        timeoutMs: SHORT,
+        leaves: r,
+        slot: sameQuestion,
+      }),
+    ),
+  );
+
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader, how) =>
     inRepo(repo, async (r) => {
       if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
+      const slowly = typeof evalId === 'string' && containerEvals.has(evalId);
       let argv: string[];
       try {
-        argv = engineArgs.run(r, evalId, agent, tasks, userModel, grader, how);
+        argv = engineArgs.run(r, evalId, agent, tasks, userModel, grader, how, slowly);
       } catch (err) {
         return failure(err);
       }
@@ -513,9 +552,11 @@ export function registerIpc(ctx: IpcContext): void {
         starting = false;
       }
       if (runCancelled) return STOPPED;
-      c = start(ctx, argv, { parse: parseRun, reader });
+      const stopping = slowly ? { stopOnStdin: true, graceMs: CONTAINER_GRACE_MS } : {};
+      c = start(ctx, argv, { parse: parseRun, reader, ...stopping });
       if (!('done' in c)) return c;
       currentRun = c;
+      inContainers = slowly;
       try {
         const outcome = await track(c, {});
         if (outcome.ok) logs.add(outcome.value.log);

@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +25,7 @@ from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.find import _target
 from gg_eval.run_on import on_a_subscription
+from gg_eval.store import cache_folder
 
 # Used when no model is named: the first whose CLI can be used.
 MODELS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
@@ -266,10 +266,14 @@ def _listed(e: Eval) -> str:
 def cant_run(e: Eval, agent: Agent | None = None) -> str | None:
     """Why gg-eval can't run an eval, on the agent if one is given."""
     # Inspect takes seconds to import, and only this needs it.
+    from gg_eval import containers
     from gg_eval.run import TASKS
 
     if e.blocked:
         return e.blocked
+    if e.id in containers.EVALS:
+        problem = containers.cant_run(agent) if agent is not None else None
+        return problem.rstrip(".") if problem else None
     if e.id not in TASKS:
         return "gg-eval can't run it yet"
     if agent is not None and TASKS[e.id].tools and (problem := cant_take_tools(agent, added=TASKS[e.id].adds_tools)):
@@ -315,19 +319,6 @@ def _parse(text: str) -> _Answer:
         raise SuggestError(
             "The model's answer wasn't in the shape that was asked for. Try again with --again."
         ) from None
-
-
-def cache_folder(name: str) -> Path:
-    """The user's own folder for what can be made again, as each system has one."""
-    if given := os.environ.get("XDG_CACHE_HOME"):
-        base = Path(given)
-    elif sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Caches"
-    else:
-        base = Path.home() / ".cache"
-    return base / "gg-eval" / name
 
 
 def _plain(text: str, most: int) -> str:

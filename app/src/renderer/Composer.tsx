@@ -14,6 +14,7 @@ import {
 } from '../shared/api';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { BeforeRun } from './BeforeRun';
 import { cliNames, readyFrom, setUp } from './cli-setup';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
@@ -161,6 +162,8 @@ export function Composer(props: ComposerProps) {
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
+  else if (entry.kind === 'container' && agent !== null && agent.type !== 'claude-code')
+    waiting = 'Only Claude Code agents can run this eval';
   else if (adversarial && runOn === null) waiting = 'Choose what it runs on';
   else if (clis !== null && clisBlock(clis, needs))
     waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
@@ -363,6 +366,10 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             )}
+            {/* After the choice of what it runs on, for an eval that needs one. Nothing runs in containers locally. */}
+            {entry?.beforeRun && props.repo !== null && (!adversarial || runOn === 'api-key') && (
+              <BeforeRun entry={entry} repo={props.repo} tasks={tasks} />
+            )}
             <footer className="sheet-foot" ref={foot}>
               <TasksPicker
                 entry={entry}
@@ -444,9 +451,23 @@ function Chosen({
         <div className="chosen-published">
           <p>{PUBLISHED_CAPTION}</p>
           <Flags published={published} />
+          {/* They can be for more tasks than the eval here has, which has to be said where they are. */}
+          {entry.kind === 'container' && entry.publishedNote && (
+            <p className="chosen-caution">{entry.publishedNote}</p>
+          )}
         </div>
       )}
-      {entry.note && <p className="chosen-note">{entry.note}</p>}
+      {entry.note &&
+        (entry.kind === 'container' ? (
+          <details className="chosen-note">
+            <summary className="folded-summary">
+              How a run here differs from the published ones
+            </summary>
+            <p className="folded-text">{entry.note}</p>
+          </details>
+        ) : (
+          <p className="chosen-note">{entry.note}</p>
+        ))}
     </div>
   );
 }

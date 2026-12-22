@@ -379,11 +379,13 @@ class Result:
 
 
 def find_eval(eval_id: str) -> Eval:
+    from gg_eval import containers
+
     for e in load_catalog():
         if e.id == eval_id:
             if e.blocked:
                 raise RunError(f"{e.title} can't run: {e.blocked}.")
-            if e.id not in TASKS:
+            if e.id not in TASKS and e.id not in containers.EVALS:
                 raise RunError(f"gg-eval can't run {e.title} yet.")
             return e
     raise RunError(f"No eval called {eval_id}. `gg-eval catalog` lists them.")
@@ -415,11 +417,21 @@ def run(
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them.
     """
+    from gg_eval import containers
+
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
-    runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    if e.id in containers.EVALS and (problem := containers.cant_run(agent)):
+        raise RunError(problem)
     agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
+    if e.id in containers.EVALS:
+        if grader is not None:
+            raise RunError(f"{e.title} is checked by each task's own tests, without a grader. Leave out --grader.")
+        if user_model is not None:
+            raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
+        return containers.run(e, agent, repo=repo, limit=limit, run_on=run_on, agent_on=agent_on, progress=progress)
+    runner = TASKS[e.id]
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
     elif agent_on:
@@ -554,7 +566,19 @@ def _check_customer(e: Eval, user_model: str | None) -> str:
 
 
 def results(repo: Path) -> list[Result]:
-    """The runs whose logs are in the repository, the newest first."""
+    """The runs whose logs or Harbor jobs are in the repository, the newest first."""
+    from gg_eval import containers
+
+    found = _inspect_results(repo)
+    for job in containers.jobs(repo):
+        # A job folder can be cut short, from another version of Harbor, or not one at all.
+        with suppress(Exception):
+            if result := containers.read_job(job):
+                found.append(((_moment(result.when), job.stat().st_mtime_ns), result))
+    return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
+
+
+def _inspect_results(repo: Path) -> list[tuple[tuple[float, int], Result]]:
     folder = repo / store.FOLDER / "logs"
     if folder.is_symlink() or (repo / store.FOLDER).is_symlink() or not folder.is_dir():
         return []
@@ -571,8 +595,16 @@ def results(repo: Path) -> list[Result]:
             if result is None:
                 continue
             # A log's time is to the second, so runs within one second go by when their files were written.
-            found.append(((result.when, file.stat().st_mtime_ns), result))
-    return [result for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)]
+            found.append(((_moment(result.when), file.stat().st_mtime_ns), result))
+    return found
+
+
+def _moment(when: str) -> float:
+    """When a run started, to put runs of every kind in order."""
+    try:
+        return datetime.fromisoformat(when).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
@@ -901,13 +933,13 @@ def _recorded(log: EvalLog) -> dict[str, Any]:
         "agent_model": short(agent.get("model")),
         "eval_version": short(str(task_version)) if type(task_version) in (str, int) else None,
         "gg_eval_version": short(said.get("gg_eval")),
-        "run_on": _as(RunOn, said.get("run_on")),
-        "agent_on": _as(AgentOn, said.get("agent_on")),
-        "paid_by": _as(PaidBy, said.get("paid_by")) or PaidBy(),
+        "run_on": as_type(RunOn, said.get("run_on")),
+        "agent_on": as_type(AgentOn, said.get("agent_on")),
+        "paid_by": as_type(PaidBy, said.get("paid_by")) or PaidBy(),
     }
 
 
-def _as(type_: Any, value: Any) -> Any:
+def as_type(type_: Any, value: Any) -> Any:
     """A value from a log if it has this type, or None."""
     try:
         return TypeAdapter(type_).validate_python(value)

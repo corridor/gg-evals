@@ -14,6 +14,9 @@
 //   impossible counts, and events written in pieces
 // FAKE_ENGINE_RETRY=1: with run --progress, the first task fails, then is run again and gets its grade
 // FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
+// FAKE_ENGINE_TEARDOWN_MS: with run --stop-on-stdin, how long it takes to stop once asked (default 0)
+// FAKE_ENGINE_CLEANED: with run --stop-on-stdin, a file it writes once it has stopped by itself
+// FAKE_DOCKER=off: for check, as if Docker weren't running; FAKE_DOCKER_CPUS: how many CPUs it has (default 16)
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
 // FAKE_CLIS: which of Claude Code and Codex are installed: none, claude, codex, or both (default). With -out, such as
 //   claude-out, they are signed out
@@ -230,61 +233,75 @@ const published = {
       null,
     ],
   ],
-  terminal_bench_2_1: [
+  terminal_bench_4_1_cpu: [
     [
-      'Codex + GPT-6 Astra',
-      0.8742,
-      'high reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'GitHub Copilot + Copilot Fusion',
+      0.7121,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Claude Code + Fable 5',
-      0.8382,
-      'xhigh reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Claude Code + Opus 5.6',
+      0.703,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Codex + GPT-5.5',
-      0.8315,
-      'xhigh reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Claude Code + Sonnet 5.6',
+      0.6939,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Terminus 2 + Fable 5',
-      0.8045,
-      'high reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Codex + GPT-6.3 Astra',
+      0.6818,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Claude Code + Opus 4.8',
-      0.7888,
-      'high reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Antigravity CLI + Gemini 4 Carbon',
+      0.6455,
+      'high effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Terminus 2 + Gemini 3 Pro',
-      0.7393,
-      'high reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Codex + GPT-6.2 Sol',
+      0.6152,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Terminus 2 + Opus 4.7',
-      0.6607,
-      'max reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'Claude Code + DeepSeek V4.1 Flash 1214',
+      0.5697,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
     [
-      'Claude Code + GLM-5.1',
-      0.5865,
-      'max reasoning; five attempts per task',
-      'https://www.tbench.ai/leaderboard/terminal-bench/2.1',
+      'mini-swe-agent + Qwen4 Max',
+      0.4515,
+      'xhigh effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
+      null,
+    ],
+    [
+      'Claude Code + GLM 5.4',
+      0.4424,
+      'max effort; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
+      null,
+    ],
+    [
+      'mini-swe-agent + Hy4 Flash',
+      0.1182,
+      'effort not given; five attempts per task, in a cloud sandbox',
+      'https://www.tbench.ai/',
       null,
     ],
   ],
@@ -400,23 +417,29 @@ const catalog = [
     cant_run: null,
   },
   {
-    id: 'terminal_bench_2_1',
-    title: 'Terminal-Bench 2.1',
+    id: 'terminal_bench_4_1_cpu',
+    title: 'Terminal-Bench 4.1 CPU-only',
     description:
-      'Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.',
-    tasks: 89,
+      'The 63 tasks of Terminal-Bench 4.1 that need no GPU: long, hard work in a terminal, checked by tests.',
+    tasks: 63,
     kind: 'container',
     needs: ['docker'],
     tags: ['coding', 'terminal'],
-    source: 'https://github.com/harbor-framework/terminal-bench-2-1',
+    source: 'https://github.com/harbor-framework/terminal-bench/tree/v4.1.0',
     published_grader: null,
     published_user_model: null,
-    note: null,
-    published: publishedOf('terminal_bench_2_1'),
+    note: "One attempt at each task, where the leaderboard averages five. A task whose run failed isn't in the score, where the leaderboard counts it as wrong. The tasks run in Docker on your machine, where the leaderboard used cloud sandboxes, and their images are made for amd64, so on Apple Silicon they run under emulation. Claude Code gets the repository's CLAUDE.md and .claude files as user-level memory, and runs the agent's own model with the latest Claude Code at its default effort, where most of the leaderboard's entries run at max effort.",
+    published: publishedOf('terminal_bench_4_1_cpu'),
     published_note:
-      'The leaderboard averages five attempts at each task, and its entries choose their own agent and reasoning effort.',
+      "These scores include three GPU tasks left out here, so they aren't directly comparable.",
+    could_look_adversarial:
+      'Some of its tasks are about security, such as breaking a cipher or removing a bootkit.',
     licenses: ['Apache-2.0'],
-    cant_run: "gg-eval can't run it yet",
+    cant_run: null,
+    before_run: {
+      what: 'Use a separate, low-limit API key: other users of this computer could see it.',
+      why: 'During a run, Harbor gives the key to Docker on the command line, which every user of a computer can list.',
+    },
   },
 ];
 
@@ -440,6 +463,9 @@ if (env.FAKE_ADVERSARIAL === '1')
 
 const evalOf = (evalId) => catalog.find((e) => e.id === evalId);
 const hasCustomer = (evalId) => Boolean(evalOf(evalId)?.published_user_model);
+const inContainer = (evalId) => evalOf(evalId)?.kind === 'container';
+/** Whether the eval checks the work itself, without a grader. */
+const checksItself = (evalId) => hasCustomer(evalId) || inContainer(evalId);
 
 // The engine's own Wilson interval at 95%.
 function likely(correct, graded) {
@@ -503,7 +529,7 @@ function result({
   const agent_tokens = perTask === undefined ? null : perTask * graded;
   // An eval with a customer checks the work itself: no grader, and the customer's model uses tokens instead.
   const customer = hasCustomer(evalId);
-  const grader_tokens = customer ? null : 26214 * graded;
+  const grader_tokens = checksItself(evalId) ? null : 26214 * graded;
   const user_tokens = customer ? 41873 * (graded + errors.length) : null;
   const eval_tasks = tasksOf(evalId);
   return {
@@ -516,7 +542,7 @@ function result({
     graded,
     likely: likely(correct, graded),
     errors,
-    grader: customer ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
+    grader: checksItself(evalId) ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
@@ -544,7 +570,7 @@ function result({
     },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
     agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
-    eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
+    eval_version: keptBefore ? null : inContainer(evalId) ? '4.1.0' : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
     tasks: keptBefore
       ? null
@@ -554,12 +580,15 @@ function result({
           notAttempted: hasNotAttempted ? notAttempted : 0,
           errors: errors.length,
         }),
-    log: path.join(
-      repo,
-      '.gg-eval',
-      'logs',
-      `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`,
-    ),
+    // A run in containers has a folder in the place of a log.
+    log: inContainer(evalId)
+      ? path.join(repo, '.gg-eval', 'harbor', `${when.replaceAll(':', '-')}__${evalId}`)
+      : path.join(
+          repo,
+          '.gg-eval',
+          'logs',
+          `${when.replaceAll(':', '-')}_${evalId.replaceAll('_', '-')}.eval`,
+        ),
   };
 }
 
@@ -630,6 +659,10 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
   const e = evalOf(evalId);
   if (!e) refuse(`No eval called ${evalId}. \`gg-eval catalog\` lists them.`);
   if (e.cant_run) refuse(`gg-eval can't run ${e.title} yet.`);
+  if (inContainer(evalId) && agent !== 'claude-code')
+    refuse(
+      `Only Claude Code agents can run container evals so far, and ${agent} is a langgraph agent.`,
+    );
   if (e.could_look_adversarial) {
     if (runOn === undefined)
       refuse(
@@ -637,8 +670,19 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
       );
     if (agent !== 'claude-code' && !options.includes('--agent-checked'))
       refuse(`gg-eval can't see which model ${agent} uses. Add --agent-checked.`);
-    if (!hasCustomer(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
+    if (!checksItself(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
   } else if (runOn !== undefined) refuse(`${e.title} doesn't need --run-on. Leave it out.`);
+  if (inContainer(evalId)) {
+    if (runOn === 'local')
+      refuse(`${agent} is a Claude Code agent, which can't use a model on this computer.`);
+    if (env.FAKE_ANTHROPIC_KEY !== '1')
+      refuse(`The agent can't run on your API key: ${NO_ANTHROPIC_KEY}`);
+    if (grader !== undefined)
+      refuse(
+        `${e.title} is checked by each task's own tests, without a grader. Leave out --grader.`,
+      );
+    return;
+  }
   if (!hasCustomer(evalId)) {
     if (userModel !== undefined)
       refuse(`${e.title} has no customer for a model to play. Leave out --user-model.`);
@@ -702,6 +746,27 @@ function unknownOption(name) {
 
 const line = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
 
+// As the engine does with --stop-on-stdin: `stop`, or the end of stdin, stops the run, which first removes its
+// containers. FAKE_ENGINE_CLEANED is then there.
+function stopOnStdin() {
+  let stopping = false;
+  const stop = (how) => {
+    if (stopping) return;
+    stopping = true;
+    setTimeout(
+      () => {
+        if (env.FAKE_ENGINE_CLEANED) fs.writeFileSync(env.FAKE_ENGINE_CLEANED, how);
+        process.exit(1);
+      },
+      Number(env.FAKE_ENGINE_TEARDOWN_MS ?? 0),
+    );
+  };
+  process.stdin.on('data', (said) => {
+    if (String(said).includes('stop')) stop('asked');
+  });
+  process.stdin.on('end', () => stop('gone'));
+}
+
 /** Each task's grade in the order the tasks end: mixed, as a real run's are, with a failed one last. */
 function outcomes({ correct, incorrect, notAttempted, errors }) {
   const graded = [
@@ -724,11 +789,12 @@ async function run() {
   const runOn = option('run-on');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  if (options.includes('--stop-on-stdin')) stopOnStdin();
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
   // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
-  const errors = agent === 'support' && !hasCustomer(evalId) ? [failed('support', tasks)] : [];
+  const errors = agent === 'support' && !checksItself(evalId) ? [failed('support', tasks)] : [];
   const graded = tasks - errors.length;
   const correct = Math.ceil(graded * 0.6);
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -793,6 +859,7 @@ async function run() {
   keep({ ...s, runs: [result_, ...s.runs] });
   if (progress) line({ event: 'result', ...result_ });
   else print(result_);
+  process.stdin.destroy();
 }
 
 // What `show` gives for one of the runs `results` lists: made-up tasks, with markup and a link that must show as
@@ -839,7 +906,7 @@ async function show() {
           answer === undefined
             ? null
             : text(i === 1 ? `${answer} ${'and more '.repeat(40)}` : answer, i === 1),
-        target: text('1902'),
+        target: inContainer(r.eval) ? null : text('1902'),
         score:
           outcome === 'error'
             ? null
@@ -977,6 +1044,39 @@ function keys() {
   ];
 }
 
+// What a run in containers takes. As on a computer whose Docker has FAKE_DOCKER_CPUS, 16 if not given.
+async function checkContainers() {
+  await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+  if (!inContainer(positional[0])) refuse('That eval has nothing to check.');
+  const off = env.FAKE_DOCKER === 'off';
+  const cpus = Number(env.FAKE_DOCKER_CPUS ?? 16);
+  const few = !off && cpus < 16;
+  print({
+    eval: positional[0],
+    problems: off ? ["Docker isn't running, or gg-eval can't reach it. Start your engine."] : [],
+    tasks: 63,
+    fits: off ? null : few ? 34 : 63,
+    cant_run: few
+      ? [
+          {
+            task: 'live-database-cutover',
+            place: 35,
+            why: `needs 16 CPUs, and Docker has ${String(cpus)}`,
+          },
+        ]
+      : [],
+    download_gb: Array.from({ length: 63 }, (_, i) => Math.round((i + 1) * 10.35) / 10),
+    hours: 8,
+    key_problem: env.FAKE_ANTHROPIC_KEY === '1' ? null : NO_ANTHROPIC_KEY,
+    emulated: off
+      ? null
+      : {
+          what: "On Apple silicon the tasks' images are emulated, so they run slower.",
+          why: "The images are made for linux/amd64 only. The tasks' time limits stay the same.",
+        },
+  });
+}
+
 async function answer() {
   switch (command) {
     case 'status':
@@ -1066,6 +1166,8 @@ async function answer() {
       return run();
     case 'show':
       return show();
+    case 'check':
+      return checkContainers();
     default:
       process.stderr.write(`No such command: ${command}\n`);
       process.exit(2);

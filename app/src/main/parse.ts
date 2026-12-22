@@ -3,11 +3,13 @@ import {
   type AgentHelp,
   type CatalogEntry,
   type CliStatus,
+  type ContainerCheck,
   type FindResult,
   type FoundAgent,
   type KeyProvider,
   type LocalServer,
   type LogText,
+  type Notice,
   type OutOfReach,
   PAYERS,
   type Proposal,
@@ -179,6 +181,14 @@ function publishedScores(v: unknown, at: string): PublishedScore[] {
   return scores;
 }
 
+function notice(v: unknown, at: string): Notice {
+  const o = object(v, at);
+  return {
+    what: shortText(300)(o.what, `${at}.what`),
+    why: shortText(300)(o.why, `${at}.why`),
+  };
+}
+
 function catalogEntry(v: unknown, at: string): CatalogEntry {
   const o = object(v, at);
   return {
@@ -201,10 +211,36 @@ function catalogEntry(v: unknown, at: string): CatalogEntry {
       o.could_look_adversarial,
       `${at}.could_look_adversarial`,
     ),
+    beforeRun: optional(notice)(o.before_run, `${at}.before_run`),
   };
 }
 
 export const parseCatalog = (doc: unknown): CatalogEntry[] => list(catalogEntry)(doc, 'catalog');
+
+function gigabytes(v: unknown, at: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(at, 'a size');
+  return v;
+}
+
+/** What `check` gives: whether this computer can run an eval in containers, and what a run takes. */
+export function parseCheck(doc: unknown): ContainerCheck {
+  const o = object(doc, 'check');
+  return {
+    problems: list(shortText(1000))(o.problems, 'problems'),
+    fits: optionalCount(o.fits, 'fits'),
+    cantRun: list((v: unknown, at: string) => {
+      const t = object(v, at);
+      return {
+        task: shortText(200)(t.task, `${at}.task`),
+        place: count(t.place, `${at}.place`),
+        why: shortText(300)(t.why, `${at}.why`),
+      };
+    })(o.cant_run, 'cant_run'),
+    downloadGb: list(gigabytes)(o.download_gb, 'download_gb'),
+    hours: count(o.hours, 'hours'),
+    emulated: optional(notice)(o.emulated, 'emulated'),
+  };
+}
 
 function foundAgent(v: unknown, at: string): FoundAgent {
   const o = object(v, at);

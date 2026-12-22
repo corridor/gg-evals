@@ -61,7 +61,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             {run && live ? (
               <>
                 <Elapsed since={run.startedAt} />
-                <CancelButton />
+                <CancelButton slowly={entry?.kind === 'container'} />
               </>
             ) : (
               <span className="muted">{when(run, result)}</span>
@@ -243,19 +243,27 @@ function Elapsed({ since }: { since: number }) {
   return <span className="elapsed">{elapsed(Math.max(0, now - since))}</span>;
 }
 
-function CancelButton() {
+/** `slowly` for a run in containers, which has stopped once they are removed. */
+function CancelButton({ slowly }: { slowly: boolean }) {
   const [stopping, setStopping] = useState(false);
   return (
-    <button
-      type="button"
-      className="pill"
-      disabled={stopping}
-      onClick={() => {
-        setStopping(true);
-        void api.cancelRun();
-      }}
-    >
-      {stopping ? 'Stopping…' : 'Cancel'}
-    </button>
+    <>
+      <button
+        type="button"
+        className="pill"
+        disabled={stopping}
+        onClick={() => {
+          setStopping(true);
+          void api.cancelRun();
+        }}
+      >
+        {stopping ? 'Stopping…' : 'Cancel'}
+      </button>
+      {slowly && (
+        <span className="muted" role="status">
+          {stopping && 'Removing its containers, which can take a few minutes'}
+        </span>
+      )}
+    </>
   );
 }

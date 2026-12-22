@@ -204,21 +204,27 @@ def api_key_problem() -> str | None:
     return None
 
 
+def agent_key_problem() -> str | None:
+    """The same of an agent, in the words that every eval refuses it with."""
+    problem = api_key_problem()
+    return f"The agent can't run on your API key: {problem}" if problem else None
+
+
 def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: bool = False) -> None:
     """Fails in plain words, before anything starts, if a CLI can't be run on a model.
 
     With `tools` for an agent under test, and with `api_key` on the user's Anthropic API key and not their sign-in.
     """
     cli = CLIS[key]
-    _check_model(model)
+    check_model_name(model)
     _check_temp_folder(repo)
     if _find(cli) is None:
         raise CliError(_missing(cli.title))
     if tools and key == "claude" and PLATFORM == "linux" and not all(map(_on_path, SANDBOX_NEEDS)):
         raise CliError(_no_sandbox())
     if api_key:
-        if problem := api_key_problem():
-            raise CliError(f"The agent can't run on your API key: {problem}")
+        if problem := agent_key_problem():
+            raise CliError(problem)
     elif _look_at_sign_in(key).signed_in is False:
         raise CliError(_signed_out(cli))
 
@@ -254,7 +260,8 @@ def agents_can_run_commands() -> bool:
     return PLATFORM != "win32"
 
 
-def _check_model(model: str) -> None:
+def check_model_name(model: str) -> None:
+    """Fails for a name that isn't only a model's, such as one that starts with another provider's."""
     if not MODEL.fullmatch(model):
         raise CliError(f"{model!r} isn't the name of a model that gg-eval can give to Claude Code or Codex.")
 
@@ -363,7 +370,7 @@ async def ask(
 
     With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
-    _check_model(model)
+    check_model_name(model)
     title = CLIS[cli].title
     if copy_of and (cli != "claude" or tools or web):
         raise CliError(f"{title} can't be kept to reading files.")

@@ -1,7 +1,8 @@
-"""Where gg-eval keeps what it writes in a user's repository."""
+"""Where gg-eval keeps what it writes: in a user's repository, and in the user's own cache folder."""
 
 import os
 import stat
+import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
@@ -55,3 +56,16 @@ def open_file(file: Path) -> BinaryIO:
     except BaseException:
         os.close(fd)
         raise
+
+
+def cache_folder(name: str) -> Path:
+    """A folder in the user's own cache, for what can be made again, outside any repository."""
+    if given := os.environ.get("XDG_CACHE_HOME"):
+        base = Path(given)
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches"
+    else:
+        base = Path.home() / ".cache"
+    return base / "gg-eval" / name

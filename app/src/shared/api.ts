@@ -96,6 +96,14 @@ export interface CatalogEntry {
    * never runs one that does on a Claude or ChatGPT subscription.
    */
   couldLookAdversarial: string | null;
+  /** What the person has to know before they start a run, and why, in the engine's words. */
+  beforeRun: Notice | null;
+}
+
+/** Something to know before a run, in the engine's words: the thing itself in one line, and why it is so. */
+export interface Notice {
+  what: string;
+  why: string;
 }
 
 export interface PublishedScore {
@@ -315,6 +323,22 @@ export interface TaskKey {
   epoch: number;
 }
 
+/** Whether this computer can run an eval in containers, and what a run takes, from `check`. */
+export interface ContainerCheck {
+  /** What is missing before any run can start, such as Docker not running. The key is `agentKeyProblem`'s to say. */
+  problems: string[];
+  /** The most tasks a run can have before one that this computer can't run, or null when Docker couldn't be asked. */
+  fits: number | null;
+  /** The tasks that ask Docker for more than it has, each with its place in the order that a run takes them. */
+  cantRun: { task: string; place: number; why: string }[];
+  /** Gigabytes to download, at most, for a run of 1 task, of 2, and so on. */
+  downloadGb: number[];
+  /** How long one task can take. */
+  hours: number;
+  /** That the tasks run slower here, or null when they don't. */
+  emulated: Notice | null;
+}
+
 export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 'busy';
 
 export type Outcome<T> =
@@ -366,6 +390,8 @@ export interface GgEvalApi {
     grader: string | null,
     how: RunHow,
   ): Promise<Outcome<RunResult>>;
+  /** Asks what a run of an eval in containers takes here. Nothing is downloaded or billed. */
+  checkContainers(repo: string, evalId: string): Promise<Outcome<ContainerCheck>>;
   /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
   onRunProgress(listener: (progress: RunProgress) => void): () => void;
   /** Past runs in the repository, newest first. */

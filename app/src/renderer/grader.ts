@@ -19,10 +19,11 @@ export function graderNote(grader: string | null, published: string | null): str
 }
 
 /**
- * Whether the eval has a grader. One that hands the agent its own tools (its kind is "tools") checks the work itself,
- * as the engine has it, and refuses a grader.
+ * Whether the eval has a grader. One that hands the agent its own tools (its kind is "tools"), or has it work in a
+ * container ("container"), checks the work itself, as the engine has it, and refuses a grader.
  */
-export const hasGrader = (entry: Pick<CatalogEntry, 'kind'>): boolean => entry.kind !== 'tools';
+export const hasGrader = (entry: Pick<CatalogEntry, 'kind'>): boolean =>
+  entry.kind !== 'tools' && entry.kind !== 'container';
 
 /** The CLIs a run needs: Claude Code or Codex, whichever can be used, and these in particular. */
 export interface CliNeeds {
@@ -33,7 +34,8 @@ export interface CliNeeds {
 /**
  * The CLIs a run needs, signed in, as the engine checks it, or null for none. The default grader is whichever can be
  * used; a claude-code or codex grader needs its own; a Claude Code agent needs Claude Code, unless it runs on an API
- * key. An eval that checks the work itself needs neither, and the engine refuses Claude Code for it.
+ * key. An eval that checks the work itself needs neither: with its own tools the engine refuses Claude Code, and in a
+ * container Claude Code is installed there and runs on an API key.
  */
 export function cliNeeds(
   entry: Pick<CatalogEntry, 'kind'> & Partial<Pick<CatalogEntry, 'couldLookAdversarial'>>,

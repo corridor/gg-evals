@@ -101,6 +101,7 @@ const entry: CatalogEntry = {
   ],
   publishedNote: 'Compare with care.',
   couldLookAdversarial: null,
+  beforeRun: null,
 };
 
 const notALink = entry.published[1] ?? entry.published[0] ?? (undefined as never);

@@ -180,6 +180,13 @@ export const engineArgs = {
       log,
     ];
   },
+  check: (repo: string, evalId: unknown): string[] => [
+    'check',
+    `--repo=${absolutePath(repo)}`,
+    '--json',
+    '--',
+    plainName(evalId, 'eval'),
+  ],
   add: (repo: string, names: unknown): string[] => [
     'add',
     `--repo=${absolutePath(repo)}`,
@@ -210,6 +217,8 @@ export const engineArgs = {
     userModel: unknown = null,
     grader: unknown = null,
     how: unknown = null,
+    // For a run that is asked to stop through its stdin: see `stopOnStdin` in engine.ts.
+    stopOnStdin = false,
   ): string[] => {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
@@ -227,6 +236,7 @@ export const engineArgs = {
       ...(agentChecked ? ['--agent-checked'] : []),
       '--json',
       '--progress',
+      ...(stopOnStdin ? ['--stop-on-stdin'] : []),
       '--',
       plainName(evalId, 'eval'),
     ];

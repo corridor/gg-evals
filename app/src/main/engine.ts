@@ -31,6 +31,11 @@ export interface CallOptions<T> {
   reader?: StdoutReader;
   /** How long to wait after asking the engine to stop before killing it. */
   graceMs?: number;
+  /**
+   * Ask the engine to stop by its stdin in place of a signal, for a run started with `--stop-on-stdin`. Windows has no
+   * signal to ask with, and there `taskkill` would end what has to clean up along with the engine.
+   */
+  stopOnStdin?: boolean;
   /** How long to keep reading after the engine exits, while something it started holds its output open. */
   drainMs?: number;
   /** Stops the engine if it hasn't answered by then. No limit when left out. */
@@ -44,6 +49,14 @@ function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
   return seconds === 1 ? '1 second' : `${String(seconds)} seconds`;
 }
+
+const GRACE_MS = 5000;
+
+/**
+ * For a run in containers, which are removed before the engine ends. The engine gives Harbor three minutes for that,
+ * then removes what is left itself, which can take about as long again: STOP_WAIT_S in containers.py.
+ */
+export const CONTAINER_GRACE_MS = 7 * 60_000;
 
 const MAX_STDOUT = 64 * 1024 * 1024;
 const MAX_STDERR = 256 * 1024;
@@ -103,7 +116,7 @@ export function callEngine<T>(
       cwd: options.cwd,
       env: command.env,
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [options.stopOnStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
@@ -112,6 +125,8 @@ export function callEngine<T>(
     return { done, cancel: () => undefined, kill: () => undefined };
   }
 
+  // An engine that has just ended can't be asked to stop, which is no error.
+  child.stdin?.on('error', () => undefined);
   const stdout: Buffer[] = [];
   let stdoutSize = 0;
   let stdoutOverflow = false;
@@ -196,10 +211,11 @@ export function callEngine<T>(
       stopped();
       return;
     }
-    signalGroup(child, 'SIGTERM');
+    if (options.stopOnStdin) child.stdin?.end('stop\n');
+    else signalGroup(child, 'SIGTERM');
     killTimer = setTimeout(() => {
       signalGroup(child, 'SIGKILL');
-    }, options.graceMs ?? 5000);
+    }, options.graceMs ?? GRACE_MS);
   };
   const kill = () => {
     if (settled) return;

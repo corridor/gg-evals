@@ -8,4 +8,4 @@ The Python engine behind gg-eval, and its command line. See the [project README]
 
 `tasks` is `null` when the tasks aren't known, for a result kept before gg-eval kept them (format 1). An empty list is a run with no tasks.
 
-Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question and of DeepSearchQA's question, and τ²-bench's task ids. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.
+Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question and of DeepSearchQA's question, τ²-bench's task ids and Terminal-Bench's task names. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.

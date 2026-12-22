@@ -7,10 +7,13 @@ import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
 import {
   type CatalogEntry,
+  type ContainerCheck,
   RUN_HOW,
+  type RunOn,
   type RunProgress,
   type RunResult,
   type Status,
+  type TaskCount,
   type TaskStep,
   type TaskTranscript,
 } from '../src/shared/api';
@@ -25,6 +28,7 @@ let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 let SetupGuide: typeof import('../src/renderer/SetupGuide').SetupGuide;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
+let BeforeRunNotes: typeof import('../src/renderer/BeforeRun').BeforeRunNotes;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
 let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
@@ -37,6 +41,7 @@ beforeAll(async () => {
   ({ CompareView } = await import('../src/renderer/CompareView'));
   ({ SetupGuide } = await import('../src/renderer/SetupGuide'));
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
+  ({ BeforeRunNotes } = await import('../src/renderer/BeforeRun'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
@@ -109,6 +114,7 @@ const entry: CatalogEntry = {
   ],
   publishedNote: 'Scores move with the model that plays the customer.',
   couldLookAdversarial: null,
+  beforeRun: null,
 };
 
 const text = (html: string) =>
@@ -715,7 +721,23 @@ describe("the Run card's Start and the menu bar's", () => {
     publishedGrader: 'openai/gpt-4.1-2025-04-14',
     publishedUserModel: null,
   };
-  const card = (o: { evalId: string; clis: string[]; agent?: string | null }) =>
+  const inContainers: CatalogEntry = {
+    ...entry,
+    id: 'terminal_bench_4_1_cpu',
+    title: 'Terminal-Bench 4.1 CPU-only',
+    kind: 'container',
+    publishedUserModel: null,
+    note: 'One attempt at each task.',
+    couldLookAdversarial: 'Some of its tasks are about security.',
+    beforeRun: { what: 'Use a separate key.', why: 'It goes on the command line.' },
+  };
+  const card = (o: {
+    evalId: string;
+    clis: string[];
+    agent?: string | null;
+    runOn?: RunOn;
+    status?: Partial<Status>;
+  }) =>
     renderToStaticMarkup(
       createElement(Composer, {
         starting: false,
@@ -731,8 +753,9 @@ describe("the Run card's Start and the menu bar's", () => {
         agents: [
           { name: 'research', hint: 'python', type: 'python', model: null },
           { name: 'support', hint: 'python', type: 'python', model: null },
+          { name: 'coder', hint: '', type: 'claude-code', model: 'claude-sonnet-5-6' },
         ],
-        catalog: { ok: true, value: [entry, qa] },
+        catalog: { ok: true, value: [entry, qa, inContainers] },
         onReloadCatalog: () => {},
         choice: { agent: o.agent === undefined ? 'support' : o.agent, evalId: o.evalId },
         onChoice: () => {},
@@ -741,7 +764,7 @@ describe("the Run card's Start and the menu bar's", () => {
           customers: {},
           graders: {},
           agentsOn: {},
-          runsOn: {},
+          runsOn: o.runOn ? { [o.evalId]: o.runOn } : {},
           agentsChecked: {},
         },
         onDraft: () => {},
@@ -749,7 +772,10 @@ describe("the Run card's Start and the menu bar's", () => {
         suggestions: null,
         asking: false,
         onSuggest: () => {},
-        status: { ok: true, value: { ...NO_MODELS, version: '1', clis: usable(...o.clis) } },
+        status: {
+          ok: true,
+          value: { ...NO_MODELS, version: '1', clis: usable(...o.clis), ...o.status },
+        },
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
@@ -773,6 +799,95 @@ describe("the Run card's Start and the menu bar's", () => {
   it("doesn't wait for Claude Code or Codex for a run that needs neither", () => {
     // τ²-bench checks the work itself.
     expect(startEnabled(card({ evalId: 'tau2_retail', clis: [] }))).toBe(true);
+  });
+
+  const terminalBench = (runOn?: RunOn, more: { agent?: string; status?: Partial<Status> } = {}) =>
+    card({ evalId: 'terminal_bench_4_1_cpu', clis: [], agent: 'coder', runOn, ...more });
+
+  it('asks what an eval that could look adversarial runs on first, and only then says what a run takes', () => {
+    const before = terminalBench();
+    expect(text(before)).toContain('Some of its tasks are about security.');
+    expect(text(before)).toContain('Choose what it runs on');
+    expect(before).not.toContain('Use a separate key.');
+    expect(startEnabled(before)).toBe(false);
+
+    const html = terminalBench('api-key');
+    const at = (said: string) => html.indexOf(said);
+    expect(at('What it runs on')).toBeGreaterThan(-1);
+    expect(at('Use a separate key.')).toBeGreaterThan(at('What it runs on'));
+    expect(at('type="submit"')).toBeGreaterThan(at('Use a separate key.'));
+    // It needs neither Claude Code on this computer, as each container has its own, nor a grader.
+    expect(startEnabled(html)).toBe(true);
+    expect(text(html)).toContain('on your Anthropic API key');
+    expect(text(html)).not.toContain('Grader');
+    // Beside the published scores, which are for another set of tasks.
+    expect(html).toContain('Scores move with the model that plays the customer.');
+    // Folded, as nobody needs them to decide.
+    expect(html).toMatch(/<details class="chosen-note">.*One attempt at each task\./);
+    expect(html).toMatch(/<details class="before-run-why">.*It goes on the command line\./);
+    expect(card({ evalId: 'tau2_retail', clis: [] })).not.toContain('before-run');
+  });
+
+  it('holds Start for Terminal-Bench without an API key, on this computer, or with another kind of agent', () => {
+    const keyless = terminalBench('api-key', { status: { agentKeyProblem: "It isn't set." } });
+    expect(startEnabled(keyless)).toBe(false);
+    expect(text(keyless)).toContain("It isn't set.");
+    const here = terminalBench('local');
+    expect(startEnabled(here)).toBe(false);
+    expect(text(here)).toContain("Claude Code can't use a model on this computer.");
+    expect(here).not.toContain('before-run');
+    const python = terminalBench('api-key', { agent: 'support' });
+    expect(startEnabled(python)).toBe(false);
+    expect(text(python)).toContain('Only Claude Code agents can run this eval');
+  });
+
+  const notes = (tasks: TaskCount, found: Partial<ContainerCheck> | null) =>
+    text(
+      renderToStaticMarkup(
+        createElement(BeforeRunNotes, {
+          entry: { ...inContainers, tasks: 63 },
+          tasks,
+          check: found && {
+            ok: true,
+            value: {
+              problems: [],
+              fits: 34,
+              cantRun: [{ task: 'big', place: 35, why: 'needs 16 CPUs, and Docker has 10' }],
+              downloadGb: Array.from({ length: 63 }, (_, i) => i + 0.5),
+              hours: 8,
+              emulated: { what: 'It is slower here.', why: 'The images are emulated.' },
+              ...found,
+            },
+          },
+          onAgain: () => {},
+        }),
+      ),
+    );
+
+  it('says how much a run of the chosen size downloads, how long a task can take, and that it is slower', () => {
+    const shown = notes(5, {});
+    expect(shown).toContain(
+      'Up to about 4.5 GB to download the first time, and up to 8 hours for each task.',
+    );
+    expect(shown).toContain('It is slower here.');
+    expect(shown).not.toContain('This computer can');
+    expect(shown).not.toContain('Check again');
+    expect(notes(34, {})).toContain('Up to about 34 GB');
+    expect(notes(5, null)).toContain('Checking what this computer can run');
+  });
+
+  it("says before Start that this computer can't run a task of the chosen size, and what it can", () => {
+    const shown = notes('all', {});
+    expect(shown).toContain('This computer can run 34 tasks at most, not 63:');
+    expect(shown).toContain('big needs 16 CPUs, and Docker has 10.');
+    expect(shown).toContain('Check again');
+    const small = { task: 'a', place: 1, why: 'needs it' };
+    const none = notes(2, { fits: 0, cantRun: [small, { ...small, task: 'b', place: 2 }] });
+    expect(none).toContain("This computer can't run even the first task: a needs it.");
+    expect(none).toContain('1 task more asks for too much as well.');
+    const missing = notes(5, { problems: ["Docker isn't running."], fits: null, cantRun: [] });
+    expect(missing).toContain("Docker isn't running.");
+    expect(missing).not.toContain('This computer can');
   });
 
   it('holds Start while one is needed and neither is ready', () => {
@@ -901,6 +1016,25 @@ describe("a run's tasks", () => {
     stepsRecorded: false,
     stepsNotKept: false,
   };
+
+  it("says what a container's tests said, with no expected answer to compare with", () => {
+    const score = { value: t('0.0'), answer: null, explanation: t('1 failed', true) };
+    const ran = {
+      ...task,
+      answer: t('Done.'),
+      target: null,
+      score: { ...score, graderReply: null },
+      stepsRecorded: true,
+    };
+    const shown = text(
+      renderToStaticMarkup(createElement(Transcript, { task: ran, inContainer: true })),
+    );
+    expect(shown).toContain('What its tests said 1 failed');
+    expect(shown).toContain('The last 20,000 characters. The log has the rest.');
+    expect(shown).toContain("Some of the agent's steps aren't shown here. The log has them.");
+    expect(shown).not.toContain('Expected');
+    expect(shown).not.toContain('Grader');
+  });
 
   it('shows the question, answer, expected answer, grade and reason, as plain text only', () => {
     const html = renderToStaticMarkup(createElement(Transcript, { task }));

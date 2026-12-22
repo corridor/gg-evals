@@ -109,6 +109,7 @@ def test_catalog():
         "could_look_adversarial": None,
         "published_user_model": None,
         "note": by_id["browse_comp"]["note"],
+        "before_run": None,
     }
     assert by_id["tau2_retail"]["cant_run"] is None
     assert by_id["tau2_retail"]["published_user_model"] == "openai/gpt-4.1-2025-04-14"

@@ -216,6 +216,8 @@ export function agentRow(
   on: AgentOn | null,
   status: Status | null,
   runOn: RunOn | null = null,
+  /** In a container, Claude Code is installed there, and the person needn't have it. */
+  inContainer = false,
 ): ModelRow {
   if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
   const name = agent.model ?? 'Claude Code';
@@ -233,7 +235,8 @@ export function agentRow(
     ...EMPTY,
     name,
     pays: 'your Anthropic API key',
-    problem: kept ?? (found ? status.agentKeyProblem : "Claude Code isn't installed."),
+    problem:
+      kept ?? (found || inContainer ? status.agentKeyProblem : "Claude Code isn't installed."),
   };
 }
 

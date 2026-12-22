@@ -425,64 +425,76 @@
     url: https://github.com/ShishirPatil/gorilla/blob/dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a/LICENSE
     checked: 2026-12-20
 
-- id: terminal_bench_2_1
-  title: Terminal-Bench 2.1
-  description: Hard tasks in a terminal, such as building software, debugging code and training models, checked by tests.
-  source: https://github.com/harbor-framework/terminal-bench-2-1
-  tasks: 89
+- id: terminal_bench_4_1_cpu
+  title: Terminal-Bench 4.1 CPU-only
+  description: "The 63 tasks of Terminal-Bench 4.1 that need no GPU: long, hard work in a terminal, checked by tests."
+  source: https://github.com/harbor-framework/terminal-bench/tree/v4.1.0
+  tasks: 63
   kind: container
   needs: [docker]
   tags: [coding, terminal]
-  published_note: "The leaderboard averages five attempts at each task, and its entries choose their own agent and reasoning effort."
+  note: One attempt at each task, where the leaderboard averages five. A task whose run failed isn't in the score, where the leaderboard counts it as wrong. The tasks run in Docker on your machine, where the leaderboard used cloud sandboxes, and their images are made for amd64, so on Apple Silicon they run under emulation. Claude Code gets the repository's CLAUDE.md and .claude files as user-level memory, and runs the agent's own model with the latest Claude Code at its default effort, where most of the leaderboard's entries run at max effort.
+  published_note: "These scores include three GPU tasks left out here, so they aren't directly comparable."
+  could_look_adversarial: Some of its tasks are about security, such as breaking a cipher or removing a bootkit.
   published:
-    - who: Codex + GPT-6 Astra
-      score: 0.8742
-      setup: high reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Claude Code + Fable 5
-      score: 0.8382
-      setup: xhigh reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Codex + GPT-5.5
-      score: 0.8315
-      setup: xhigh reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Terminus 2 + Fable 5
-      score: 0.8045
-      setup: high reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Claude Code + Opus 4.8
-      score: 0.7888
-      setup: high reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Terminus 2 + Gemini 3 Pro
-      score: 0.7393
-      setup: high reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Terminus 2 + Opus 4.7
-      score: 0.6607
-      setup: max reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
-    - who: Claude Code + GLM-5.1
-      score: 0.5865
-      setup: max reasoning; five attempts per task
-      source: https://www.tbench.ai/leaderboard/terminal-bench/2.1
-      read_on: 2026-12-20
+    - who: GitHub Copilot + Copilot Fusion
+      score: 0.7121
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Claude Code + Opus 5.6
+      score: 0.7030
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Claude Code + Sonnet 5.6
+      score: 0.6939
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Codex + GPT-6.3 Astra
+      score: 0.6818
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Antigravity CLI + Gemini 4 Carbon
+      score: 0.6455
+      setup: high effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Codex + GPT-6.2 Sol
+      score: 0.6152
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Claude Code + DeepSeek V4.1 Flash 1214
+      score: 0.5697
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: mini-swe-agent + Qwen4 Max
+      score: 0.4515
+      setup: xhigh effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: Claude Code + GLM 5.4
+      score: 0.4424
+      setup: max effort; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
+    - who: mini-swe-agent + Hy4 Flash
+      score: 0.1182
+      setup: effort not given; five attempts per task, in a cloud sandbox
+      source: https://www.tbench.ai/
+      read_on: 2026-12-22
   code_license:
     spdx: Apache-2.0
     url: https://github.com/harbor-framework/harbor/blob/main/LICENSE
-    checked: 2026-12-20
+    checked: 2026-12-22
   data_license:
     spdx: Apache-2.0
-    url: https://github.com/harbor-framework/terminal-bench-2-1/blob/12b7565679ce5006230b820666353673a133db93/LICENSE
-    checked: 2026-12-20
+    url: https://github.com/harbor-framework/terminal-bench/blob/v4.1.0/LICENSE
+    checked: 2026-12-22
 
 - id: agent_bench_os
   title: AgentBench OS

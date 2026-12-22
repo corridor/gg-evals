@@ -54,3 +54,7 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ty.src]
+# Runs only where Harbor is installed. See the file.
+exclude = ["tests/fixtures/harbor/make_harbor_fixtures.py"]

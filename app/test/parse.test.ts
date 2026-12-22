@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseCatalog,
+  parseCheck,
   parseFind,
   parsePropose,
   parseResults,
@@ -336,6 +337,36 @@ describe('parseCatalog', () => {
     expect(() => parseCatalog([{ ...entry, published: [{ ...score, ...change }] }])).toThrow(
       /catalog\[0\]\.published\[0\]/,
     );
+  });
+
+  it('refuses a check of the wrong shape', () => {
+    const check = {
+      problems: [],
+      fits: 34,
+      cant_run: [{ task: 't', place: 35, why: 'needs 16 CPUs' }],
+      download_gb: [0.2, 0.9],
+      hours: 8,
+      emulated: null,
+    };
+    expect(parseCheck(check)).toMatchObject({ fits: 34, downloadGb: [0.2, 0.9], emulated: null });
+    expect(parseCheck({ ...check, fits: null }).fits).toBeNull();
+    for (const wrong of [
+      { fits: 1.5 },
+      { hours: null },
+      { download_gb: [-1] },
+      { download_gb: ['1'] },
+      { cant_run: [{ task: 't', why: 'x' }] },
+      { problems: [1] },
+      { emulated: 'slower' },
+    ])
+      expect(() => parseCheck({ ...check, ...wrong })).toThrow();
+  });
+
+  it('reads what to know before a run, which an older engine leaves out', () => {
+    const notice = { what: 'Mind the key.', why: 'It can be seen.' };
+    expect(parseCatalog([{ ...entry, before_run: notice }])[0]?.beforeRun).toEqual(notice);
+    expect(() => parseCatalog([{ ...entry, before_run: 'Mind the key.' }])).toThrow();
+    expect(parseCatalog([entry])[0]?.beforeRun).toBeNull();
   });
 
   it('refuses a published note past 300 characters, and more than 100 scores', () => {

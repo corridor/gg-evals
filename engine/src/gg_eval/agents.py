@@ -380,6 +380,18 @@ def claude_files(repo: Path) -> dict[str, bytes]:
     return {p.relative_to(repo).as_posix(): p.read_bytes() for p in claude_paths(repo)}
 
 
+def claude_config_files(repo: Path) -> dict[str, bytes]:
+    """The same files, placed as they would be in Claude Code's own config folder, where they apply to every project.
+
+    That folder holds one CLAUDE.md, so a repository with two has them joined.
+    """
+    files = claude_files(repo)
+    placed = {path.removeprefix(".claude/"): data for path, data in files.items() if path not in CLAUDE_FILES}
+    if memory := [files[name] for name in CLAUDE_FILES if name in files]:
+        placed["CLAUDE.md"] = b"\n\n".join(memory)
+    return placed
+
+
 def load_agents(repo: Path) -> list[Agent]:
     path = repo / AGENTS_FILE
     if not path.exists():
