@@ -37,7 +37,7 @@ Evals run exactly as published: only the agent changes. Anything that still diff
 
 The Run screen shows which model your agent, the grader and the customer use, and who pays for each. Three things can:
 
-- **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it. It grades unless you choose another model, and runs Claude Code agents.
+- **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it, without the settings in your home folder. It grades unless you choose another model, and runs Claude Code agents.
 - **An API key.** Set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment.
 - **This computer.** Models from Ollama, LM Studio, vLLM or llama.cpp are listed while it runs. gg-eval looks for them only on `127.0.0.1`.
 

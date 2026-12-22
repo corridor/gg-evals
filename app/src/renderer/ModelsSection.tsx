@@ -31,6 +31,8 @@ export interface ModelsProps {
   /** Empty for the engine's own choice. */
   grader: string;
   customer: string;
+  /** Whether the person chose the customer's model, and didn't just keep the published one. */
+  customerChosen: boolean;
   status: Status | null;
   onAgentOn: (on: AgentOn) => void;
   onGrader: (model: string) => void;
@@ -38,13 +40,18 @@ export interface ModelsProps {
 }
 
 export function modelRows(
-  o: Pick<ModelsProps, 'entry' | 'agent' | 'agentOn' | 'grader' | 'customer' | 'status'>,
+  o: Pick<
+    ModelsProps,
+    'entry' | 'agent' | 'agentOn' | 'grader' | 'customer' | 'customerChosen' | 'status'
+  >,
 ): ModelRows {
   return {
     agent: o.agent && agentRow(o.agent, o.agentOn, o.status),
     grader: hasGrader(o.entry) ? modelRow('grader', o.grader, o.status) : null,
     customer:
-      o.entry.publishedUserModel === null ? null : modelRow('customer', o.customer, o.status),
+      o.entry.publishedUserModel === null
+        ? null
+        : modelRow('customer', o.customer, o.status, o.customerChosen),
   };
 }
 
@@ -128,7 +135,8 @@ function Row({
           {row.pays && <span className="model-pays"> on {row.pays}</span>}
         </p>
         {row.problem && <p className="model-problem">{row.problem}</p>}
-        {!row.problem && note && <p className="model-note">{note}</p>}
+        {row.note && <p className="model-note">{row.note}</p>}
+        {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
       </div>
       {children}
     </div>

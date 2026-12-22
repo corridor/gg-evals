@@ -5,7 +5,10 @@ import http.client
 import json
 import os
 import re
+import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -40,52 +43,94 @@ class ModelError(Exception):
     pass
 
 
+AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
+"""What Inspect signs in to Anthropic with before the API key. Whose it is can't be told, so it counts as a plan's."""
+OTHER_KEYS = {"google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "grok": ("XAI_API_KEY",), "meta": ("MODEL_API_KEY",)}
+"""Where Inspect looks for a provider's key besides PROVIDER_API_KEY."""
+CLOUDS = ("azure", "bedrock", "vertex")
+"""As in anthropic/bedrock/MODEL: the cloud's own sign-in and address, and not the provider's."""
+OWN_ADDRESS = {
+    "anthropic": "anthropic.com",
+    "openai": "openai.com",
+    "google": "googleapis.com",
+    "openrouter": "openrouter.ai",
+    "together": "together.xyz",
+    "fireworks": "fireworks.ai",
+    "deepseek": "deepseek.com",
+    "mistral": "mistral.ai",
+    "groq": "groq.com",
+    "grok": "x.ai",
+    "perplexity": "perplexity.ai",
+    "cloudflare": "cloudflare.com",
+    "sambanova": "sambanova.ai",
+    "moonshot": "moonshot.ai",
+    "meta": "meta.ai",
+    "hf-inference-providers": "huggingface.co",
+}
+"""Where each provider's API is, below this name."""
+
+
 @dataclass(frozen=True)
 class KeyProvider:
     """A provider that is paid for with an API key."""
 
     name: str
     title: str
-    variables: tuple[str, ...]
-    """Any of these. The first is the one to name."""
+    variable: str
+    """The one that holds its key, to tell the user to set."""
+    others: tuple[str, ...] = ()
+    """What Inspect signs in with too."""
     models: tuple[str, ...] = ()
     """A few to suggest, read from the provider's own list of models on 2026-12-22."""
 
     @property
-    def is_set(self) -> bool:
-        return any(os.environ.get(variable, "").strip() for variable in self.variables)
+    def used(self) -> str | None:
+        """The variable that Inspect would sign in with, or None if none is set."""
+        names = (AUTH_TOKEN, self.variable) if self.name == "anthropic" else (self.variable, *self.others)
+        return next((name for name in names if os.environ.get(name, "").strip()), None)
 
 
 KEY_PROVIDERS = (
     KeyProvider(
         "openai",
         "OpenAI",
-        ("OPENAI_API_KEY",),
-        ("openai/gpt-6.2-sol", "openai/gpt-6.3-astra", "openai/gpt-6-luna"),
+        "OPENAI_API_KEY",
+        models=("openai/gpt-6.2-sol", "openai/gpt-6.3-astra", "openai/gpt-6-luna"),
     ),
     KeyProvider(
         "anthropic",
         "Anthropic",
-        ("ANTHROPIC_API_KEY",),
-        ("anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-6", "anthropic/claude-haiku-5-5"),
+        "ANTHROPIC_API_KEY",
+        models=("anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-6", "anthropic/claude-haiku-5-5"),
     ),
     KeyProvider(
-        "google", "Google", ("GOOGLE_API_KEY", "GEMINI_API_KEY"), ("google/gemini-4-neon", "google/gemini-4-carbon")
+        "google",
+        "Google",
+        "GOOGLE_API_KEY",
+        others=("GEMINI_API_KEY",),
+        models=("google/gemini-4-neon", "google/gemini-4-carbon"),
     ),
-    KeyProvider("openrouter", "OpenRouter", ("OPENROUTER_API_KEY",)),
-    KeyProvider("together", "Together AI", ("TOGETHER_API_KEY",)),
-    KeyProvider("fireworks", "Fireworks AI", ("FIREWORKS_API_KEY",)),
-    KeyProvider("deepseek", "DeepSeek", ("DEEPSEEK_API_KEY",)),
+    KeyProvider("openrouter", "OpenRouter", "OPENROUTER_API_KEY"),
+    KeyProvider("together", "Together AI", "TOGETHER_API_KEY"),
+    KeyProvider("fireworks", "Fireworks AI", "FIREWORKS_API_KEY"),
+    KeyProvider("deepseek", "DeepSeek", "DEEPSEEK_API_KEY"),
 )
 ALWAYS_SHOWN = ("openai", "anthropic", "google")
 
 
 def keys() -> list[dict]:
-    """The providers to offer, with whether each one's key is set, and never any part of it."""
+    """The providers to offer, with whether each one's key is set and who pays then, and never any part of it."""
     return [
-        {"provider": p.name, "title": p.title, "variable": p.variables[0], "set": p.is_set, "models": list(p.models)}
+        {
+            "provider": p.name,
+            "title": p.title,
+            "variable": p.used or p.variable,
+            "set": p.used is not None,
+            "payer": payer(f"{p.name}/any") if p.used else None,
+            "models": list(p.models),
+        }
         for p in KEY_PROVIDERS
-        if p.is_set or p.name in ALWAYS_SHOWN
+        if p.used or p.name in ALWAYS_SHOWN
     ]
 
 
@@ -161,8 +206,12 @@ def _is_name(value: object) -> bool:
 
 def _get(port: int, path: str) -> object:
     """What a server on this computer says, or None. Straight to it: no proxy, and nowhere that it redirects to."""
-    connection = http.client.HTTPConnection(HERE, port, timeout=LOOK_TIMEOUT_S)
+    connection, out_of_time = http.client.HTTPConnection(HERE, port, timeout=LOOK_TIMEOUT_S), None
     try:
+        connection.connect()
+        # A socket's own time limit starts again with each piece that comes.
+        out_of_time = threading.Timer(LOOK_TIMEOUT_S, _hang_up, [connection.sock])
+        out_of_time.start()
         connection.request("GET", path, headers={"Accept": "application/json"})
         response = connection.getresponse()
         data = response.read(MOST_BYTES + 1)
@@ -170,7 +219,14 @@ def _get(port: int, path: str) -> object:
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         return None
     finally:
+        if out_of_time:
+            out_of_time.cancel()
         connection.close()
+
+
+def _hang_up(connected: socket.socket) -> None:
+    with suppress(OSError):
+        connected.shutdown(socket.SHUT_RDWR)
 
 
 def _is_here(url: str) -> bool:
@@ -187,7 +243,7 @@ def payer(name: str) -> Payer:
     if own := claude_codex.own_model(name):
         return claude_codex.billing(own[0]) or "plan"
     provider, _, model = name.partition("/")
-    if provider == "anthropic" and anthropic_on_a_plan():
+    if _on_a_plans_token(provider, model):
         return "plan"
     if provider == "ollama":
         if _ollama_elsewhere() or _is_cloud(model):
@@ -202,14 +258,46 @@ def payer(name: str) -> Payer:
     if provider in ("openai-api", "openai-api-completions"):
         service = model.partition("/")[0].upper().replace("-", "_")
         return "local" if _is_here(os.environ.get(f"{service}_BASE_URL", "")) else "api_key"
-    return "api_key"
+    return "api_key" if at_its_own_address(provider, model) else "elsewhere"
 
 
-def anthropic_on_a_plan() -> bool:
-    """Whether what Inspect signs in to Anthropic with can be a Claude plan's token. It takes ANTHROPIC_AUTH_TOKEN
-    before the API key, and whose that is can't be told."""
-    key = os.environ.get(claude_codex.API_KEY, "").strip()
-    return bool(os.environ.get("ANTHROPIC_AUTH_TOKEN")) or key.startswith(claude_codex.PLAN_TOKEN)
+def _on_a_plans_token(provider: str, model: str) -> bool:
+    """Whether a model would be asked with the token of a Claude plan, wherever that was put, or could be."""
+    first = model.partition("/")[0]
+    if provider in OWN_ADDRESS and first in CLOUDS and first != model:
+        return False
+    if provider == "anthropic" and os.environ.get(AUTH_TOKEN, "").strip():
+        return True
+    # What the providers' own libraries add to every question.
+    for line in os.environ.get(f"{_variable(provider)}_CUSTOM_HEADERS", "").splitlines():
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "authorization" or claude_codex.PLAN_TOKEN in value:
+            return True
+    named = _variable(first if provider in ("openai-api", "openai-api-completions") else provider)
+    keys = (f"{named}_API_KEY", *OTHER_KEYS.get(provider, ()))
+    return any(claude_codex.PLAN_TOKEN in os.environ.get(name, "") for name in keys)
+
+
+def _variable(name: str) -> str:
+    return name.upper().replace("-", "_")
+
+
+def at_its_own_address(provider: str, model: str) -> bool:
+    """Whether a provider's API is asked, and not another server in its place."""
+    first = model.partition("/")[0]
+    if provider not in OWN_ADDRESS or (first in CLOUDS and first != model):
+        return True
+    variables = ("XAI_BASE_URL", "GROK_BASE_URL") if provider == "grok" else (f"{_variable(provider)}_BASE_URL",)
+    # The last is for every provider without its own.
+    urls = (os.environ.get(name, "") for name in (*variables, "INSPECT_EVAL_MODEL_BASE_URL"))
+    url = next(filter(None, urls), "")
+    if not url:
+        return True
+    try:
+        host = urlsplit(url if "//" in url else f"//{url}").hostname or ""
+    except ValueError:
+        return False
+    return f".{host}".endswith(f".{OWN_ADDRESS[provider]}")
 
 
 def prepare(name: str) -> None:

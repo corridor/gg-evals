@@ -196,6 +196,7 @@ def test_the_sign_in_token_is_left_out_of_all_that_is_kept(clis, monkeypatch):
 def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch, tmp_path, in_home):
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ZDOTDIR"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(claude_codex, "PLATFORM", "darwin")
     # Where the agent's own folder is, as it is on Windows or not.
     home, temp = tmp_path / "home", tmp_path / "home" / "temp" if in_home else tmp_path / "temp"
     home.mkdir()
@@ -226,6 +227,16 @@ def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, mo
     assert sandbox["filesystem"]["allowRead"] == ["~/.claude/shell-snapshots"]
     denied = [{"name": name, "mode": "deny"} for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")]
     assert sandbox["credentials"] == {"envVars": denied}
+
+
+def test_claude_codes_agent_cant_read_the_environment_of_other_programs(clis, monkeypatch):
+    # Which has every key that the user's programs were given.
+    for platform, kept in (("linux", True), ("darwin", False)):
+        monkeypatch.setattr(claude_codex, "PLATFORM", platform)
+        asked(tools=True)
+        settings = settings_of(clis.runs[-1])
+        assert ("/proc" in settings["sandbox"]["filesystem"]["denyRead"]) is kept
+        assert ("Read(//proc/**)" in settings["permissions"]["deny"]) is kept
 
 
 def test_claude_codes_agent_is_kept_from_credentials_kept_elsewhere(clis, monkeypatch, tmp_path):
@@ -804,7 +815,7 @@ def test_a_version_that_cant_say_if_it_is_signed_in_isnt_asked(clis, monkeypatch
     monkeypatch.setattr(clis, "told", old)
     seen = {"found": True, "version": "1.2.3 (Claude Code)", "signed_in": None, "billing": None}
     assert claude_codex.look()["claude"] == seen
-    assert ["auth", "status"] not in asked_for
+    assert ["auth", "status"] not in [args[-2:] for args in asked_for]
 
 
 @pytest.mark.parametrize(
@@ -825,7 +836,7 @@ def test_help_that_only_repeats_the_question_isnt_taken_for_an_answer(clis, monk
 
     monkeypatch.setattr(clis, "told", old)
     assert claude_codex.look()["claude"]["signed_in"] is None
-    assert ["auth", "status"] not in asked_for
+    assert ["auth", "status"] not in [args[-2:] for args in asked_for]
 
 
 def test_codex_is_signed_out_only_when_it_says_just_that(clis, monkeypatch):
@@ -833,7 +844,9 @@ def test_codex_is_signed_out_only_when_it_says_just_that(clis, monkeypatch):
     told = clis.told
     said = "Error checking login status: config.toml: profile 'not logged in' is unknown\n"
     monkeypatch.setattr(
-        clis, "told", lambda seen: {"stderr": said, "code": 1} if seen["args"] == ["login", "status"] else told(seen)
+        clis,
+        "told",
+        lambda seen: {"stderr": said, "code": 1} if seen["args"][-2:] == ["login", "status"] else told(seen),
     )
     assert claude_codex.look()["codex"]["signed_in"] is None
 
@@ -843,7 +856,7 @@ def test_a_sign_in_that_cant_be_told_doesnt_stop_a_run(clis, monkeypatch, tmp_pa
     clis.found = ["claude", "codex"]
     told = clis.told
     status = (["auth", "status"], ["login", "status"])
-    monkeypatch.setattr(clis, "told", lambda seen: said if seen["args"] in status else told(seen))
+    monkeypatch.setattr(clis, "told", lambda seen: said if seen["args"][-2:] in status else told(seen))
     seen = claude_codex.look()
     assert seen["claude"]["signed_in"] is None
     # For Codex, ending well is the answer.

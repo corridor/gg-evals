@@ -125,7 +125,15 @@ export function Composer(props: ComposerProps) {
     status !== null &&
     guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
 
-  const models = { agent, agentOn, grader, customer, status: status?.ok ? status.value : null };
+  const customerChosen = entry !== null && draft.customers[entry.id] !== undefined;
+  const models = {
+    agent,
+    agentOn,
+    grader,
+    customer,
+    customerChosen,
+    status: status?.ok ? status.value : null,
+  };
   const rows = entry && modelRows({ entry, ...models });
 
   let waiting: string | null = null;

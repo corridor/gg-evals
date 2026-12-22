@@ -19,6 +19,7 @@ const key = (provider: string, title: string, variable: string, set: boolean) =>
   title,
   variable,
   set,
+  payer: set ? ('api_key' as const) : null,
   models: [`${provider}/one`, `${provider}/two`],
 });
 const status = (more: Partial<Status> = {}, openai = false): Status => ({
@@ -45,6 +46,7 @@ describe('modelRow', () => {
       name: 'claude-sonnet-5-5',
       pays: 'your Claude plan',
       problem: null,
+      note: null,
     });
     const codex = status({ clis: { claude: { ...IN, signedIn: false }, codex: IN } });
     expect(modelRow('grader', '', codex).pays).toBe('your ChatGPT plan');
@@ -54,6 +56,7 @@ describe('modelRow', () => {
       name: 'Claude Code or Codex',
       pays: null,
       problem: null,
+      note: null,
     });
   });
 
@@ -69,20 +72,55 @@ describe('modelRow', () => {
       name: 'gpt-4.1-2025-04-14',
       pays: 'your OpenAI API key',
       problem: null,
+      note: null,
     });
-    expect(modelRow('grader', PUBLISHED, status()).problem).toBe("OPENAI_API_KEY isn't set.");
     // One that gg-eval doesn't know is the engine's to check.
     expect(modelRow('grader', 'mistral/large', status())).toEqual({
       name: 'large',
       pays: 'your API key for mistral',
       problem: null,
+      note: null,
     });
     expect(modelRow('grader', 'openai-api/acme/m', status()).pays).toBe('your API key for acme');
   });
 
+  it("holds back only a model that wasn't chosen when a key looks missing", () => {
+    const said = "OPENAI_API_KEY isn't set.";
+    const row = (name: string, chosen?: boolean) => modelRow('customer', name, status(), chosen);
+    expect([row(PUBLISHED, false).problem, row(PUBLISHED, false).note]).toEqual([said, null]);
+    // There are other ways to sign in, which the engine knows.
+    expect([row(PUBLISHED).problem, row(PUBLISHED).note]).toEqual([null, said]);
+    const azure = row('openai/azure/gpt-6.2-sol');
+    expect([azure.pays, azure.problem, azure.note]).toEqual([
+      'your account with azure',
+      null,
+      null,
+    ]);
+  });
+
+  it('says who pays by what is used, and not by what the provider is', () => {
+    const [openai, anthropic] = status({}, true).keys;
+    if (!openai || !anthropic) throw new Error('two expected');
+    const token = {
+      ...anthropic,
+      set: true,
+      variable: 'ANTHROPIC_AUTH_TOKEN',
+      payer: 'plan' as const,
+    };
+    const other = { ...openai, payer: 'elsewhere' as const };
+    const pays = (name: string) => modelRow('grader', name, status({ keys: [other, token] })).pays;
+    expect(pays('anthropic/claude-sonnet-5-6')).toBe(
+      "ANTHROPIC_AUTH_TOKEN, which can be a Claude plan's",
+    );
+    expect(pays(PUBLISHED)).toBe("a server other than OpenAI's own");
+    const groups = modelGroups('grader', PUBLISHED, status({ keys: [other, token] }));
+    const choice = groups.flatMap((g) => g.choices).find((c) => c.value === 'anthropic/one');
+    expect(choice?.about).toMatch(/^on ANTHROPIC_AUTH_TOKEN/);
+  });
+
   it('knows a model on this computer from one on another', () => {
     const here = status({ local: [OLLAMA] });
-    const free = { pays: 'this computer, at no cost', problem: null };
+    const free = { pays: 'this computer, at no cost', problem: null, note: null };
     expect(modelRow('grader', 'ollama/qwen4:8b', here)).toEqual({ name: 'qwen4:8b', ...free });
     expect(modelRow('grader', 'ollama/gemma4', here)).toEqual({ name: 'gemma4', ...free });
     expect(modelRow('grader', 'ollama/llama9', here).problem).toMatch(/doesn't have llama9/);
@@ -111,12 +149,14 @@ describe('agentRow', () => {
       name: 'claude-sonnet-5-5',
       pays: 'your Claude plan',
       problem: null,
+      note: null,
     });
     const on = (s: Status) => agentRow(claude, 'api-key', s);
     expect(on(status())).toEqual({
       name: 'claude-sonnet-5-5',
       pays: 'your Anthropic API key',
       problem: "ANTHROPIC_API_KEY isn't set.",
+      note: null,
     });
     // Which needs no sign-in, but does need Claude Code.
     const signedOut = { claude: { ...IN, signedIn: false }, codex: ABSENT };
@@ -213,10 +253,11 @@ describe('paidWords', () => {
 describe('the Models section', () => {
   let ModelsSection: typeof import('../src/renderer/ModelsSection').ModelsSection;
   let ModelChoices: typeof import('../src/renderer/ModelPicker').ModelChoices;
+  let firstToFocus: typeof import('../src/renderer/ModelPicker').firstToFocus;
   beforeAll(async () => {
     (globalThis as { window?: unknown }).window = { ggEval: {} };
     ({ ModelsSection } = await import('../src/renderer/ModelsSection'));
-    ({ ModelChoices } = await import('../src/renderer/ModelPicker'));
+    ({ ModelChoices, firstToFocus } = await import('../src/renderer/ModelPicker'));
   });
   const section = (entry: Partial<CatalogEntry>, agent: { type: string; model: string | null }) =>
     renderToStaticMarkup(
@@ -226,6 +267,7 @@ describe('the Models section', () => {
         agentOn: agent.type === 'claude-code' ? 'sign-in' : null,
         grader: '',
         customer: PUBLISHED,
+        customerChosen: false,
         status: status(),
         onAgentOn: () => {},
         onGrader: () => {},
@@ -246,6 +288,16 @@ describe('the Models section', () => {
     const change = 'Change the agent';
     expect(section({}, { type: 'claude-code', model: 'm' })).toContain(change);
     expect(section({}, { type: 'langgraph', model: null })).not.toContain(change);
+  });
+
+  it('opens at the model that is chosen, or else the first that can be', () => {
+    const list = (...there: string[]) => ({
+      querySelector: (what: string) => (there.includes(what) ? what : null),
+    });
+    const [chosen, open] = ['[aria-pressed="true"]', '[aria-pressed][aria-disabled="false"]'];
+    expect(firstToFocus(list(open, chosen, 'input') as never)).toBe(chosen);
+    expect(firstToFocus(list(open, 'input') as never)).toBe(open);
+    expect(firstToFocus(list('input') as never)).toBe('input');
   });
 
   it("keeps what can't be used where it can be read, and picks nothing with it", () => {

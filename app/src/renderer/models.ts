@@ -6,6 +6,7 @@ import {
   customerModelProblem,
   DEFAULT_GRADERS,
   graderModelProblem,
+  type KeyProvider,
   type Payer,
   type Status,
 } from '../shared/api';
@@ -19,7 +20,10 @@ export interface ModelRow {
   name: string;
   /** Said after "on": "your Claude plan". */
   pays: string | null;
+  /** Why it can't be used, which holds the run back. */
   problem: string | null;
+  /** What may be in the way, which only the engine can tell. */
+  note: string | null;
 }
 
 export interface ModelChoice {
@@ -41,6 +45,8 @@ export interface ModelGroup {
 const PLANS: Record<CliName, string> = { claude: 'your Claude plan', codex: 'your ChatGPT plan' };
 // Inspect's providers that load a model here, unless a variable of theirs names a server.
 const RUNS_HERE = ['vllm', 'sglang', 'llama-cpp-python', 'hf'];
+/** As in openai/azure/MODEL, which is on an account at that cloud. */
+const CLOUDS = ['azure', 'bedrock', 'vertex'];
 const HERE = 'this computer, at no cost';
 const CLIS_CANT_TALK =
   "It can't play a customer, who needs a system prompt and a conversation of many turns.";
@@ -65,26 +71,35 @@ const shortName = (name: string): string => modelOf(name).replace(/^local-\d+\//
 
 const isLocalName = (name: string): boolean => /^(ollama|openai-api\/local-\d+)\//.test(name);
 
+/** Who pays with a provider's key, or with what is set in its place. */
+function keyPays(key: KeyProvider): string {
+  if (key.payer === 'plan') return `${key.variable}, which can be a Claude plan's`;
+  if (key.payer === 'elsewhere') return `a server other than ${key.title}'s own`;
+  return `your ${key.title} API key`;
+}
+
 /** A named model as its row says it. Without a status, only its name is known. */
 function named(name: string, status: Status | null): ModelRow {
-  const row = { name: shortName(name), pays: null, problem: null };
+  const row = { ...EMPTY, name: shortName(name) };
   if (status === null) return row;
   const cli = cliOf(name);
   if (cli !== null) return { ...row, pays: cliPays(cli, status), problem: cliProblem(cli, status) };
   if (isLocalName(name)) return { ...row, ...local(name, status) };
-  const [prefix = '', service = ''] = name.split('/');
+  const [prefix = '', service = '', deeper] = name.split('/');
+  if (deeper !== undefined && CLOUDS.includes(service))
+    return { ...row, pays: `your account with ${service}` };
   if (RUNS_HERE.includes(prefix)) return { ...row, pays: 'this computer or a server of your own' };
   const provider = status.keys.find((k) => k.provider === prefix);
   if (provider === undefined) {
     const paid = prefix.startsWith('openai-api') ? service : prefix;
     return { ...row, pays: `your API key for ${paid}` };
   }
-  return {
-    ...row,
-    pays: `your ${provider.title} API key`,
-    problem: provider.set ? null : `${provider.variable} isn't set.`,
-  };
+  // It can be signed in to another way, such as with Google Cloud's own sign-in.
+  const note = provider.set ? null : `${provider.variable} isn't set.`;
+  return { ...row, pays: keyPays(provider), note };
 }
+
+const EMPTY = { pays: null, problem: null, note: null };
 
 function local(name: string, status: Status): Pick<ModelRow, 'pays' | 'problem'> {
   const server = status.local.find((s) =>
@@ -112,21 +127,26 @@ export function defaultGrader(status: Status | null): string | null {
   return first === undefined ? null : DEFAULT_GRADERS[first];
 }
 
-/** The model that a role has, with an empty name for the engine's own choice of grader. */
-export function modelRow(role: Role, name: string, status: Status | null): ModelRow {
-  const chosen = name.trim();
-  if (role === 'grader' && chosen === '') {
+/**
+ * The model that a role has, with an empty name for the engine's own choice of grader. One that the person didn't choose
+ * is held back when its key isn't set, and one that they did is the engine's to judge.
+ */
+export function modelRow(role: Role, name: string, status: Status | null, chosen = true): ModelRow {
+  const model = name.trim();
+  if (role === 'grader' && model === '') {
     const picked = defaultGrader(status);
     if (picked !== null) return named(picked, status);
     return {
+      ...EMPTY,
       name: 'Claude Code or Codex',
       pays: status === null ? null : 'your own plan',
       problem: status === null ? null : 'Neither can be used yet. Set one up, or choose a model.',
     };
   }
-  const wrong = role === 'grader' ? graderModelProblem(chosen) : customerModelProblem(chosen);
-  if (wrong !== null) return { name: chosen || 'No model yet', pays: null, problem: wrong };
-  return named(chosen, status);
+  const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
+  if (wrong !== null) return { ...EMPTY, name: model || 'No model yet', problem: wrong };
+  const row = named(model, status);
+  return chosen ? row : { ...row, problem: row.problem ?? row.note, note: null };
 }
 
 /** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
@@ -135,17 +155,22 @@ export function agentRow(
   on: AgentOn | null,
   status: Status | null,
 ): ModelRow {
-  if (agent.type !== 'claude-code')
-    return { name: 'Chosen in its own code', pays: null, problem: null };
+  if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
   const name = agent.model ?? 'Claude Code';
-  if (status === null) return { name, pays: null, problem: null };
+  if (status === null) return { ...EMPTY, name };
   if (on === 'api-key')
     return {
+      ...EMPTY,
       name,
       pays: 'your Anthropic API key',
       problem: status.clis.claude.found ? status.agentKeyProblem : "Claude Code isn't installed.",
     };
-  return { name, pays: cliPays('claude', status), problem: cliProblem('claude', status) };
+  return {
+    ...EMPTY,
+    name,
+    pays: cliPays('claude', status),
+    problem: cliProblem('claude', status),
+  };
 }
 
 /** What a Claude Code agent can run on, for its picker. */
@@ -198,9 +223,7 @@ export function modelGroups(role: Role, published: string | null, status: Status
 
   const models = status.keys.flatMap((k) =>
     k.set
-      ? k.models
-          .filter((m) => m !== published)
-          .map((m) => choice(m, `on your ${k.title} API key`, null))
+      ? k.models.filter((m) => m !== published).map((m) => choice(m, `on ${keyPays(k)}`, null))
       : // One row for a provider without a key, as any of its models would say the same.
         published?.startsWith(`${k.provider}/`)
         ? []
@@ -220,7 +243,7 @@ export function modelGroups(role: Role, published: string | null, status: Status
       choice(
         published,
         `in the published results, on ${first.pays ?? 'your API key'}`,
-        first.problem,
+        first.problem ?? first.note,
       ),
     );
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { statusLooks } from '../src/renderer/status-look';
+import { lookOnReturn, statusLooks } from '../src/renderer/status-look';
 import type { Outcome, Status } from '../src/shared/api';
 
 const answer = (version: string): Outcome<Status> => {
@@ -15,6 +15,20 @@ const answer = (version: string): Outcome<Status> => {
     },
   };
 };
+
+describe('lookOnReturn', () => {
+  it('looks each time the window is come back to, until it is stopped', () => {
+    const window = new EventTarget();
+    const look = vi.fn();
+    const stop = lookOnReturn(window, look);
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+    expect(look).toHaveBeenCalledTimes(2);
+    stop();
+    window.dispatchEvent(new Event('focus'));
+    expect(look).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('statusLooks', () => {
   const held = () => {

@@ -82,7 +82,12 @@ def status(
         said = signed_in[seen["signed_in"]] + (" with an API key" if seen["billing"] == "api_key" else "")
         typer.echo(f"{title}: {', '.join(filter(None, (seen['version'], said)))}")
     for key in models.keys():
-        typer.echo(f"{key['title']}: {key['variable']} is {'set' if key['set'] else 'not set'}")
+        said = f"{key['variable']} is {'set' if key['set'] else 'not set'}"
+        said += {
+            "plan": ", which can be a Claude plan's",
+            "elsewhere": f", for another address than {key['title']}'s own",
+        }.get(key["payer"], "")
+        typer.echo(f"{key['title']}: {said}")
     servers = models.local_servers()
     for server in servers:
         typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")

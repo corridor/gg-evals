@@ -32,7 +32,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
-import { statusLooks } from './status-look';
+import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 import { useWindowBridge } from './window-bridge';
@@ -155,20 +155,8 @@ export function App() {
     wasReady.current = ready;
   }, [ready]);
   const lost = clisLost && status ? lostText(status) : null;
-  // Coming back to the window, from a terminal perhaps, is when the person may have signed out.
-  // And, once that is so, whether they are back in.
-  const lookAgain = useRef<boolean | null>(ready);
-  lookAgain.current = ready || clisLost;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
-  useEffect(() => {
-    const back = () => {
-      if (lookAgain.current === true) void checkStatus(true);
-    };
-    window.addEventListener('focus', back);
-    return () => {
-      window.removeEventListener('focus', back);
-    };
-  }, []);
+  useEffect(() => lookOnReturn(window, () => void checkStatus(true)), []);
 
   const find = useCallback((folder: string) => {
     setFinding(true);

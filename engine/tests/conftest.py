@@ -25,6 +25,8 @@ class FakeClis:
         self.signed_in: dict[str, bool] = {"claude": True, "codex": True}
         self.by_key: set[str] = set()
         """Those signed in with an API key, not a plan."""
+        self.by_settings: set[str] = set()
+        """Those whose user's settings have an API key, which a run doesn't read, over the sign-in it does use."""
         self.answer = lambda spec: "A"
         # Claude Code's lines before its result, as stream-json gives them: its messages and tool calls.
         self.steps = lambda spec: []
@@ -51,17 +53,22 @@ class FakeClis:
         name, args = seen["cli"], seen["args"]
         if args == ["--version"]:
             return {"out": f"1.2.3 ({TITLES[name]})\n"}
+        as_in_a_run = args[:2] in (["--setting-sources", "project"], ["-c", "cli_auth_credentials_store=file"])
+        if as_in_a_run and args[2] in ("auth", "login"):
+            args = args[2:]
+        by_key = name in self.by_key or (name in self.by_settings and not as_in_a_run)
         if args[-1] == "--help":
             return {"out": f"Usage: {name} {' '.join(args[:-1])} [options]\n"}
         if args == ["auth", "status"]:
-            method = "api_key" if name in self.by_key else "claude.ai"
+            method = "claude.ai" if "CLAUDE_CODE_OAUTH_TOKEN" not in seen["env"] else "oauth_token"
+            method = "api_key" if by_key else method
             said = {"loggedIn": self.signed_in[name], "authMethod": method, "email": "jane@example.com"}
             return {"out": json.dumps(said, indent=2), "code": 0 if self.signed_in[name] else 1}
         if args == ["login", "status"]:
             if not self.signed_in[name]:
                 return {"stderr": "Not logged in\n", "code": 1}
-            by_key = "API key configured - sk-ma***e-up\nAuthentication is checked when you send a request.\n"
-            return {"stderr": by_key if name in self.by_key else "Logged in using ChatGPT\n"}
+            key = "API key configured - sk-ma***e-up\nAuthentication is checked when you send a request.\n"
+            return {"stderr": key if by_key else "Logged in using ChatGPT\n"}
         spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
         self.runs.append(spec)
         answer = self.answer(spec)
@@ -127,12 +134,36 @@ def _codex(answer: str) -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def own_environment():
-    """What a command takes from a .env is gone after its test."""
+    """What a command takes from a .env, or sets for a model, is gone after its test."""
     kept = dict(os.environ)
     yield
     for name in set(os.environ) - set(kept):
         del os.environ[name]
     os.environ.update(kept)
+
+
+@pytest.fixture(autouse=True)
+def nowhere_else(monkeypatch):
+    """No test may ask another computer for anything, such as a provider that a model's name leads to."""
+    look_up, connect = socket.getaddrinfo, socket.socket.connect
+    here: set[object] = {"localhost", "127.0.0.1", "::1", None, ""}
+    # A public file that Inspect counts tokens with, which it gets once on each computer.
+    tokens = "openaipublic.blob.core.windows.net"
+
+    def only_here(host, *args, **kwargs):
+        host = host.decode() if isinstance(host, bytes) else host
+        # Not an OSError, which Inspect would try again after.
+        assert host in here or host == tokens, f"a test asked for {host}"
+        found = look_up(host, *args, **kwargs)
+        here.update(place[4][0] for place in found)
+        return found
+
+    def connect_here(self, address):
+        assert not isinstance(address, tuple) or address[0] in here, f"a test connected to {address}"
+        return connect(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", only_here)
+    monkeypatch.setattr(socket.socket, "connect", connect_here)
 
 
 @pytest.fixture(autouse=True)

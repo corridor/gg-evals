@@ -21,6 +21,7 @@
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
+// FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
@@ -920,11 +921,13 @@ const OLLAMA = {
 };
 
 function keys() {
-  const key = (provider, title, variable, set, models) => ({
+  const token = env.FAKE_ANTHROPIC_TOKEN === '1';
+  const key = (provider, title, variable, set, models, payer = 'api_key') => ({
     provider,
     title,
     variable,
     set,
+    payer: set ? payer : null,
     models: models.map((m) => `${provider}/${m}`),
   });
   return [
@@ -933,11 +936,14 @@ function keys() {
       'gpt-6.2-sol',
       'gpt-6-luna',
     ]),
-    key('anthropic', 'Anthropic', 'ANTHROPIC_API_KEY', env.FAKE_ANTHROPIC_KEY === '1', [
-      'claude-opus-5-6',
-      'claude-sonnet-5-6',
-      'claude-haiku-5-5',
-    ]),
+    key(
+      'anthropic',
+      'Anthropic',
+      token ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY',
+      token || env.FAKE_ANTHROPIC_KEY === '1',
+      ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
+      token ? 'plan' : 'api_key',
+    ),
     key('google', 'Google', 'GOOGLE_API_KEY', false, ['gemini-4-carbon', 'gemini-4-neon']),
   ];
 }

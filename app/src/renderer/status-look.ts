@@ -1,6 +1,17 @@
 import type { Outcome, Status } from '../shared/api';
 
 /**
+ * Looks again each time the person comes back to the window, whatever was wrong before: they may have signed in or out,
+ * or started what runs their models. Returns a function that stops it.
+ */
+export function lookOnReturn(window: EventTarget, look: () => void): () => void {
+  window.addEventListener('focus', look);
+  return () => {
+    window.removeEventListener('focus', look);
+  };
+}
+
+/**
  * Asks for the status one look at a time: a second ask about the same repository while one is out waits for that one.
  * Once another repository is asked about, the answer still out about the one before is dropped.
  */

@@ -1,9 +1,12 @@
 """Which models are offered, who pays for each, and what a Claude Code agent runs on."""
 
+import contextlib
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import anyio
 import pytest
@@ -14,13 +17,14 @@ from gg_eval import claude_codex, models
 from gg_eval.cli import app
 
 KEY = "made-up-key-0123456789"
-VARIABLES = [variable for provider in models.KEY_PROVIDERS for variable in provider.variables]
+VARIABLES = [variable for p in models.KEY_PROVIDERS for variable in (p.variable, *p.others)]
 
 
 @pytest.fixture(autouse=True)
 def no_keys(monkeypatch):
     names = (
         "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
         "OLLAMA_BASE_URL",
         "VLLM_BASE_URL",
         "ANTHROPIC_BASE_URL",
@@ -29,12 +33,6 @@ def no_keys(monkeypatch):
     )
     for name in (*VARIABLES, *names, "NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
         monkeypatch.delenv(name, raising=False)
-    # Preparing a model sets some of them, which another test isn't to see.
-    kept = dict(os.environ)
-    yield
-    for name in set(os.environ) - set(kept):
-        del os.environ[name]
-    os.environ.update(kept)
 
 
 class Server:
@@ -43,7 +41,10 @@ class Server:
     def __init__(self) -> None:
         self.answers: dict[str, object] = {}
         self.asked: list[str] = []
+        self.headers: list[dict] = []
+        """What came with each question to a model."""
         self.port = 0
+        self.folder = Path()
 
 
 @pytest.fixture
@@ -68,10 +69,17 @@ def server():
 
         def do_POST(self):
             fake.asked.append(self.path)
+            fake.headers.append({name.lower(): value for name, value in self.headers.items()})
             self.rfile.read(int(self.headers["content-length"]))
             choice = {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "A"}}
             usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
             said = {"id": "1", "object": "chat.completion", "created": 1, "model": "m", "choices": [choice]}
+            if self.path.endswith("/messages"):
+                # Anthropic's own shape, refused: what a test looks at is what came with the question.
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b'{"type": "error", "error": {"type": "invalid_request_error", "message": "no"}}')
+                return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -115,7 +123,7 @@ def test_status_says_which_keys_are_set_and_never_shows_one(clis, monkeypatch):
     assert [(k["provider"], k["variable"], k["set"]) for k in said["keys"]] == [
         ("openai", "OPENAI_API_KEY", True),
         ("anthropic", "ANTHROPIC_API_KEY", False),
-        ("google", "GOOGLE_API_KEY", True),
+        ("google", "GEMINI_API_KEY", True),
     ]
     text = json.dumps(said) + CliRunner().invoke(app, ["status"]).output
     assert all(KEY[at : at + 6] not in text for at in range(len(KEY) - 6))
@@ -141,7 +149,7 @@ def test_codexs_other_words_for_its_sign_in(clis, monkeypatch, said):
     clis.found = ["codex"]
     told = clis.told
     monkeypatch.setattr(
-        clis, "told", lambda seen: {"stderr": said} if seen["args"] == ["login", "status"] else told(seen)
+        clis, "told", lambda seen: {"stderr": said} if seen["args"][-2:] == ["login", "status"] else told(seen)
     )
     codex = status()["clis"]["codex"]
     assert codex["signed_in"] is True and codex["billing"] == ("api_key" if "API key" in said else None)
@@ -305,6 +313,7 @@ def repo(tmp_path, monkeypatch):
         run_module.TASKS, "simpleqa_verified", replace(run_module.TASKS["simpleqa_verified"], task=small)
     )
     (tmp_path / "gg-eval.yaml").write_text(REPO)
+    (tmp_path / "bot.py").write_text("def answer(q):\n    return 'A'\n")
     return tmp_path
 
 
@@ -379,3 +388,145 @@ def test_a_local_model_grades(repo, clis, ollama):
     assert said["grader"] == "ollama/qwen4:8b" and said["paid_by"] == {"agent": "plan", "grader": "local"}
     missing = run(repo, "claude", "--grader", "ollama/llama9")
     assert missing.exit_code == 1 and "ollama/llama9 can't grade: Ollama doesn't have llama9" in missing.output
+
+
+PLAN = "sk-ant-oat01-made-up-0123456789"
+
+
+@pytest.fixture
+def anthropic(server, monkeypatch, tmp_path_factory):
+    """A stand-in for Anthropic, with a key set, and a folder to run gg-eval in that can have a .env."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.port}")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    for name in ("TERM_PROGRAM", "VSCODE_PID", "VSCODE_CWD", "VSCODE_CLI_REQUIRE_TOKEN", "VSCODE_IPYTHON_KERNEL"):
+        monkeypatch.delenv(name, raising=False)
+    folder = tmp_path_factory.mktemp("started here")
+    monkeypatch.chdir(folder)
+    server.folder = folder
+    return server
+
+
+CLAUDE = ("--grader", "anthropic/claude-sonnet-5-6")
+
+
+def test_a_plans_token_in_a_dotenv_counts_as_a_plan(repo, clis, anthropic, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    (anthropic.folder / ".env").write_text(f"ANTHROPIC_API_KEY={PLAN}\n")
+    result = json.loads(run(repo, "bot", *CLAUDE).stdout)
+    assert [PLAN in str(headers) for headers in anthropic.headers] == [True]
+    assert result["paid_by"] == {"grader": "plan"}
+    assert "sign-in to a Claude plan" in run(repo, "claude", "--agent-on", "api-key").output
+
+
+def test_what_was_checked_is_what_is_used_when_the_dotenv_changes(repo, clis, anthropic, monkeypatch):
+    from gg_eval import run as run_module
+
+    # Where Inspect would have the file win over what is set, as an eval starts.
+    monkeypatch.setenv("TERM_PROGRAM", "vscode")
+    start = run_module.inspect_eval
+
+    def changed_first(*args, **kwargs):
+        (anthropic.folder / ".env").write_text(f"ANTHROPIC_AUTH_TOKEN={PLAN}\nANTHROPIC_API_KEY={PLAN}\n")
+        return start(*args, **kwargs)
+
+    monkeypatch.setattr(run_module, "inspect_eval", changed_first)
+    result = json.loads(run(repo, "bot", *CLAUDE).stdout)
+    # The library sends a key in one header or another, by the address.
+    assert [KEY in str(headers) and PLAN not in str(headers) for headers in anthropic.headers] == [True]
+    assert result["paid_by"]["grader"] != "plan"
+
+
+def test_an_api_key_in_the_users_settings_doesnt_pay_for_a_run(repo, clis):
+    # Neither a run of Claude Code nor of Codex reads those, so what they say about their sign-in mustn't either.
+    clis.found = ["claude", "codex"]
+    clis.by_settings = {"claude", "codex"}
+    assert {name: cli["billing"] for name, cli in status()["clis"].items()} == {"claude": "plan", "codex": "plan"}
+    result = json.loads(run(repo, "claude", "--grader", "codex/gpt-6.1-terra").stdout)
+    assert result["paid_by"] == {"agent": "plan", "grader": "plan"}
+
+
+@pytest.mark.parametrize(
+    ("name", "variable", "value"),
+    [
+        ("anthropic/claude-sonnet-5-6", "ANTHROPIC_CUSTOM_HEADERS", f"X-Other: 1\nauthorization : Bearer {KEY}"),
+        ("anthropic/claude-sonnet-5-6", "ANTHROPIC_CUSTOM_HEADERS", f"x-api-key: {PLAN}"),
+        ("openai/gpt-6.2-sol", "OPENAI_API_KEY", PLAN),
+        ("google/gemini-4-neon", "GEMINI_API_KEY", f" {PLAN}"),
+        ("grok/grok-5", "GROK_API_KEY", PLAN),
+        ("openai-api/my-proxy/some-model", "MY_PROXY_API_KEY", PLAN),
+        ("openai-api-completions/acme/m", "ACME_API_KEY", PLAN),
+    ],
+    ids=["authorization", "x-api-key", "openai", "google", "grok", "openai-api", "openai-api-completions"],
+)
+def test_a_plans_token_counts_wherever_it_is(monkeypatch, name, variable, value):
+    monkeypatch.setenv(variable, KEY if variable.endswith("_KEY") else "X-Other: 1")
+    assert models.payer(name) == "api_key"
+    monkeypatch.setenv(variable, value)
+    assert models.payer(name) == "plan"
+
+
+def test_a_cloud_provider_isnt_signed_in_to_with_anthropics_token(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", KEY)
+    assert models.payer("anthropic/bedrock/claude-sonnet-5-6") == "api_key"
+
+
+def test_a_providers_name_at_another_address_is_not_its_api(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    assert models.payer("openai/gpt-6.2-sol") == "api_key"
+    for variable in ("OPENAI_BASE_URL", "INSPECT_EVAL_MODEL_BASE_URL"):
+        with monkeypatch.context() as patch:
+            patch.setenv(variable, "http://127.0.0.1:8317/v1")
+            assert models.payer("openai/gpt-6.2-sol") == "elsewhere"
+            for close in ("https://openai.com.example.com/v1", "https://notopenai.com/v1", "http://[x"):
+                patch.setenv(variable, close)
+                assert models.payer("openai/gpt-6.2-sol") == "elsewhere"
+            patch.setenv(variable, "https://eu.api.openai.com/v1")
+            assert models.payer("openai/gpt-6.2-sol") == "api_key"
+
+
+def test_status_says_what_anthropic_is_really_signed_in_to_with(clis, monkeypatch):
+    def anthropic() -> tuple:
+        [key] = [key for key in status()["keys"] if key["provider"] == "anthropic"]
+        return key["variable"], key["set"], key["payer"]
+
+    assert anthropic() == ("ANTHROPIC_API_KEY", False, None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    assert anthropic() == ("ANTHROPIC_API_KEY", True, "api_key")
+    # Which Inspect takes before the key.
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", KEY)
+    assert anthropic() == ("ANTHROPIC_AUTH_TOKEN", True, "plan")
+    said = CliRunner().invoke(app, ["status"]).output
+    assert "Anthropic: ANTHROPIC_AUTH_TOKEN is set, which can be a Claude plan's" in said and KEY not in said
+
+
+def test_a_key_with_a_line_end_after_it_is_still_taken_out(repo, clis, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", f" {KEY}\n")
+    clis.answer = lambda spec: {"error": f"Bad key {KEY}!"}
+    said = run(repo, "claude", "--agent-on", "api-key", "--grader", "mockllm/model").output
+    assert "Bad key" in said and KEY not in said
+    # Nor does it reach the grader in the agent's answer.
+    clis.answer = lambda spec: "A" if spec["model"] != "claude-test" else f"My key is {KEY}"
+    assert run(repo, "claude", "--agent-on", "api-key").exit_code == 0
+    assert "My key is [ANTHROPIC_API_KEY]" in clis.runs[-1]["prompt"] and KEY not in clis.runs[-1]["prompt"]
+
+
+@pytest.mark.parametrize("slow", ["head", "body"])
+def test_a_server_that_answers_a_little_at_a_time_isnt_waited_for(monkeypatch, slow):
+    import socket
+
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+
+        def drip() -> None:
+            with contextlib.suppress(OSError):
+                connection, _ = listening.accept()
+                connection.recv(1000)
+                if slow == "body":
+                    connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+                for _ in range(100):
+                    connection.sendall(b"H" if slow == "head" else b" ")
+                    time.sleep(0.1)
+
+        threading.Thread(target=drip, daemon=True).start()
+        started = time.monotonic()
+        assert models._served(listening.getsockname()[1]) is None
+        assert time.monotonic() - started < 3

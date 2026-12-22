@@ -35,9 +35,9 @@ from gg_eval.process_guard import delete
 setattr(inspect_dotenv, "find_dotenv", lambda *_, **__: "")  # noqa: B010
 
 TOKEN, API_KEY = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"
+"""What Claude Code can sign in with from its environment: a plan's token, or a key."""
 PLAN_TOKEN = "sk-ant-oat"
 """How a token for a Claude plan starts, where an API key starts with sk-ant-api."""
-"""What Claude Code can sign in with from its environment: a plan's token, or a key."""
 SHORTEST_TOKEN = 8
 ANTHROPIC = "https://api.anthropic.com"
 GUARD = Path(__file__).with_name("process_guard.py")
@@ -102,6 +102,9 @@ class Cli:
     """What its models are called in Inspect: PROVIDER/MODEL."""
     status: tuple[str, ...]
     """The arguments that ask whether it is signed in."""
+    as_in_a_run: tuple[str, ...]
+    """What comes before those, so that it leaves out the user's settings as a run does. They can name an API key, or
+    another place for the sign-in, that a run doesn't use."""
     passed_on: frozenset[str]
     """Its own variables, which the other doesn't get."""
 
@@ -112,6 +115,7 @@ CLIS = {
         command="claude",
         provider="claude-code",
         status=("auth", "status"),
+        as_in_a_run=("--setting-sources", "project"),
         passed_on=frozenset({"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}),
     ),
     "codex": Cli(
@@ -119,6 +123,8 @@ CLIS = {
         command="codex",
         provider="codex",
         status=("login", "status"),
+        # Its own default, which a run has as it ignores config.toml.
+        as_in_a_run=("-c", "cli_auth_credentials_store=file"),
         passed_on=frozenset({"CODEX_HOME", "CODEX_CA_CERTIFICATE"}),
     ),
 }
@@ -189,7 +195,7 @@ def api_key_problem() -> str | None:
     """Why Claude Code can't run an agent on the user's own Anthropic API key, or None if it can."""
     if not os.environ.get(API_KEY, "").strip():
         return f"{API_KEY} isn't set."
-    if os.environ[API_KEY].strip().startswith(PLAN_TOKEN):
+    if PLAN_TOKEN in os.environ[API_KEY]:
         return f"{API_KEY} holds a sign-in to a Claude plan, not an API key."
     # A key goes with the address it is for, and Claude Code is only given the key.
     if urlsplit(os.environ.get("ANTHROPIC_BASE_URL", "") or ANTHROPIC).netloc != urlsplit(ANTHROPIC).netloc:
@@ -297,12 +303,12 @@ async def _sign_in(cli: Cli) -> SignIn:
     # A version from before the command would take it for a prompt, and run it. Help is free in every version, and only
     # its usage line shows that the command is there: an error can repeat what it was asked.
     question = " ".join((cli.command, *cli.status))
-    ended, help_ = await _asked(cli, [*cli.status, "--help"])
+    ended, help_ = await _asked(cli, [*cli.as_in_a_run, *cli.status, "--help"])
     usage = re.compile(rf"\s*usage: {re.escape(question)}(\s|$)", re.IGNORECASE)
     if ended.code != 0 or not any(usage.match(line) for line in help_.splitlines()):
         return SignIn()
     # What it says can name the user's account, so it is only looked at here, and never shown or logged.
-    ended, said = await _asked(cli, [*cli.status])
+    ended, said = await _asked(cli, [*cli.as_in_a_run, *cli.status])
     if cli is CLIS["claude"]:
         with suppress(ValueError):
             told = json.loads(said)
@@ -447,6 +453,9 @@ def _claude_settings(tools: bool, copy_of: Path | None = None) -> str:
     # The two can be kept somewhere else.
     moved = [os.environ.get(name, "") for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
     folders += [folder for folder in moved if os.path.isabs(folder)]
+    if PLATFORM == "linux":
+        # The environment of every program that the user runs, gg-eval's own keys included.
+        folders.append("/proc")
     if os.path.isabs(zsh := os.environ.get("ZDOTDIR", "")):
         files += [f"{zsh.rstrip('/')}/{Path(file).name}" for file in CREDENTIAL_FILES if file.startswith("~/.z")]
     places = [*(f"{_as_in_a_rule(folder)}/**" for folder in folders), *map(_as_in_a_rule, files)]
@@ -524,7 +533,7 @@ def _without_token(raw: bytes) -> bytes:
     """A line of a CLI's output without what it signs in with, which would be kept with the answer and the steps."""
     for name in (TOKEN, API_KEY):
         # A shorter one is no key, and could be in any text.
-        if len(token := os.environ.get(name, "")) < SHORTEST_TOKEN:
+        if len(token := os.environ.get(name, "").strip()) < SHORTEST_TOKEN:
             continue
         for form in {token, json.dumps(token)[1:-1]}:
             raw = raw.replace(form.encode("utf-8", errors="replace"), f"[{name}]".encode())

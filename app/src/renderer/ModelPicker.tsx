@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_MODEL_NAME } from '../shared/api';
 import { CheckIcon, ChevronIcon } from './icons';
 import type { ModelChoice, ModelGroup } from './models';
@@ -52,15 +52,25 @@ export function ModelPicker({ name, groups, selected, onPick, check }: Props) {
 
 /** What the picker opens. Exported for the tests. */
 export function ModelChoices({ name, groups, selected, onPick, check }: Props) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (list.current) firstToFocus(list.current)?.focus();
+  }, []);
   return (
-    <>
+    <div ref={list}>
       {groups.map((group) => (
         <Group key={group.title} {...{ group, selected, onPick }} />
       ))}
       {check && <Typed {...{ name, check, onPick }} />}
-    </>
+    </div>
   );
 }
+
+/** Where the focus goes when the choices open: the one chosen, or else the first that can be. */
+export const firstToFocus = (list: Pick<HTMLElement, 'querySelector'>): HTMLElement | null =>
+  list.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+  list.querySelector<HTMLElement>('[aria-pressed][aria-disabled="false"]') ??
+  list.querySelector<HTMLElement>('input');
 
 function Group({
   group,

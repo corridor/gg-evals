@@ -19,9 +19,11 @@ export interface CliStatus {
 export interface KeyProvider {
   provider: string;
   title: string;
-  /** The variable that holds the key. */
+  /** The variable that is used, or that holds the key when none is set. */
   variable: string;
   set: boolean;
+  /** Who pays with it as it is set, by what the engine knows. Null while none is. */
+  payer: Payer | null;
   /** A few of its models to suggest. */
   models: string[];
 }

@@ -210,9 +210,10 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     or the password in an address. This catches the usual cases, not every way a secret can be written.
     """
     secrets = {
-        name: value
+        # A key can have a line end after it, which isn't there where it is repeated.
+        name: value.strip()
         for name, value in {**os.environ, **(env or {})}.items()
-        if SECRET_NAME.search(name.upper()) and len(value) >= SHORTEST_SECRET
+        if SECRET_NAME.search(name.upper()) and len(value.strip()) >= SHORTEST_SECRET
     }
     # The longest first, in case one holds another.
     for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):

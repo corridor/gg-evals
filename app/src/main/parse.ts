@@ -97,6 +97,7 @@ function keyProvider(v: unknown, at: string): KeyProvider {
     title: text(o.title, `${at}.title`),
     variable: text(o.variable, `${at}.variable`),
     set: o.set === true,
+    payer: optional(oneOf(PAYERS))(o.payer, `${at}.payer`),
     models: textsOrNone(o.models, `${at}.models`),
   };
 }
