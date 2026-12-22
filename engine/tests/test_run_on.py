@@ -2,6 +2,7 @@
 so a made-up one stands in."""
 
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -141,6 +142,7 @@ def test_a_claude_code_agents_own_sign_in_is_never_enough(repo, clis):
 
 
 PROXY = "http://127.0.0.1:8317/v1"
+TOKEN = "sk-ant-oat01-made-up-0123456789"
 
 
 @pytest.mark.parametrize(
@@ -159,6 +161,39 @@ PROXY = "http://127.0.0.1:8317/v1"
         ("vllm/gpt-6-luna", {"VLLM_BASE_URL": PROXY}, "name"),
         ("openai-api/local-8317/chatgpt-latest", {}, "name"),
         ("openai-api/local-8317/codex-max", {}, "name"),
+        ("openai-api/local-8317/sonnet", {}, "name"),
+        ("openai-api/local-8317/Opus-4.6", {}, "name"),
+        ("ollama/haiku:latest", {}, "name"),
+        ("openai-api/local-8317/o3", {}, "name"),
+        ("openai-api/local-8317/openai/o4-mini", {}, "name"),
+        ("sglang/o1", {"SGLANG_BASE_URL": PROXY}, "name"),
+        # Which Inspect doesn't load: it asks a server at a port of its own.
+        ("llama-cpp-python/sonnet", {}, "name"),
+        ("vllm/claude-opus-5-6", {"INSPECT_EVAL_MODEL_BASE_URL": PROXY}, "name"),
+        ("openai/azure/gpt-6.2-sol", {"AZUREAI_OPENAI_BASE_URL": PROXY}, "AZUREAI_OPENAI_BASE_URL"),
+        ("openai/azure/gpt-6.2-sol", {"AZURE_OPENAI_ENDPOINT": "http://localhost:8317"}, "AZURE_OPENAI_ENDPOINT"),
+        ("openai/bedrock/gpt-oss", {"AWS_BEDROCK_BASE_URL": PROXY}, "AWS_BEDROCK_BASE_URL"),
+        ("anthropic/bedrock/claude-opus-5-6", {"ANTHROPIC_BEDROCK_BASE_URL": PROXY}, "ANTHROPIC_BEDROCK_BASE_URL"),
+        ("anthropic/vertex/claude-opus-5-6", {"VERTEX_ANTHROPIC_BASE_URL": PROXY}, "VERTEX_ANTHROPIC_BASE_URL"),
+        ("anthropic/azure/claude-opus-5-6", {"AZURE_ANTHROPIC_BASE_URL": PROXY}, "AZURE_ANTHROPIC_BASE_URL"),
+        ("google/vertex/gemini-4-neon", {"GOOGLE_VERTEX_BASE_URL": "http://0.0.0.0:1"}, "GOOGLE_VERTEX_BASE_URL"),
+        ("mistral/azure/large", {"AZUREAI_MISTRAL_BASE_URL": PROXY}, "AZUREAI_MISTRAL_BASE_URL"),
+        ("azureai/large", {"AZUREAI_ENDPOINT_URL": PROXY}, "AZUREAI_ENDPOINT_URL"),
+        ("bedrock/large", {"INSPECT_EVAL_MODEL_BASE_URL": PROXY}, "INSPECT_EVAL_MODEL_BASE_URL"),
+        (
+            "google/gemini-4-neon",
+            {"GOOGLE_GENAI_USE_VERTEXAI": "true", "VERTEX_BASE_URL": PROXY},
+            "VERTEX_BASE_URL",
+        ),
+        ("google/gemini-4-neon", {"GOOGLE_GEMINI_BASE_URL": PROXY}, "another address"),
+        ("openai/azure/gpt-6.2-sol", {"AZUREAI_OPENAI_API_KEY": TOKEN}, "token"),
+        ("openai/bedrock/gpt-oss", {"AWS_BEARER_TOKEN_BEDROCK": TOKEN}, "token"),
+        ("anthropic/azure/claude-opus-5-6", {"AZURE_ANTHROPIC_API_KEY": TOKEN}, "token"),
+        ("google/vertex/gemini-4-neon", {"VERTEX_API_KEY": TOKEN}, "token"),
+        ("azureai/large", {"AZURE_API_KEY": TOKEN}, "token"),
+        ("openai-api/acme/large", {"OPENAI_CUSTOM_HEADERS": "Authorization: Bearer x"}, "token"),
+        ("openai-api/local-1234/qwen4", {"OPENAI_CUSTOM_HEADERS": f"x-key: {TOKEN}"}, "token"),
+        ("deepseek/chat", {"OPENAI_CUSTOM_HEADERS": "authorization: Bearer x"}, "token"),
     ],
 )
 @pytest.mark.parametrize("on", ["api-key", "local"])
@@ -170,21 +205,45 @@ def test_what_can_pass_a_subscription_on_is_refused(repo, clis, monkeypatch, nam
 
 
 @pytest.mark.parametrize(
-    ("name", "on"),
+    ("name", "on", "env"),
     [
-        ("openai/gpt-6.2-sol", "api-key"),
-        ("anthropic/claude-sonnet-5-6", "api-key"),
-        ("anthropic/bedrock/claude-sonnet-5-6", "api-key"),
-        ("openrouter/anthropic/claude-sonnet-5-6", "api-key"),
-        ("ollama/gpt-oss:20b", "local"),
-        ("openai-api/local-1234/openai/gpt-oss-120b", "local"),
-        ("openai-api/local-1234/qwen4-claude-style", "local"),
-        ("hf/org/model", "local"),
+        ("openai/gpt-6.2-sol", "api-key", {}),
+        ("anthropic/claude-sonnet-5-6", "api-key", {}),
+        ("anthropic/bedrock/claude-sonnet-5-6", "api-key", {}),
+        ("anthropic/bedrock/claude-sonnet-5-6", "api-key", {"ANTHROPIC_BEDROCK_BASE_URL": "https://eu.example.com"}),
+        ("openai/azure/gpt-6.2-sol", "api-key", {"AZUREAI_OPENAI_BASE_URL": "https://mine.openai.azure.com"}),
+        ("azureai/large", "api-key", {"AZUREAI_BASE_URL": "https://mine.example.com"}),
+        # Another provider's, which this one's library doesn't read.
+        ("anthropic/claude-sonnet-5-6", "api-key", {"OPENAI_CUSTOM_HEADERS": "authorization: Bearer x"}),
+        ("google/gemini-4-neon", "api-key", {"OPENAI_CUSTOM_HEADERS": "authorization: Bearer x"}),
+        ("openrouter/anthropic/claude-sonnet-5-6", "api-key", {}),
+        ("ollama/gpt-oss:20b", "local", {}),
+        ("openai-api/local-1234/openai/gpt-oss-120b", "local", {}),
+        ("openai-api/local-1234/qwen4-claude-style", "local", {}),
+        ("openai-api/local-1234/org/marco-o1", "local", {}),
+        ("openai-api/local-1234/opusculum", "local", {}),
+        ("openai-api/local-1234/o1x", "local", {}),
+        # Which Inspect loads itself, so that no server is in between.
+        ("hf/org/claude-style", "local", {}),
+        ("vllm/org/gpt-neo", "local", {}),
+        ("sglang/org/sonnet", "local", {}),
+        ("hf/org/opus", "local", {"INSPECT_EVAL_MODEL_BASE_URL": PROXY}),
     ],
 )
-def test_what_cant_be_a_subscription_is_taken(name, on):
+def test_what_cant_be_a_subscription_is_taken(monkeypatch, name, on, env):
+    for variable, value in env.items():
+        monkeypatch.setenv(variable, value)
     e = load_catalog()[0].model_copy(update={"could_look_adversarial": REASON})
     run_on.check_model(e, on, "grader", name)
+
+
+@pytest.fixture(autouse=True)
+def no_addresses(monkeypatch):
+    """What is set where the tests run isn't what they are about."""
+    for name in os.environ:
+        if name.endswith(("_BASE_URL", "_ENDPOINT", "_ENDPOINT_URL", "_CUSTOM_HEADERS", "_API_KEY", "_AUTH_TOKEN")):
+            monkeypatch.delenv(name)
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
 
 
 def test_an_agent_run_locally_is_said_to_be_only_on_this_computer(repo, clis):

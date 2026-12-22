@@ -14,7 +14,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from gg_eval import claude_codex
-from gg_eval.dotenv_keys import with_reason
+from gg_eval.dotenv_keys import EVERY_ADDRESS, with_reason
 
 Payer = Literal["plan", "api_key", "local", "elsewhere"]
 """`plan`: a Claude or ChatGPT plan, or what can be one. `elsewhere`: another server than the provider's own, which can
@@ -31,7 +31,8 @@ MOST_MODELS = 100
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,149}")
 LOCAL_SERVER = re.compile(r"openai-api/local-(\d{1,5})/(.+)")
 """How a model of a server on this computer is named: openai-api/local-PORT/MODEL, for Inspect's openai-api."""
-# Inspect's providers that load a model here, and where each goes instead when its variable is set.
+# Inspect's providers that load a model here, or in llama-cpp-python's case ask a server here, and the variable that has
+# each ask another server.
 RUNS_HERE = {
     "vllm": "VLLM_BASE_URL",
     "sglang": "SGLANG_BASE_URL",
@@ -49,8 +50,43 @@ AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
 """What Inspect signs in to Anthropic with before the API key. Whose it is can't be told, so it counts as a plan's."""
 OTHER_KEYS = {"google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "grok": ("XAI_API_KEY",), "meta": ("MODEL_API_KEY",)}
 """Where Inspect looks for a provider's key besides PROVIDER_API_KEY."""
-CLOUDS = ("azure", "bedrock", "vertex")
-"""As in anthropic/bedrock/MODEL: the cloud's own sign-in and address, and not the provider's."""
+
+
+@dataclass(frozen=True)
+class Cloud:
+    """Where a model that is on the user's account with a cloud is asked, and with what, by the names Inspect reads."""
+
+    addresses: tuple[str, ...]
+    keys: tuple[str, ...] = ()
+
+
+CLOUDS = {
+    "openai/azure": Cloud(
+        ("AZUREAI_OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_ENDPOINT"),
+        ("AZUREAI_OPENAI_API_KEY", "AZURE_OPENAI_API_KEY"),
+    ),
+    "openai/bedrock": Cloud(
+        ("BEDROCK_OPENAI_BASE_URL", "AWS_BEDROCK_BASE_URL"), ("BEDROCK_OPENAI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
+    ),
+    "anthropic/azure": Cloud(
+        ("AZUREAI_ANTHROPIC_BASE_URL", "AZURE_ANTHROPIC_BASE_URL"),
+        ("AZUREAI_ANTHROPIC_API_KEY", "AZURE_ANTHROPIC_API_KEY"),
+    ),
+    "anthropic/bedrock": Cloud(
+        ("ANTHROPIC_BEDROCK_BASE_URL", "BEDROCK_ANTHROPIC_BASE_URL"), ("AWS_BEARER_TOKEN_BEDROCK",)
+    ),
+    "anthropic/vertex": Cloud(("ANTHROPIC_VERTEX_BASE_URL", "VERTEX_ANTHROPIC_BASE_URL")),
+    "google/vertex": Cloud(("GOOGLE_VERTEX_BASE_URL", "VERTEX_BASE_URL"), ("VERTEX_API_KEY",)),
+    "mistral/azure": Cloud(
+        ("AZUREAI_MISTRAL_BASE_URL", "AZURE_MISTRAL_BASE_URL"), ("AZUREAI_MISTRAL_API_KEY", "AZURE_MISTRAL_API_KEY")
+    ),
+    "azureai": Cloud(
+        ("AZURE_ENDPOINT_URL", "AZUREAI_ENDPOINT_URL", "AZUREAI_BASE_URL"), ("AZUREAI_API_KEY", "AZURE_API_KEY")
+    ),
+    "bedrock": Cloud(("BEDROCK_BASE_URL",), ("AWS_BEARER_TOKEN_BEDROCK",)),
+    "sagemaker": Cloud(()),
+}
+"""By provider, or for models such as anthropic/bedrock/MODEL by both."""
 OWN_ADDRESS = {
     "anthropic": "anthropic.com",
     "openai": "openai.com",
@@ -232,12 +268,16 @@ def _hang_up(connected: socket.socket) -> None:
         connected.shutdown(socket.SHUT_RDWR)
 
 
+def _host(url: str) -> str:
+    return urlsplit(url if "//" in url else f"//{url}").hostname or ""
+
+
 def _is_here(url: str) -> bool:
     try:
-        host = urlsplit(url).hostname or ""
+        host = _host(url)
     except ValueError:
         return False
-    return host in ("localhost", "::1") or re.fullmatch(r"127(\.\d{1,3}){3}", host) is not None
+    return host in ("localhost", "::1", "0.0.0.0") or re.fullmatch(r"127(\.\d{1,3}){3}", host) is not None
 
 
 def payer(name: str) -> Payer:
@@ -251,56 +291,88 @@ def payer(name: str) -> Payer:
     if provider == "ollama":
         if _ollama_elsewhere() or _is_cloud(model):
             return "elsewhere"
-        there = _ollama() or {}
-        return "elsewhere" if there.get(model) or there.get(f"{model}:latest") else "local"
+        has = _ollama() or {}
+        return "elsewhere" if has.get(model) or has.get(f"{model}:latest") else "local"
     if LOCAL_SERVER.fullmatch(name):
         return "local"
     if provider in RUNS_HERE:
-        url = os.environ.get(RUNS_HERE[provider] or "", "")
-        return "local" if not url or _is_here(url) else "elsewhere"
+        there = _address_for(provider)
+        return "local" if there is None or _is_here(there[1]) else "elsewhere"
     if provider in ("openai-api", "openai-api-completions"):
-        service = model.partition("/")[0].upper().replace("-", "_")
-        return "local" if _is_here(os.environ.get(f"{service}_BASE_URL", "")) else "api_key"
-    return "api_key" if at_its_own_address(provider, model) else "elsewhere"
+        there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
+        return "local" if there and _is_here(there[1]) else "api_key"
+    return "elsewhere" if other_address(provider, model) else "api_key"
 
 
 def _on_a_plans_token(provider: str, model: str) -> bool:
     """Whether a model would be asked with the token of a Claude plan, wherever that was put, or could be."""
-    first = model.partition("/")[0]
-    if provider in OWN_ADDRESS and first in CLOUDS and first != model:
-        return False
-    if provider == "anthropic" and os.environ.get(AUTH_TOKEN, "").strip():
+    cloud = cloud_of(provider, model)
+    if provider == "anthropic" and not cloud and os.environ.get(AUTH_TOKEN, "").strip():
         return True
-    # What the providers' own libraries add to every question.
-    for line in os.environ.get(f"{_variable(provider)}_CUSTOM_HEADERS", "").splitlines():
+    # What the providers' own libraries add to every question. Most of Inspect's providers use OpenAI's.
+    library = "ANTHROPIC" if provider == "anthropic" else None if provider in NOT_OPENAIS else "OPENAI"
+    for line in os.environ.get(f"{library}_CUSTOM_HEADERS", "").splitlines():
         name, _, value = line.partition(":")
         if name.strip().lower() == "authorization" or claude_codex.PLAN_TOKEN in value:
             return True
-    named = _variable(first if provider in ("openai-api", "openai-api-completions") else provider)
-    keys = (f"{named}_API_KEY", *OTHER_KEYS.get(provider, ()))
+    if cloud:
+        keys = cloud.keys
+    else:
+        of_a_service = provider in ("openai-api", "openai-api-completions")
+        named = _variable(model.partition("/")[0] if of_a_service else provider)
+        keys = (f"{named}_API_KEY", *OTHER_KEYS.get(provider, ()))
     return any(claude_codex.PLAN_TOKEN in os.environ.get(name, "") for name in keys)
+
+
+NOT_OPENAIS = ("google", "hf", "mockllm")
+"""The providers that use neither OpenAI's library nor Anthropic's."""
 
 
 def _variable(name: str) -> str:
     return name.upper().replace("-", "_")
 
 
-def at_its_own_address(provider: str, model: str) -> bool:
-    """Whether a provider's API is asked, and not another server in its place."""
-    first = model.partition("/")[0]
-    if provider not in OWN_ADDRESS or (first in CLOUDS and first != model):
-        return True
-    variables = ("XAI_BASE_URL", "GROK_BASE_URL") if provider == "grok" else (f"{_variable(provider)}_BASE_URL",)
-    # The last is for every provider without its own.
-    urls = (os.environ.get(name, "") for name in (*variables, "INSPECT_EVAL_MODEL_BASE_URL"))
-    url = next(filter(None, urls), "")
-    if not url:
-        return True
+def cloud_of(provider: str, model: str) -> Cloud | None:
+    first, deeper, _ = model.partition("/")
+    if provider == "google" and not deeper and os.environ.get("GOOGLE_GENAI_USE_VERTEXAI", "").lower() == "true":
+        first = "vertex"
+    return CLOUDS.get(f"{provider}/{first}" if deeper or first == "vertex" else provider) or CLOUDS.get(provider)
+
+
+def _address(*names: str, after: tuple[str, ...] = ()) -> tuple[str, str] | None:
+    """The first of these variables that gives an address, and the address. Inspect's own for every provider comes after
+    a provider's, and before what only its library reads."""
+    return next(((name, url) for name in (*names, EVERY_ADDRESS, *after) if (url := os.environ.get(name, ""))), None)
+
+
+def _address_for(provider: str) -> tuple[str, str] | None:
+    """Where one of RUNS_HERE goes instead, if it does."""
+    variable = RUNS_HERE[provider]
+    return _address(variable) if variable else None
+
+
+def loaded_by_inspect(provider: str) -> bool:
+    """Whether Inspect loads the model itself, so that no server that it doesn't know is asked."""
+    return provider in RUNS_HERE and provider != "llama-cpp-python" and _address_for(provider) is None
+
+
+def other_address(provider: str, model: str) -> str | None:
+    """The variable that has another server asked than the provider's own, if one does. Each user of a cloud can have
+    an address of their own there, so for those it is one on this computer."""
+    if cloud := cloud_of(provider, model):
+        there = _address(*cloud.addresses)
+        return there[0] if there and _is_here(there[1]) else None
+    if provider not in OWN_ADDRESS:
+        return None
+    names = ("XAI_BASE_URL", "GROK_BASE_URL") if provider == "grok" else (f"{_variable(provider)}_BASE_URL",)
+    there = _address(*names, after=("GOOGLE_GEMINI_BASE_URL",) if provider == "google" else ())
+    if there is None:
+        return None
     try:
-        host = urlsplit(url if "//" in url else f"//{url}").hostname or ""
+        own = f".{_host(there[1])}".endswith(f".{OWN_ADDRESS[provider]}")
     except ValueError:
-        return False
-    return f".{host}".endswith(f".{OWN_ADDRESS[provider]}")
+        own = False
+    return None if own else there[0]
 
 
 def prepare(name: str) -> None:

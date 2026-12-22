@@ -65,16 +65,20 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
   if (key?.payer === 'plan') return `${key.variable} can be a Claude plan's.`;
   if (key?.payer === 'elsewhere') return `It's asked at another address than ${key.title}'s own.`;
   const here = isLocalName(name) || RUNS_HERE.includes(provider);
-  // As in programs that offer a subscription as a server of models. OpenAI's open models are called gpt-oss.
+  // As in programs that offer a subscription as a server of models. The engine knows if Inspect loads one itself.
   if (
-    (here || provider.startsWith('openai-api')) &&
-    rest.some((part) => /^(claude|chatgpt|codex|gpt-(?!oss))/i.test(part))
+    (isLocalName(name) || provider.startsWith('openai-api')) &&
+    rest.some((part) => PLAN_MODEL.test(part))
   )
     return "It has a Claude or ChatGPT model's name, so it can be a subscription that a server passes on.";
   const elsewhere =
     !here || /^ollama\/.*[:-]cloud$/.test(name) || Boolean(serverOf(name, status)?.problem);
   return on === 'local' && elsewhere ? "It doesn't run on this computer." : null;
 }
+
+/** As the engine has it: at the start of a name. OpenAI's open models are called gpt-oss. */
+const PLAN_MODEL =
+  /^(claude|chatgpt|codex|gpt-(?!oss)|(sonnet|opus|haiku)(?![a-z])|o[134](?![a-z0-9]))/i;
 
 const SIGN_IN_BARRED = "Its own sign-in can be a subscription's, which this eval never runs on.";
 

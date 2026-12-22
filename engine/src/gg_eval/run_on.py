@@ -88,14 +88,12 @@ def on_a_subscription(name: str) -> str | None:
     if models.payer(name) == "plan":
         return "What it would sign in with is, or can be, the token of a Claude subscription."
     provider, _, model = name.partition("/")
-    if provider in models.OWN_ADDRESS:
-        if models.at_its_own_address(provider, model):
-            return None
+    if variable := models.other_address(provider, model):
         return (
-            f"The environment has another address for {provider} than its own, and what answers there can pass "
-            "questions on to a subscription."
+            f"{variable} gives it another address than its provider's own, and what answers there can pass questions "
+            "on to a subscription."
         )
-    if provider in CLOUD_ACCOUNTS:
+    if provider in models.OWN_ADDRESS or models.cloud_of(provider, model) or models.loaded_by_inspect(provider):
         return None
     if provider not in SERVED:
         return f"gg-eval doesn't know where {provider} sends its questions, and that can be to a subscription."
@@ -107,8 +105,9 @@ def on_a_subscription(name: str) -> str | None:
     return None
 
 
-CLOUD_ACCOUNTS = ("azureai", "bedrock", "sagemaker")
 SERVED = ("ollama", "openai-api", "openai-api-completions", *models.RUNS_HERE)
-"""Where a server that anyone can run answers, or the model is loaded by Inspect itself."""
-# OpenAI has open models too, which are called gpt-oss.
-PLAN_MODEL = re.compile(r"claude|chatgpt|codex|gpt-(?!oss)", re.IGNORECASE)
+"""Where a server that anyone can run answers."""
+# At the start of a name. OpenAI has open models too, which are called gpt-oss.
+PLAN_MODEL = re.compile(
+    r"claude|chatgpt|codex|gpt-(?!oss)|(?:sonnet|opus|haiku)(?![a-z])|o[134](?![a-z0-9])", re.IGNORECASE
+)

@@ -281,6 +281,8 @@ def test_a_plans_token_is_not_taken_for_an_api_key(monkeypatch, variable, value)
         ("http://[::1]:1", True),
         ("http://127.0.0.1.example.com", False),
         ("http://localhost.example.com", False),
+        ("http://0.0.0.0:1", True),
+        ("localhost:1/v1", True),
         ("http://user@example.com:1", False),
         ("http://[x", False),
         ("", False),
@@ -482,6 +484,14 @@ def test_a_providers_name_at_another_address_is_not_its_api(monkeypatch):
                 assert models.payer("openai/gpt-6.2-sol") == "elsewhere"
             patch.setenv(variable, "https://eu.api.openai.com/v1")
             assert models.payer("openai/gpt-6.2-sol") == "api_key"
+
+
+def test_a_server_named_for_every_provider_is_used_by_those_that_run_here(monkeypatch):
+    for name in ("vllm/m", "sglang/m", "llama-cpp-python/m", "hf/m"):
+        monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", "https://gpu.example.com/v1")
+        assert models.payer(name) == ("local" if name == "hf/m" else "elsewhere")
+        monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", "http://127.0.0.1:9/v1")
+        assert models.payer(name) == "local"
 
 
 def test_status_says_what_anthropic_is_really_signed_in_to_with(clis, monkeypatch):

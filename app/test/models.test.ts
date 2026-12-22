@@ -292,10 +292,17 @@ describe('an eval that could look adversarial', () => {
       'openai-api/local-8317/claude-opus-5-6',
       'openai-api/local-8317/openai/GPT-6.2-sol',
       'openai-api/acme/codex-max',
-      'vllm/chatgpt-latest',
+      'ollama/chatgpt-latest',
+      'openai-api/local-8317/sonnet',
+      'openai-api/local-8317/Opus-4.6',
+      'ollama/haiku:latest',
+      'openai-api/local-8317/openai/o4-mini',
     ])
       for (const on of ['api-key', 'local'] as const) expect(row(name, on)).toMatch(/passes on/);
-    expect(row('openai-api/local-1234/openai/gpt-oss-120b', 'local')).toBeNull();
+    for (const name of ['openai/gpt-oss-120b', 'org/marco-o1', 'opusculum', 'o1x'])
+      expect(row(`openai-api/local-1234/${name}`, 'local')).toBeNull();
+    // Inspect loads it itself, unless an address is set, which the engine sees.
+    expect(row('vllm/org/claude-style', 'local')).toBeNull();
   });
 
   it('has the published grader when API keys are allowed, and else one to choose', () => {
