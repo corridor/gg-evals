@@ -148,7 +148,7 @@ def test_a_download_that_goes_wrong_is_said_plainly(repo, gg_login, source, give
     source.data = given
     result = gg_eval(repo, "--agent", "claude")
     assert result.exit_code == 1
-    assert result.output.startswith("Couldn't get DeepSearchQA's questions: ")
+    assert result.output.startswith("Couldn't get the questions of google/deepsearchqa: ")
     assert gg_login.runs == []
 
 
