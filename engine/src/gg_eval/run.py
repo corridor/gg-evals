@@ -33,6 +33,7 @@ from gg_eval.agent_model import CALLS, agent_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.pinned import DatasetError
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
@@ -67,20 +68,14 @@ class Runner:
 
 
 def _simpleqa_verified(_grader: str | None) -> Task:
-    from inspect_evals.simpleqa.dataset import SIMPLEQA_VERIFIED_FIELDS
     from inspect_evals.simpleqa.grader_templates import SIMPLEQA_VERIFIED_GRADER_TEMPLATE
     from inspect_evals.simpleqa.scorer import simpleqa_scorer
-    from inspect_evals.utils.huggingface import hf_dataset
+
+    from gg_eval.simpleqa_verified import simpleqa_verified_dataset
 
     return Task(
         name="simpleqa_verified",
-        # Inspect Evals' own task uses someone else's copy, made before Google corrected a question.
-        dataset=hf_dataset(
-            path="google/simpleqa-verified",
-            revision="0dc97e0d28d8233463e005cdc4475cc2a13ba2dc",
-            split="eval",
-            sample_fields=SIMPLEQA_VERIFIED_FIELDS,
-        ),
+        dataset=simpleqa_verified_dataset(),
         # The paper's grading. Inspect's default gives the grader a tool, which gg-login can't do.
         scorer=simpleqa_scorer(grader_template=SIMPLEQA_VERIFIED_GRADER_TEMPLATE),
     )
@@ -118,12 +113,9 @@ def _browse_comp_grade(value: Any) -> str | None:
 
 
 def _deepsearchqa(_grader: str | None) -> Task:
-    from gg_eval.deepsearchqa import DatasetError, deepsearchqa
+    from gg_eval.deepsearchqa import deepsearchqa
 
-    try:
-        return deepsearchqa()
-    except DatasetError as err:
-        raise RunError(str(err)) from None
+    return deepsearchqa()
 
 
 def _deepsearchqa_grade(value: Any) -> str | None:
@@ -462,6 +454,8 @@ def run(
                 # The tasks are read back one at a time below. A tau2-bench task's log is about 18 MB.
                 log_header_only=True,
             )
+    except DatasetError as err:
+        raise RunError(str(err)) from None
     except PrerequisiteError as err:
         # A grader or customer whose API key or package is missing.
         if user_model is not None:

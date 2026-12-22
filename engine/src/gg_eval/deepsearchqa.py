@@ -12,18 +12,17 @@ The grader says which of the expected answers the agent gave and lists any other
 when it has every expected one and no others. Precision, recall and F1 are worked out for each task too.
 """
 
-import csv
 import json
 from dataclasses import dataclass
-from io import StringIO
 from typing import Any
 
 from inspect_ai import Task
-from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.dataset import Sample
 from inspect_ai.model import get_model
 from inspect_ai.scorer import Score, Scorer, Target, mean, scorer
 from inspect_ai.solver import TaskState
-from inspect_ai.util import download
+
+from gg_eval.pinned import pinned_dataset
 
 DATA_URL = (
     "https://huggingface.co/datasets/google/deepsearchqa/resolve/b2623f8653065c2672de6d941fc5434cd652376c/DSQA-full.csv"
@@ -31,10 +30,6 @@ DATA_URL = (
 DATA_SHA256 = "25d48dcf7efa872e5467032e8b8eedf38d301f59a252d0da95cda584baa78396"
 FIELDS = ["problem", "problem_category", "answer", "answer_type"]
 QUESTIONS = 900
-
-
-class DatasetError(Exception):
-    pass
 
 
 # The notebook formats the second part only.
@@ -184,28 +179,9 @@ def _sample(record: dict[str, Any]) -> Sample:
     )
 
 
-def _questions() -> list[Sample]:
-    """The questions, from a file that is always the pinned one, byte for byte.
-
-    The datasets package would take a folder of the dataset's name in the current one, or a copy it had kept, for it.
-    """
-    from inspect_evals.constants import INSPECT_EVALS_CACHE_PATH
-
-    kept = INSPECT_EVALS_CACHE_PATH / "deepsearchqa" / "DSQA-full.csv"
-    try:
-        # Only downloads it when the file kept from before isn't there or isn't the same.
-        data = download(DATA_URL, DATA_SHA256, kept).read_bytes()
-    except Exception as err:
-        # A download that was tried again and again says why in its cause.
-        why = err.__cause__ or err
-        raise DatasetError(f"Couldn't get DeepSearchQA's questions: {type(why).__name__}: {why}") from None
-    # The csv module, as pandas would read the answer "None", which four questions have, as a missing value.
-    rows = csv.DictReader(StringIO(data.decode("utf-8"), newline=""))
-    samples = [_sample(row) for row in rows] if rows.fieldnames == FIELDS else []
-    if len(samples) != QUESTIONS or len({s.id for s in samples}) != QUESTIONS:
-        raise DatasetError(f"DeepSearchQA's file, {kept}, doesn't hold its {QUESTIONS} questions.")
-    return samples
-
-
 def deepsearchqa() -> Task:
-    return Task(name="deepsearchqa", dataset=MemoryDataset(_questions()), scorer=deepsearchqa_scorer())
+    # Four questions have the answer "None", which is read as it is, where pandas would take it for a missing value.
+    dataset = pinned_dataset(
+        "google/deepsearchqa", DATA_URL, DATA_SHA256, "deepsearchqa/DSQA-full.csv", FIELDS, QUESTIONS, _sample
+    )
+    return Task(name="deepsearchqa", dataset=dataset, scorer=deepsearchqa_scorer())
