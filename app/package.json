@@ -1,7 +1,7 @@
 {
   "name": "gg-eval",
   "productName": "gg-eval",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Run public evals on your own agents",
   "license": "Apache-2.0",
