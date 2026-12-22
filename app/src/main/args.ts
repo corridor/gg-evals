@@ -130,7 +130,12 @@ export function httpsUrl(value: unknown): string {
  * name or path holds is read as an option even if it got past validation.
  */
 export const engineArgs = {
-  status: (): string[] => ['status', '--json'],
+  // With the repository that is open, if any, so that the engine doesn't take a CLI in it for the person's own.
+  status: (repo: string | null = null): string[] => [
+    'status',
+    ...(repo === null ? [] : [`--repo=${absolutePath(repo)}`]),
+    '--json',
+  ],
   catalog: (): string[] => ['catalog', '--json'],
   find: (repo: string): string[] => ['find', `--repo=${absolutePath(repo)}`, '--json'],
   results: (repo: string): string[] => ['results', `--repo=${absolutePath(repo)}`, '--json'],

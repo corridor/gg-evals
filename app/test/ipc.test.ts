@@ -137,6 +137,16 @@ describe('ipc', () => {
   }
   const later = () => new Promise((r) => setTimeout(r, 100));
 
+  it('asks for the status with the repository that is open, and with no other folder', async () => {
+    expect(await invoke(CHANNELS.status, repo)).toMatchObject({ ok: true });
+    expect(await invoke(CHANNELS.status, null)).toMatchObject({ ok: true });
+    expect(await invoke(CHANNELS.status, '/not/chosen')).toMatchObject({ ok: false });
+    expect(starts()).toEqual([
+      ['status', `--repo=${repo}`, '--json'],
+      ['status', '--json'],
+    ]);
+  });
+
   it('does not start a find for a repository that was left while waiting', async () => {
     const release = held();
     const find = invoke(CHANNELS.find, repo);

@@ -248,7 +248,8 @@ export type RunProgress =
 
 /** The only way the window reaches the main process. One function per action. */
 export interface GgEvalApi {
-  status(): Promise<Outcome<Status>>;
+  /** `repo` is the repository that is open, or null for none yet. */
+  status(repo: string | null): Promise<Outcome<Status>>;
   catalog(): Promise<Outcome<CatalogEntry[]>>;
   recentRepos(): Promise<string[]>;
   /** Opens the folder dialog. Resolves to null when the person cancels. */

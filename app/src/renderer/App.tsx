@@ -30,6 +30,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
+import { statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
 import { useWindowBridge } from './window-bridge';
@@ -110,24 +111,28 @@ export function App() {
     [],
   );
 
-  // One look at the status at a time: a second ask while one is out waits for that one.
-  const statusCheck = useRef<Promise<void> | null>(null);
   const catalogNow = useRef(catalog);
   catalogNow.current = catalog;
-  /** A quiet check doesn't say it is checking, for the looks the app takes by itself. */
-  const checkStatus = (quiet = false): Promise<void> => {
-    if (!quiet) setChecking(true);
-    statusCheck.current ??= api
-      .status()
-      .catch(failed)
-      .then((outcome) => {
-        statusCheck.current = null;
+  const loadCatalog = useCallback(() => {
+    setCatalog(null);
+    void api.catalog().then(setCatalog);
+  }, []);
+  // About the repository that is open, as a CLI in it isn't the person's own.
+  const [look] = useState(() =>
+    statusLooks(
+      (folder) => api.status(folder).catch(failed),
+      (outcome) => {
         setStatus(outcome);
         // An engine that answers again has a catalog to read again.
         const known = catalogNow.current;
         if (outcome.ok && known && !known.ok) loadCatalog();
-      });
-    return statusCheck.current.finally(() => {
+      },
+    ),
+  );
+  /** A quiet check doesn't say it is checking, for the looks the app takes by itself. */
+  const checkStatus = (quiet = false): Promise<void> => {
+    if (!quiet) setChecking(true);
+    return look(openFolder.current).finally(() => {
       if (!quiet) setChecking(false);
     });
   };
@@ -163,11 +168,6 @@ export function App() {
     };
   }, []);
 
-  const loadCatalog = () => {
-    setCatalog(null);
-    void api.catalog().then(setCatalog);
-  };
-
   const find = useCallback((folder: string) => {
     setFinding(true);
     void api.find(folder).then((outcome) => {
@@ -199,10 +199,11 @@ export function App() {
       const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
       setChoice(kept.choice);
       setDraft(kept.draft);
+      if (left !== folder) void look(folder);
       find(folder);
       loadResults(folder);
     },
-    [find, loadResults],
+    [find, loadResults, look],
   );
 
   useEffect(() => {
@@ -211,22 +212,25 @@ export function App() {
       if (!answered) setSettingUp(true);
     }, SETUP_HINT_MS);
     // The first engine call may set the engine up, so the others wait for it rather than each waiting on uv.
-    void api.status().then((outcome) => {
-      answered = true;
-      clearTimeout(hint);
-      setSettingUp(false);
-      setStatus(outcome);
-      void api.catalog().then(setCatalog);
-      void api.recentRepos().then((list) => {
+    void api.recentRepos().then((list) => {
+      const folder = list[0] ?? null;
+      // Known from here on to be the one that is open, which openRepo doesn't ask about again.
+      openFolder.current = folder;
+      return look(folder).then(() => {
+        answered = true;
+        clearTimeout(hint);
+        setSettingUp(false);
+        void api.catalog().then(setCatalog);
         setRecent(list);
         setStarting(false);
-        if (list[0] !== undefined) openRepo(list[0]);
+        // Unless another was opened meanwhile.
+        if (folder !== null && openFolder.current === folder) openRepo(folder);
       });
     });
     return () => {
       clearTimeout(hint);
     };
-  }, [openRepo]);
+  }, [openRepo, look]);
 
   const chooseRepo = async () => {
     const folder = await api.chooseRepo();

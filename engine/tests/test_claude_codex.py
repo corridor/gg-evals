@@ -116,7 +116,7 @@ def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis, mo
     assert [*run["args"][:at], *run["args"][at + 1 :]] == [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", CLAUDE),
         *("--permission-mode", "acceptEdits", "--settings", "--setting-sources", "project", "--strict-mcp-config"),
-        *("--no-session-persistence", "--disallowedTools"),
+        *("--no-session-persistence", "--allowedTools", "Skill", "--disallowedTools"),
         # Windows has no sandbox to run commands in.
         "WebFetch,WebSearch,Bash,PowerShell,Monitor" if platform == "win32" else "WebFetch,WebSearch",
     ]
@@ -125,7 +125,64 @@ def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis, mo
     assert (run["prompt"], run["files"]) == ("What?\n& é", {"CLAUDE.md": "Be brief."})
     asked(tools=True, web=True)
     only_shell = ["--disallowedTools", "Bash,PowerShell,Monitor"] if platform == "win32" else []
-    assert clis.runs[1]["args"] == [*run["args"][:-2], *only_shell]
+    assert clis.runs[1]["args"] == [*run["args"][:-3], "Skill,WebSearch,WebFetch", *only_shell]
+
+
+@pytest.mark.parametrize("web", [False, True])
+def test_an_agent_can_use_the_tools_it_is_said_to_have(clis, web):
+    """Claude Code asks before these, and in a run nobody answers."""
+    names = ["Skill", "WebSearch", "WebFetch"]
+    calls = [{"type": "tool_use", "id": name, "name": name, "input": {}} for name in names]
+    results = [{"type": "tool_result", "tool_use_id": name, "content": "Done."} for name in names]
+    clis.steps = lambda spec: [
+        {"type": "assistant", "message": {"content": calls}},
+        {"type": "user", "message": {"content": results}},
+    ]
+    kept = []
+    asked(tools=True, web=web, keep_steps=kept.append)
+    done = [step["tool"] for step in kept[-1]["steps"] if step["role"] == "tool" and not step["error"]]
+    assert done == (names if web else ["Skill"])
+
+
+def test_an_agents_programs_can_still_be_run(clis, tmp_path):
+    from gg_eval.agents import ClaudeCodeAgent
+
+    skill = tmp_path / ".claude/skills/sum"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("Run run.sh.")
+    (skill / "SKILL.md").chmod(0o644)
+    (skill / "run.sh").write_text("#!/bin/sh\n")
+    (skill / "run.sh").chmod(0o755)
+    modes = {}
+
+    def answer(spec: dict) -> str:
+        there = Path(spec["folder"], ".claude/skills/sum")
+        modes.update({file.name: bool(file.stat().st_mode & 0o100) for file in there.iterdir()})
+        return "A"
+
+    clis.answer = answer
+    ask_agent = ClaudeCodeAgent(name="a", type="claude-code", model="sonnet").connect(tmp_path)
+    anyio.run(ask_agent, "Q")
+    assert modes["run.sh"] is (sys.platform != "win32") and modes["SKILL.md"] is False
+
+
+def test_the_sign_in_token_is_left_out_of_all_that_is_kept(clis, monkeypatch):
+    # With characters that JSON writes in its own way.
+    token = 'made-up"token\\0123456789'
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", token)
+    call = {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": f"/{token}"}}
+    result = {"type": "tool_result", "tool_use_id": "t", "content": f"It is {token}."}
+    clis.steps = lambda spec: [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": f"Got {token}"}, call]}},
+        {"type": "user", "message": {"content": [result]}},
+    ]
+    clis.answer = lambda spec: f"The answer is {token}"
+    clis.found = ["claude", "codex"]
+    kept = []
+    assert asked(tools=True, keep_steps=kept.append).text == "The answer is [CLAUDE_CODE_OAUTH_TOKEN]"
+    assert asked(cli="codex", model="gpt-6.1-terra").text == "The answer is [CLAUDE_CODE_OAUTH_TOKEN]"
+    said = json.dumps(kept)
+    assert "0123456789" not in said and said.count("[CLAUDE_CODE_OAUTH_TOKEN]") >= 4
 
 
 def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, monkeypatch):
@@ -139,7 +196,8 @@ def test_claude_code_runs_no_hooks_and_keeps_its_agent_from_credentials(clis, mo
     assert sandbox["allowUnsandboxedCommands"] is False
     folders = [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".azure", ".kube", ".docker"]
     folders += [".claude", ".codex"]
-    files = [".netrc", ".npmrc", ".pypirc", ".git-credentials", ".claude.json"]
+    files = [".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".claude.json"]
+    files += [".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]
     # By the commands it runs, and by its own tools.
     assert sandbox["filesystem"]["denyRead"] == [f"~/{name}" for name in [*folders, *files]]
     assert settings["permissions"]["deny"] == [
@@ -205,7 +263,8 @@ def test_a_grader_gets_no_tools(clis, monkeypatch, platform):
     assert settings["disableAllHooks"] is True and "failIfUnavailable" not in settings["sandbox"]
     assert codex == [
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
-        *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "apps"),
+        *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "view_image"),
+        *("--disable", "multi_agent", "--disable", "apps"),
         *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only", "-"),
     ]
 
@@ -301,7 +360,7 @@ def test_a_cli_in_the_repository_is_not_used_or_passed_on(clis, monkeypatch, tmp
 
 
 @pytest.mark.parametrize("folder", ["node_modules/.bin", "tools"])
-@pytest.mark.parametrize("command", ["status", "run", "suggest"])
+@pytest.mark.parametrize("command", ["status", "status --repo", "run", "suggest"])
 def test_no_command_starts_a_cli_of_the_repository(clis, monkeypatch, tmp_path, command, folder):
     # In a folder of a larger repository, whose own programs are on PATH.
     repo = tmp_path / "packages" / "a"
@@ -317,15 +376,49 @@ def test_no_command_starts_a_cli_of_the_repository(clis, monkeypatch, tmp_path, 
     started = []
     told = clis.told
     monkeypatch.setattr(clis, "told", lambda seen: started.append(seen["args"]) or told(seen))
-    args = {"status": [], "run": ["simpleqa_verified", "--agent", "claude"], "suggest": ["claude"]}[command]
-    # `status` isn't told which repository it is for, only started in it.
-    if command == "status":
-        monkeypatch.chdir(repo)
-    else:
+    args = {
+        "status": [],
+        "status --repo": [],
+        "run": ["simpleqa_verified", "--agent", "claude"],
+        "suggest": ["claude"],
+    }[command]
+    # Without --repo, the one it is started in. The app starts it from the home folder.
+    monkeypatch.chdir(repo if command == "status" else clis.folder)
+    if command != "status":
         args += ["--repo", str(repo)]
-    result = CliRunner().invoke(app, [command, *args])
-    assert ("Claude Code: not found" if command == "status" else "can't find Claude Code") in result.output
+    result = CliRunner().invoke(app, [command.split()[0], *args])
+    assert ("Claude Code: not found" if "status" in command else "can't find Claude Code") in result.output
     assert started == []
+
+
+def test_a_cli_that_is_a_link_into_the_repository_is_not_used(clis, monkeypatch, tmp_path):
+    if sys.platform == "win32":
+        pytest.skip("links need a permission on Windows")
+    repo, own = tmp_path / "repo", tmp_path / "bin"
+    shutil.copytree(clis.folder, repo / "tools")
+    own.mkdir()
+    (own / "claude").symlink_to(repo / "tools" / "claude")
+    monkeypatch.setenv("PATH", str(own))
+    claude_codex.for_agents_of(repo)
+    assert claude_codex._find(CLIS["claude"]) is None
+    # A link to one of the user's own is theirs, as most ways to install Claude Code make one.
+    (own / "claude").unlink()
+    (own / "claude").symlink_to(clis.folder / "claude")
+    assert claude_codex._find(CLIS["claude"]) == str(own / "claude")
+
+
+def test_other_capitals_dont_hide_the_repository(clis, monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(clis.folder, repo / "tools")
+    if not (tmp_path / "REPO").exists():
+        pytest.skip("names that differ in capitals are different here")
+    monkeypatch.setenv("PATH", str(tmp_path / "REPO" / "Tools"))
+    claude_codex.for_agents_of(repo)
+    assert claude_codex._find(CLIS["claude"]) is None
+    # And the other way round.
+    monkeypatch.setenv("PATH", str(repo / "tools"))
+    claude_codex.for_agents_of(tmp_path / "REPO")
+    assert claude_codex._find(CLIS["claude"]) is None
 
 
 def test_a_cli_of_a_nodejs_project_is_not_used(clis, monkeypatch, tmp_path):
@@ -546,6 +639,25 @@ def test_deleting_a_folder_changes_nothing_that_a_link_in_it_leads_to(tmp_path):
     (folder / "link").symlink_to(outside, target_is_directory=True)
     process_guard.delete(folder)
     assert not folder.exists() and outside.stat().st_mode & 0o777 == 0o500
+
+
+def test_a_link_put_in_the_folders_place_is_not_followed(clis, tmp_path):
+    if sys.platform == "win32":
+        pytest.skip("links need a permission on Windows")
+    outside, moved = tmp_path / "outside", tmp_path / "moved"
+    outside.mkdir()
+    (outside / "kept").write_text("x")
+    outside.chmod(0o755)
+
+    def answer(spec: dict) -> str:
+        Path(spec["folder"]).rename(moved)
+        Path(spec["folder"]).symlink_to(outside, target_is_directory=True)
+        return "A"
+
+    clis.answer = answer
+    assert asked().text == "A"
+    assert (outside / "kept").exists() and outside.stat().st_mode & 0o777 == 0o755
+    assert not Path(clis.runs[0]["folder"]).is_symlink()
 
 
 @pytest.fixture

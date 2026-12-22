@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
@@ -69,7 +69,11 @@ CREDENTIAL_FOLDERS = (
     *("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.config/gh", "~/.azure", "~/.kube", "~/.docker"),
     *("~/.claude", "~/.codex"),
 )
-CREDENTIAL_FILES = ("~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.claude.json")
+CREDENTIAL_FILES = (
+    *("~/.netrc", "~/.npmrc", "~/.pypirc", "~/.pgpass", "~/.git-credentials", "~/.claude.json"),
+    # Shell profiles, which often set keys. Claude Code reads them itself, outside the sandbox, to set up its shell.
+    *("~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.profile"),
+)
 
 
 class CliError(Exception):
@@ -110,6 +114,8 @@ SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")
 """Claude Code's tools that run commands."""
 SANDBOX_NEEDS = {"bwrap": "bubblewrap", "socat": "socat"}
 """The programs that Claude Code's sandbox needs on Linux, and the packages they are in."""
+CODEX_TOOLS = ("shell_tool", "view_image", "multi_agent", "apps")
+"""Codex's features that could read the user's files, even when it can't write any, or use their connected apps."""
 OLD_PROVIDER = "gg-login"
 """What both were called in runs from before gg-eval ran them itself."""
 PROVIDERS = {OLD_PROVIDER, *(cli.provider for cli in CLIS.values())}
@@ -258,12 +264,14 @@ async def ask(
     cli: str,
     model: str,
     files: dict[str, bytes] | None = None,
+    programs: Collection[str] = (),
     tools: bool = False,
     web: bool = False,
     keep_steps: Callable[[dict], None] | None = None,
 ) -> Answer:
     """The CLI's answer. With `tools`, for an agent under test, it can work with files and commands in its folder.
-    Without, it reads the prompt and answers. `web` lets it search the web too.
+    Without, it reads the prompt and answers. `web` lets it search the web too. `programs` are the names of the `files`
+    that can be run.
 
     With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
@@ -276,7 +284,7 @@ async def ask(
 
     def hear(raw: bytes) -> None:
         nonlocal message
-        line = _decode(raw)
+        line = _decode(_without_token(raw))
         # Each piece of a message as it is written. The whole message comes after, in a line of its own.
         if line.get("type") == "stream_event":
             return
@@ -292,7 +300,7 @@ async def ask(
     while not _slots.acquire(blocking=False):
         await anyio.sleep(0.1)
     try:
-        ended = await _run(CLIS[cli], args, hear, prompt=prompt, files=files, seconds=RUN_TIMEOUT_S)
+        ended = await _run(CLIS[cli], args, hear, prompt=prompt, files=files, programs=programs, seconds=RUN_TIMEOUT_S)
     finally:
         _slots.release()
     if ended.code is None:
@@ -313,7 +321,9 @@ async def ask(
 def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     # Denied, which nothing can allow again, such as a skill's allowed-tools.
     denied = [*(() if web else ("WebFetch", "WebSearch")), *(() if agents_can_run_commands() else SHELL_TOOLS)]
-    limits = ("--disallowedTools", ",".join(denied)) if denied else ()
+    # Nobody is there to approve these when Claude Code asks. What is denied stays so.
+    allowed = ["Skill", *(("WebSearch", "WebFetch") if web else ())]
+    limits = ("--allowedTools", ",".join(allowed), *(("--disallowedTools", ",".join(denied)) if denied else ()))
     return [
         *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
         # It edits files only in its folder, and runs commands only in its own sandbox.
@@ -374,8 +384,7 @@ def _codex_args(model: str, tools: bool, web: bool) -> list[str]:
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         # Codex searches the web by default, in a copy of it that OpenAI keeps.
         *(() if web else ("-c", 'web_search="disabled"')),
-        # Its commands, which can read any file even when they can't write, and the user's connected apps.
-        *(() if tools else ("--disable", "shell_tool", "--disable", "apps")),
+        *(() if tools else (part for feature in CODEX_TOOLS for part in ("--disable", feature))),
         # Nobody is there to approve anything, so what the sandbox doesn't allow fails.
         *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only", "-"),
     ]
@@ -391,6 +400,15 @@ def _failure_message(line: dict) -> str | None:
     elif line.get("type") == "result" and line.get("is_error"):
         said = line.get("result")
     return said.strip() or None if isinstance(said, str) else None
+
+
+def _without_token(raw: bytes) -> bytes:
+    """A line of a CLI's output without the user's sign-in token, which would be kept with the answer and the steps."""
+    name = "CLAUDE_CODE_OAUTH_TOKEN"
+    token = os.environ.get(name, "")
+    for form in {token, json.dumps(token)[1:-1]} - {""}:
+        raw = raw.replace(form.encode("utf-8", errors="replace"), f"[{name}]".encode())
+    return raw
 
 
 def _redacted(text: str) -> str:
@@ -427,6 +445,7 @@ async def _run(
     seconds: float,
     prompt: str = "",
     files: dict[str, bytes] | None = None,
+    programs: Collection[str] = (),
 ) -> _Ended:
     """Runs a CLI in a private folder of its own, under process_guard.py, and gives `hear` each line of its output.
 
@@ -440,7 +459,7 @@ async def _run(
     # Its real path, which is the one that a CLI gives for it.
     folder = Path(tempfile.mkdtemp(prefix=FOLDER_PREFIX)).resolve()
     try:
-        _write(folder, files or {})
+        _write(folder, files or {}, programs)
         env = environment(cli)
         job = {"command": _command_line(path, args), "folder": str(folder), "env": env, "prompt": prompt}
         guard = await anyio.open_process([sys.executable, "-I", str(GUARD)], env=env, start_new_session=True)
@@ -537,7 +556,8 @@ def _untrusted() -> list[Path]:
     # A file in a submodule or a worktree.
     around = {above for above in (here, *here.parents) if (above / ".git").exists()}
     # A repository that holds the home folder holds the user's own programs too, and so can a folder that isn't one.
-    return [folder for folder in {_repo, *around} if folder and not home.is_relative_to(folder)]
+    holds_home = {_id_on_disk(above) for above in (home, *home.parents)}
+    return [folder for folder in {_repo, *around} if folder and _id_on_disk(folder) not in holds_home]
 
 
 def _folders() -> list[str]:
@@ -552,15 +572,25 @@ def _folders() -> list[str]:
     return [f for f in folders if os.path.isabs(f) and Path(f) != own and not _of_a_project(Path(f), untrusted)]
 
 
-def _of_a_project(folder: Path, untrusted: list[Path]) -> bool:
-    if folder.parts[-2:] == ("node_modules", ".bin"):
-        return True
+def _of_a_project(path: Path, untrusted: list[Path]) -> bool:
+    """Whether a folder or program is in one of these folders or a Node.js project's, or leads there."""
     try:
-        # Where it leads, and where it is: a link in a repository can lead out of it.
-        places = {folder.resolve(), *folder.resolve().parents, *(above.resolve() for above in folder.parents)}
-        return not places.isdisjoint(untrusted)
+        places = [path, *path.parents, path.resolve(), *path.resolve().parents]
     except (OSError, RuntimeError):
         return True
+    if any((place.parent.name.lower(), place.name.lower()) == ("node_modules", ".bin") for place in places):
+        return True
+    # As the disk has them, whatever links or capitals a path is written with.
+    ids = {_id_on_disk(folder) for folder in untrusted} - {None}
+    return any(_id_on_disk(place) in ids for place in places)
+
+
+def _id_on_disk(path: Path) -> tuple[int, int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
 
 
 def _find(cli: Cli) -> str | None:
@@ -569,10 +599,12 @@ def _find(cli: Cli) -> str | None:
 
 def _on_path(command: str) -> str | None:
     # Not shutil.which, which on Windows looks in the current folder first, and that can be someone else's repository.
+    untrusted = _untrusted()
     for folder in _folders():
         for ending in (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",):
             path = os.path.join(folder, command + ending)
-            if os.path.isfile(path) and os.access(path, os.X_OK):
+            # One that is a link into a repository is the repository's.
+            if os.path.isfile(path) and os.access(path, os.X_OK) and not _of_a_project(Path(path), untrusted):
                 return path
     return None
 
@@ -584,7 +616,7 @@ def _command_line(path: str, args: list[str]) -> list[str] | str:
     return [path, *args]
 
 
-def _write(folder: Path, files: dict[str, bytes]) -> None:
+def _write(folder: Path, files: dict[str, bytes], programs: Collection[str]) -> None:
     """Writes an agent's files in its folder, which is new, so that there is no link in it to follow."""
     for name, data in files.items():
         path = PurePath(name)
@@ -595,6 +627,8 @@ def _write(folder: Path, files: dict[str, bytes]) -> None:
         # Fails for anything that is there already.
         with target.open("xb") as f:
             f.write(data)
+        if name in programs:
+            target.chmod(0o700)
 
 
 @cache

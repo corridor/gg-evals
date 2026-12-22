@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from 'vitest';
+import { statusLooks } from '../src/renderer/status-look';
+import type { Outcome, Status } from '../src/shared/api';
+
+const answer = (version: string): Outcome<Status> => {
+  const none = { found: false, version: null, signedIn: null };
+  return { ok: true, value: { version, clis: { claude: none, codex: none } } };
+};
+
+describe('statusLooks', () => {
+  const held = () => {
+    const settle = new Map<string | null, (outcome: Outcome<Status>) => void>();
+    const ask = vi.fn(
+      (repo: string | null) =>
+        new Promise<Outcome<Status>>((resolve) => {
+          settle.set(repo, resolve);
+        }),
+    );
+    return { ask, settle };
+  };
+
+  it('asks about the repository it is given, once at a time', async () => {
+    const { ask, settle } = held();
+    const told: Outcome<Status>[] = [];
+    const look = statusLooks(ask, (outcome) => told.push(outcome));
+    const both = [look('/a'), look('/a')];
+    expect(ask.mock.calls).toEqual([['/a']]);
+    settle.get('/a')?.(answer('a'));
+    await Promise.all(both);
+    expect(told).toEqual([answer('a')]);
+    void look('/a');
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the answer about a repository that was left', async () => {
+    const { ask, settle } = held();
+    const told: Outcome<Status>[] = [];
+    const look = statusLooks(ask, (outcome) => told.push(outcome));
+    const before = look('/a');
+    const after = look('/b');
+    settle.get('/b')?.(answer('b'));
+    await after;
+    settle.get('/a')?.(answer('a'));
+    await before;
+    expect(told).toEqual([answer('b')]);
+  });
+});

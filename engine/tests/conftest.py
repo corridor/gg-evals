@@ -60,7 +60,7 @@ class FakeClis:
         answer = self.answer(spec)
         # Where it runs, and how it is set up, which only its first line says.
         init = {"type": "system", "subtype": "init", "cwd": seen["folder"], "apiKeySource": "x"}
-        steps = [init, *self.steps(spec)] if name == "claude" else []
+        steps = [init, *_as_allowed(self.steps(spec), args)] if name == "claude" else []
         if isinstance(answer, str):
             return {"out": _lines(steps + (_claude(answer) if name == "claude" else _codex(answer)))}
         if "error" not in answer:
@@ -69,6 +69,33 @@ class FakeClis:
         if name == "claude":
             failed = {"type": "result", "is_error": True, "result": answer["error"]}
         return {"out": _lines([*steps, failed]), "code": 1}
+
+
+def _as_allowed(steps: list[dict], args: list[str]) -> list[dict]:
+    """Claude Code's lines, with what it says in place of the result of a tool that asks first, as nobody answers."""
+
+    def named(option: str) -> list[str]:
+        return args[args.index(option) + 1].split(",") if option in args else []
+
+    allowed = set(named("--allowedTools")) - set(named("--disallowedTools"))
+    asked = {}
+    done = []
+    for step in steps:
+        blocks = step.get("message", {}).get("content", [])
+        for block in blocks:
+            if block.get("type") == "tool_use" and block["name"] in {"WebSearch", "WebFetch", "Skill"} - allowed:
+                asked[block["id"]] = block["name"]
+        refused = [
+            {**block, "content": _REFUSED.format(asked[block["tool_use_id"]]), "is_error": True}
+            if block.get("tool_use_id") in asked
+            else block
+            for block in blocks
+        ]
+        done.append({**step, "message": {**step["message"], "content": refused}} if blocks else step)
+    return done
+
+
+_REFUSED = "Claude requested permissions to use {}, but you haven't granted it yet."
 
 
 def _lines(lines: list[dict]) -> str:

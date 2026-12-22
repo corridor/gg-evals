@@ -161,6 +161,11 @@ def _running_in(folder: Path) -> set[psutil.Process]:
 
 def delete(folder: Path) -> None:
     """Deletes a folder, with the folders in it that can't be written to, and on Windows such files."""
+    if folder.is_symlink() or folder.is_junction():
+        # Put in the folder's place by what ran in it. Only the link goes, and nothing where it leads is touched.
+        with suppress(OSError):
+            folder.unlink() if folder.is_symlink() else folder.rmdir()
+        return
     _let_write(folder)
     for here, folders, files in os.walk(folder):
         # Before os.walk goes into them. Never through a link, which can lead anywhere.

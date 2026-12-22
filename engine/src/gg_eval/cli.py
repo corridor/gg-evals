@@ -48,10 +48,17 @@ def _print_json(result: object) -> None:
 
 
 @app.command()
-def status(as_json: Json = False) -> None:
+def status(
+    repo: Annotated[
+        Path | None, typer.Option(help="Your repository's folder. A CLI in it isn't taken for your own.")
+    ] = None,
+    as_json: Json = False,
+) -> None:
     """Show whether Claude Code and Codex are installed and signed in."""
     from gg_eval import claude_codex
 
+    if repo:
+        claude_codex.for_agents_of(repo)
     looks = claude_codex.look()
     if as_json:
         return _print_json({"version": version("gg-eval"), "clis": looks})

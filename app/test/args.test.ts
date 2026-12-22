@@ -16,6 +16,7 @@ const repo = '/Users/me/code/my repo';
 describe('engineArgs', () => {
   it('builds each command with names after --', () => {
     expect(engineArgs.status()).toEqual(['status', '--json']);
+    expect(engineArgs.status(repo)).toEqual(['status', `--repo=${repo}`, '--json']);
     expect(engineArgs.catalog()).toEqual(['catalog', '--json']);
     expect(engineArgs.find(repo)).toEqual(['find', `--repo=${repo}`, '--json']);
     expect(engineArgs.results(repo)).toEqual(['results', `--repo=${repo}`, '--json']);

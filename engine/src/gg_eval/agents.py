@@ -303,6 +303,8 @@ class ClaudeCodeAgent(BaseModel):
     def connect(self, repo: Path, keep_steps: Callable[[dict], None] | None = None) -> Ask:
         """With `keep_steps`, given what the agent does on the way to each answer, as claude_codex.ask gives it."""
         files = claude_files(repo)
+        # Such as the scripts of its skills.
+        programs = [name for name in files if os.access(repo / name, os.X_OK)]
 
         async def ask(question: str) -> Answer:
             return await claude_codex.ask(
@@ -310,6 +312,7 @@ class ClaudeCodeAgent(BaseModel):
                 cli="claude",
                 model=self.model,
                 files=files,
+                programs=programs,
                 tools=True,
                 web=self.web,
                 keep_steps=keep_steps,
