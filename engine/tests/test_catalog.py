@@ -147,6 +147,7 @@ def test_published_scores_sit_under_evals_that_exist():
     assert with_scores == {
         "simpleqa_verified",
         "browse_comp",
+        "deepsearchqa",
         "tau2_retail",
         "tau2_airline",
         "tau2_telecom",

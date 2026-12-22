@@ -117,6 +117,18 @@ def _browse_comp_grade(value: Any) -> str | None:
     return "correct" if value["score"] == CORRECT else "incorrect"
 
 
+def _deepsearchqa(_grader: str | None) -> Task:
+    from gg_eval.deepsearchqa import deepsearchqa
+
+    return deepsearchqa()
+
+
+def _deepsearchqa_grade(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    return "correct" if value["fully_correct"] == 1 else "incorrect"
+
+
 def _tau2(domain: str) -> Callable[[str | None], Task]:
     def task(_grader: str | None) -> Task:
         from inspect_evals.tau2 import tau2
@@ -198,6 +210,7 @@ def _bfcl_grade(value: Any) -> str | None:
 TASKS = {
     "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
     "browse_comp": Runner(_browse_comp, _browse_comp_grade),
+    "deepsearchqa": Runner(_deepsearchqa, _deepsearchqa_grade),
     **{
         f"tau2_{d}": Runner(_tau2(d), _tau2_grade, tools=True, customer=True)
         for d in ("retail", "airline", "telecom", "banking")

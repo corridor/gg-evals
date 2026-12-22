@@ -117,6 +117,87 @@
     url: https://github.com/openai/simple-evals#evals
     checked: 2026-12-16
 
+- id: deepsearchqa
+  title: DeepSearchQA
+  description: Questions that take many steps of web research, most of them asking for a complete list of answers.
+  source: https://huggingface.co/datasets/google/deepsearchqa
+  tasks: 900
+  kind: question
+  needs: [web]
+  tags: [research]
+  published_grader: google/gemini-3.8-flash
+  note: "DeepSearchQA is meant for agents that can browse the web. Without that, expect a low score. The score is the share of answers that are fully correct, with every expected item and no others, as in the leaderboard's Fully Correct column. The paper ranks by F1, which gives credit for part of a list, and `gg-eval show` gives each task's F1. An empty answer, or a grader's reply that can't be read, isn't counted, as in the published code. The published grader is the leaderboard's. The dataset's page names gemini-2.5-flash, which Google has retired and now answers with another model."
+  published_note: "Kaggle says it found models cheating across the board and is working on a revised version. The answers are public, where an agent that browses can find them. Kaggle changed its grader on 2026-12-03, so runs before that may have had another."
+  published:
+    - who: Gemini 4 Neon (High)
+      score: 0.888
+      also: "F1 93.1, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: GPT-6.2 Sol (High)
+      score: 0.883
+      also: "F1 95.0, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: GPT-6.2 Astra (Medium)
+      score: 0.859
+      also: "F1 92.3, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Claude Opus 5.5 (High)
+      score: 0.728
+      also: "F1 84.3, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Gemini Deep Research Agent
+      score: 0.721
+      also: "F1 84.9, which the paper ranks by"
+      setup: "run by Kaggle in September 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Claude Sonnet 5.5 (High)
+      score: 0.641
+      also: "F1 76.2, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Claude Haiku 5.5 (High)
+      score: 0.516
+      also: "F1 65.7, which the paper ranks by"
+      setup: "run by Kaggle in December 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Claude Opus 4.5
+      score: 0.319
+      also: "F1 51.5, which the paper ranks by"
+      setup: "run by Kaggle in September 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Gemini 2.5 Flash
+      score: 0.253
+      also: "F1 44.1, which the paper ranks by"
+      setup: "run by Kaggle in September 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+    - who: Claude Haiku 4.5
+      score: 0.163
+      also: "F1 29.1, which the paper ranks by"
+      setup: "run by Kaggle in September 2026; search tools not named"
+      source: https://www.kaggle.com/benchmarks/google/dsqa
+      read_on: 2026-12-22
+  code_license:
+    spdx: Apache-2.0
+    url: https://www.kaggle.com/code/andrewmingwang/deepsearchqa-starter-code
+    checked: 2026-12-22
+  data_license:
+    spdx: Apache-2.0
+    url: https://huggingface.co/datasets/google/deepsearchqa
+    checked: 2026-12-22
+
 - id: tau2_retail
   title: τ²-bench retail
   description: Customer service for a shop, following a written policy over many turns with a simulated customer.
