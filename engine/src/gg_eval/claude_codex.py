@@ -28,6 +28,7 @@ from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput,
 from inspect_ai.tool import ToolChoice, ToolInfo
 
 from gg_eval.agent_steps import Paths, Steps, count
+from gg_eval.dotenv_keys import with_reason
 from gg_eval.process_guard import delete
 
 # Inspect would load the nearest .env whole as an eval starts, and in VS Code over what is set. This is where it looks
@@ -194,7 +195,7 @@ def billing(key: str) -> Billing | None:
 def api_key_problem() -> str | None:
     """Why Claude Code can't run an agent on the user's own Anthropic API key, or None if it can."""
     if not os.environ.get(API_KEY, "").strip():
-        return f"{API_KEY} isn't set."
+        return with_reason(f"{API_KEY} isn't set.")
     if PLAN_TOKEN in os.environ[API_KEY]:
         return f"{API_KEY} holds a sign-in to a Claude plan, not an API key."
     # A key goes with the address it is for, and Claude Code is only given the key.

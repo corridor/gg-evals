@@ -928,6 +928,7 @@ function keys() {
     variable,
     set,
     payer: set ? payer : null,
+    problem: set ? null : `${variable} isn't set.`,
     models: models.map((m) => `${provider}/${m}`),
   });
   return [

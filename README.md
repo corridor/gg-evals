@@ -38,7 +38,7 @@ Evals run exactly as published: only the agent changes. Anything that still diff
 The Run screen shows which model your agent, the grader and the customer use, and who pays for each. Three things can:
 
 - **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it, without the settings in your home folder. It grades unless you choose another model, and runs Claude Code agents.
-- **An API key.** Set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment.
+- **An API key.** Set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment. A key that has its own address in that file, such as `OPENAI_BASE_URL`, isn't taken: set both in your environment.
 - **This computer.** Models from Ollama, LM Studio, vLLM or llama.cpp are listed while it runs. gg-eval looks for them only on `127.0.0.1`.
 
 The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals and BFCL multi-turn check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.

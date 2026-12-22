@@ -33,6 +33,7 @@ from gg_eval.agent_model import CALLS, agent_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.dotenv_keys import with_reason
 from gg_eval.pinned import DatasetError
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
@@ -498,10 +499,10 @@ def run(
     except PrerequisiteError as err:
         # A grader or customer whose API key or package is missing.
         if user_model is not None:
-            raise RunError(f"{user_model} can't play the customer: {_plain(str(err.message))}") from None
+            raise RunError(f"{user_model} can't play the customer: {with_reason(_plain(str(err.message)))}") from None
         if grader is not None:
-            raise RunError(f"{grader} can't grade: {_plain(str(err.message))}") from None
-        raise RunError(f"{e.title} can't start: {_plain(str(err.message))}") from None
+            raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
+        raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
@@ -525,7 +526,7 @@ def _check_model(name: str, does: str) -> None:
         raise RunError(f"{name} can't {does}: {err}") from None
     except PrerequisiteError as err:
         # Its API key or package is missing.
-        raise RunError(f"{name} can't {does}: {_plain(str(err.message))}") from None
+        raise RunError(f"{name} can't {does}: {with_reason(_plain(str(err.message)))}") from None
     except ValueError as err:
         raise RunError(f"{name} can't {does}: {_plain(str(err))}") from None
 

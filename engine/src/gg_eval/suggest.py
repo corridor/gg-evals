@@ -23,6 +23,7 @@ from gg_eval.agents import (
     claude_paths,
 )
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.dotenv_keys import with_reason
 from gg_eval.find import _target
 
 # Used when no model is named: the first whose CLI can be used.
@@ -292,7 +293,7 @@ def _ask(model: str, prompt: str) -> str:
     except claude_codex.CliError:
         raise
     except Exception as err:
-        raise SuggestError(f"{model} didn't answer: {err}") from None
+        raise SuggestError(with_reason(f"{model} didn't answer: {err}")) from None
 
 
 def _read(kept: Path) -> _Answer | None:

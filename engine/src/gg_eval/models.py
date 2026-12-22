@@ -14,9 +14,11 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from gg_eval import claude_codex
+from gg_eval.dotenv_keys import with_reason
 
 Payer = Literal["plan", "api_key", "local", "elsewhere"]
-"""`plan`: a Claude or ChatGPT plan. `elsewhere`: a server that isn't this computer, whoever pays for it."""
+"""`plan`: a Claude or ChatGPT plan, or what can be one. `elsewhere`: another server than the provider's own, which can
+be on this computer, whoever pays for it."""
 
 HERE = "127.0.0.1"
 OLLAMA_PORT = 11434
@@ -127,6 +129,7 @@ def keys() -> list[dict]:
             "variable": p.used or p.variable,
             "set": p.used is not None,
             "payer": payer(f"{p.name}/any") if p.used else None,
+            "problem": None if p.used else with_reason(f"{p.variable} isn't set.", *p.others),
             "models": list(p.models),
         }
         for p in KEY_PROVIDERS
@@ -160,7 +163,7 @@ def _ollama_elsewhere() -> str | None:
     url = os.environ.get("OLLAMA_BASE_URL", "")
     if not url or _is_here(url):
         return None
-    return "OLLAMA_BASE_URL is set to another computer, so gg-eval would use the Ollama there."
+    return "OLLAMA_BASE_URL is set to another server, so gg-eval would use the Ollama there."
 
 
 def _ollama_port() -> int:

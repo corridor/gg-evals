@@ -82,7 +82,7 @@ def status(
         said = signed_in[seen["signed_in"]] + (" with an API key" if seen["billing"] == "api_key" else "")
         typer.echo(f"{title}: {', '.join(filter(None, (seen['version'], said)))}")
     for key in models.keys():
-        said = f"{key['variable']} is {'set' if key['set'] else 'not set'}"
+        said = key["problem"] or f"{key['variable']} is set"
         said += {
             "plan": ", which can be a Claude plan's",
             "elsewhere": f", for another address than {key['title']}'s own",

@@ -20,6 +20,7 @@ const key = (provider: string, title: string, variable: string, set: boolean) =>
   variable,
   set,
   payer: set ? ('api_key' as const) : null,
+  problem: null,
   models: [`${provider}/one`, `${provider}/two`],
 });
 const status = (more: Partial<Status> = {}, openai = false): Status => ({
@@ -98,6 +99,15 @@ describe('modelRow', () => {
     ]);
   });
 
+  it('says why there is no key in the words of the engine', () => {
+    const problem =
+      "OPENAI_API_KEY isn't set. The .env has OPENAI_API_KEY next to OPENAI_BASE_URL.";
+    const keys = status().keys.map((k) => (k.provider === 'openai' ? { ...k, problem } : k));
+    expect(modelRow('grader', PUBLISHED, status({ keys })).note).toBe(problem);
+    const choices = modelGroups('grader', 'x/y', status({ keys })).flatMap((g) => g.choices);
+    expect(choices.find((c) => c.value === 'openai/')?.problem).toBe(problem);
+  });
+
   it('says who pays by what is used, and not by what the provider is', () => {
     const [openai, anthropic] = status({}, true).keys;
     if (!openai || !anthropic) throw new Error('two expected');
@@ -110,12 +120,12 @@ describe('modelRow', () => {
     const other = { ...openai, payer: 'elsewhere' as const };
     const pays = (name: string) => modelRow('grader', name, status({ keys: [other, token] })).pays;
     expect(pays('anthropic/claude-sonnet-5-6')).toBe(
-      "ANTHROPIC_AUTH_TOKEN, which can be a Claude plan's",
+      "a token that can be a Claude plan's (ANTHROPIC_AUTH_TOKEN)",
     );
     expect(pays(PUBLISHED)).toBe("a server other than OpenAI's own");
     const groups = modelGroups('grader', PUBLISHED, status({ keys: [other, token] }));
     const choice = groups.flatMap((g) => g.choices).find((c) => c.value === 'anthropic/one');
-    expect(choice?.about).toMatch(/^on ANTHROPIC_AUTH_TOKEN/);
+    expect(choice?.about).toMatch(/^on a token that can be a Claude plan's/);
   });
 
   it('knows a model on this computer from one on another', () => {
@@ -131,7 +141,7 @@ describe('modelRow', () => {
       ...free,
     });
     const elsewhere = status({ local: [{ ...OLLAMA, problem: 'Set to another computer.' }] });
-    expect(modelRow('grader', 'ollama/qwen4:8b', elsewhere).pays).toBe('another computer');
+    expect(modelRow('grader', 'ollama/qwen4:8b', elsewhere).pays).toBe('another server');
   });
 
   it("says what is wrong with a name that can't be used", () => {
@@ -243,6 +253,9 @@ describe('paidWords', () => {
   it('says who paid for a finished run', () => {
     expect(paidWords('plan', 'claude-code/x')).toBe('on your Claude plan');
     expect(paidWords('plan', 'codex/x')).toBe('on your ChatGPT plan');
+    // As the screen has it before the run: gg-eval can't tell whose the token is.
+    expect(paidWords('plan', 'anthropic/x')).toBe("on a token that can be a Claude plan's");
+    expect(paidWords('elsewhere', 'openai/x')).toBe('on another server');
     expect(paidWords('api_key', 'codex/x')).toBe('on the API key that Codex was signed in with');
     expect(paidWords('api_key', PUBLISHED)).toBe('on an API key');
     expect(paidWords('local', 'ollama/x')).toBe('on this computer');

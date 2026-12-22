@@ -174,7 +174,7 @@ def test_ollamas_models_on_this_computer_are_found_and_its_cloud_ones_left_out(o
 def test_an_ollama_on_another_computer_is_not_this_one(ollama, monkeypatch):
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://192.168.1.20:11434/v1")
     [found] = models.local_servers()
-    assert "set to another computer" in found["problem"]
+    assert "set to another server" in found["problem"]
     assert models.payer("ollama/qwen4:8b") == "elsewhere"
     monkeypatch.setenv("OLLAMA_BASE_URL", f"http://127.0.0.1:{ollama.port}/v1")
     assert models.payer("ollama/qwen4:8b") == "local"

@@ -24,6 +24,8 @@ export interface KeyProvider {
   set: boolean;
   /** Who pays with it as it is set, by what the engine knows. Null while none is. */
   payer: Payer | null;
+  /** Why there is no key to use, in the engine's words. Null when there is. */
+  problem: string | null;
   /** A few of its models to suggest. */
   models: string[];
 }

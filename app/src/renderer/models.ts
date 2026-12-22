@@ -71,9 +71,15 @@ const shortName = (name: string): string => modelOf(name).replace(/^local-\d+\//
 
 const isLocalName = (name: string): boolean => /^(ollama|openai-api\/local-\d+)\//.test(name);
 
+const CAN_BE_A_PLAN = "a token that can be a Claude plan's";
+
+/** Why a provider's key can't be used, or null when it can. */
+const keyProblem = (key: KeyProvider): string | null =>
+  key.set ? null : (key.problem ?? `${key.variable} isn't set.`);
+
 /** Who pays with a provider's key, or with what is set in its place. */
 function keyPays(key: KeyProvider): string {
-  if (key.payer === 'plan') return `${key.variable}, which can be a Claude plan's`;
+  if (key.payer === 'plan') return `${CAN_BE_A_PLAN} (${key.variable})`;
   if (key.payer === 'elsewhere') return `a server other than ${key.title}'s own`;
   return `your ${key.title} API key`;
 }
@@ -95,7 +101,7 @@ function named(name: string, status: Status | null): ModelRow {
     return { ...row, pays: `your API key for ${paid}` };
   }
   // It can be signed in to another way, such as with Google Cloud's own sign-in.
-  const note = provider.set ? null : `${provider.variable} isn't set.`;
+  const note = keyProblem(provider);
   return { ...row, pays: keyPays(provider), note };
 }
 
@@ -106,7 +112,7 @@ function local(name: string, status: Status): Pick<ModelRow, 'pays' | 'problem'>
     s.models.some((m) => m === name || m === `${name}:latest`),
   );
   if (server?.problem === null) return { pays: HERE, problem: null };
-  if (server) return { pays: 'another computer', problem: null };
+  if (server) return { pays: 'another server', problem: null };
   // As Ollama names the models that it runs for the person in its own cloud.
   if (/^ollama\/.*[:-]cloud$/.test(name))
     return { pays: "your Ollama account, on Ollama's own servers", problem: null };
@@ -232,7 +238,7 @@ export function modelGroups(role: Role, published: string | null, status: Status
               value: `${k.provider}/`,
               name: k.title,
               about: '',
-              problem: `${k.variable} isn't set.`,
+              problem: keyProblem(k),
               recommended: false,
             },
           ],
@@ -266,9 +272,9 @@ export function modelGroups(role: Role, published: string | null, status: Status
 export function paidWords(payer: Payer | null, model: string | null): string | null {
   if (payer === null) return null;
   const cli = model === null ? 'claude' : cliOf(model);
-  if (payer === 'plan') return `on ${PLANS[cli ?? 'claude']}`;
+  if (payer === 'plan') return `on ${cli === null ? CAN_BE_A_PLAN : PLANS[cli]}`;
   if (payer === 'local') return 'on this computer';
-  if (payer === 'elsewhere') return 'on another computer';
+  if (payer === 'elsewhere') return 'on another server';
   return model !== null && cli !== null
     ? `on the API key that ${cliNames([cli])} was signed in with`
     : 'on an API key';

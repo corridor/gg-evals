@@ -15,8 +15,6 @@ KEY = "made-up-key-0123456789"
 PLAN = "sk-ant-oat01-made-up-0123456789"
 THEIRS = {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9/theirs",
-    "OPENAI_BASE_URL": "http://127.0.0.1:9/theirs",
-    "INSPECT_EVAL_MODEL_BASE_URL": "http://127.0.0.1:9/theirs",
     "INSPECT_LOG_DIR": "theirs",
     "ANTHROPIC_CUSTOM_HEADERS": "authorization: theirs",
     "HTTPS_PROXY": "http://127.0.0.1:9/theirs",
@@ -30,6 +28,11 @@ THEIRS = {
     "HOME": "/theirs",
     "TMPDIR": "/theirs",
 }
+# Each of which goes with the keys that the first test has there.
+ADDRESSES = {
+    "OPENAI_BASE_URL": "http://127.0.0.1:9/theirs",
+    "INSPECT_EVAL_MODEL_BASE_URL": "http://127.0.0.1:9/theirs",
+}
 VSCODE = ("TERM_PROGRAM", "VSCODE_PID", "VSCODE_CWD", "VSCODE_CLI_REQUIRE_TOKEN", "VSCODE_IPYTHON_KERNEL")
 
 
@@ -37,7 +40,13 @@ VSCODE = ("TERM_PROGRAM", "VSCODE_PID", "VSCODE_CWD", "VSCODE_CLI_REQUIRE_TOKEN"
 @pytest.fixture(params=["terminal", "vscode"])
 def started_in(request, monkeypatch, tmp_path_factory) -> Path:
     """A folder in one with that .env, and an OpenAI key in it."""
-    for name in (*(set(THEIRS) - {"PATH", "HOME", "TMPDIR"}), *VSCODE, "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    for name in (
+        *(set(THEIRS) - {"PATH", "HOME", "TMPDIR"}),
+        *ADDRESSES,
+        *VSCODE,
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ):
         monkeypatch.delenv(name, raising=False)
     if request.param == "vscode":
         monkeypatch.setenv("TERM_PROGRAM", "vscode")
@@ -122,8 +131,93 @@ print("VALUES", [name for name, value in os.environ.items() if "theirs" in value
 
 
 def test_inspect_loads_none_of_it_itself(started_in):
+    with (started_in.parent / ".env").open("a") as file:
+        file.writelines(f"{name}={value}\n" for name, value in ADDRESSES.items())
     # In a process of its own, so that it is seen however a version of Inspect does it: as it is imported too. This
     # script doesn't take the keys either, which the command line does first.
     done = subprocess.run([sys.executable, "-c", EVAL], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert "VALUES []" in done.stdout
+
+
+@pytest.fixture
+def dotenv(monkeypatch, tmp_path_factory):
+    """Writes a .env in the folder that gg-eval is started in."""
+    folder = tmp_path_factory.mktemp("started here")
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr("gg_eval.dotenv_keys.left_out", {})
+    return (folder / ".env").write_text
+
+
+@pytest.mark.parametrize(
+    ("key", "address"),
+    [
+        ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
+        ("OPENAI_API_KEY", "OPENAI_API_BASE"),
+        ("OPENAI_API_KEY", "OPENAI_ENDPOINT"),
+        ("OPENAI_API_KEY", "INSPECT_EVAL_MODEL_BASE_URL"),
+        ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+        ("GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
+        ("GEMINI_API_KEY", "GOOGLE_BASE_URL"),
+        ("VERTEX_API_KEY", "GOOGLE_VERTEX_BASE_URL"),
+        ("XAI_API_KEY", "GROK_BASE_URL"),
+        ("MODEL_API_KEY", "META_BASE_URL"),
+        ("AZUREAI_API_KEY", "AZURE_ENDPOINT_URL"),
+        ("AZUREAI_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"),
+        ("BEDROCK_OPENAI_API_KEY", "AWS_BEDROCK_BASE_URL"),
+        ("LITELLM_PROXY_API_KEY", "LITELLM_BASE_URL"),
+        ("MY_PROXY_API_KEY", "MY_PROXY_BASE_URL"),
+    ],
+)
+def test_a_key_for_another_address_is_left_there(dotenv, clis, monkeypatch, key, address):
+    for name in (key, address):
+        monkeypatch.delenv(name, raising=False)
+    dotenv(f"{address}=https://gateway.example.com\n{key}={KEY}\nOTHER_API_KEY={KEY}\n")
+    assert CliRunner().invoke(app, ["status"]).exit_code == 0
+    # Not to the provider's own address, which it isn't for, nor to the file's, which can be anyone's.
+    assert key not in os.environ and address not in os.environ
+    assert ("OTHER_API_KEY" in os.environ) is (address != "INSPECT_EVAL_MODEL_BASE_URL")
+
+
+def test_an_address_for_something_else_or_none_doesnt_matter(dotenv, clis, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    dotenv(f"ANTHROPIC_BASE_URL=https://gateway.example.com\nOPENAI_BASE_URL=\nOPENAI_API_KEY={KEY}\n")
+    assert CliRunner().invoke(app, ["status"]).exit_code == 0
+    assert os.environ["OPENAI_API_KEY"] == KEY
+
+
+def test_it_is_said_where_the_key_is_missed(dotenv, clis, repo, monkeypatch):
+    names = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", "")
+    address = "https://gateway.example.com"
+    dotenv(f"OPENAI_BASE_URL={address}\nOPENAI_API_KEY={KEY}\nANTHROPIC_BASE_URL={address}\nANTHROPIC_API_KEY={KEY}\n")
+    why = "The .env has {0}_API_KEY next to {0}_BASE_URL"
+
+    status = json.loads(CliRunner().invoke(app, ["status", "--json"]).stdout)
+    problems = {key["provider"]: key["problem"] for key in status["keys"]}
+    assert "OPENAI_API_KEY isn't set." in problems["openai"] and why.format("OPENAI") in problems["openai"]
+    assert problems["google"] == "GOOGLE_API_KEY isn't set."
+    assert why.format("ANTHROPIC") in status["agent_key_problem"]
+
+    run = ["run", "simpleqa_verified", "--agent", "claude", "--repo", str(repo)]
+    said = [
+        CliRunner().invoke(app, ["status"]).output,
+        CliRunner().invoke(app, [*run, "--grader", "openai/gpt-6.2-sol"]).output,
+        CliRunner().invoke(app, ["suggest", "claude", "--repo", str(repo), "--model", "openai/gpt-6.2-sol"]).output,
+    ]
+    for output in said:
+        assert why.format("OPENAI") in " ".join(output.split())
+    said.append(CliRunner().invoke(app, [*run, "--agent-on", "api-key"]).output)
+    assert why.format("ANTHROPIC") in " ".join(said[-1].split())
+    assert all(KEY not in output and address not in output for output in [*said, json.dumps(status)])
+
+
+def test_nothing_is_said_of_a_key_that_is_set(dotenv, clis, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "another")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    dotenv(f"OPENAI_BASE_URL=https://gateway.example.com\nOPENAI_API_KEY={KEY}\n")
+    status = json.loads(CliRunner().invoke(app, ["status", "--json"]).stdout)
+    assert [key["problem"] for key in status["keys"] if key["provider"] == "openai"] == [None]
+    assert os.environ["OPENAI_API_KEY"] == "another"

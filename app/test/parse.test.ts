@@ -217,6 +217,7 @@ describe('parseStatus', () => {
           variable: 'OPENAI_API_KEY',
           set: true,
           payer: 'elsewhere',
+          problem: 'Why.',
           models: ['openai/gpt-6.2-sol'],
           value: 'made-up-key',
         },
@@ -234,6 +235,7 @@ describe('parseStatus', () => {
         variable: 'OPENAI_API_KEY',
         set: true,
         payer: 'elsewhere',
+        problem: 'Why.',
         models: ['openai/gpt-6.2-sol'],
       },
     ]);
