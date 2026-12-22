@@ -66,11 +66,11 @@ export interface RunHow {
   agentOn: AgentOn | null;
   /** Only for an eval that could look adversarial, which needs it. */
   runOn: RunOn | null;
-  /** Whether the person said that an agent that chooses its own model isn't on a subscription, for such an eval. */
-  agentNotOnSubscription: boolean;
+  /** Whether the person looked at what an agent that chooses its own model uses, for such an eval. */
+  agentChecked: boolean;
 }
 
-export const RUN_HOW: RunHow = { agentOn: null, runOn: null, agentNotOnSubscription: false };
+export const RUN_HOW: RunHow = { agentOn: null, runOn: null, agentChecked: false };
 
 export interface CatalogEntry {
   id: string;

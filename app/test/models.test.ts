@@ -253,36 +253,49 @@ describe('modelGroups', () => {
 
 describe('an eval that could look adversarial', () => {
   const byKey = { claude: { ...IN, billing: 'api_key' as const }, codex: ABSENT };
-  const all = status({ local: [OLLAMA], agentKeyProblem: null }, true);
+  const all = status({ local: [OLLAMA], agentKeyProblem: null, clis: byKey }, true);
   const usable = (groups: ModelGroup[]) =>
     groups.flatMap((g) => g.choices.filter((c) => c.problem === null).map((c) => c.value));
+  const row = (name: string, on: 'api-key' | 'local', s = all) =>
+    modelRow('grader', name, s, true, on).problem;
 
-  it('has no subscription to choose, and only this computer when run locally', () => {
+  it('has no CLI to choose, whatever it says of its sign-in, and only this computer when run locally', () => {
     const local = ['ollama/qwen4:8b', 'ollama/gemma4:latest'];
     const paid = [PUBLISHED, 'openai/one', 'openai/two'];
     expect(usable(modelGroups('grader', PUBLISHED, all, 'api-key'))).toEqual([...paid, ...local]);
     expect(usable(modelGroups('grader', PUBLISHED, all, 'local'))).toEqual(local);
     expect(usable(modelGroups('customer', PUBLISHED, all, 'local'))).toEqual(local);
-    // A CLI signed in with an API key isn't a subscription, and one that doesn't say is taken for one.
-    const billed = (clis: Status['clis']) =>
-      usable(modelGroups('grader', PUBLISHED, { ...all, clis }, 'api-key'))[0];
-    expect(billed(byKey)).toBe('claude-code/claude-sonnet-5-5');
-    expect(billed({ claude: { ...IN, billing: null }, codex: ABSENT })).toBe(PUBLISHED);
+    for (const on of ['api-key', 'local'] as const)
+      for (const name of ['codex/gpt-6.1-terra', 'claude-code/claude-sonnet-5-5'])
+        expect(row(name, on)).toMatch(/own sign-in/);
   });
 
-  it('refuses a model typed in, or chosen for another eval, in the same way', () => {
-    const plan = /never runs on/;
-    const row = (name: string, on: 'api-key' | 'local', s = all) =>
-      modelRow('grader', name, s, true, on).problem;
-    expect(row('codex/gpt-6.1-terra', 'api-key')).toMatch(plan);
-    expect(row('claude-code/claude-sonnet-5-5', 'local')).toMatch(plan);
-    expect(row('claude-code/claude-sonnet-5-5', 'api-key', { ...all, clis: byKey })).toBeNull();
+  it("refuses what isn't on this computer when run locally", () => {
     expect(row(PUBLISHED, 'api-key')).toBeNull();
     expect(row(PUBLISHED, 'local')).toMatch(/doesn't run on this computer/);
     expect(row('ollama/glm-6:cloud', 'local')).toMatch(/doesn't run on this computer/);
     expect(row('ollama/qwen4:8b', 'local')).toBeNull();
     const elsewhere = { ...all, local: [{ ...OLLAMA, problem: 'Set to another computer.' }] };
     expect(row('ollama/gemma4', 'local', elsewhere)).toMatch(/doesn't run on this computer/);
+  });
+
+  it('refuses what can pass a subscription on, as the engine does', () => {
+    const keys = all.keys.map((k) =>
+      k.provider === 'openai'
+        ? { ...k, payer: 'elsewhere' as const }
+        : { ...k, set: true, variable: 'ANTHROPIC_AUTH_TOKEN', payer: 'plan' as const },
+    );
+    expect(row('openai/one', 'api-key', { ...all, keys })).toMatch(/another address/);
+    expect(row('openai/azure/one', 'api-key', { ...all, keys })).toBeNull();
+    expect(row('anthropic/one', 'api-key', { ...all, keys })).toMatch(/can be a Claude plan's/);
+    for (const name of [
+      'openai-api/local-8317/claude-opus-5-6',
+      'openai-api/local-8317/openai/GPT-6.2-sol',
+      'openai-api/acme/codex-max',
+      'vllm/chatgpt-latest',
+    ])
+      for (const on of ['api-key', 'local'] as const) expect(row(name, on)).toMatch(/passes on/);
+    expect(row('openai-api/local-1234/openai/gpt-oss-120b', 'local')).toBeNull();
   });
 
   it('has the published grader when API keys are allowed, and else one to choose', () => {
@@ -293,14 +306,15 @@ describe('an eval that could look adversarial', () => {
     expect(modelRow('grader', '', all, true, 'local').problem).toBe('Choose one.');
   });
 
-  it('runs a Claude Code agent on an API key, and never locally', () => {
+  it('runs a Claude Code agent on an API key, and never locally or on its sign-in', () => {
     const claude = { type: 'claude-code', model: 'm' };
-    expect(agentOnOr(undefined, 'api-key', all)).toBe('api-key');
-    expect(agentOnOr(undefined, 'api-key', { ...all, clis: byKey })).toBe('sign-in');
-    expect(agentOnOr(undefined, null, all)).toBe('sign-in');
+    expect([agentOnOr(undefined, null), agentOnOr('api-key', null)]).toEqual([
+      'sign-in',
+      'api-key',
+    ]);
+    // Also when its sign-in was chosen for another eval.
+    expect(agentOnOr('sign-in', 'api-key')).toBe('api-key');
     expect(agentRow(claude, 'api-key', all, 'api-key').problem).toBeNull();
-    expect(agentRow(claude, 'sign-in', all, 'api-key').problem).toMatch(/never runs on/);
-    expect(agentRow(claude, 'sign-in', { ...all, clis: byKey }, 'api-key').problem).toBeNull();
     expect(agentRow(claude, 'api-key', all, 'local').problem).toMatch(/this computer/);
     expect(agentChoices(all, 'api-key').map((c) => c.problem === null)).toEqual([
       false,
@@ -352,9 +366,10 @@ describe('the Models section', () => {
         agentOn: agent.type === 'claude-code' ? 'sign-in' : null,
         grader: '',
         customer: PUBLISHED,
+        graderChosen: false,
         customerChosen: false,
         runOn: null,
-        notOnSubscription: false,
+        agentChecked: false,
         status: status(),
         ...more,
         onAgentOn: () => {},
@@ -402,6 +417,9 @@ describe('the Models section', () => {
     expect(first).not.toContain('can still act');
     expect(chosen).toContain('use a Claude or ChatGPT subscription');
     expect(chosen.match(/type="checkbox"/g)).toHaveLength(1);
+    const local = section(bait, python, { runOn: 'local' });
+    expect(local).toContain('It uses only models on this computer');
+    expect(chosen).not.toContain('only models on this computer');
     const claude = section(bait, { type: 'claude-code', model: 'm' }, { runOn: 'api-key' });
     expect(claude).not.toContain('type="checkbox"');
     expect(section({}, python)).not.toContain('type="radio"');

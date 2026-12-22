@@ -113,8 +113,7 @@ export function canRunAgain(o: {
   if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
   // A run that is kept doesn't say that the person confirmed what its agent is on, so they are asked again.
   if (o.entry.couldLookAdversarial !== null) {
-    if (o.how.runOn === null || (o.how.agentOn === null && !o.how.agentNotOnSubscription))
-      return false;
+    if (o.how.runOn === null || (o.how.agentOn === null && !o.how.agentChecked)) return false;
     if (o.grader === null && o.entry.publishedUserModel === null && hasGrader(o.entry))
       return false;
   }
@@ -131,7 +130,7 @@ export const NEW_DRAFT: Draft = {
   graders: {},
   agentsOn: {},
   runsOn: {},
-  notOnSubscription: {},
+  agentsChecked: {},
 };
 
 /** What the composer keeps when a folder is opened. */

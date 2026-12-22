@@ -163,15 +163,15 @@ describe('engineArgs', () => {
     expect(run({ agentOn: 'api-key' })).toContain('--agent-on=api-key');
     expect(run({ agentOn: null }).join(' ')).not.toContain('--agent-on');
     expect(run(null)).toEqual(run({ agentOn: null }));
-    const kept = run({ agentOn: null, runOn: 'local', agentNotOnSubscription: true });
+    const kept = run({ agentOn: null, runOn: 'local', agentChecked: true });
     expect(kept).toContain('--run-on=local');
-    expect(kept).toContain('--agent-not-on-subscription');
+    expect(kept).toContain('--agent-checked');
     for (const bad of [
       'api-key',
       { agentOn: 'plan' },
       { agentOn: ['api-key'] },
       { runOn: 'subscription' },
-      { agentNotOnSubscription: 'yes' },
+      { agentChecked: 'yes' },
       7,
     ])
       expect(() => run(bad)).toThrow(InvalidArgument);

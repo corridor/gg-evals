@@ -130,15 +130,15 @@ describe('running an eval that could look adversarial again', () => {
     clisDown: false,
     tasks: 5,
     grader: 'openai/gpt-4.1',
-    how: { agentOn: null, runOn: 'api-key' as const, agentNotOnSubscription: true },
+    how: { agentOn: null, runOn: 'api-key' as const, agentChecked: true },
   };
 
   it('needs all that the first run did', () => {
     expect(canRunAgain(ok)).toBe(true);
     expect(canRunAgain({ ...ok, how: { ...ok.how, runOn: null } })).toBe(false);
-    expect(canRunAgain({ ...ok, how: { ...ok.how, agentNotOnSubscription: false } })).toBe(false);
+    expect(canRunAgain({ ...ok, how: { ...ok.how, agentChecked: false } })).toBe(false);
     expect(
-      canRunAgain({ ...ok, how: { ...ok.how, agentNotOnSubscription: false, agentOn: 'api-key' } }),
+      canRunAgain({ ...ok, how: { ...ok.how, agentChecked: false, agentOn: 'api-key' } }),
     ).toBe(true);
     expect(canRunAgain({ ...ok, grader: null })).toBe(false);
   });
@@ -152,7 +152,7 @@ describe('opening another folder', () => {
     graders: {},
     agentsOn: {},
     runsOn: {},
-    notOnSubscription: {},
+    agentsChecked: {},
   };
 
   it('starts the composer afresh', () => {
@@ -164,7 +164,7 @@ describe('opening another folder', () => {
         graders: {},
         agentsOn: {},
         runsOn: {},
-        notOnSubscription: {},
+        agentsChecked: {},
       },
     });
   });

@@ -25,6 +25,7 @@ from gg_eval.agents import (
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.find import _target
+from gg_eval.run_on import on_a_subscription
 
 # Used when no model is named: the first whose CLI can be used.
 MODELS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
@@ -97,7 +98,7 @@ def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False)
     """With no model named, the user's own Claude Code or Codex does the reading."""
     claude_codex.for_agents_of(repo)
     # An eval that could look adversarial isn't even described to a model on a subscription.
-    on_plan = model is None or models.payer(model) == "plan"
+    on_plan = model is None or on_a_subscription(model) is not None
     catalog = [e for e in load_catalog() if not (on_plan and e.could_look_adversarial)]
     files = read_agent(repo, agent)
     if not files and not agent.about:

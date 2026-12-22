@@ -438,7 +438,7 @@ export function App() {
     const how: RunHow = shownRun?.how ?? {
       agentOn: shownResult?.agentOn ?? null,
       runOn: shownResult?.runOn ?? null,
-      agentNotOnSubscription: false,
+      agentChecked: false,
     };
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;

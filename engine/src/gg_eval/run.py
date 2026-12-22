@@ -35,7 +35,7 @@ from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_ag
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.pinned import DatasetError
-from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_payers
+from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
@@ -407,7 +407,7 @@ def run(
     user_model: str | None = None,
     agent_on: AgentOn | None = None,
     run_on: RunOn | None = None,
-    agent_not_on_subscription: bool = False,
+    agent_checked: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
@@ -419,7 +419,7 @@ def run(
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
-    agent_on = check_choice(e, agent, run_on, agent_on, agent_not_on_subscription=agent_not_on_subscription)
+    agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
     elif agent_on:
@@ -431,9 +431,10 @@ def run(
         # Whether the agent can run it at all first, before what the customer needs.
         _check_tools(e, runner, agent, grader)
         if runner.customer:
+            if user_model is not None:
+                check_model(e, run_on, "customer", user_model)
             user_model = _check_customer(e, user_model)
             paid_by["customer"] = models.payer(user_model)
-            check_payers(e, run_on, paid_by)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = agent_model(agent.name, agent.with_tools_launch(repo))
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
@@ -446,12 +447,13 @@ def run(
             if e.could_look_adversarial:
                 raise RunError(f"Name the model that grades {e.title} with --grader. gg-eval doesn't pick one for it.")
             grader = _own_grader(e, repo)
-        elif own := claude_codex.own_model(grader):
-            claude_codex.check(*own, repo)
         else:
-            _check_model(grader, "grade")
+            check_model(e, run_on, "grader", grader)
+            if own := claude_codex.own_model(grader):
+                claude_codex.check(*own, repo)
+            else:
+                _check_model(grader, "grade")
         paid_by["grader"] = models.payer(grader)
-        check_payers(e, run_on, paid_by)
         if isinstance(agent, ClaudeCodeAgent):
             # What it did is kept in the task's store, which neither the eval nor its grader reads.
             ask = agent.connect(

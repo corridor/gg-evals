@@ -635,8 +635,8 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
       refuse(
         `${e.title} could look adversarial, so gg-eval never runs it on a Claude or ChatGPT subscription. ${e.could_look_adversarial} Add --run-on api-key or --run-on local.`,
       );
-    if (agent !== 'claude-code' && !options.includes('--agent-not-on-subscription'))
-      refuse(`gg-eval can't see which model ${agent} uses. Add --agent-not-on-subscription.`);
+    if (agent !== 'claude-code' && !options.includes('--agent-checked'))
+      refuse(`gg-eval can't see which model ${agent} uses. Add --agent-checked.`);
     if (!hasCustomer(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
   } else if (runOn !== undefined) refuse(`${e.title} doesn't need --run-on. Leave it out.`);
   if (!hasCustomer(evalId)) {

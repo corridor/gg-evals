@@ -40,9 +40,12 @@ export interface Draft {
   agentsOn: Record<string, AgentOn>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
-  /** The agents that the person said aren't on a subscription. */
-  notOnSubscription: Record<string, boolean>;
+  /** The agents whose own code the person looked at, each for API keys or for this computer: see checkedKey. */
+  agentsChecked: Record<string, boolean>;
 }
+
+/** What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. */
+const checkedKey = (agent: string, on: RunOn): string => `${on} ${agent}`;
 
 export interface ComposerProps {
   /** Whether the first answer about which repository was open last is still to come. */
@@ -122,8 +125,9 @@ export function Composer(props: ComposerProps) {
   const down = ready === false;
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
-    agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn, known) : null;
-  const notOnSubscription = agent !== null && draft.notOnSubscription[agent.name] === true;
+    agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
+  const agentChecked =
+    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
     entry === null
@@ -139,15 +143,17 @@ export function Composer(props: ComposerProps) {
     status !== null &&
     guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
 
+  const graderChosen = entry !== null && Boolean(draft.graders[entry.id]);
   const customerChosen = entry !== null && draft.customers[entry.id] !== undefined;
   const models = {
     agent,
     agentOn,
     grader,
     customer,
+    graderChosen,
     customerChosen,
     runOn,
-    notOnSubscription,
+    agentChecked,
     status: known,
   };
   const rows = entry && modelRows({ entry, ...models });
@@ -159,8 +165,8 @@ export function Composer(props: ComposerProps) {
   else if (clis !== null && clisBlock(clis, needs))
     waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
   else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
-  else if (runOn !== null && agentOn === null && !notOnSubscription)
-    waiting = 'Say what the agent is on';
+  else if (runOn !== null && agentOn === null && !agentChecked)
+    waiting = 'Check what the agent uses';
   else if (rows?.grader?.problem) waiting = 'The grader needs a look';
   else if (rows?.customer?.problem) waiting = 'The customer model needs a look';
   const canStart = waiting === null && !running;
@@ -173,7 +179,7 @@ export function Composer(props: ComposerProps) {
         tasks,
         published === null ? null : customer,
         grader === '' ? null : grader,
-        { agentOn, runOn, agentNotOnSubscription: runOn !== null && notOnSubscription },
+        { agentOn, runOn, agentChecked },
       );
   };
   const latest = useRef(start);
@@ -340,10 +346,13 @@ export function Composer(props: ComposerProps) {
                 onRunOn={(on) => {
                   onDraft({ runsOn: { ...draft.runsOn, [entry.id]: on } });
                 }}
-                onNotOnSubscription={(yes) => {
-                  if (agent)
+                onAgentChecked={(yes) => {
+                  if (agent && runOn !== null)
                     onDraft({
-                      notOnSubscription: { ...draft.notOnSubscription, [agent.name]: yes },
+                      agentsChecked: {
+                        ...draft.agentsChecked,
+                        [checkedKey(agent.name, runOn)]: yes,
+                      },
                     });
                 }}
                 onGrader={(model) => {

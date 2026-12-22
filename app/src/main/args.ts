@@ -109,7 +109,7 @@ export function runHow(value: unknown): RunHow {
   if (value === null || value === undefined) return RUN_HOW;
   if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
   const o = value as Record<string, unknown>;
-  const { agentOn = null, runOn = null, agentNotOnSubscription = false } = o;
+  const { agentOn = null, runOn = null, agentChecked = false } = o;
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
   if (runOn !== null && !RUN_ON.includes(runOn as RunOn))
@@ -117,7 +117,7 @@ export function runHow(value: unknown): RunHow {
   return {
     agentOn: agentOn as AgentOn | null,
     runOn: runOn as RunOn | null,
-    agentNotOnSubscription: flag(agentNotOnSubscription),
+    agentChecked: flag(agentChecked),
   };
 }
 
@@ -214,7 +214,7 @@ export const engineArgs = {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
-    const { agentOn, runOn, agentNotOnSubscription } = runHow(how);
+    const { agentOn, runOn, agentChecked } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -224,7 +224,7 @@ export const engineArgs = {
       ...(grading === null ? [] : [`--grader=${grading}`]),
       ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
-      ...(agentNotOnSubscription ? ['--agent-not-on-subscription'] : []),
+      ...(agentChecked ? ['--agent-checked'] : []),
       '--json',
       '--progress',
       '--',

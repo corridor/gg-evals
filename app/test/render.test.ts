@@ -742,7 +742,7 @@ describe("the Run card's Start and the menu bar's", () => {
           graders: {},
           agentsOn: {},
           runsOn: {},
-          notOnSubscription: {},
+          agentsChecked: {},
         },
         onDraft: () => {},
         results: [],
@@ -781,6 +781,16 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(startEnabled(card({ evalId: 'simpleqa_verified', clis: ['claude'], agent: null }))).toBe(
       false,
     );
+  });
+});
+
+describe('what a run was kept to', () => {
+  it('says of an agent that chooses its own model that the person confirmed it', async () => {
+    const { ranOnWords } = await import('../src/renderer/RunDetails');
+    expect(ranOnWords({ runOn: 'local', agentOn: null })).toBe(
+      'Models on this computer. For the agent, as you confirmed.',
+    );
+    expect(ranOnWords({ runOn: 'api-key', agentOn: 'api-key' })).not.toMatch(/confirmed/);
   });
 });
 

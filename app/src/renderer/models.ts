@@ -53,28 +53,30 @@ const CLIS_CANT_TALK =
   "It can't play a customer, who needs a system prompt and a conversation of many turns.";
 
 /**
- * Why a model can't be used for an eval that could look adversarial, or null when it can: the engine's own rule. It is
- * kept off subscriptions, and on this computer when that is what the person chose.
+ * Why a model can't be used for an eval that could look adversarial, or null when it can, as far as the app knows. The
+ * engine has the whole rule. None that is, or can be, on a subscription, and none elsewhere when it is run locally.
  */
-function barred(payer: Payer, on: RunOn | null): string | null {
+function barred(name: string, status: Status, on: RunOn | null): string | null {
   if (on === null) return null;
-  if (payer === 'plan') return "It's on a subscription, which this eval never runs on.";
-  return on === 'local' && payer !== 'local' ? "It doesn't run on this computer." : null;
+  if (cliOf(name) !== null) return SIGN_IN_BARRED;
+  const [provider = '', ...rest] = name.split('/');
+  const cloud = rest.length > 1 && CLOUDS.includes(rest[0] ?? '');
+  const key = cloud ? undefined : status.keys.find((k) => k.provider === provider);
+  if (key?.payer === 'plan') return `${key.variable} can be a Claude plan's.`;
+  if (key?.payer === 'elsewhere') return `It's asked at another address than ${key.title}'s own.`;
+  const here = isLocalName(name) || RUNS_HERE.includes(provider);
+  // As in programs that offer a subscription as a server of models. OpenAI's open models are called gpt-oss.
+  if (
+    (here || provider.startsWith('openai-api')) &&
+    rest.some((part) => /^(claude|chatgpt|codex|gpt-(?!oss))/i.test(part))
+  )
+    return "It has a Claude or ChatGPT model's name, so it can be a subscription that a server passes on.";
+  const elsewhere =
+    !here || /^ollama\/.*[:-]cloud$/.test(name) || Boolean(serverOf(name, status)?.problem);
+  return on === 'local' && elsewhere ? "It doesn't run on this computer." : null;
 }
 
-/** As the engine counts it: a CLI that doesn't say how it is signed in is on a plan. */
-const cliPayer = (cli: CliName, status: Status): Payer => status.clis[cli].billing ?? 'plan';
-
-function payerOf(name: string, status: Status): Payer {
-  const cli = cliOf(name);
-  if (cli !== null) return cliPayer(cli, status);
-  if (isLocalName(name)) {
-    if (/^ollama\/.*[:-]cloud$/.test(name)) return 'elsewhere';
-    return serverOf(name, status)?.problem ? 'elsewhere' : 'local';
-  }
-  // Which can go to a server elsewhere, and the engine looks before the run.
-  return RUNS_HERE.includes(name.split('/')[0] ?? '') ? 'local' : 'api_key';
-}
+const SIGN_IN_BARRED = "Its own sign-in can be a subscription's, which this eval never runs on.";
 
 /** Who pays for the person's own Claude Code or Codex, as it is signed in. */
 function cliPays(cli: CliName, status: Status): string {
@@ -193,18 +195,16 @@ export function modelRow(
   const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
   if (wrong !== null) return { ...EMPTY, name: model || 'No model yet', problem: wrong };
   const row = named(model, status);
-  const kept = status === null ? null : barred(payerOf(model, status), on);
+  const kept = status === null ? null : barred(model, status, on);
   if (kept !== null) return { ...row, problem: kept, note: null };
   return chosen ? row : { ...row, problem: row.problem ?? row.note, note: null };
 }
 
-/** What a Claude Code agent runs on until the person chooses: its sign-in, or an API key where a plan can't be used. */
-export const agentOnOr = (
-  chosen: AgentOn | undefined,
-  on: RunOn | null,
-  status: Status | null,
-): AgentOn =>
-  chosen ?? (on === null || status?.clis.claude.billing === 'api_key' ? 'sign-in' : 'api-key');
+/** What a Claude Code agent runs on: its sign-in until the person chooses, and only an API key where that can't be. */
+export const agentOnOr = (chosen: AgentOn | undefined, on: RunOn | null): AgentOn =>
+  on === null ? (chosen ?? 'sign-in') : 'api-key';
+
+const CLAUDE_CODE_NOT_HERE = "Claude Code can't use a model on this computer. Choose API key.";
 
 /** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
 export function agentRow(
@@ -216,10 +216,7 @@ export function agentRow(
   if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
   const name = agent.model ?? 'Claude Code';
   if (status === null) return { ...EMPTY, name };
-  const kept =
-    runOn === 'local'
-      ? "Claude Code can't use a model on this computer. Choose API key."
-      : barred(on === 'api-key' ? 'api_key' : cliPayer('claude', status), runOn);
+  const kept = runOn === 'local' ? CLAUDE_CODE_NOT_HERE : null;
   if (on !== 'api-key')
     return {
       ...EMPTY,
@@ -245,14 +242,14 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
       value: 'sign-in',
       name: "Claude Code's own sign-in",
       about: `on ${cliPays('claude', status)}`,
-      problem: barred(cliPayer('claude', status), runOn) ?? cliProblem('claude', status),
+      problem: runOn === null ? cliProblem('claude', status) : SIGN_IN_BARRED,
     },
     {
       ...choice,
       value: 'api-key',
       name: 'Your Anthropic API key',
       about: 'on ANTHROPIC_API_KEY, billed for each token',
-      problem: barred('api_key', runOn) ?? status.agentKeyProblem,
+      problem: runOn === 'local' ? CLAUDE_CODE_NOT_HERE : status.agentKeyProblem,
     },
     {
       ...choice,
@@ -275,7 +272,7 @@ export function modelGroups(
     value: name,
     name: shortName(name),
     about,
-    problem: barred(payerOf(name, status), on) ?? problem,
+    problem: barred(name, status, on) ?? problem,
     recommended: name === published,
   });
   const cli = (c: CliName) => ({

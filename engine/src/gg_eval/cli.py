@@ -378,11 +378,12 @@ def run(
             " api-key, for models on API keys, or local, for models on this computer."
         ),
     ] = None,
-    agent_not_on_subscription: Annotated[
+    agent_checked: Annotated[
         bool,
         typer.Option(
-            "--agent-not-on-subscription",
-            help="For the same evals: say that an agent that chooses its own model isn't on a subscription.",
+            "--agent-checked",
+            help="For the same evals, with a LangGraph or Python agent: say that you looked at what its own code uses,"
+            " which is no subscription, and with --run-on local only models on this computer.",
         ),
     ] = False,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
@@ -413,7 +414,7 @@ def run(
                 user_model=user_model,
                 agent_on=agent_on,
                 run_on=run_on,
-                agent_not_on_subscription=agent_not_on_subscription,
+                agent_checked=agent_checked,
                 progress=tell,
             )
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:

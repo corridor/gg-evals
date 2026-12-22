@@ -33,15 +33,17 @@ export interface ModelsProps {
   /** Empty for the engine's own choice. */
   grader: string;
   customer: string;
+  /** Whether the person chose the grader, and it isn't just the published one that such an eval has first. */
+  graderChosen: boolean;
   /** Whether the person chose the customer's model, and didn't just keep the published one. */
   customerChosen: boolean;
   /** What the person chose for an eval that could look adversarial, or null for none yet, or for another eval. */
   runOn: RunOn | null;
-  /** Whether they said that the agent, which chooses its own model, isn't on a subscription. */
-  notOnSubscription: boolean;
+  /** Whether they said what the agent, which chooses its own model, uses. */
+  agentChecked: boolean;
   status: Status | null;
   onRunOn: (on: RunOn) => void;
-  onNotOnSubscription: (yes: boolean) => void;
+  onAgentChecked: (yes: boolean) => void;
   onAgentOn: (on: AgentOn) => void;
   onGrader: (model: string) => void;
   onCustomer: (model: string) => void;
@@ -50,12 +52,22 @@ export interface ModelsProps {
 export function modelRows(
   o: Pick<
     ModelsProps,
-    'entry' | 'agent' | 'agentOn' | 'grader' | 'customer' | 'customerChosen' | 'runOn' | 'status'
+    | 'entry'
+    | 'agent'
+    | 'agentOn'
+    | 'grader'
+    | 'graderChosen'
+    | 'customer'
+    | 'customerChosen'
+    | 'runOn'
+    | 'status'
   >,
 ): ModelRows {
   return {
     agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn),
-    grader: hasGrader(o.entry) ? modelRow('grader', o.grader, o.status, true, o.runOn) : null,
+    grader: hasGrader(o.entry)
+      ? modelRow('grader', o.grader, o.status, o.graderChosen, o.runOn)
+      : null,
     customer:
       o.entry.publishedUserModel === null
         ? null
@@ -86,12 +98,14 @@ export function ModelsSection(props: ModelsProps) {
               <label className="model-confirm">
                 <input
                   type="checkbox"
-                  checked={props.notOnSubscription}
+                  checked={props.agentChecked}
                   onChange={(e) => {
-                    props.onNotOnSubscription(e.target.checked);
+                    props.onAgentChecked(e.target.checked);
                   }}
                 />
-                It doesn't use a Claude or ChatGPT subscription. gg-eval can't check.
+                {runOn === 'local'
+                  ? "It uses only models on this computer, and no Claude or ChatGPT subscription. gg-eval can't check."
+                  : "It doesn't use a Claude or ChatGPT subscription. gg-eval can't check."}
               </label>
             )
           }

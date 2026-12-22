@@ -1,10 +1,12 @@
 """The rule for an eval that could look adversarial to a model's provider: no part of it runs on a Claude or ChatGPT
 subscription, which the provider could suspend for it. The user chooses API keys or this computer before each run."""
 
+import re
 from typing import Literal, TypedDict
 
 from pydantic import ConfigDict, with_config
 
+from gg_eval import claude_codex, models
 from gg_eval.agents import Agent, ClaudeCodeAgent
 from gg_eval.catalog import Eval
 from gg_eval.models import Payer
@@ -28,15 +30,13 @@ class RunOnError(Exception):
 
 
 def check_choice(
-    e: Eval, agent: Agent, run_on: RunOn | None, agent_on: AgentOn | None, *, agent_not_on_subscription: bool
+    e: Eval, agent: Agent, run_on: RunOn | None, agent_on: AgentOn | None, *, agent_checked: bool
 ) -> AgentOn | None:
     """Fails, before anything else is looked at, unless the user chose what the eval needs. Gives what a Claude Code
     agent runs on."""
     if e.could_look_adversarial is None:
-        if run_on or agent_not_on_subscription:
-            raise RunOnError(
-                f"{e.title} can run on a subscription, so leave out --run-on and --agent-not-on-subscription."
-            )
+        if run_on or agent_checked:
+            raise RunOnError(f"{e.title} can run on a subscription, so leave out --run-on and --agent-checked.")
         return agent_on
     if run_on is None:
         raise RunOnError(
@@ -49,32 +49,66 @@ def check_choice(
             raise RunOnError(
                 f"{agent.name} is a Claude Code agent, which can't use a model on this computer. Use --run-on api-key."
             )
-        return agent_on or "api-key"
-    if not agent_not_on_subscription:
+        if agent_on == "sign-in":
+            raise RunOnError(
+                f"{agent.name} can't run {e.title} on Claude Code's own sign-in, which can be a Claude subscription's "
+                "and can change while the eval runs. Use --agent-on api-key."
+            )
+        return "api-key"
+    if not agent_checked:
+        uses = "no Claude or ChatGPT subscription"
+        if run_on == "local":
+            uses = "only models on this computer, and none that passes a Claude or ChatGPT subscription on"
         raise RunOnError(
-            f"{agent.name} chooses its model in its own code, so gg-eval can't check that it isn't on a Claude or "
-            "ChatGPT subscription. Look for yourself, then add --agent-not-on-subscription."
+            f"{agent.name} chooses its model in its own code, so gg-eval can't check which. Look for yourself that it "
+            f"uses {uses}, then add --agent-checked."
         )
     return agent_on
 
 
-def check_payers(e: Eval, run_on: RunOn | None, paid_by: PaidBy) -> None:
-    """Fails if a part of the run would be paid for by what the eval may not run on."""
+def check_model(e: Eval, run_on: RunOn | None, part: Literal["grader", "customer"], name: str) -> None:
+    """Fails if this model is, or can be, on what the eval may not run on."""
     if e.could_look_adversarial is None:
         return
-    for part, instead in _INSTEAD.items():
-        payer = paid_by.get(part)
-        if payer == "plan":
-            raise RunOnError(
-                f"The {part}'s model is, or can be, on a Claude or ChatGPT subscription, which gg-eval never runs "
-                f"{e.title} on. {instead}"
-            )
-        if run_on == "local" and payer not in (None, "local"):
-            raise RunOnError(f"The {part}'s model isn't on this computer, so it can't be used with --run-on local.")
+    another = f"Choose another with {'--grader' if part == 'grader' else '--user-model'}."
+    if why := on_a_subscription(name):
+        raise RunOnError(
+            f"{name} can't be the {part} of {e.title}, which gg-eval never runs on a subscription. {why} {another}"
+        )
+    if run_on == "local" and models.payer(name) != "local":
+        raise RunOnError(f"{name} isn't on this computer, so it can't be the {part} with --run-on local. {another}")
 
 
-_INSTEAD = {
-    "agent": "Use --agent-on api-key.",
-    "grader": "Choose another with --grader.",
-    "customer": "Choose another with --user-model.",
-}
+def on_a_subscription(name: str) -> str | None:
+    """Why a model is on a Claude or ChatGPT subscription, or could be without gg-eval being able to tell. None if it
+    can't be."""
+    if own := claude_codex.own_model(name):
+        title = claude_codex.CLIS[own[0]].title
+        return f"It uses {title}'s own sign-in, which can be a subscription's and can change while the eval runs."
+    if models.payer(name) == "plan":
+        return "What it would sign in with is, or can be, the token of a Claude subscription."
+    provider, _, model = name.partition("/")
+    if provider in models.OWN_ADDRESS:
+        if models.at_its_own_address(provider, model):
+            return None
+        return (
+            f"The environment has another address for {provider} than its own, and what answers there can pass "
+            "questions on to a subscription."
+        )
+    if provider in CLOUD_ACCOUNTS:
+        return None
+    if provider not in SERVED:
+        return f"gg-eval doesn't know where {provider} sends its questions, and that can be to a subscription."
+    if any(PLAN_MODEL.match(part) for part in model.split("/")):
+        return (
+            "Its name is that of a Claude or ChatGPT model, as in programs that offer a subscription as a server of "
+            "models, and gg-eval can't tell what a server passes on."
+        )
+    return None
+
+
+CLOUD_ACCOUNTS = ("azureai", "bedrock", "sagemaker")
+SERVED = ("ollama", "openai-api", "openai-api-completions", *models.RUNS_HERE)
+"""Where a server that anyone can run answers, or the model is loaded by Inspect itself."""
+# OpenAI has open models too, which are called gpt-oss.
+PLAN_MODEL = re.compile(r"claude|chatgpt|codex|gpt-(?!oss)", re.IGNORECASE)

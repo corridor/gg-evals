@@ -501,8 +501,8 @@ describe('the fake engine, refusing as the engine does', () => {
     const none = await run({});
     expect(none.ok ? '' : none.error).toMatch(/--run-on api-key or --run-on local/);
     const unsaid = await run({ runOn: 'api-key' });
-    expect(unsaid.ok ? '' : unsaid.error).toMatch(/--agent-not-on-subscription/);
-    const ran = await run({ runOn: 'api-key', agentNotOnSubscription: true });
+    expect(unsaid.ok ? '' : unsaid.error).toMatch(/--agent-checked/);
+    const ran = await run({ runOn: 'api-key', agentChecked: true });
     expect(ran.ok && ran.value.runOn).toBe('api-key');
   });
 
