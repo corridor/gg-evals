@@ -56,13 +56,21 @@ export const PAYERS = ['plan', 'api_key', 'local', 'elsewhere'] as const;
 /** A Claude or ChatGPT plan, an API key, no one as it runs on this computer, or a server on another one. */
 export type Payer = (typeof PAYERS)[number];
 
+export const RUN_ON = ['api-key', 'local'] as const;
+/** What every model of an eval that could look adversarial runs on: API keys, or this computer. */
+export type RunOn = (typeof RUN_ON)[number];
+
 /** How a run is to be made, beyond its eval, its agent and its models. */
 export interface RunHow {
   /** Only for a Claude Code agent. Null for its sign-in, which is what the engine uses when it isn't told. */
   agentOn: AgentOn | null;
+  /** Only for an eval that could look adversarial, which needs it. */
+  runOn: RunOn | null;
+  /** Whether the person looked at what an agent that chooses its own model uses, for such an eval. */
+  agentChecked: boolean;
 }
 
-export const RUN_HOW: RunHow = { agentOn: null };
+export const RUN_HOW: RunHow = { agentOn: null, runOn: null, agentChecked: false };
 
 export interface CatalogEntry {
   id: string;
@@ -83,6 +91,11 @@ export interface CatalogEntry {
   published: PublishedScore[];
   /** A caution about comparing with `published`, in the engine's words. */
   publishedNote: string | null;
+  /**
+   * Why the eval could look adversarial to a model's provider, in a sentence, or null for one that doesn't. The engine
+   * never runs one that does on a Claude or ChatGPT subscription.
+   */
+  couldLookAdversarial: string | null;
 }
 
 export interface PublishedScore {
@@ -218,6 +231,8 @@ export interface RunResult {
   ggEvalVersion: string | null;
   /** What a Claude Code agent ran on; null for another agent. */
   agentOn: AgentOn | null;
+  /** What an eval that could look adversarial was kept to; null for another. */
+  runOn: RunOn | null;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
 }

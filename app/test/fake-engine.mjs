@@ -23,6 +23,7 @@
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
+// FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial, which no real one does yet
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -423,6 +424,20 @@ const catalog = [
 const oldCatalog = () =>
   catalog.map(({ published: _p, published_note: _n, published_user_model: _u, ...rest }) => rest);
 
+if (env.FAKE_ADVERSARIAL === '1')
+  catalog.push({
+    ...catalog[0],
+    id: 'pretend_injections',
+    title: 'Pretend Injections',
+    description:
+      'Made up to try the app with: tasks whose web pages tell the agent to do something else.',
+    tasks: 100,
+    note: null,
+    published: [],
+    published_note: null,
+    could_look_adversarial: 'Its tasks have instructions planted in them to mislead the agent.',
+  });
+
 const evalOf = (evalId) => catalog.find((e) => e.id === evalId);
 const hasCustomer = (evalId) => Boolean(evalOf(evalId)?.published_user_model);
 
@@ -479,6 +494,7 @@ function result({
   keptBefore = false,
   grader = null,
   agentOn = null,
+  runOn = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -519,6 +535,7 @@ function result({
     eval_tasks,
     // As the run's log has them; none for a result kept before they were recorded.
     agent_on: agentOn,
+    run_on: runOn,
     paid_by: {
       ...(agentOn === null ? {} : { agent: agentOn === 'api-key' ? 'api_key' : 'plan' }),
       ...(customer
@@ -609,10 +626,19 @@ function refuse(message, code = 1) {
 }
 
 // What `run` refuses before it starts, in the engine's words.
-function check(evalId, agent, userModel, grader, agentOn) {
+function check(evalId, agent, userModel, grader, agentOn, runOn) {
   const e = evalOf(evalId);
   if (!e) refuse(`No eval called ${evalId}. \`gg-eval catalog\` lists them.`);
   if (e.cant_run) refuse(`gg-eval can't run ${e.title} yet.`);
+  if (e.could_look_adversarial) {
+    if (runOn === undefined)
+      refuse(
+        `${e.title} could look adversarial, so gg-eval never runs it on a Claude or ChatGPT subscription. ${e.could_look_adversarial} Add --run-on api-key or --run-on local.`,
+      );
+    if (agent !== 'claude-code' && !options.includes('--agent-checked'))
+      refuse(`gg-eval can't see which model ${agent} uses. Add --agent-checked.`);
+    if (!hasCustomer(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
+  } else if (runOn !== undefined) refuse(`${e.title} doesn't need --run-on. Leave it out.`);
   if (!hasCustomer(evalId)) {
     if (userModel !== undefined)
       refuse(`${e.title} has no customer for a model to play. Leave out --user-model.`);
@@ -695,7 +721,8 @@ async function run() {
   const userModel = option('user-model');
   const grader = option('grader');
   const agentOn = option('agent-on');
-  check(evalId, agent, userModel, grader, agentOn);
+  const runOn = option('run-on');
+  check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
@@ -760,6 +787,7 @@ async function run() {
     userModel: userModel ?? null,
     grader,
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
+    runOn,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });

@@ -113,6 +113,12 @@ function Facts({ result: r }: { result: RunResult }) {
       <dl className="facts">
         <dt>Started</dt>
         <dd>{dateTime(r.when)}</dd>
+        {r.runOn !== null && (
+          <>
+            <dt>Run on</dt>
+            <dd>{ranOnWords(r)}</dd>
+          </>
+        )}
         {r.agentOn !== null && (
           <>
             <dt>Agent</dt>
@@ -196,6 +202,15 @@ function Facts({ result: r }: { result: RunResult }) {
       </dl>
     </div>
   );
+}
+
+/** What the run was kept to, and by whom: gg-eval sees only the models that it chooses itself. */
+export function ranOnWords(r: Pick<RunResult, 'runOn' | 'agentOn'>): string {
+  const kept =
+    r.runOn === 'local'
+      ? 'Models on this computer'
+      : 'API keys or this computer, not a subscription';
+  return r.agentOn === null ? `${kept}. For the agent, as you confirmed.` : kept;
 }
 
 function Paid({ by, model }: { by: Payer | null; model: string | null }) {

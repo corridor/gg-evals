@@ -35,6 +35,7 @@ from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_ag
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.pinned import DatasetError
+from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
@@ -274,19 +275,6 @@ class TaskOutcome(TypedDict):
     """Only for a run with more than one epoch."""
 
 
-AgentOn = Literal["sign-in", "api-key"]
-"""What a Claude Code agent runs on: Claude Code's own sign-in, or the user's ANTHROPIC_API_KEY."""
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class PaidBy(TypedDict, total=False):
-    """Who paid for each part of a run, without the parts it didn't have or that gg-eval can't tell."""
-
-    agent: models.Payer
-    grader: models.Payer
-    customer: models.Payer
-
-
 @dataclass
 class Result:
     eval: str
@@ -320,6 +308,8 @@ class Result:
     """The eval's own version, as Inspect Evals gives it."""
     gg_eval_version: str | None = None
     """The version of gg-eval that ran it. These four are None for a run from before they were recorded."""
+    run_on: RunOn | None = None
+    """What an eval that could look adversarial was kept to. None for another eval."""
     agent_on: AgentOn | None = None
     """What a Claude Code agent ran on. None for another agent, which chooses its model in its own code."""
     paid_by: PaidBy = field(default_factory=PaidBy)
@@ -382,6 +372,7 @@ class Result:
             "agent_model": self.agent_model,
             "eval_version": self.eval_version,
             "gg_eval_version": self.gg_eval_version,
+            "run_on": self.run_on,
             "agent_on": self.agent_on,
             "paid_by": dict(self.paid_by),
         }
@@ -415,6 +406,8 @@ def run(
     limit: int | None,
     user_model: str | None = None,
     agent_on: AgentOn | None = None,
+    run_on: RunOn | None = None,
+    agent_checked: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
@@ -426,6 +419,7 @@ def run(
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
     elif agent_on:
@@ -437,6 +431,8 @@ def run(
         # Whether the agent can run it at all first, before what the customer needs.
         _check_tools(e, runner, agent, grader)
         if runner.customer:
+            if user_model is not None:
+                check_model(e, run_on, "customer", user_model)
             user_model = _check_customer(e, user_model)
             paid_by["customer"] = models.payer(user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
@@ -448,11 +444,15 @@ def run(
             claude_codex.check("claude", agent.model, repo, tools=True, api_key=agent_on == "api-key")
             paid_by["agent"] = "api_key" if agent_on == "api-key" else claude_codex.billing("claude") or "plan"
         if grader is None:
+            if e.could_look_adversarial:
+                raise RunError(f"Name the model that grades {e.title} with --grader. gg-eval doesn't pick one for it.")
             grader = _own_grader(e, repo)
-        elif own := claude_codex.own_model(grader):
-            claude_codex.check(*own, repo)
         else:
-            _check_model(grader, "grade")
+            check_model(e, run_on, "grader", grader)
+            if own := claude_codex.own_model(grader):
+                claude_codex.check(*own, repo)
+            else:
+                _check_model(grader, "grade")
         paid_by["grader"] = models.payer(grader)
         if isinstance(agent, ClaudeCodeAgent):
             # What it did is kept in the task's store, which neither the eval nor its grader reads.
@@ -485,6 +485,7 @@ def run(
                     "grader": grader,
                     "user_model": user_model,
                     "gg_eval": version("gg-eval"),
+                    "run_on": run_on,
                     "agent_on": agent_on,
                     "paid_by": paid_by,
                     # Whether it could, as the log can be read on another system.
@@ -658,6 +659,7 @@ class _KeptResult(BaseModel):
     agent_model: Name | None = None
     eval_version: Name | None = None
     gg_eval_version: Name | None = None
+    run_on: RunOn | None = None
     agent_on: AgentOn | None = None
     paid_by: PaidBy = Field(default_factory=PaidBy)
     log_size: Annotated[int, Field(ge=0)]
@@ -736,6 +738,7 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         agent_model=_plain_text(kept.agent_model, lines=False) if kept.agent_model else None,
         eval_version=_plain_text(kept.eval_version, lines=False) if kept.eval_version else None,
         gg_eval_version=_plain_text(kept.gg_eval_version, lines=False) if kept.gg_eval_version else None,
+        run_on=kept.run_on,
         agent_on=kept.agent_on,
         paid_by=kept.paid_by,
     )
@@ -898,6 +901,7 @@ def _recorded(log: EvalLog) -> dict[str, Any]:
         "agent_model": short(agent.get("model")),
         "eval_version": short(str(task_version)) if type(task_version) in (str, int) else None,
         "gg_eval_version": short(said.get("gg_eval")),
+        "run_on": _as(RunOn, said.get("run_on")),
         "agent_on": _as(AgentOn, said.get("agent_on")),
         "paid_by": _as(PaidBy, said.get("paid_by")) or PaidBy(),
     }

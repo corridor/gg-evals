@@ -56,6 +56,7 @@ function run(correct: number, graded: number, over: Partial<RunResult> = {}): Ru
     evalVersion: null,
     ggEvalVersion: null,
     agentOn: null,
+    runOn: null,
     paidBy: { agent: null, grader: null, customer: null },
     log: `/${String(correct)}-${String(graded)}-${over.when ?? ''}-${over.agent ?? ''}`,
     ...over,

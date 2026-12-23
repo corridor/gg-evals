@@ -480,6 +480,32 @@ describe('the fake engine, refusing as the engine does', () => {
     ]);
   });
 
+  it('runs an eval that could look adversarial only as the person chose', async () => {
+    const run = (how: object) => {
+      const args = engineArgs.run(
+        '/repo',
+        'pretend_injections',
+        'research',
+        5,
+        null,
+        'openai/x',
+        how,
+      );
+      const env = { FAKE_ADVERSARIAL: '1', FAKE_OPENAI_KEY: '1' };
+      return callEngine(engine({ ...env, FAKE_ENGINE_STATE: path.join(dir, 'state.json') }), args, {
+        cwd: dir,
+        parse: parseRun,
+        reader: reading(args),
+      }).done;
+    };
+    const none = await run({});
+    expect(none.ok ? '' : none.error).toMatch(/--run-on api-key or --run-on local/);
+    const unsaid = await run({ runOn: 'api-key' });
+    expect(unsaid.ok ? '' : unsaid.error).toMatch(/--agent-checked/);
+    const ran = await run({ runOn: 'api-key', agentChecked: true });
+    expect(ran.ok && ran.value.runOn).toBe('api-key');
+  });
+
   it('refuses a Claude Code agent without Claude Code', async () => {
     const out = await run('openai/gpt-4.1-2025-04-14', 'claude-code', 'codex');
     expect(out.ok ? '' : out.error).toMatch(/gg-eval can't find Claude Code/);

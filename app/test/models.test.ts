@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   agentChoices,
+  agentOnOr,
   agentRow,
+  graderOr,
   type ModelGroup,
   modelGroups,
   modelRow,
@@ -249,6 +251,87 @@ describe('modelGroups', () => {
   });
 });
 
+describe('an eval that could look adversarial', () => {
+  const byKey = { claude: { ...IN, billing: 'api_key' as const }, codex: ABSENT };
+  const all = status({ local: [OLLAMA], agentKeyProblem: null, clis: byKey }, true);
+  const usable = (groups: ModelGroup[]) =>
+    groups.flatMap((g) => g.choices.filter((c) => c.problem === null).map((c) => c.value));
+  const row = (name: string, on: 'api-key' | 'local', s = all) =>
+    modelRow('grader', name, s, true, on).problem;
+
+  it('has no CLI to choose, whatever it says of its sign-in, and only this computer when run locally', () => {
+    const local = ['ollama/qwen4:8b', 'ollama/gemma4:latest'];
+    const paid = [PUBLISHED, 'openai/one', 'openai/two'];
+    expect(usable(modelGroups('grader', PUBLISHED, all, 'api-key'))).toEqual([...paid, ...local]);
+    expect(usable(modelGroups('grader', PUBLISHED, all, 'local'))).toEqual(local);
+    expect(usable(modelGroups('customer', PUBLISHED, all, 'local'))).toEqual(local);
+    for (const on of ['api-key', 'local'] as const)
+      for (const name of ['codex/gpt-6.1-terra', 'claude-code/claude-sonnet-5-5'])
+        expect(row(name, on)).toMatch(/own sign-in/);
+  });
+
+  it("refuses what isn't on this computer when run locally", () => {
+    expect(row(PUBLISHED, 'api-key')).toBeNull();
+    expect(row(PUBLISHED, 'local')).toMatch(/doesn't run on this computer/);
+    expect(row('ollama/glm-6:cloud', 'local')).toMatch(/doesn't run on this computer/);
+    expect(row('ollama/qwen4:8b', 'local')).toBeNull();
+    const elsewhere = { ...all, local: [{ ...OLLAMA, problem: 'Set to another computer.' }] };
+    expect(row('ollama/gemma4', 'local', elsewhere)).toMatch(/doesn't run on this computer/);
+  });
+
+  it('refuses what can pass a subscription on, as the engine does', () => {
+    const keys = all.keys.map((k) =>
+      k.provider === 'openai'
+        ? { ...k, payer: 'elsewhere' as const }
+        : { ...k, set: true, variable: 'ANTHROPIC_AUTH_TOKEN', payer: 'plan' as const },
+    );
+    expect(row('openai/one', 'api-key', { ...all, keys })).toMatch(/another address/);
+    expect(row('openai/azure/one', 'api-key', { ...all, keys })).toBeNull();
+    expect(row('anthropic/one', 'api-key', { ...all, keys })).toMatch(/can be a Claude plan's/);
+    for (const name of [
+      'openai-api/local-8317/claude-opus-5-6',
+      'openai-api/local-8317/openai/GPT-6.2-sol',
+      'openai-api/acme/codex-max',
+      'ollama/chatgpt-latest',
+      'openai-api/local-8317/sonnet',
+      'openai-api/local-8317/Opus-4.6',
+      'ollama/haiku:latest',
+      'openai-api/local-8317/openai/o4-mini',
+    ])
+      for (const on of ['api-key', 'local'] as const) expect(row(name, on)).toMatch(/passes on/);
+    for (const name of ['openai/gpt-oss-120b', 'org/marco-o1', 'opusculum', 'o1x'])
+      expect(row(`openai-api/local-1234/${name}`, 'local')).toBeNull();
+    // Inspect loads it itself, unless an address is set, which the engine sees.
+    expect(row('vllm/org/claude-style', 'local')).toBeNull();
+  });
+
+  it('has the published grader when API keys are allowed, and else one to choose', () => {
+    expect(graderOr('', PUBLISHED, 'api-key')).toBe(PUBLISHED);
+    expect(graderOr('', PUBLISHED, 'local')).toBe('');
+    expect(graderOr('', PUBLISHED, null)).toBe('');
+    expect(graderOr('x/y', PUBLISHED, 'api-key')).toBe('x/y');
+    expect(modelRow('grader', '', all, true, 'local').problem).toBe('Choose one.');
+  });
+
+  it('runs a Claude Code agent on an API key, and never locally or on its sign-in', () => {
+    const claude = { type: 'claude-code', model: 'm' };
+    expect([agentOnOr(undefined, null), agentOnOr('api-key', null)]).toEqual([
+      'sign-in',
+      'api-key',
+    ]);
+    // Also when its sign-in was chosen for another eval.
+    expect(agentOnOr('sign-in', 'api-key')).toBe('api-key');
+    expect(agentRow(claude, 'api-key', all, 'api-key').problem).toBeNull();
+    expect(agentRow(claude, 'api-key', all, 'local').problem).toMatch(/this computer/);
+    expect(agentChoices(all, 'api-key').map((c) => c.problem === null)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(agentChoices(all, 'local').every((c) => c.problem !== null)).toBe(true);
+  });
+});
+
 describe('paidWords', () => {
   it('says who paid for a finished run', () => {
     expect(paidWords('plan', 'claude-code/x')).toBe('on your Claude plan');
@@ -272,16 +355,30 @@ describe('the Models section', () => {
     ({ ModelsSection } = await import('../src/renderer/ModelsSection'));
     ({ ModelChoices, firstToFocus } = await import('../src/renderer/ModelPicker'));
   });
-  const section = (entry: Partial<CatalogEntry>, agent: { type: string; model: string | null }) =>
+  const section = (
+    entry: Partial<CatalogEntry>,
+    agent: { type: string; model: string | null },
+    more = {},
+  ) =>
     renderToStaticMarkup(
       createElement(ModelsSection, {
-        entry: { kind: 'question', publishedUserModel: null, publishedGrader: PUBLISHED, ...entry },
+        entry: {
+          kind: 'question',
+          publishedUserModel: null,
+          publishedGrader: PUBLISHED,
+          couldLookAdversarial: null,
+          ...entry,
+        },
         agent,
         agentOn: agent.type === 'claude-code' ? 'sign-in' : null,
         grader: '',
         customer: PUBLISHED,
+        graderChosen: false,
         customerChosen: false,
+        runOn: null,
+        agentChecked: false,
         status: status(),
+        ...more,
         onAgentOn: () => {},
         onGrader: () => {},
         onCustomer: () => {},
@@ -311,6 +408,28 @@ describe('the Models section', () => {
     expect(firstToFocus(list(open, chosen, 'input') as never)).toBe(chosen);
     expect(firstToFocus(list(open, 'input') as never)).toBe(open);
     expect(firstToFocus(list('input') as never)).toBe('input');
+  });
+
+  it('asks what an eval that could look adversarial runs on before anything else', () => {
+    const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
+    const python = { type: 'python', model: null };
+    const first = section(bait, python);
+    expect(first).toContain('It has instructions planted in web pages.');
+    expect(first).toContain('never runs on a Claude or');
+    expect(first).not.toContain('checked=""');
+    expect(parts(first)).toEqual([]);
+    const chosen = section(bait, python, { runOn: 'api-key', grader: PUBLISHED });
+    expect(parts(chosen)).toEqual(['Agent', 'Grader']);
+    expect(chosen).toContain('A provider can still act on an API account.');
+    expect(first).not.toContain('can still act');
+    expect(chosen).toContain('use a Claude or ChatGPT subscription');
+    expect(chosen.match(/type="checkbox"/g)).toHaveLength(1);
+    const local = section(bait, python, { runOn: 'local' });
+    expect(local).toContain('It uses only models on this computer');
+    expect(chosen).not.toContain('only models on this computer');
+    const claude = section(bait, { type: 'claude-code', model: 'm' }, { runOn: 'api-key' });
+    expect(claude).not.toContain('type="checkbox"');
+    expect(section({}, python)).not.toContain('type="radio"');
   });
 
   it("keeps what can't be used where it can be read, and picks nothing with it", () => {

@@ -67,6 +67,9 @@ class Eval(BaseModel):
     """Scores others have published for this eval, best first."""
     published_note: str | None = Field(default=None, max_length=300)
     """A sentence of caution about comparing with `published`, shown once for the eval."""
+    could_look_adversarial: str | None = Field(default=None, min_length=1, max_length=300)
+    """For an eval that a model's provider could take for an attack, such as one with prompt injections: why, in a
+    sentence for the user. It never runs on a Claude or ChatGPT subscription."""
 
     @property
     def blocked(self) -> str | None:

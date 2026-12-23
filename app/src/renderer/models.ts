@@ -8,6 +8,7 @@ import {
   graderModelProblem,
   type KeyProvider,
   type Payer,
+  type RunOn,
   type Status,
 } from '../shared/api';
 import { CLI_NAMES, cliNames, usableClis } from './cli-setup';
@@ -51,6 +52,36 @@ const HERE = 'this computer, at no cost';
 const CLIS_CANT_TALK =
   "It can't play a customer, who needs a system prompt and a conversation of many turns.";
 
+/**
+ * Why a model can't be used for an eval that could look adversarial, or null when it can, as far as the app knows. The
+ * engine has the whole rule. None that is, or can be, on a subscription, and none elsewhere when it is run locally.
+ */
+function barred(name: string, status: Status, on: RunOn | null): string | null {
+  if (on === null) return null;
+  if (cliOf(name) !== null) return SIGN_IN_BARRED;
+  const [provider = '', ...rest] = name.split('/');
+  const cloud = rest.length > 1 && CLOUDS.includes(rest[0] ?? '');
+  const key = cloud ? undefined : status.keys.find((k) => k.provider === provider);
+  if (key?.payer === 'plan') return `${key.variable} can be a Claude plan's.`;
+  if (key?.payer === 'elsewhere') return `It's asked at another address than ${key.title}'s own.`;
+  const here = isLocalName(name) || RUNS_HERE.includes(provider);
+  // As in programs that offer a subscription as a server of models. The engine knows if Inspect loads one itself.
+  if (
+    (isLocalName(name) || provider.startsWith('openai-api')) &&
+    rest.some((part) => PLAN_MODEL.test(part))
+  )
+    return "It has a Claude or ChatGPT model's name, so it can be a subscription that a server passes on.";
+  const elsewhere =
+    !here || /^ollama\/.*[:-]cloud$/.test(name) || Boolean(serverOf(name, status)?.problem);
+  return on === 'local' && elsewhere ? "It doesn't run on this computer." : null;
+}
+
+/** As the engine has it: at the start of a name. OpenAI's open models are called gpt-oss. */
+const PLAN_MODEL =
+  /^(claude|chatgpt|codex|gpt-(?!oss)|(sonnet|opus|haiku)(?![a-z])|o[134](?![a-z0-9]))/i;
+
+const SIGN_IN_BARRED = "Its own sign-in can be a subscription's, which this eval never runs on.";
+
 /** Who pays for the person's own Claude Code or Codex, as it is signed in. */
 function cliPays(cli: CliName, status: Status): string {
   const { billing } = status.clis[cli];
@@ -68,6 +99,9 @@ const modelOf = (name: string): string => name.slice(name.indexOf('/') + 1);
 
 /** The model without its provider, or the server it is on. */
 const shortName = (name: string): string => modelOf(name).replace(/^local-\d+\//, '');
+
+const serverOf = (name: string, status: Status) =>
+  status.local.find((s) => s.models.some((m) => m === name || m === `${name}:latest`));
 
 const isLocalName = (name: string): boolean => /^(ollama|openai-api\/local-\d+)\//.test(name);
 
@@ -108,9 +142,7 @@ function named(name: string, status: Status | null): ModelRow {
 const EMPTY = { pays: null, problem: null, note: null };
 
 function local(name: string, status: Status): Pick<ModelRow, 'pays' | 'problem'> {
-  const server = status.local.find((s) =>
-    s.models.some((m) => m === name || m === `${name}:latest`),
-  );
+  const server = serverOf(name, status);
   if (server?.problem === null) return { pays: HERE, problem: null };
   if (server) return { pays: 'another server', problem: null };
   // As Ollama names the models that it runs for the person in its own cloud.
@@ -134,11 +166,26 @@ export function defaultGrader(status: Status | null): string | null {
 }
 
 /**
+ * The grader to use where the person chose none: empty for the engine's own choice. An eval that could look adversarial
+ * needs one named, and has the published one when API keys are allowed.
+ */
+export const graderOr = (chosen: string, published: string | null, on: RunOn | null): string =>
+  chosen || (on === 'api-key' ? (published ?? '') : '');
+
+/**
  * The model that a role has, with an empty name for the engine's own choice of grader. One that the person didn't choose
  * is held back when its key isn't set, and one that they did is the engine's to judge.
  */
-export function modelRow(role: Role, name: string, status: Status | null, chosen = true): ModelRow {
+export function modelRow(
+  role: Role,
+  name: string,
+  status: Status | null,
+  chosen = true,
+  on: RunOn | null = null,
+): ModelRow {
   const model = name.trim();
+  if (role === 'grader' && model === '' && on !== null)
+    return { ...EMPTY, name: 'No grader yet', problem: 'Choose one.' };
   if (role === 'grader' && model === '') {
     const picked = defaultGrader(status);
     if (picked !== null) return named(picked, status);
@@ -152,35 +199,46 @@ export function modelRow(role: Role, name: string, status: Status | null, chosen
   const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
   if (wrong !== null) return { ...EMPTY, name: model || 'No model yet', problem: wrong };
   const row = named(model, status);
+  const kept = status === null ? null : barred(model, status, on);
+  if (kept !== null) return { ...row, problem: kept, note: null };
   return chosen ? row : { ...row, problem: row.problem ?? row.note, note: null };
 }
+
+/** What a Claude Code agent runs on: its sign-in until the person chooses, and only an API key where that can't be. */
+export const agentOnOr = (chosen: AgentOn | undefined, on: RunOn | null): AgentOn =>
+  on === null ? (chosen ?? 'sign-in') : 'api-key';
+
+const CLAUDE_CODE_NOT_HERE = "Claude Code can't use a model on this computer. Choose API key.";
 
 /** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
 export function agentRow(
   agent: { type: string; model: string | null },
   on: AgentOn | null,
   status: Status | null,
+  runOn: RunOn | null = null,
 ): ModelRow {
   if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
   const name = agent.model ?? 'Claude Code';
   if (status === null) return { ...EMPTY, name };
-  if (on === 'api-key')
+  const kept = runOn === 'local' ? CLAUDE_CODE_NOT_HERE : null;
+  if (on !== 'api-key')
     return {
       ...EMPTY,
       name,
-      pays: 'your Anthropic API key',
-      problem: status.clis.claude.found ? status.agentKeyProblem : "Claude Code isn't installed.",
+      pays: cliPays('claude', status),
+      problem: kept ?? cliProblem('claude', status),
     };
+  const { found } = status.clis.claude;
   return {
     ...EMPTY,
     name,
-    pays: cliPays('claude', status),
-    problem: cliProblem('claude', status),
+    pays: 'your Anthropic API key',
+    problem: kept ?? (found ? status.agentKeyProblem : "Claude Code isn't installed."),
   };
 }
 
 /** What a Claude Code agent can run on, for its picker. */
-export function agentChoices(status: Status): ModelChoice[] {
+export function agentChoices(status: Status, runOn: RunOn | null = null): ModelChoice[] {
   const choice = { recommended: false };
   return [
     {
@@ -188,14 +246,14 @@ export function agentChoices(status: Status): ModelChoice[] {
       value: 'sign-in',
       name: "Claude Code's own sign-in",
       about: `on ${cliPays('claude', status)}`,
-      problem: cliProblem('claude', status),
+      problem: runOn === null ? cliProblem('claude', status) : SIGN_IN_BARRED,
     },
     {
       ...choice,
       value: 'api-key',
       name: 'Your Anthropic API key',
       about: 'on ANTHROPIC_API_KEY, billed for each token',
-      problem: status.agentKeyProblem,
+      problem: runOn === 'local' ? CLAUDE_CODE_NOT_HERE : status.agentKeyProblem,
     },
     {
       ...choice,
@@ -208,12 +266,17 @@ export function agentChoices(status: Status): ModelChoice[] {
 }
 
 /** Everything a role can be given, in groups by who pays, with what can't be used now and why. */
-export function modelGroups(role: Role, published: string | null, status: Status): ModelGroup[] {
+export function modelGroups(
+  role: Role,
+  published: string | null,
+  status: Status,
+  on: RunOn | null = null,
+): ModelGroup[] {
   const choice = (name: string, about: string, problem: string | null): ModelChoice => ({
     value: name,
     name: shortName(name),
     about,
-    problem,
+    problem: barred(name, status, on) ?? problem,
     recommended: name === published,
   });
   const cli = (c: CliName) => ({

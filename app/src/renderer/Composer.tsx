@@ -6,6 +6,7 @@ import {
   MAX_TASKS,
   type Outcome,
   type RunHow,
+  type RunOn,
   type RunResult,
   type Status,
   type SuggestResult,
@@ -20,6 +21,7 @@ import { Flags } from './Flags';
 import { cliNeeds, clisBlock, guideShown, hasGrader } from './grader';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
+import { agentOnOr, graderOr } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { PUBLISHED_CAPTION } from './PublishedScores';
 import { bestFirst } from './published';
@@ -36,7 +38,14 @@ export interface Draft {
   graders: Record<string, string>;
   /** What each Claude Code agent runs on; until the person chooses, its sign-in. */
   agentsOn: Record<string, AgentOn>;
+  /** What the person chose for each eval that could look adversarial. */
+  runsOn: Record<string, RunOn>;
+  /** The agents whose own code the person looked at, each for API keys or for this computer: see checkedKey. */
+  agentsChecked: Record<string, boolean>;
 }
+
+/** What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. */
+const checkedKey = (agent: string, on: RunOn): string => `${on} ${agent}`;
 
 export interface ComposerProps {
   /** Whether the first answer about which repository was open last is still to come. */
@@ -102,14 +111,23 @@ export function Composer(props: ComposerProps) {
   // An eval has a customer when the catalog names the model that played it in the published results.
   const published = entry?.publishedUserModel ?? null;
   const customer = entry ? (draft.customers[entry.id] ?? published ?? '').trim() : '';
+  const adversarial = entry !== null && entry.couldLookAdversarial !== null;
+  const runOn = adversarial ? (draft.runsOn[entry.id] ?? null) : null;
+  const known = status?.ok ? status.value : null;
   // The engine's own choice of grader unless one is named.
-  const grader = entry && hasGrader(entry) ? (draft.graders[entry.id] ?? '').trim() : '';
+  const grader =
+    entry && hasGrader(entry)
+      ? graderOr((draft.graders[entry.id] ?? '').trim(), entry.publishedGrader, runOn)
+      : '';
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
   const ready = readyFrom(status);
   const down = ready === false;
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
-  const agentOn = agent?.type === 'claude-code' ? (draft.agentsOn[agent.name] ?? 'sign-in') : null;
+  const agentOn =
+    agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
+  const agentChecked =
+    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
     entry === null
@@ -125,23 +143,30 @@ export function Composer(props: ComposerProps) {
     status !== null &&
     guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
 
+  const graderChosen = entry !== null && Boolean(draft.graders[entry.id]);
   const customerChosen = entry !== null && draft.customers[entry.id] !== undefined;
   const models = {
     agent,
     agentOn,
     grader,
     customer,
+    graderChosen,
     customerChosen,
-    status: status?.ok ? status.value : null,
+    runOn,
+    agentChecked,
+    status: known,
   };
   const rows = entry && modelRows({ entry, ...models });
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
+  else if (adversarial && runOn === null) waiting = 'Choose what it runs on';
   else if (clis !== null && clisBlock(clis, needs))
     waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
   else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
+  else if (runOn !== null && agentOn === null && !agentChecked)
+    waiting = 'Check what the agent uses';
   else if (rows?.grader?.problem) waiting = 'The grader needs a look';
   else if (rows?.customer?.problem) waiting = 'The customer model needs a look';
   const canStart = waiting === null && !running;
@@ -154,7 +179,7 @@ export function Composer(props: ComposerProps) {
         tasks,
         published === null ? null : customer,
         grader === '' ? null : grader,
-        { agentOn },
+        { agentOn, runOn, agentChecked },
       );
   };
   const latest = useRef(start);
@@ -317,6 +342,18 @@ export function Composer(props: ComposerProps) {
                 {...models}
                 onAgentOn={(on) => {
                   if (agent) onDraft({ agentsOn: { ...draft.agentsOn, [agent.name]: on } });
+                }}
+                onRunOn={(on) => {
+                  onDraft({ runsOn: { ...draft.runsOn, [entry.id]: on } });
+                }}
+                onAgentChecked={(yes) => {
+                  if (agent && runOn !== null)
+                    onDraft({
+                      agentsChecked: {
+                        ...draft.agentsChecked,
+                        [checkedKey(agent.name, runOn)]: yes,
+                      },
+                    });
                 }}
                 onGrader={(model) => {
                   onDraft({ graders: { ...draft.graders, [entry.id]: model } });

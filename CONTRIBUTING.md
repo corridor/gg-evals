@@ -49,7 +49,7 @@ Then say how an agent plugs into it:
 
 Evals run as published. Don't change an eval's questions, prompts or grading, even when an agent handles them badly: only the agent changes, so that people can trust the score. If a run has to differ, as when another model does the grading, gg-eval says so next to the score.
 
-gg-eval doesn't take adversarial evals, which send an agent harmful requests or prompt injections. They could get a user's Claude or OpenAI account suspended, whether it's on a plan or an API key.
+An eval that could look adversarial to a model's provider, such as one with prompt injections or harmful requests, needs `could_look_adversarial` in the catalog: one sentence that tells the user why. gg-eval never runs such an eval on a Claude or ChatGPT subscription, or on Claude Code's or Codex's own sign-in. The user chooses API keys or models on their own computer before each run, for the agent, the grader and the customer. A provider may still act on an API account.
 
 Never commit an eval's questions, answers or other data. gg-eval downloads them from their source.
 

@@ -36,7 +36,7 @@ export interface CliNeeds {
  * key. An eval that checks the work itself needs neither, and the engine refuses Claude Code for it.
  */
 export function cliNeeds(
-  entry: Pick<CatalogEntry, 'kind'>,
+  entry: Pick<CatalogEntry, 'kind'> & Partial<Pick<CatalogEntry, 'couldLookAdversarial'>>,
   grader: string | null,
   agentType: string | null,
   agentOn: AgentOn | null = null,
@@ -46,7 +46,8 @@ export function cliNeeds(
   const name = grader?.trim() ?? '';
   const grading = cliOf(name);
   if (grading !== null && !clis.includes(grading)) clis.push(grading);
-  const any = name === '';
+  // The engine picks no grader by itself for an eval that could look adversarial.
+  const any = name === '' && !entry.couldLookAdversarial;
   return any || clis.length > 0 ? { any, clis } : null;
 }
 

@@ -63,6 +63,7 @@ const result: RunResult = {
   evalVersion: '1-A',
   ggEvalVersion: '0.1.0',
   agentOn: null,
+  runOn: null,
   paidBy: { agent: null, grader: null, customer: null },
 };
 
@@ -99,6 +100,7 @@ const entry: CatalogEntry = {
     },
   ],
   publishedNote: 'Compare with care.',
+  couldLookAdversarial: null,
 };
 
 const notALink = entry.published[1] ?? entry.published[0] ?? (undefined as never);

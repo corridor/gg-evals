@@ -10,6 +10,7 @@ import {
 } from '../shared/api';
 import type { RunChoice, Section } from './App';
 import type { Draft } from './Composer';
+import { hasGrader } from './grader';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
 
@@ -105,10 +106,17 @@ export function canRunAgain(o: {
   running: boolean;
   clisDown: boolean;
   tasks: TaskCount;
+  how: RunHow;
 }): boolean {
   if (!o.here || !o.sameAgent || o.running || o.clisDown || o.tasks === 0) return false;
   if (o.entry === null || o.entry.cantRun !== null) return false;
   if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
+  // A run that is kept doesn't say that the person confirmed what its agent is on, so they are asked again.
+  if (o.entry.couldLookAdversarial !== null) {
+    if (o.how.runOn === null || (o.how.agentOn === null && !o.how.agentChecked)) return false;
+    if (o.grader === null && o.entry.publishedUserModel === null && hasGrader(o.entry))
+      return false;
+  }
   // The engine refuses a customer it can't use, so the run would only fail.
   if (o.entry.publishedUserModel !== null)
     return o.userModel !== null && customerModelProblem(o.userModel) === null;
@@ -121,6 +129,8 @@ export const NEW_DRAFT: Draft = {
   customers: {},
   graders: {},
   agentsOn: {},
+  runsOn: {},
+  agentsChecked: {},
 };
 
 /** What the composer keeps when a folder is opened. */

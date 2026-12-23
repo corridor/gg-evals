@@ -12,6 +12,7 @@ import {
   PAYERS,
   type Proposal,
   type PublishedScore,
+  RUN_ON,
   type RunResult,
   type RunTranscript,
   type Score,
@@ -196,6 +197,10 @@ function catalogEntry(v: unknown, at: string): CatalogEntry {
     note: optionalText(o.note, `${at}.note`),
     published: publishedScores(o.published, `${at}.published`),
     publishedNote: optional(shortText(300))(o.published_note, `${at}.published_note`),
+    couldLookAdversarial: optional(shortText(300))(
+      o.could_look_adversarial,
+      `${at}.could_look_adversarial`,
+    ),
   };
 }
 
@@ -363,6 +368,7 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     evalVersion: optionalText(o.eval_version, f('eval_version')),
     ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
+    runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
     paidBy: paidBy(o.paid_by, f('paid_by')),
   };
 }
