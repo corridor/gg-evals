@@ -373,6 +373,7 @@ describe('each place that shows a score', () => {
         checking: false,
         onCheck: nothing,
         onPoll: () => Promise.resolve(),
+        onConnected: () => Promise.resolve(),
       }),
     );
     expect(sidebar).toMatch(/class="recent-score"[^>]*>70%, attacks 20%</);

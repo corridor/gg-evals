@@ -4,6 +4,8 @@ export interface EngineCommand {
   file: string;
   args: string[];
   env: NodeJS.ProcessEnv;
+  /** What the engine reads first on its stdin, a line that can hold keys. Without it, it gets no stdin. */
+  input?: string;
   /** Whether `file` is uv, so a missing file means uv isn't installed. */
   viaUv: boolean;
 }

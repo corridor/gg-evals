@@ -22,6 +22,10 @@ export const CHANNELS = {
   openLink: 'gg-eval:open-link',
   showLog: 'gg-eval:show-log',
   windowState: 'gg-eval:window-state',
+  saveKey: 'gg-eval:save-key',
+  saveServer: 'gg-eval:save-server',
+  removeConnection: 'gg-eval:remove-connection',
+  checkConnection: 'gg-eval:check-connection',
   // The channels the other way: the main process sends on them, the window only listens.
   onRunProgress: 'gg-eval:run-progress',
   onCommand: 'gg-eval:command',

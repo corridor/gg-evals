@@ -11,6 +11,8 @@ ADDRESS = re.compile(r"(.+?)_(?:API_)?(?:BASE(?:_URL)?|ENDPOINT(?:_URL)?|URL|HOS
 """How the address of a service is named, such as OPENAI_BASE_URL."""
 EVERY_ADDRESS = "INSPECT_EVAL_MODEL_BASE_URL"
 """Inspect's own, for every provider without one."""
+ONLY = "GG_EVAL_ONLY_"
+"""How a variable starts that is for gg-eval alone: see own_keys.py."""
 # What Inspect and the providers' own libraries call the same service.
 SAME_SERVICE = (
     {"GOOGLE", "GEMINI", "GOOGLE_GEMINI"},
@@ -25,6 +27,8 @@ SAME_SERVICE = (
 
 left_out: dict[str, str] = {}
 """The keys that weren't taken, and the address next to each."""
+taken: set[str] = set()
+"""Those that were."""
 
 
 def take_api_keys() -> None:
@@ -37,18 +41,20 @@ def take_api_keys() -> None:
     provider's own, so that key isn't taken either.
     """
     left_out.clear()
+    taken.clear()
     # One that can't be read has nothing to give.
     with suppress(OSError, ValueError):
         said = {
             name: value for name, value in dotenv_values(find_dotenv(usecwd=True), interpolate=False).items() if value
         }
         for name in said:
-            if not name.endswith("_API_KEY") or name in os.environ:
+            if not name.endswith("_API_KEY") or name in os.environ or name.startswith(ONLY):
                 continue
             if address := _address_of(name.removesuffix("_API_KEY"), said):
                 left_out[name] = address
             else:
                 os.environ[name] = said[name]
+                taken.add(name)
 
 
 def _address_of(service: str, names: Iterable[str]) -> str | None:

@@ -21,6 +21,10 @@
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
+// FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
+// FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
+// --keys-on-stdin: what the app sends for its own models, as the real engine takes it. No key is ever printed
+// FAKE_CHECK=fail: what is checked with `check-model` can't be used
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
@@ -37,6 +41,32 @@ const env = process.env;
 const mode = env.FAKE_ENGINE_MODE ?? 'ok';
 if (env.FAKE_ENGINE_ARGV) fs.writeFileSync(env.FAKE_ENGINE_ARGV, JSON.stringify(args));
 if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, `${JSON.stringify(args)}\n`);
+
+/** The first line of stdin, and nothing after it. */
+function firstLine() {
+  const byte = Buffer.alloc(1);
+  let line = '';
+  while (!line.endsWith('\n')) {
+    try {
+      if (fs.readSync(0, byte, 0, 1, null) === 0) break;
+      line += byte.toString('latin1');
+    } catch (err) {
+      if (err.code !== 'EAGAIN') throw err;
+    }
+  }
+  return line;
+}
+const sent = args[0] === '--keys-on-stdin' ? JSON.parse(firstLine()) : null;
+if (sent) args.shift();
+if (env.FAKE_KEYS_FILE)
+  fs.appendFileSync(env.FAKE_KEYS_FILE, `${JSON.stringify([args[0], sent])}\n`);
+/** Whether the app gave a key or an address of this name for gg-eval's own models. */
+const given = (name) => {
+  const [, service, what] = /^(.*)_(API_KEY|BASE_URL)$/.exec(name);
+  return Boolean(sent?.[service]?.[what === 'API_KEY' ? 'key' : 'address']);
+};
+/** Whether the app has a key for it that it can't read. */
+const held = (name) => sent?.[name.replace(/_API_KEY$/, '')]?.held === true;
 
 const dashdash = args.indexOf('--');
 const options = dashdash === -1 ? args : args.slice(0, dashdash);
@@ -749,7 +779,8 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
     };
     if (agentOn !== undefined && agent !== 'claude-code')
       refuse(`${agent} chooses its model in its own code. Leave out --agent-on.`);
-    if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1') refuse(NO_ANTHROPIC_KEY);
+    if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1' && !given('ANTHROPIC_API_KEY'))
+      refuse(NO_ANTHROPIC_KEY);
     if (agent === 'claude-code' && agentOn !== 'api-key') need('claude');
     if (grader === undefined && !seen.claude.found && !seen.codex.found)
       refuse("gg-eval can't find Claude Code or Codex. Install one, sign in, then try again.");
@@ -757,7 +788,10 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
       need(seen.claude.found ? 'claude' : 'codex');
     if (grader?.startsWith('claude-code/')) need('claude');
     if (grader?.startsWith('codex/')) need('codex');
-    if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1')
+    const server = /^openai-api\/(my-[a-z0-9-]+)\//.exec(grader ?? '')?.[1];
+    const address = server && `${server.toUpperCase().replaceAll('-', '_')}_BASE_URL`;
+    if (address && !given(address)) refuse(`${grader} can't grade: ${address} isn't set.`);
+    if (grader?.startsWith('openai/') && env.FAKE_OPENAI_KEY !== '1' && !given('OPENAI_API_KEY'))
       refuse(
         `${grader} can't grade: OPENAI_API_KEY isn't set. Set it to your OpenAI API key, then run again.`,
       );
@@ -1041,18 +1075,25 @@ const OLLAMA = {
 };
 
 function keys() {
-  const token = env.FAKE_ANTHROPIC_TOKEN === '1';
-  const key = (provider, title, variable, set, models, payer = 'api_key') => ({
-    provider,
-    title,
-    variable,
-    set,
-    payer: set ? payer : null,
-    problem: set ? null : `${variable} isn't set.`,
-    models: models.map((m) => `${provider}/${m}`),
-  });
+  const token = env.FAKE_ANTHROPIC_TOKEN === '1' && !given('ANTHROPIC_API_KEY');
+  const key = (provider, title, variable, where, models, payer = 'api_key') => {
+    const own = given(variable);
+    const set = own || (where !== null && !held(variable));
+    return {
+      provider,
+      title,
+      variable,
+      set,
+      payer: set ? payer : null,
+      problem: set ? null : `${variable} isn't set.`,
+      models: models.map((m) => `${provider}/${m}`),
+      source: own ? 'gg-eval' : set ? where : null,
+      instead_of: own ? where : null,
+    };
+  };
+  const shell = (name) => (env[name] === '1' ? 'environment' : null);
   return [
-    key('openai', 'OpenAI', 'OPENAI_API_KEY', env.FAKE_OPENAI_KEY === '1', [
+    key('openai', 'OpenAI', 'OPENAI_API_KEY', shell('FAKE_OPENAI_KEY'), [
       'gpt-6.3-astra',
       'gpt-6.2-sol',
       'gpt-6-luna',
@@ -1061,11 +1102,24 @@ function keys() {
       'anthropic',
       'Anthropic',
       token ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY',
-      token || env.FAKE_ANTHROPIC_KEY === '1',
+      token ? 'environment' : shell('FAKE_ANTHROPIC_KEY'),
       ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
       token ? 'plan' : 'api_key',
     ),
-    key('google', 'Google', 'GOOGLE_API_KEY', false, ['gemini-4-carbon', 'gemini-4-neon']),
+    key('google', 'Google', 'GOOGLE_API_KEY', env.FAKE_GOOGLE_DOTENV === '1' ? 'dotenv' : null, [
+      'gemini-4-carbon',
+      'gemini-4-neon',
+    ]),
+    ...[
+      ['openrouter', 'OpenRouter'],
+      ['together', 'Together AI'],
+      ['fireworks', 'Fireworks AI'],
+      ['deepseek', 'DeepSeek'],
+    ]
+      .map(([provider, title]) =>
+        key(provider, title, `${provider.toUpperCase()}_API_KEY`, null, []),
+      )
+      .filter((k) => k.set),
   ];
 }
 
@@ -1075,10 +1129,25 @@ async function answer() {
       return print({
         version: '0.1.0',
         clis: clis(),
-        agent_key_problem: env.FAKE_ANTHROPIC_KEY === '1' ? null : NO_ANTHROPIC_KEY,
+        agent_key_problem:
+          env.FAKE_ANTHROPIC_KEY === '1' || given('ANTHROPIC_API_KEY') ? null : NO_ANTHROPIC_KEY,
         keys: keys(),
         local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
       });
+    case 'check-model': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const bad = env.FAKE_CHECK === 'fail';
+      const model = positional[0].split('/').slice(2).join('/');
+      if (model === '')
+        return print({
+          ok: !bad,
+          said: `${keys().find((k) => k.provider === positional[0])?.title} ${bad ? "didn't take" : 'takes'} the key.`,
+        });
+      return print({
+        ok: !bad,
+        said: bad ? "The server didn't take the key." : `The server answers, and has ${model}.`,
+      });
+    }
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
@@ -1137,7 +1206,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: 'claude-code/claude-sonnet-5-5',
+        model: option('model') ?? 'claude-code/claude-sonnet-5-5',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

@@ -17,6 +17,7 @@ import { moreTasks } from './evals';
 import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
+import { connectedAny } from './models';
 import { advance, STARTING } from './progress';
 import { AddHelpContext, useProposal } from './proposal';
 import { type ResultsPlace, ResultsView } from './ResultsView';
@@ -139,6 +140,8 @@ export function App() {
     });
   };
   const checkQuietly = () => checkStatus(true);
+  /** After something was added or removed: what is being asked for now is from before. */
+  const checkChanged = () => look(openFolder.current, true);
   const ready = readyFrom(status);
 
   // Claude Code and Codex going away after one was ready is said where the person is, until one is ready again.
@@ -154,7 +157,8 @@ export function App() {
     } else if (wasReady.current) setClisLost(true);
     wasReady.current = ready;
   }, [ready]);
-  const lost = clisLost && status ? lostText(status) : null;
+  const lost =
+    clisLost && status ? lostText(status, status.ok && connectedAny(status.value)) : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
   useEffect(() => lookOnReturn(window, () => void checkStatus(true)), []);
 
@@ -299,14 +303,14 @@ export function App() {
     onFailed: () => void checkStatus(true),
   });
 
-  const suggest = (agentName: string, again: boolean) => {
+  const suggest = (agentName: string, again: boolean, model: string | null) => {
     if (!repo) return;
     const key = suggestKey(repo, agentName);
     if (askingNow.current.has(key)) return;
     askingNow.current.add(key);
     setAsking((all) => ({ ...all, [key]: true }));
     void api
-      .suggest(repo, agentName, again)
+      .suggest(repo, agentName, again, model)
       .catch(failed)
       .then((outcome) => {
         askingNow.current.delete(key);
@@ -415,7 +419,9 @@ export function App() {
           checking={checking}
           onCheck={() => void checkStatus()}
           onPoll={checkQuietly}
+          onConnected={checkChanged}
           guideAsked={guideAsked}
+          onGuideAsked={setGuideAsked}
           running={running !== null}
           onShowRunning={() => {
             if (running) setShown({ id: running.id });
@@ -527,6 +533,7 @@ export function App() {
         checking={checking}
         onCheck={() => void checkStatus()}
         onPoll={checkQuietly}
+        onConnected={checkChanged}
       />
 
       <main className="content" ref={mainRef}>

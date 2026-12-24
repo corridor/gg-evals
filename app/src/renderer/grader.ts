@@ -8,6 +8,7 @@ import {
   type Status,
 } from '../shared/api';
 import { setUp } from './cli-setup';
+import { connectedAny } from './models';
 
 /**
  * A line for a run graded by another model than the published results were, or null. `grader` null is the engine's
@@ -56,16 +57,12 @@ export const clisBlock = (clis: Status['clis'], needs: CliNeeds | null): boolean
   needs !== null && !setUp(clis, needs.clis);
 
 /**
- * Whether the Run card shows the guide to setting up Claude Code or Codex: while the run needs one that isn't ready or
- * the person asked for it, and, once it is ready, until it is put away.
+ * Whether the run waits for something to be connected: a CLI that it needs in particular, or any model at all while a
+ * part of it is `lacking` one. With others connected, which one to use is the person's to choose.
  */
-export function guideShown(o: {
-  ready: boolean;
-  needed: boolean;
-  asked: boolean;
-  guided: boolean;
-}): boolean {
-  return o.ready ? o.guided : o.needed || o.asked;
+export function connectNeeded(status: Status, needs: CliNeeds | null, lacking: boolean): boolean {
+  if (needs && needs.clis.length > 0 && !setUp(status.clis, needs.clis)) return true;
+  return lacking && !connectedAny(status);
 }
 
 /**

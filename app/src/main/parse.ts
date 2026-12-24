@@ -28,6 +28,7 @@ import {
   type TaskStep,
   type TaskTranscript,
 } from '../shared/api';
+import type { Checked } from '../shared/connect';
 
 // Checks the shape of the engine's JSON, so the window never gets a value of the wrong type.
 
@@ -111,7 +112,18 @@ function keyProvider(v: unknown, at: string): KeyProvider {
     payer: optional(oneOf(PAYERS))(o.payer, `${at}.payer`),
     problem: optionalText(o.problem, `${at}.problem`),
     models: textsOrNone(o.models, `${at}.models`),
+    from: cameFrom(o.source),
+    insteadOf: cameFrom(o.instead_of),
   };
+}
+
+/** The engine can't tell the app's own keys from others that are for it alone: withAdded does. */
+const cameFrom = (v: unknown): 'shell' | 'dotenv' | null =>
+  v === 'dotenv' ? 'dotenv' : v === 'environment' || v === 'gg-eval' ? 'shell' : null;
+
+export function parseCheckModel(doc: unknown): Checked {
+  const o = object(doc, 'check');
+  return { ok: o.ok === true, said: text(o.said, 'said') };
 }
 
 function localServer(v: unknown, at: string): LocalServer {

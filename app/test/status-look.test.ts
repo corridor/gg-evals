@@ -55,6 +55,23 @@ describe('statusLooks', () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
+  it('asks again after something changed, and drops the answer from before', async () => {
+    const out: ((outcome: Outcome<Status>) => void)[] = [];
+    const told: Outcome<Status>[] = [];
+    const look = statusLooks(
+      () => new Promise((resolve) => out.push(resolve)),
+      (outcome) => told.push(outcome),
+    );
+    const before = look('/a');
+    const after = look('/a', true);
+    expect(out).toHaveLength(2);
+    out[1]?.(answer('after'));
+    await after;
+    out[0]?.(answer('before'));
+    await before;
+    expect(told).toEqual([answer('after')]);
+  });
+
   it('drops the answer about a repository that was left', async () => {
     const { ask, settle } = held();
     const told: Outcome<Status>[] = [];

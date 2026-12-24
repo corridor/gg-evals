@@ -15,12 +15,14 @@ from pydantic import BaseModel, ValidationError
 from gg_eval import claude_codex, models
 from gg_eval.agents import (
     LANGGRAPH_FILE,
+    MOST_REDACTED_CHARS,
     Agent,
     ClaudeCodeAgent,
     LangGraphAgent,
     LangGraphFile,
     cant_take_tools,
     claude_paths,
+    redact,
 )
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
@@ -296,7 +298,7 @@ def _ask(model: str, prompt: str) -> str:
     except claude_codex.CliError:
         raise
     except Exception as err:
-        raise SuggestError(with_reason(f"{model} didn't answer: {err}")) from None
+        raise SuggestError(with_reason(f"{model} didn't answer: {redact(str(err)[:MOST_REDACTED_CHARS])}")) from None
 
 
 def _read(kept: Path) -> _Answer | None:

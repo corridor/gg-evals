@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_MODEL_NAME } from '../shared/api';
 import { CheckIcon, ChevronIcon } from './icons';
-import type { ModelChoice, ModelGroup } from './models';
+import { type ModelChoice, type ModelGroup, needsName } from './models';
 import { Popover } from './Popover';
 
 interface Props {
@@ -53,15 +53,25 @@ export function ModelPicker({ name, groups, selected, onPick, check }: Props) {
 /** What the picker opens. Exported for the tests. */
 export function ModelChoices({ name, groups, selected, onPick, check }: Props) {
   const list = useRef<HTMLDivElement>(null);
+  const [typed, setTyped] = useState('');
   useEffect(() => {
     if (list.current) firstToFocus(list.current)?.focus();
   }, []);
+  const choose = (value: string) => {
+    if (!needsName(value)) {
+      onPick(value);
+      return;
+    }
+    // A provider alone: its model is the person's to name.
+    setTyped(value);
+    list.current?.querySelector('input')?.focus();
+  };
   return (
     <div ref={list}>
       {groups.map((group) => (
-        <Group key={group.title} {...{ group, selected, onPick }} />
+        <Group key={group.title} {...{ group, selected }} onPick={choose} />
       ))}
-      {check && <Typed {...{ name, check, onPick }} />}
+      {check && <Typed {...{ name, check, onPick }} text={typed} onText={setTyped} />}
     </div>
   );
 }
@@ -125,17 +135,21 @@ function Typed({
   name,
   check,
   onPick,
+  text,
+  onText,
 }: {
   name: string;
   check: (name: string) => string | null;
   onPick: (value: string) => void;
+  text: string;
+  onText: (text: string) => void;
 }) {
-  const [text, setText] = useState('');
   const id = useId();
   const typed = text.trim();
-  const problem = typed === '' ? null : check(typed);
+  const unfinished = typed === '' || needsName(typed);
+  const problem = unfinished ? null : check(typed);
   const use = () => {
-    if (typed !== '' && problem === null) onPick(typed);
+    if (!unfinished && problem === null) onPick(typed);
   };
   return (
     <div className="model-typed">
@@ -153,7 +167,7 @@ function Typed({
           aria-describedby={`${id}-about`}
           aria-invalid={problem !== null}
           onChange={(e) => {
-            setText(e.target.value);
+            onText(e.target.value);
           }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.metaKey || e.ctrlKey) return;
@@ -164,7 +178,7 @@ function Typed({
         <button
           type="button"
           className="pill"
-          disabled={typed === '' || problem !== null}
+          disabled={unfinished || problem !== null}
           onClick={use}
         >
           Use

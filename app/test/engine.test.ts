@@ -75,6 +75,45 @@ describe('callEngine', () => {
     });
   });
 
+  it('gives the engine a line on stdin and then ends it, and none where there is no line', async () => {
+    const read = "process.stdout.write(JSON.stringify(require('node:fs').readFileSync(0, 'utf8')))";
+    const said = async (input?: string) => {
+      const command = {
+        file: process.execPath,
+        args: ['-e', read],
+        env: process.env,
+        viaUv: false,
+      };
+      const parse = (doc: unknown) => doc as string;
+      const outcome = await callEngine({ ...command, input }, [], { cwd: dir, parse }).done;
+      return outcome.ok ? outcome.value : outcome;
+    };
+    expect(await said('{"OPENAI":{"key":true}}\n')).toBe('{"OPENAI":{"key":true}}\n');
+    expect(await said()).toBe('');
+  });
+
+  it('is stopped as before while it has not read its line, however long that is', async () => {
+    const input = `${'x'.repeat(2_000_000)}\n`;
+    const pids = path.join(dir, 'pids');
+    const hanging = { ...engine({ FAKE_ENGINE_MODE: 'hang', FAKE_ENGINE_PIDS: pids }), input };
+    const call = callEngine(hanging, engineArgs.status(), { cwd: dir, parse: parseStatus });
+    await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8') !== '');
+    call.cancel();
+    expect(await call.done).toMatchObject({ ok: false, reason: 'cancelled' });
+    const [pid = 0] = JSON.parse(fs.readFileSync(pids, 'utf8')) as number[];
+    await until(() => !alive(pid));
+  });
+
+  it('hears from an engine that ends without reading its line', async () => {
+    const input = `${'x'.repeat(2_000_000)}\n`;
+    const failing = { ...engine({ FAKE_ENGINE_MODE: 'fail' }), input };
+    const outcome = await callEngine(failing, engineArgs.status(), { cwd: dir }).done;
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('line 3 has a tab'),
+    });
+  });
+
   it('passes the arguments as they are, with no shell', async () => {
     const argvFile = path.join(dir, 'argv.json');
     const repo = path.join(dir, 'a repo; echo $HOME');

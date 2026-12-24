@@ -289,7 +289,7 @@ def test_a_plans_token_is_not_taken_for_an_api_key(monkeypatch, variable, value)
     ],
 )
 def test_which_addresses_are_this_computer(url, here):
-    assert models._is_here(url) is here
+    assert models.is_here(url) is here
 
 
 REPO = """agents:

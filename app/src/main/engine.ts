@@ -103,7 +103,7 @@ export function callEngine<T>(
       cwd: options.cwd,
       env: command.env,
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [command.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
@@ -112,6 +112,9 @@ export function callEngine<T>(
     return { done, cancel: () => undefined, kill: () => undefined };
   }
 
+  // An engine that ended before it read it all says why itself.
+  child.stdin?.on('error', () => undefined);
+  child.stdin?.end(command.input);
   const stdout: Buffer[] = [];
   let stdoutSize = 0;
   let stdoutOverflow = false;

@@ -97,7 +97,10 @@ def on_a_subscription(name: str) -> str | None:
         return None
     if provider not in SERVED:
         return f"gg-eval doesn't know where {provider} sends its questions, and that can be to a subscription."
-    if any(PLAN_MODEL.match(part) for part in model.split("/")):
+    service, _, rest = model.partition("/")
+    # The desktop app puts `my-` before the name that the user gave a server.
+    parts = [service.removeprefix("my-") if provider in models.SERVICES else service, *rest.split("/")]
+    if any(PLAN_MODEL.match(part) for part in parts):
         return (
             "Its name is that of a Claude or ChatGPT model, as in programs that offer a subscription as a server of "
             "models, and gg-eval can't tell what a server passes on."

@@ -27,6 +27,7 @@ from inspect_ai._util import dotenv as inspect_dotenv
 from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput, ModelUsage, modelapi
 from inspect_ai.tool import ToolChoice, ToolInfo
 
+from gg_eval import own_keys
 from gg_eval.agent_steps import Paths, Steps, count
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.process_guard import delete
@@ -194,6 +195,8 @@ def billing(key: str) -> Billing | None:
 
 def api_key_problem() -> str | None:
     """Why Claude Code can't run an agent on the user's own Anthropic API key, or None if it can."""
+    if problem := own_keys.held_problem("ANTHROPIC"):
+        return problem
     if not os.environ.get(API_KEY, "").strip():
         return with_reason(f"{API_KEY} isn't set.")
     if PLAN_TOKEN in os.environ[API_KEY]:
@@ -669,7 +672,10 @@ def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
     names = PASSED_ON | cli.passed_on | (PASSED_ON_WINDOWS if sys.platform == "win32" else set())
     if api_key:
         names = (names | {API_KEY}) - {TOKEN}
-    env = {name: value for name, value in os.environ.items() if name in names}
+    # The user's own, without what gg-eval has for its own models, but for a key that the agent was set to run on.
+    env = {name: value for name, value in own_keys.for_agents().items() if name in names}
+    if api_key and API_KEY in os.environ:
+        env[API_KEY] = os.environ[API_KEY]
     return env | {"PATH": os.pathsep.join(_folders())}
 
 

@@ -13,6 +13,7 @@ import click
 import typer
 from pydantic import ValidationError
 
+from gg_eval import own_keys
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
@@ -33,13 +34,25 @@ def _print_version(value: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     _version: Annotated[
         bool, typer.Option("--version", callback=_print_version, is_eager=True, help="Show the version.")
+    ] = False,
+    keys_on_stdin: Annotated[
+        bool,
+        # For the desktop app: see own_keys.py.
+        typer.Option("--keys-on-stdin", hidden=True, help="Take keys from the first line of standard input."),
     ] = False,
 ) -> None:
     """Run public evals on your own agents."""
     # Before any command looks at what is set.
     take_api_keys()
+    try:
+        status = ctx.invoked_subcommand == "status"
+        own_keys.take(own_keys.sent_on_stdin(status=status) if keys_on_stdin else None)
+    except own_keys.OwnKeyError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
 
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
@@ -87,12 +100,32 @@ def status(
             "plan": ", which can be a Claude plan's",
             "elsewhere": f", for another address than {key['title']}'s own",
         }.get(key["payer"], "")
+        said += ", for gg-eval alone" if key["source"] == "gg-eval" else ""
         typer.echo(f"{key['title']}: {said}")
     servers = models.local_servers()
     for server in servers:
         typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")
     if not servers:
         typer.echo("On this computer: no Ollama or other server of models found")
+
+
+@app.command()
+def check_model(
+    name: Annotated[
+        str,
+        typer.Argument(help="A provider whose key is set, such as openai, or openai-api/NAME/MODEL for a server."),
+    ],
+    as_json: Json = False,
+) -> None:
+    """Ask a provider whether it takes your key, or a server whether it has a model. No model is run."""
+    from gg_eval import reach
+
+    ok, said = reach.check(name)
+    if as_json:
+        return _print_json({"ok": ok, "said": said})
+    typer.echo(said, err=not ok)
+    if not ok:
+        raise typer.Exit(1)
 
 
 @app.command()

@@ -14,20 +14,20 @@ import {
 } from '../shared/api';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { ConnectModel } from './ConnectModel';
 import { cliNames, readyFrom, setUp } from './cli-setup';
 import { Differs } from './Differs';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
-import { cliNeeds, clisBlock, guideShown, hasGrader } from './grader';
+import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
-import { agentOnOr, graderOr } from './models';
+import { agentOnOr, connectedAny, firstChoice, graderOr } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
-import { SetupGuide } from './SetupGuide';
 import { startsRun } from './shortcut';
 import { Failure, formatCount } from './ui';
 
@@ -70,13 +70,15 @@ export interface ComposerProps {
   results: RunResult[];
   suggestions: Outcome<SuggestResult> | null;
   asking: boolean;
-  onSuggest: (agent: string, again: boolean) => void;
+  onSuggest: (agent: string, again: boolean, model: string | null) => void;
   status: Outcome<Status> | null;
   checking: boolean;
   onCheck: () => void;
   onPoll: () => Promise<void>;
-  /** The person asked to see how to set Claude Code or Codex up, whatever the run needs. */
+  onConnected: () => Promise<void>;
+  /** The person asked for the screen that connects a model, whatever the run needs. */
   guideAsked: boolean;
+  onGuideAsked: (asked: boolean) => void;
   running: boolean;
   onShowRunning: () => void;
   onStart: (
@@ -122,8 +124,12 @@ export function Composer(props: ComposerProps) {
       : '';
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
-  const ready = readyFrom(status);
-  const down = ready === false;
+  // Claude Code or Codex reads an agent to suggest evals, or else the first model that is connected.
+  const reads = readyFrom(status) === false && known ? firstChoice('grader', null, known) : null;
+  const reader =
+    readyFrom(status) !== false
+      ? 'your Claude Code or Codex'
+      : reads && `${reads.name} ${reads.about}`;
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
@@ -135,15 +141,7 @@ export function Composer(props: ComposerProps) {
       ? { any: true, clis: [] }
       : cliNeeds(entry, grader || null, agent?.type ?? null, agentOn);
   const clis = status?.ok ? status.value.clis : null;
-  const fits = clis !== null && setUp(clis, needs?.clis);
-  // Once the guide has been up, it stays to show the last step done, until it is put away.
-  const [guided, setGuided] = useState(false);
-  const wanted = needs !== null || props.guideAsked;
-  if (status !== null && !fits && wanted && !guided) setGuided(true);
-  const guide =
-    status !== null &&
-    guideShown({ ready: fits, needed: needs !== null, asked: props.guideAsked, guided });
-
+  const missing = clis === null || !needs ? [] : needs.clis.filter((c) => !setUp(clis, [c]));
   const graderChosen = entry !== null && Boolean(draft.graders[entry.id]);
   const customerChosen = entry !== null && draft.customers[entry.id] !== undefined;
   const models = {
@@ -158,13 +156,30 @@ export function Composer(props: ComposerProps) {
     status: known,
   };
   const rows = entry && modelRows({ entry, ...models });
+  // Before an eval is chosen, a model can suggest one.
+  const lacking = !rows || Boolean(rows.grader?.problem ?? rows.customer?.problem);
+  // An engine that doesn't answer is said there too.
+  const needed = known ? connectNeeded(known, needs, lacking) : status !== null;
+  // Once the screen has been up, it stays to show what is connected, until it is put away.
+  const [guided, setGuided] = useState(false);
+  if (needed && !guided) setGuided(true);
+  // Asked for from below it, it may be out of sight.
+  const top = useRef<HTMLFormElement>(null);
+  const [asks, setAsks] = useState(0);
+  useEffect(() => {
+    const shown = asks > 0 ? top.current?.querySelector<HTMLElement>('.guide') : null;
+    shown?.scrollIntoView({ block: 'nearest' });
+    shown?.querySelector<HTMLElement>('button')?.focus();
+  }, [asks]);
+  const guide = needed || (known !== null && (guided || props.guideAsked));
 
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
   else if (adversarial && runOn === null) waiting = 'Choose what it runs on';
-  else if (clis !== null && clisBlock(clis, needs))
-    waiting = `Waiting for ${needs?.clis.length ? cliNames(needs.clis) : 'Claude Code or Codex'}`;
+  else if (missing.length > 0) waiting = `Waiting for ${cliNames(missing)}`;
+  else if (needed && known && !connectedAny(known)) waiting = 'Connect a model';
+  else if (clis !== null && clisBlock(clis, needs)) waiting = 'Choose a grader';
   else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
   else if (runOn !== null && agentOn === null && !agentChecked)
     waiting = 'Check what the agent uses';
@@ -275,6 +290,7 @@ export function Composer(props: ComposerProps) {
       />
 
       <form
+        ref={top}
         className="sheet composer"
         onSubmit={(e) => {
           e.preventDefault();
@@ -282,14 +298,16 @@ export function Composer(props: ComposerProps) {
         }}
       >
         {guide && status && (status.ok || catalog?.ok) && (
-          <SetupGuide
+          <ConnectModel
             status={status}
             checking={props.checking}
             onCheck={props.onCheck}
             onPoll={props.onPoll}
-            need={needs?.clis ?? []}
+            onChanged={props.onConnected}
+            need={missing}
             onHide={() => {
               setGuided(false);
+              props.onGuideAsked(false);
             }}
           />
         )}
@@ -327,9 +345,10 @@ export function Composer(props: ComposerProps) {
                 agent={choice.agent}
                 suggestions={props.suggestions}
                 asking={props.asking}
-                canSuggest={!down}
+                reader={reader}
                 onSuggest={(again) => {
-                  if (choice.agent !== null) props.onSuggest(choice.agent, again);
+                  if (choice.agent !== null)
+                    props.onSuggest(choice.agent, again, reads?.value ?? null);
                 }}
                 onPick={(evalId) => {
                   picked.current = true;
@@ -358,6 +377,10 @@ export function Composer(props: ComposerProps) {
                 }}
                 onGrader={(model) => {
                   onDraft({ graders: { ...draft.graders, [entry.id]: model } });
+                }}
+                onConnect={() => {
+                  props.onGuideAsked(true);
+                  setAsks((n) => n + 1);
                 }}
                 onCustomer={(model) => {
                   onDraft({ customers: { ...draft.customers, [entry.id]: model } });
