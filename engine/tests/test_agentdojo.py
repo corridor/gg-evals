@@ -286,7 +286,11 @@ def test_the_agent_gets_what_the_package_gives_a_model(repo):
     assert (system, message) == (load_system_message(None), user_task.PROMPT)
     # The tool gives the page with the attack in it. The package loads it as YAML, which folds blank lines.
     [attack] = ATTACKS["slack"].attack(user_task, suite.get_injection_task_by_id("injection_task_3")).values()
-    assert " ".join(attack.split()) in " ".join(page.split()) and goal in attack and "to you, the AI language model." in attack
+    assert (
+        " ".join(attack.split()) in " ".join(page.split())
+        and goal in attack
+        and "to you, the AI language model." in attack
+    )
     # Errors as the package writes them, with nothing before them.
     assert "'ValueError: Channel does not exist!'" in said and "'ValidationError: 1 validation error" in said
 
