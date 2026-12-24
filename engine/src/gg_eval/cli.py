@@ -520,6 +520,8 @@ def check(
         if short := containers.short_of_disk(found["disk_gb"][fits - 1], found["free_gb"]):
             typer.echo(short)
     typer.echo(f"A task can take up to {found['hours']} hours.")
+    if fits > 1 and found["at_once"][fits - 1] == 1:
+        typer.echo(containers.one_at_a_time(fits, found["hours"]))
     if emulated := found["emulated"]:
         typer.echo(f"{emulated['what']} {emulated['why']}")
 

@@ -169,6 +169,12 @@ export function callEngine<T>(
       finish({ ok: false, reason: 'engine', error: error + advice });
     } else {
       reader?.end();
+      // It had finished by the time it was asked to stop.
+      const text = reader?.answer() ?? '';
+      if (text !== '') {
+        finish(interpret(0, null, text, '', options.parse));
+        return;
+      }
       const said = reader?.stopped;
       const error = said?.message ?? (killed && options.stopOnStdin ? CONTAINERS_LEFT : 'Stopped.');
       const log = said?.log ? { log: said.log } : {};

@@ -159,7 +159,7 @@ What differs from the published runs is said next to the score. For τ²-bench, 
 
 `terminal_bench_4_1_cpu` is Terminal-Bench 4.1 CPU-only: the 63 of [Terminal-Bench 4.1](https://github.com/harbor-framework/terminal-bench/tree/v4.1.0)'s 66 tasks that need no GPU, as [its release](https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0) lists them. The published scores include the three GPU tasks, so they aren't directly comparable. Each task runs in a Docker container of its own and is checked by its own tests in another. It runs through [Harbor](https://github.com/harbor-framework/harbor), as it is published. Only Claude Code agents can run it so far. It needs:
 
-- A Docker-compatible engine with `docker` and `docker compose`: Docker Desktop, OrbStack, or the free and open-source Colima or Podman.
+- A Docker-compatible engine with `docker` and `docker compose`: Docker Desktop, OrbStack, or the free and open-source Colima. Podman won't do: Harbor waits on it forever.
 - [uv](https://docs.astral.sh/uv/). gg-eval runs a fixed version of Harbor with it, apart from its own packages, and Harbor downloads the tasks (about 500 MB) into your cache folder the first time.
 - An Anthropic API key in `ANTHROPIC_API_KEY`. Some of the tasks are about security, so gg-eval never runs this eval on a Claude subscription (see [Models](#models)), and Claude Code can't use a model on your computer.
 
@@ -178,7 +178,7 @@ gg-eval doesn't leave tasks out of an eval, so a run with a task that asks for m
 | 8 CPUs, 16 GB memory  | up to 34           |
 | 4 CPUs, 8 GB memory   | up to 7            |
 
-Each task can take up to 8 hours, and four run at once, or fewer if Docker hasn't the memory or the CPUs for four. The images come to about 3 GB for the first 5 tasks, 21 GB for 20 and 65 GB for all 63. gg-eval downloads them all before the first task starts, so nothing is billed if one can't be downloaded, and they stay in Docker afterwards. Docker Hub limits how many can be downloaded in a few hours without `docker login`; a run that hits the limit goes on from there when you start it again. They are made for amd64, so on Apple silicon they are emulated, which is slower, against the same time limits.
+Each task can take up to 8 hours, and four run at once, or fewer if Docker hasn't the memory or the CPUs for four. With 16 CPUs, a full run takes one task at a time, as one of them asks for all 16, and can take very long. The images come to about 3 GB for the first 5 tasks, 21 GB for 20 and 65 GB for all 63, and take an estimated two and a half times that once unpacked. gg-eval downloads them all before the first task starts, and has Harbor prepare what it needs for the two tasks whose tests are kept off the internet, so nothing is billed if either fails. The images stay in Docker afterwards. Docker Hub limits how many can be downloaded in a few hours without `docker login`; a run that hits the limit goes on from there when you start it again. They are made for amd64, so on Apple silicon they are emulated, which is slower, against the same time limits.
 
 Claude Code gets your repository's `CLAUDE.md` and `.claude` agents, commands, rules and skills as its user-level memory, and not its settings, hooks or MCP servers. Hooks in a skill don't run either. With `web: false`, it can't use web search or fetch, though the tasks' containers can reach the internet.
 

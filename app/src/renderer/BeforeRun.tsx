@@ -84,9 +84,14 @@ export function BeforeRunNotes({
               : `Each task can take up to ${String(found.hours)} hours.`}
           </li>
         )}
+        {found && count > 1 && found.atOnce[count - 1] === 1 && (
+          <li>
+            {`Docker here has room for one task at a time, so ${plural(count)} can take very long: up to ${formatCount(count * found.hours)} hours.`}
+          </li>
+        )}
         {found && disk > found.freeGb && (
           <li>
-            {`The images and the running tasks can take about ${gigabytes(disk)}, and the disk that this repository is on has ${gigabytes(found.freeGb)} free. Docker may keep them on another disk.`}
+            {`The unpacked images and the running tasks can take an estimated ${gigabytes(disk)}, and the disk that this repository is on has ${gigabytes(found.freeGb)} free. Docker may keep them on another disk.`}
           </li>
         )}
         {reasons.map((n) => (

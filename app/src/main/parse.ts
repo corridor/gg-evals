@@ -238,6 +238,7 @@ export function parseCheck(doc: unknown): ContainerCheck {
     })(o.cant_run, 'cant_run'),
     downloadGb: list(gigabytes)(o.download_gb, 'download_gb'),
     diskGb: list(gigabytes)(o.disk_gb, 'disk_gb'),
+    atOnce: list(count)(o.at_once, 'at_once'),
     freeGb: gigabytes(o.free_gb, 'free_gb'),
     hours: count(o.hours, 'hours'),
     emulated: optional(notice)(o.emulated, 'emulated'),

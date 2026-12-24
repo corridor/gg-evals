@@ -346,12 +346,13 @@ describe('parseCatalog', () => {
       cant_run: [{ task: 't', place: 35, why: 'needs 16 CPUs' }],
       download_gb: [0.2, 0.9],
       disk_gb: [10.2, 20.9],
+      at_once: [4, 1],
       free_gb: 12.5,
       hours: 8,
       emulated: null,
     };
     expect(parseCheck(check)).toMatchObject({ fits: 34, downloadGb: [0.2, 0.9], emulated: null });
-    expect(parseCheck(check)).toMatchObject({ diskGb: [10.2, 20.9], freeGb: 12.5 });
+    expect(parseCheck(check)).toMatchObject({ diskGb: [10.2, 20.9], atOnce: [4, 1], freeGb: 12.5 });
     expect(parseCheck({ ...check, fits: null }).fits).toBeNull();
     for (const wrong of [
       { fits: 1.5 },
@@ -360,6 +361,7 @@ describe('parseCatalog', () => {
       { download_gb: ['1'] },
       { disk_gb: null },
       { free_gb: '12' },
+      { at_once: [0.5] },
       { cant_run: [{ task: 't', why: 'x' }] },
       { problems: [1] },
       { emulated: 'slower' },

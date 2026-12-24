@@ -335,8 +335,10 @@ export interface ContainerCheck {
   cantRun: { task: string; place: number; why: string }[];
   /** Gigabytes to download, at most, for a run of 1 task, of 2, and so on. */
   downloadGb: number[];
-  /** The same, with what the tasks that run at once can write. */
+  /** The same for the disk, an estimate: the images unpacked, and what the tasks that run at once can write. */
   diskGb: number[];
+  /** How many tasks of such a run run at once. */
+  atOnce: number[];
   /** What the disk that the repository is on has free, which may not be the one Docker uses. */
   freeGb: number;
   /** How long one task can take. */

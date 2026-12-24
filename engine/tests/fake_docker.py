@@ -5,6 +5,7 @@ no_compose: whether `docker compose version` fails
 platform: what `docker version` says the engine runs, such as linux/arm64
 memory: the bytes of memory that `docker info` says it has
 cpus: how many CPUs it says it has
+podman: whether it is Podman's `command` by that name, or Docker's with Podman as its `engine`
 projects: {kind: [[compose project, id]]} for what `docker container|network|volume ls` lists until it is removed
 later: the same, listed from the second time on that the kind is; stuck: ids that can't be removed
 unanswered: whether `ls` fails, as with an engine that hangs
@@ -26,19 +27,26 @@ with open(plan["record"], "a", encoding="utf-8") as f:
     f.write(json.dumps(args) + "\n")
 Path(plan["record"] + ".names").write_text(json.dumps(sorted(os.environ)), encoding="utf-8")
 
+if args == ["--version"]:
+    print("podman version 5.8.1" if plan.get("podman") == "command" else "Docker version 29.1.3, build f52814d")
+    sys.exit()
 if args[0] == "info":
     if plan.get("stopped"):
         sys.exit(1)
     print(plan.get("memory", 16 * 2**30), plan.get("cpus", 16))
 if args[:2] == ["compose", "version"]:
     sys.exit(1 if plan.get("no_compose") else 0)
-if args[0] == "version":
+if args[0] == "version" and "Components" in args[-1]:
+    if plan.get("podman") == "command":
+        sys.exit(1)
+    print("Podman Engine Conmon" if plan.get("podman") else "Engine containerd runc docker-init")
+elif args[0] == "version":
     print(plan.get("platform", "linux/amd64"))
 elif args[1] == "ls":
     if plan.get("unanswered"):
         sys.exit(1)
     before = [json.loads(line) for line in Path(plan["record"]).read_text(encoding="utf-8").splitlines()][:-1]
-    removed = {found for asked in before if asked[1] == "rm" for found in asked} - set(plan.get("stuck", []))
+    removed = {found for asked in before if asked[1:2] == ["rm"] for found in asked} - set(plan.get("stuck", []))
     listed = plan.get("projects", {}).get(args[0], [])
     if any(asked[:2] == args[:2] for asked in before):
         listed = listed + plan.get("later", {}).get(args[0], [])

@@ -5,6 +5,7 @@ The JSON file that GG_TEST_HARBOR names says what to do:
 
     dataset: the folder of tasks to download; download_exit: the exit code of a download that fails
     record: where to write the arguments and environment it was given, and at record.download those of a download
+    no_network_exit: the exit code of harbor_no_network.py, whose arguments and environment go to record.no-network
     say: what to print, as Harbor prints its progress
     trials: [{task, reward, type, message, tokens, version, files}], each a finished trial, of the tasks in order, with
         {path: text} to write in its own folder; task_ms: how long to take before each one's result
@@ -41,6 +42,13 @@ if "harbor" in args:
     named, folder = args[args.index("download") + 1], args[args.index("--output-dir") + 1]
     shutil.copytree(plan["dataset"], Path(folder, named.partition("@")[0].rpartition("/")[2]))
     sys.exit()
+
+if args[-1].endswith("harbor_no_network.py"):
+    given = {"args": args, "names": sorted(os.environ), "platform": os.environ.get("DOCKER_DEFAULT_PLATFORM")}
+    Path(plan["record"] + ".no-network").write_text(json.dumps(given), encoding="utf-8")
+    if plan.get("no_network_wait"):
+        time.sleep(600)
+    sys.exit(plan.get("no_network_exit", 0))
 
 staged = os.environ.get("GG_EVAL_CLAUDE_FILES")
 docker = json.loads(Path(os.environ["GG_TEST_DOCKER"]).read_text(encoding="utf-8"))["record"]

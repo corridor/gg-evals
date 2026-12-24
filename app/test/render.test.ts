@@ -876,6 +876,7 @@ describe("the Run card's Start and the menu bar's", () => {
               cantRun: [{ task: 'big', place: 35, why: 'needs 16 CPUs, and Docker has 10' }],
               downloadGb: Array.from({ length: 63 }, (_, i) => i + 0.5),
               diskGb: Array.from({ length: 63 }, (_, i) => i + 40.5),
+              atOnce: Array.from({ length: 63 }, (_, i) => (i < 34 ? 2 : 1)),
               freeGb: 50,
               hours: 8,
               emulated: { what: 'It is slower here.', why: 'The images are emulated.' },
@@ -899,10 +900,18 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(notes(5, null)).toContain('Checking what this computer can run');
   });
 
+  it('says when tasks of the chosen size run one at a time, and how long that can take', () => {
+    expect(notes('all', {})).toContain(
+      'Docker here has room for one task at a time, so 63 tasks can take very long: up to 504 hours.',
+    );
+    expect(notes(34, {})).not.toContain('one task at a time');
+    expect(notes(1, { atOnce: [1] })).not.toContain('one task at a time');
+  });
+
   it('warns of a disk that may be too small for a run of the chosen size, and lets it start', () => {
     const shown = notes(20, {});
     expect(shown).toContain(
-      'The images and the running tasks can take about 60 GB, and the disk that this repository is on has 50 GB free. Docker may keep them on another disk.',
+      'The unpacked images and the running tasks can take an estimated 60 GB, and the disk that this repository is on has 50 GB free. Docker may keep them on another disk.',
     );
     expect(shown).not.toContain('Check again');
     expect(notes(5, {})).not.toContain('GB free');

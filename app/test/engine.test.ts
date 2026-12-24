@@ -466,6 +466,18 @@ describe('callEngine', () => {
     expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: said, log });
   }, 20_000);
 
+  it('gives the result of a run that had finished when it was asked to stop', async () => {
+    const { c, heard } = container(
+      { FAKE_ENGINE_FINISHES: '1', FAKE_ENGINE_TASK_MS: '300' },
+      60_000,
+    );
+    await until(() => heard.length > 0);
+    c.cancel();
+    const out = await c.done;
+    expect(out.ok && out.value).toMatchObject({ graded: 3 });
+    expect(out).not.toHaveProperty('warning');
+  }, 20_000);
+
   it('kills a run in containers that takes longer than it is given', async () => {
     const cleaned = path.join(dir, 'cleaned');
     const { c, heard } = container(

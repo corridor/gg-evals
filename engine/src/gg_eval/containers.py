@@ -40,6 +40,7 @@ from gg_eval.run_on import AgentOn, PaidBy, RunOn
 
 LAUNCHER = Path(__file__).with_name("harbor_agent.py")
 BESIDE_LAUNCHER = [Path(__file__).with_name(name) for name in ("hide_key.py", "stop_on_stdin.py")]
+NO_NETWORK = Path(__file__).with_name("harbor_no_network.py")
 AGENT = "harbor_agent:ClaudeCodeWithRepoFiles"
 CLAUDE_SETTINGS = {"disableAllHooks": True}
 ABOUT = "gg-eval.json"
@@ -142,7 +143,12 @@ PASSED = {
 
 ENGINES = (
     "Container evals need a Docker-compatible engine with a `docker` command, such as Docker Desktop, OrbStack, or"
-    " the free and open-source Colima or Podman (with podman-docker)."
+    " the free and open-source Colima."
+)
+# See supports_compose_wait in harbor/environments/docker/runtime.py, which is on for whatever `docker` is.
+NOT_PODMAN = (
+    "`docker` here is Podman, on which Harbor waits forever for a task's containers to be ready. Use Docker Desktop,"
+    " OrbStack or Colima."
 )
 KEY_CAN_BE_SEEN = "Use a separate, low-limit API key: the agent and others on this computer can read it."
 # As a variable in the container, and as an argument of `docker compose exec`.
@@ -277,6 +283,8 @@ def run(
             tasks = dataset(e, machine)
             at_once = _say_what_will_happen(e, agent, taken, machine)
             pull_images(images(tasks, picked), source, machine, tell)
+            if kept_off := without_network(tasks, picked):
+                _prepare_no_network(kept_off, source, machine)
     except KeyboardInterrupt:
         raise Stopped("Stopped before any task started.") from None
 
@@ -315,7 +323,9 @@ def run(
             env = harbor_environment(source, staged if own else None, machine.path)
             code = _run_harbor(argv, env, job, machine, watch, warnings)
         finally:
-            warnings += _hide_key(job)
+            # What has finished is paid for, so a Ctrl-C from here on doesn't lose it.
+            with _stop_signals_held():
+                warnings += _hide_key(job)
     if code is None:
         raise Stopped("\n".join([f"Stopped before the end. What finished is in {job}.", *warnings]), str(job))
     if code != 0:
@@ -357,10 +367,11 @@ def look_at_machine(repo: Path) -> tuple[list[str], Machine | None]:
     path = safe_path([found[0] for found in (docker, uv) if found])
     if not docker:
         problems.append(f"No `docker` command found. {ENGINES}")
+    elif _is_podman(docker, path):
+        problems.append(NOT_PODMAN)
     elif (has := _quiet([*docker, "info", "--format", "{{.MemTotal}} {{.NCPU}}"], path)) is None:
         problems.append(
-            "Docker isn't running, or gg-eval can't reach it. Start Docker Desktop, OrbStack, Colima or Podman, then"
-            " try again."
+            "Docker isn't running, or gg-eval can't reach it. Start Docker Desktop, OrbStack or Colima, then try again."
         )
     elif _quiet([*docker, "compose", "version"], path) is None:
         problems.append("Harbor needs Docker Compose, as `docker compose`, and `docker compose version` failed.")
@@ -372,6 +383,12 @@ def look_at_machine(repo: Path) -> tuple[list[str], Machine | None]:
     if not uv:
         problems.append("No `uv` command found. gg-eval runs Harbor with it: https://docs.astral.sh/uv/")
     return problems, machine
+
+
+def _is_podman(docker: list[str], path: str) -> bool:
+    """Whether `docker` is Podman's own command by that name, or Docker's with Podman as its engine."""
+    engine = [*docker, "version", "--format", "{{range .Server.Components}}{{.Name}} {{end}}"]
+    return any("podman" in (_quiet(asked, path) or "").lower() for asked in ([*docker, "--version"], engine))
 
 
 def check(e: Eval, repo: Path) -> dict[str, Any]:
@@ -402,6 +419,8 @@ def check(e: Eval, repo: Path) -> dict[str, Any]:
         "download_gb": download,
         # The same, with what the tasks that run at once write.
         "disk_gb": disk,
+        # And how many of its tasks run at once.
+        "at_once": [how_many_at_once(source.tasks[:n], machine)[0] for n in range(1, len(source.tasks) + 1)],
         "free_gb": round(shutil.disk_usage(repo).free / 1e9, 1),
         "hours": source.hours,
         "emulated": _emulated(source, machine) if machine else None,
@@ -536,6 +555,41 @@ def pull_images(
         tell({"event": "images", "done": len(wanted), "images": len(wanted)})
 
 
+def without_network(tasks: Path, names: list[str]) -> list[str]:
+    """The named tasks that Harbor has to keep off the internet, or their tests."""
+    found = []
+    for name in names:
+        asked = tomllib.loads((tasks / name / "task.toml").read_text(encoding="utf-8"))
+        tests = _dict(asked.get("verifier"))
+        parts = [asked.get("environment"), asked.get("agent"), tests, tests.get("environment")]
+        for part in map(_dict, parts):
+            if part.get("allow_internet") is False or part.get("network_mode", "public") != "public":
+                found.append(name)
+                break
+    return found
+
+
+def _prepare_no_network(names: list[str], source: Dataset, machine: Machine) -> None:
+    """Has Harbor make what it needs for these tasks, and check that Docker can do it, before any model is called."""
+    print("Preparing to keep tests that ask for it off the internet...", file=sys.stderr, flush=True)
+    # Not from the folder that the script is in, whose other files Harbor could import in the place of its own.
+    argv = [*machine.uv, *source.tool, "python", "-P", str(NO_NETWORK)]
+    env = _harbors_own(machine.path) | {"DOCKER_DEFAULT_PLATFORM": source.platform}
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=2, env=env, start_new_session=True)
+    except OSError as err:
+        raise RunError(f"Harbor couldn't start: {err.strerror or err}") from None
+    try:
+        code = _wait(process, None)
+    finally:
+        _end_what_is_left(process)
+    if code != 0:
+        raise RunError(
+            f"Docker can't keep a container off the internet the way Harbor does it, which {', '.join(names)}"
+            f" need{'s' * (len(names) == 1)}, so no task was started and nothing was billed. What went wrong is above."
+        )
+
+
 def _pull(image: str, source: Dataset, machine: Machine) -> str | None:
     """Downloads an image, and returns what Docker said if it couldn't."""
     command = [*machine.docker, "pull", "--quiet", "--platform", source.platform, image]
@@ -653,6 +707,8 @@ def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, .
         say(f"{at_once} task{'s run' if at_once != 1 else ' runs'} at once, not {CONCURRENT}, since Docker has {why}.")
     else:
         say(f"Up to {at_once} tasks run at once.")
+    if at_once == 1 and len(taken) > 1:
+        say(one_at_a_time(len(taken), source.hours))
     if emulated := _emulated(source, machine):
         say(f"{emulated['what']} {emulated['why']}")
     if short := short_of_disk(_disk_mb(taken, machine) / 1000, machine.free_bytes / 1e9):
@@ -667,7 +723,9 @@ def how_many_at_once(taken: Sequence[Needs], machine: Machine | None) -> tuple[i
     """How many tasks run at once, and what Docker has too little of for CONCURRENT of them, or nothing."""
     if machine is None:
         return CONCURRENT, ""
-    memory = at_once_in([task.memory_mb * 2**20 for task in taken], machine.memory_bytes)
+    # As _too_much compares them.
+    memory_bytes = round(machine.memory_bytes * KEPT_BACK) if machine.memory_bytes else None
+    memory = at_once_in([task.memory_mb * 2**20 for task in taken], memory_bytes)
     cpus = at_once_in([task.cpus for task in taken], machine.cpus)
     at_once = min(memory, cpus)
     why = []
@@ -689,10 +747,19 @@ def at_once_in(asked: list[int], has: int | None) -> int:
     return at_once
 
 
+def one_at_a_time(count: int, hours: int) -> str:
+    return f"One at a time, {count} tasks can take very long: up to {count * hours} hours."
+
+
+# An estimate: images are mostly programs and libraries, which gzip makes about two and a half times smaller.
+UNPACKED = 2.5
+
+
 def _disk_mb(taken: Sequence[Needs], machine: Machine | None) -> int:
-    """What the tasks' images come to, and what the ones that run at once can write."""
+    """An estimate of what the tasks' images take, and of what the ones that run at once can write."""
     at_once, _ = how_many_at_once(taken, machine)
-    return sum(task.download_mb for task in taken) + sum(sorted((t.storage_mb for t in taken), reverse=True)[:at_once])
+    images = round(sum(task.download_mb for task in taken) * UNPACKED)
+    return images + sum(sorted((task.storage_mb for task in taken), reverse=True)[:at_once])
 
 
 def short_of_disk(needs_gb: float, free_gb: float) -> str | None:
@@ -700,8 +767,8 @@ def short_of_disk(needs_gb: float, free_gb: float) -> str | None:
     if free_gb >= needs_gb:
         return None
     return (
-        f"The images and the running tasks can take about {needs_gb:.0f} GB, and the disk that this repository is on"
-        f" has {free_gb:.0f} GB free. Docker may keep them on another disk."
+        f"The unpacked images and the running tasks can take an estimated {needs_gb:.0f} GB, and the disk that this"
+        f" repository is on has {free_gb:.0f} GB free. Docker may keep them on another disk."
     )
 
 
@@ -873,6 +940,26 @@ def _stop_signals_as_interrupts() -> Generator[None]:
         yield
     finally:
         signal.signal(signal.SIGTERM, before)
+
+
+@contextmanager
+def _stop_signals_held() -> Generator[None]:
+    """Goes on through a Ctrl-C or SIGTERM, for what has to be finished once it is started."""
+
+    def hold(_signum, _frame) -> None:
+        with suppress(OSError):
+            os.write(2, b"\nHarbor is done. Taking your API key out of the run's files first.\n")
+
+    before = {}
+    # Not in the main thread, where neither gets through.
+    with suppress(ValueError):
+        for number in (signal.SIGINT, signal.SIGTERM):
+            before[number] = signal.signal(number, hold)
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def _end_what_is_left(process: subprocess.Popen) -> bool:
@@ -1378,10 +1465,23 @@ BY_STATUS = {
 # down an account that way.
 AGENTS_OWN = ("invalid_request", "max_output_tokens")
 OF_THE_ACCOUNT = re.compile(r"credit balance|API usage limits|organization has been disabled", re.IGNORECASE)
-# What the API says to the agent's own request, whatever name Claude Code gives it.
+# What the API says to the agent's own request, whatever name Claude Code gives it: that it is too long, or a refusal,
+# in the words that Harbor knows one by.
 OF_THE_REQUEST = re.compile(
-    r"prompt is too long|output token maximum|Usage Policy|/legal/aup|safety measures|safeguards|content filtering",
+    r"prompt is too long|request too large|output token maximum|safety measures that flagged|Cyber Verification Program"
+    r"|flagged for possible cybersecurity risk|request was blocked by our safety systems"
+    r"|can.t help with this\. Start a new session to continue|blocked by content filtering policy"
+    r"|violate our Usage Policy|anthropic\.com/legal/aup|triggered cyber-related safeguards",
     re.IGNORECASE,
+)
+REFUSED = "model_refusal_no_fallback"
+# Claude Code's `terminal_reason` for a conversation that it couldn't go on with. Another is `api_error`.
+OWN_ENDINGS = (
+    "blocking_limit",
+    "image_error",
+    "malformed_tool_use_exhausted",
+    "prompt_too_long",
+    "rapid_refill_breaker",
 )
 
 
@@ -1400,21 +1500,24 @@ class Ending:
 def _ending(trial: Trial) -> Ending:
     result: dict[str, Any] = {}
     last: dict[str, Any] = {}
-    plain = ""
+    plain, refused = "", ""
     replied = (_count(_dict((trial.result or {}).get("agent_result")).get("n_output_tokens")) or 0) > 0
+    # Back to the last answer that isn't a subagent's, which can fail without ending the try.
     for line in _printed(trial):
         if isinstance(line, str):
             plain = plain or line
         elif line.get("type") == "result":
             result = result or line
+        elif line.get("type") == "system" and line.get("subtype") == REFUSED:
+            refused = refused or str(line.get("content") or REFUSED)
         elif line.get("type") == "assistant":
-            # A message with an error, or of no model, is Claude Code's own.
-            replied = replied or not (line.get("error") or _dict(line.get("message")).get("model") == "<synthetic>")
-            # A subagent's can fail without ending the try.
-            if not last and line.get("parent_tool_use_id") is None:
-                last = line
-        if last and replied:
-            break
+            answered = _is_an_answer(line)
+            replied = replied or answered
+            if line.get("parent_tool_use_id") is None:
+                last = last or line
+                if answered:
+                    break
+    replied = replied or any(isinstance(line, dict) and _is_an_answer(line) for line in _printed(trial, start=True))
     failed = last.get("error") or result.get("is_error") is True
     error = last.get("error") if isinstance(last.get("error"), str) else None
     if failed and not error:
@@ -1424,8 +1527,10 @@ def _ending(trial: Trial) -> Ending:
         elif result.get("terminal_reason") == "api_error":
             error = "unknown"
     said = (_words(last, result) if failed else "") or ("" if replied else plain)
-    if error in (*AGENTS_OWN, "unknown") and OF_THE_REQUEST.search(said):
+    if result.get("terminal_reason") in OWN_ENDINGS:
         return Ending(True, None, said)
+    if error in (*AGENTS_OWN, "unknown", None) and (refused or (error and OF_THE_REQUEST.search(said))):
+        return Ending(True, None, said or refused)
     if error in AGENTS_OWN:
         error = "billing_error" if OF_THE_ACCOUNT.search(said) else None
     return Ending(replied, error, said)
@@ -1439,17 +1544,25 @@ def _words(last: dict[str, Any], result: dict[str, Any]) -> str:
     return next((text.strip() for text in texts if isinstance(text, str) and text.strip()), "")
 
 
-def _printed(trial: Trial) -> Generator[dict[str, Any] | str]:
-    """The lines that Claude Code printed on a task, the last one first: those of JSON, and others as text. Of a long
-    output only the end, and then the start, where the model's first answer is."""
+def _is_an_answer(line: dict[str, Any]) -> bool:
+    """Whether a line is the model's. A message with an error, or of no model, is Claude Code's own."""
+    model = _dict(line.get("message")).get("model")
+    return line.get("type") == "assistant" and not line.get("error") and model != "<synthetic>"
+
+
+def _printed(trial: Trial, *, start: bool = False) -> Generator[dict[str, Any] | str]:
+    """The last lines that Claude Code printed on a task, the last one first: those of JSON, and others as text. Or, of
+    an output too long to be read whole, the first ones, which don't say how it ended."""
     try:
         with _opened(trial, "agent", "claude-code.txt") as f:
             size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - MOST_END_BYTES))
+            if start and size <= MOST_END_BYTES:
+                return
+            f.seek(0 if start else max(0, size - MOST_END_BYTES))
             lines = f.read(MOST_END_BYTES).splitlines()
             if size > MOST_END_BYTES:
-                f.seek(0)
-                lines = f.read(MOST_END_BYTES).splitlines()[:-1] + lines[1:]
+                # Cut where the reading starts or stops.
+                lines = lines[:-1] if start else lines[1:]
     except OSError:
         return
     for line in reversed(lines):

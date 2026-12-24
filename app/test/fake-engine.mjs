@@ -16,6 +16,7 @@
 // FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
 // FAKE_ENGINE_TEARDOWN_MS: with run --stop-on-stdin, how long it takes to stop once asked (default 0)
 // FAKE_ENGINE_STOPPED: with run --stop-on-stdin, what it says as it ends once asked to stop, with its run's folder
+// FAKE_ENGINE_FINISHES=1: with run --stop-on-stdin, the run is as good as done when asked to stop, and ends with its result
 // FAKE_ENGINE_STOPPED_LATE=1: that reaches the app only after the engine has ended
 // FAKE_ENGINE_IMAGES: how many images a run in containers downloads first (default 0)
 // FAKE_ENGINE_WARNING: something that a run's result warns of
@@ -756,7 +757,7 @@ const line = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
 function stopOnStdin() {
   let stopping = false;
   const stop = (how) => {
-    if (stopping) return;
+    if (stopping || env.FAKE_ENGINE_FINISHES === '1') return;
     stopping = true;
     setTimeout(
       () => {
@@ -1091,6 +1092,7 @@ async function checkContainers() {
       : [],
     download_gb: Array.from({ length: 63 }, (_, i) => Math.round((i + 1) * 10.35) / 10),
     disk_gb: Array.from({ length: 63 }, (_, i) => Math.round((i + 1) * 10.35 + 400) / 10),
+    at_once: Array.from({ length: 63 }, (_, i) => (few || i < 34 ? 2 : 1)),
     free_gb: Number(env.FAKE_FREE_GB ?? 500),
     hours: 8,
     key_problem: env.FAKE_ANTHROPIC_KEY === '1' ? null : NO_ANTHROPIC_KEY,
