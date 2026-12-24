@@ -282,6 +282,7 @@ def run(
     try:
         with _stop_signals_as_interrupts():
             tasks = dataset(e, machine)
+            _check_grading(tasks, picked)
             at_once = _say_what_will_happen(e, agent, taken, machine)
             pull_images(images(tasks, picked), source, machine, tell)
             if kept_off := without_network(tasks, picked):
@@ -554,6 +555,15 @@ def pull_images(
             raise RunError("\n".join(lines))
     if wanted:
         tell({"event": "images", "done": len(wanted), "images": len(wanted)})
+
+
+def _check_grading(tasks: Path, names: list[str]) -> None:
+    """Fails for a task whose tests would run in the agent's own container, where the agent could write its grade."""
+    for name in names:
+        tests = _dict(tomllib.loads((tasks / name / "task.toml").read_text(encoding="utf-8")).get("verifier"))
+        # As harbor/models/task/verifier_mode.py has it.
+        if tests.get("environment_mode", "separate" if "environment" in tests else "shared") != "separate":
+            raise RunError(f"{name} is graded in the agent's own container, which gg-eval doesn't run.")
 
 
 def without_network(tasks: Path, names: list[str]) -> list[str]:
@@ -1340,7 +1350,7 @@ def agent_record(trial: Trial) -> dict[str, Any] | None:
     record: list[dict[str, Any]] = []
     steps = Steps(lambda kept: record.append(kept) if not record else None)
     try:
-        with _opened(trial, "agent", "claude-code.txt") as f:
+        with _opened(trial, "claude-code.txt") as f:
             read = 0
             while read < MOST_STREAM_BYTES and (line := f.readline(MOST_LINE_BYTES)):
                 read += len(line)
@@ -1355,7 +1365,7 @@ def agent_record(trial: Trial) -> dict[str, Any] | None:
 def tests_output(trial: Trial) -> str | None:
     """The end of what the task's tests printed."""
     try:
-        with _opened(trial, "verifier", "test-stdout.txt") as f:
+        with _opened(trial, "verifier/test-stdout.txt") as f:
             f.seek(max(0, f.seek(0, os.SEEK_END) - MOST_OUTPUT_BYTES))
             return _without_key(f.read(MOST_OUTPUT_BYTES).decode("utf-8", errors="replace")).strip() or None
     except OSError:
@@ -1365,7 +1375,7 @@ def tests_output(trial: Trial) -> str | None:
 def _first_line(trial: Trial) -> str:
     """The first line that the task's tests printed."""
     try:
-        with _opened(trial, "verifier", "test-stdout.txt") as f:
+        with _opened(trial, "verifier/test-stdout.txt") as f:
             lines = f.read(MOST_OUTPUT_BYTES).decode("utf-8", errors="replace").splitlines()
     except OSError:
         return ""
@@ -1381,11 +1391,12 @@ def instruction(e: Eval, task: str) -> str | None:
         return None
 
 
-def _opened(trial: Trial, folder: str, name: str) -> BinaryIO:
+def _opened(trial: Trial, name: str) -> BinaryIO:
     """A file of a trial's, which a task's container could have written. Raises OSError for one behind a link."""
-    if (trial.folder / folder).is_symlink():
-        raise OSError(f"{folder} is a link.")
-    return store.open_file(trial.folder / folder / name)
+    file = trial.folder / name
+    if file.parent.is_symlink():
+        raise OSError(f"{file.parent.name} is a link.")
+    return store.open_file(file)
 
 
 ANTHROPIC_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
@@ -1571,7 +1582,7 @@ def _printed(trial: Trial, *, start: bool = False) -> Generator[dict[str, Any] |
     """The last lines that Claude Code printed on a task, the last one first: those of JSON, and others as text. Or, of
     an output too long to be read whole, the first ones, which don't say how it ended."""
     try:
-        with _opened(trial, "agent", "claude-code.txt") as f:
+        with _opened(trial, "claude-code.txt") as f:
             size = f.seek(0, os.SEEK_END)
             if start and size <= MOST_END_BYTES:
                 return
