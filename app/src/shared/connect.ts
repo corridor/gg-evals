@@ -204,6 +204,13 @@ export function serverId(name: string): string | null {
   return plain === '' ? null : `my-${plain}`;
 }
 
+/**
+ * Whether two servers can be taken for each other. MY_BOX_API_BASE_URL can be read as the address of my-box-api or of
+ * my-box, as some programs write one, and then a key could go with the other's address. The engine refuses both too.
+ */
+export const serversMix = (a: string, b: string): boolean =>
+  a === b || a === `${b}-api` || b === `${a}-api`;
+
 export function serverNameProblem(name: string): string | null {
   if (name === '') return 'Give it a name.';
   if (name.length > MAX_SERVER_NAME)

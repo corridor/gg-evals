@@ -316,8 +316,13 @@ def _on_a_plans_token(provider: str, model: str) -> bool:
     cloud = cloud_of(provider, model)
     if provider == "anthropic" and not cloud and os.environ.get(AUTH_TOKEN, "").strip():
         return True
-    # What the providers' own libraries add to every question. Most of Inspect's providers use OpenAI's.
+    of_a_service = provider in SERVICES
+    named = _variable(model.partition("/")[0] if of_a_service else provider)
+    # What the providers' own libraries add to every question. Most of Inspect's providers use OpenAI's, which adds
+    # nothing for one that was given to gg-eval alone: see own_keys.without_openais.
     library = "ANTHROPIC" if provider == "anthropic" else None if provider in NOT_OPENAIS else "OPENAI"
+    if library == "OPENAI" and not cloud and named != "OPENAI" and own_keys.is_given(named):
+        library = None
     for line in os.environ.get(f"{library}_CUSTOM_HEADERS", "").splitlines():
         name, _, value = line.partition(":")
         if name.strip().lower() == "authorization" or claude_codex.PLAN_TOKEN in value:
@@ -325,8 +330,6 @@ def _on_a_plans_token(provider: str, model: str) -> bool:
     if cloud:
         keys = cloud.keys
     else:
-        of_a_service = provider in SERVICES
-        named = _variable(model.partition("/")[0] if of_a_service else provider)
         keys = (f"{named}_API_KEY", *OTHER_KEYS.get(provider, ()))
     return any(claude_codex.PLAN_TOKEN in os.environ.get(name, "") for name in keys)
 
@@ -385,7 +388,7 @@ def other_address(provider: str, model: str) -> str | None:
 def prepare(name: str) -> None:
     """Makes a model on this computer ready to be used by its name, or says in plain words why it can't be."""
     provider, _, model = name.partition("/")
-    _keep_keys_out_of_errors()
+    _keep_keys_apart()
     if server := LOCAL_SERVER.fullmatch(name):
         port = int(server[1])
         if not 0 < port < 65536:
@@ -432,12 +435,14 @@ def _listens(url: str) -> bool:
         return False
 
 
-def _keep_keys_out_of_errors() -> None:
-    """Has what a server says when it refuses a question reach Inspect, and so the run's log, without the key that it
-    was asked with, which some repeat. For every provider that is asked as OpenAI is."""
+def _keep_keys_apart() -> None:
+    """Has every provider that is asked as OpenAI is, but OpenAI itself, asked without what is OpenAI's own.
+
+    And has what a server says when it refuses a question reach Inspect, and so the run's log, without the key that it
+    was asked with, which some repeat."""
     from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
 
-    made = OpenAICompatibleAPI._create_http_client
+    made, set_up = OpenAICompatibleAPI._create_http_client, OpenAICompatibleAPI._create_client
     if made.__name__ == "without_keys":
         return
 
@@ -452,7 +457,12 @@ def _keep_keys_out_of_errors() -> None:
         client.event_hooks = {**client.event_hooks, "response": [*client.event_hooks["response"], clean]}
         return client
 
+    def without_openais(self: OpenAICompatibleAPI):
+        with own_keys.without_openais(self.service):
+            return set_up(self)
+
     setattr(OpenAICompatibleAPI, "_create_http_client", without_keys)  # noqa: B010
+    setattr(OpenAICompatibleAPI, "_create_client", without_openais)  # noqa: B010
 
 
 def some(names: list[str]) -> str:

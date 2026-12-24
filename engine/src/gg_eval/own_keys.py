@@ -5,6 +5,8 @@ which the agent still gets, as its own code reads its own environment."""
 
 import os
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from gg_eval import dotenv_keys
@@ -23,13 +25,31 @@ OWN_API = {
     "DEEPSEEK": "https://api.deepseek.com",
 }
 """Where each service's own API is, as Inspect has them."""
+OPENAIS_OWN = ("OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_ADMIN_KEY", "OPENAI_CUSTOM_HEADERS")
+"""What OpenAI's library adds to every question, whoever it asks. Most of Inspect's providers use it: see models.py."""
 # What else decides who is asked and who pays: another way to sign in, or the account that a key is used for.
 GOES_WITH = {
     "ANTHROPIC": ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
-    "OPENAI": ("OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_CUSTOM_HEADERS"),
-    "GOOGLE": ("GOOGLE_GENAI_USE_VERTEXAI",),
+    "OPENAI": OPENAIS_OWN,
+    "GOOGLE": (
+        *("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"),
+        *("GOOGLE_USE_ADC", "GOOGLE_CLOUD_QUOTA_PROJECT"),
+    ),
 }
-NAME = re.compile(r"[A-Z][A-Z0-9_]*?(_API_KEY|_BASE_URL)")
+# Names that mean something already, to Inspect, to a provider's library or to gg-eval. A server can't have one.
+PROVIDERS = {
+    *("ANTHROPIC", "AZURE", "AZUREAI", "BEDROCK", "CLOUDFLARE", "DEEPSEEK", "FIREWORKS", "GOOGLE", "GROK", "GROQ"),
+    *("HF", "HF_INFERENCE_PROVIDERS", "INSPECT_EVAL_MODEL", "LITELLM_PROXY", "LLAMA_CPP_PYTHON", "META", "MISTRAL"),
+    *("MOCKLLM", "MOONSHOT", "NNTERP", "NONE", "OLLAMA", "OPENAI", "OPENAI_API", "OPENAI_API_COMPLETIONS"),
+    *("OPENROUTER", "PERPLEXITY", "SAGEMAKER", "SAMBANOVA", "SGLANG", "TOGETHER", "TRANSFORMER_LENS", "VLLM"),
+    *("VLLM_COMPLETIONS", "ANTHROPIC_BEDROCK", "ANTHROPIC_VERTEX", "VERTEX_ANTHROPIC", "BEDROCK_ANTHROPIC"),
+    *(name for names in SAME_SERVICE for name in names),
+}
+LOCAL = re.compile(r"LOCAL_\d+")
+"""How gg-eval calls a server that it found on this computer."""
+NAME = re.compile(r"([A-Z][A-Z0-9_]*?)(_API_KEY|_BASE_URL)")
+# What a variable has after a service's name.
+BELONGS = re.compile(ADDRESS.pattern.removeprefix("(.+?)") + r"|_API_KEY|_AUTH_TOKEN|_CUSTOM_HEADERS")
 
 
 class OwnKeyError(Exception):
@@ -37,7 +57,7 @@ class OwnKeyError(Exception):
 
 
 given: set[str] = set()
-"""The variables that hold what was given to gg-eval alone."""
+"""The services that a key or an address was given for, to gg-eval alone, by how their variables start."""
 _before: dict[str, str | None] = {}
 """What was set where those are now, and beside them, or None for nothing."""
 
@@ -48,33 +68,82 @@ def take() -> None:
     _before.clear()
     said = {name.removeprefix(ONLY): os.environ.pop(name).strip() for name in [*os.environ] if name.startswith(ONLY)}
     said = {name: value for name, value in said.items() if value}
-    for name in said:
-        if not NAME.fullmatch(name):
+    services: dict[str, dict[str, str]] = {}
+    for name, value in said.items():
+        if not (found := NAME.fullmatch(name)):
             raise OwnKeyError(f"{ONLY}{name} isn't one that gg-eval takes. Their names end with {KEY} or {URL}.")
-        if name.endswith(URL) and (problem := address_problem(said[name])):
+        if name.endswith(URL) and (problem := address_problem(value)):
             raise OwnKeyError(f"{ONLY}{name} {problem}")
-    for service in dict.fromkeys(NAME.sub(lambda m: m[0].removesuffix(m[1]), name) for name in said):
-        _use(service, said.get(service + KEY), said.get(service + URL))
+        services.setdefault(found[1], {})[found[2]] = value
+    _check_names(services)
+    everyones = bool(os.environ.get(EVERY_ADDRESS))
+    # All that is there goes before anything is put there, so that none of it goes with another's.
+    for service in services:
+        _clear(service)
+    for service, values in services.items():
+        if URL not in values and everyones:
+            # Which would have the key sent there.
+            if service not in OWN_API:
+                raise OwnKeyError(f"{EVERY_ADDRESS} is set, so gg-eval can't tell where {ONLY}{service}{KEY} is for.")
+            values[URL] = OWN_API[service]
+        values.setdefault(KEY, NO_KEY)
+        for ending, value in values.items():
+            _set(service + ending, value)
+    given.update(services)
+    for service, values in services.items():
+        # With no address, the provider's own.
+        if any(os.environ.get(service + ending) != values.get(ending) for ending in (KEY, URL)):
+            raise OwnKeyError(f"What was given for {service} didn't stay together, so gg-eval stopped.")
 
 
-def _use(service: str, key: str | None, address: str | None) -> None:
-    same = next((names for names in SAME_SERVICE if service in names), {service})
-    # A key that is set isn't for this address, nor an address for this key.
+def _check_names(services: dict[str, dict[str, str]]) -> None:
+    """Fails if a name can be taken for another's, so that a key could go to another address than its own."""
+    for service, values in services.items():
+        if URL in values and (LOCAL.fullmatch(service) or any(_mixes(service, known) for known in PROVIDERS)):
+            raise OwnKeyError(f"A server can't be called {service}, which means another already. Use another name.")
+        for other in services:
+            if other != service and _mixes(service, other):
+                raise OwnKeyError(f"{service} and {other} can be taken for each other. Give one another name.")
+
+
+def _same(service: str) -> set[str]:
+    return next((names for names in SAME_SERVICE if service in names), {service})
+
+
+def _belongs(name: str, service: str) -> bool:
+    """Whether a variable is one of a service's, by its name."""
+    return any(name.startswith(s) and BELONGS.fullmatch(name[len(s) :]) for s in _same(service))
+
+
+def _mixes(one: str, other: str) -> bool:
+    pairs = ((one, other), (other, one))
+    return other in _same(one) or any(_belongs(a + ending, b) for a, b in pairs for ending in (KEY, URL))
+
+
+def _clear(service: str) -> None:
+    # A key that is set isn't for the address that was given, nor an address for the key.
     for name in [*os.environ]:
-        at = ADDRESS.fullmatch(name)
-        if (name.endswith(KEY) and name.removesuffix(KEY) in same) or (at and at[1] in same):
+        if _belongs(name, service):
             _set(name, None)
     for name in GOES_WITH.get(service, ()):
         _set(name, None)
-    if address is None and os.environ.get(EVERY_ADDRESS):
-        # Which would have the key sent there.
-        if service not in OWN_API:
-            raise OwnKeyError(f"{EVERY_ADDRESS} is set, so {ONLY}{service}{KEY} needs {ONLY}{service}{URL} too.")
-        address = OWN_API[service]
-    _set(service + KEY, key or NO_KEY)
-    given.add(service + KEY)
-    if address:
-        _set(service + URL, address)
+
+
+def is_given(service: str) -> bool:
+    """Whether a service, as Inspect calls it, was given to gg-eval alone."""
+    return service.upper().replace("-", "_") in given
+
+
+@contextmanager
+def without_openais(service: str) -> Generator[None]:
+    """While OpenAI's library is set up to ask another service, without what is OpenAI's own. The headers are only left
+    out for one that was given to gg-eval alone, as a server that the user set up otherwise may need them."""
+    names = OPENAIS_OWN if is_given(service) else tuple(n for n in OPENAIS_OWN if n != "OPENAI_CUSTOM_HEADERS")
+    kept = {name: os.environ.pop(name) for name in names if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(kept)
 
 
 def _set(name: str, value: str | None) -> None:
@@ -98,17 +167,16 @@ def set_aside() -> dict[str, str]:
 
 def source(variable: str) -> str:
     """Where a variable that is set came from."""
-    if variable in given:
+    if variable.removesuffix(KEY) in given:
         return "gg-eval"
     return "dotenv" if variable in dotenv_keys.taken else "environment"
 
 
 def instead_of(service: str) -> str | None:
     """Where the key came from that one given to gg-eval alone is used in place of, or None if there was none."""
-    if service + KEY not in given:
+    if service not in given:
         return None
-    same = next((names for names in SAME_SERVICE if service in names), {service})
-    signs_in = [*(name + KEY for name in same), *(name for name in GOES_WITH.get(service, ()) if "TOKEN" in name)]
+    signs_in = [*(name + KEY for name in _same(service)), f"{service}_AUTH_TOKEN"]
     found = [name for name in signs_in if (_before.get(name) or "").strip()]
     if not found:
         return None

@@ -13,6 +13,7 @@ import {
   type ServerInput,
   serverId,
   serverNameProblem,
+  serversMix,
   serverVariable,
   type Target,
 } from '../shared/connect';
@@ -155,8 +156,11 @@ export class Connections {
     const before = o.id === null ? null : this.servers.find((s) => s.id === o.id);
     if (before === undefined) throw new InvalidArgument("That server isn't here any more.");
     const id = serverId(name) ?? '';
-    if (this.servers.some((s) => s.id === id && s !== before))
-      throw new InvalidArgument(`You already have a server called ${name}. Give it another name.`);
+    const taken = this.servers.find((s) => s !== before && serversMix(s.id, id));
+    if (taken)
+      throw new InvalidArgument(
+        `That name is too close to ${taken.name}, which you already have. Give it another one.`,
+      );
     if (!before && this.servers.length >= MAX_SERVERS)
       throw new InvalidArgument('That is as many servers as gg-eval keeps. Remove one first.');
     let key = typed;
@@ -307,7 +311,7 @@ export class Connections {
       if (!right(name, serverNameProblem) || !right(address, addressProblem)) continue;
       const id = serverId(name);
       if (!right(model, modelNameProblem) || id === null) continue;
-      if (this.servers.some((s) => s.id === id)) continue;
+      if (this.servers.some((s) => serversMix(s.id, id))) continue;
       const has = typeof secret === 'string';
       this.servers.push({
         id,

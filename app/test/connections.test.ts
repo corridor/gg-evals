@@ -226,6 +226,9 @@ describe('a server added in the app', () => {
     const connections = open();
     connections.saveServer(SERVER);
     expect(() => connections.saveServer({ ...SERVER, name: 'work-GATEWAY' })).toThrow(/already/);
+    expect(() => connections.saveServer({ ...SERVER, name: 'Work gateway API' })).toThrow(
+      /already/,
+    );
     for (const name of ['', '---', '工作', 'a\nb', 'x'.repeat(31), 4])
       expect(() => connections.saveServer({ ...SERVER, name })).toThrow();
     expect(() => connections.saveServer({ ...SERVER, id: 'my-nothing' })).toThrow(/any more/);
@@ -233,6 +236,46 @@ describe('a server added in the app', () => {
       expect(() => connections.saveServer({ ...SERVER, name: 'New', model })).toThrow();
     for (const bad of [null, 'x', [], {}]) expect(() => connections.saveServer(bad)).toThrow();
     expect(serverId('My  Box (2)')).toBe('my-my-box-2');
+  });
+
+  it.each([
+    ['Box', 'Box API'],
+    ['Box API', 'Box'],
+  ])('is refused a name that can be taken for another server: %s, then %s', (one, other) => {
+    const connections = open();
+    connections.saveServer({ ...SERVER, name: one });
+    expect(() => connections.saveServer({ ...SERVER, name: other, key: OTHER })).toThrow(
+      /too close to/,
+    );
+    expect(Object.keys(connections.env())).toHaveLength(2);
+    // Nor from the file, where something else could have put it.
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { servers: object[] };
+    saved.servers.push({ ...saved.servers[0], name: other });
+    fs.writeFileSync(file, JSON.stringify(saved));
+    expect(
+      open()
+        .added()
+        .servers.map((s) => s.name),
+    ).toEqual([one]);
+    // By itself it is no one else's.
+    connections.remove({ kind: 'server', id: serverId(one) ?? '' });
+    expect(connections.saveServer({ ...SERVER, name: other })).toBe('saved');
+  });
+
+  it("never has a provider's own name, as the engine knows them", () => {
+    const from = fs.readFileSync(
+      path.join(import.meta.dirname, '../../engine/src/gg_eval/own_keys.py'),
+      'utf8',
+    );
+    const list = from.slice(from.indexOf('PROVIDERS = {'), from.indexOf('LOCAL = '));
+    const names = [...list.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1] ?? '');
+    expect(names).toContain('OPENAI');
+    for (const name of names) {
+      const id = serverId(name) ?? '';
+      expect(id).toMatch(/^my-/);
+      expect(names).not.toContain(id.toUpperCase().replaceAll('-', '_'));
+    }
+    expect(names.filter((name) => name.startsWith('MY_'))).toEqual([]);
   });
 
   it('is asked with https, or without it only on this computer', () => {

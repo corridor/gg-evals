@@ -4,9 +4,11 @@ what the user's agent gets, and that no key is written or shown anywhere."""
 import json
 import os
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import anyio
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
@@ -22,6 +24,7 @@ from gg_eval.cli import app
 ADDED = "sk-added-in-the-app-0123456789"
 SHELL = "sk-from-the-shell-0123456789"
 FILE = "sk-from-the-dotenv-0123456789"
+KEY_OF_ACME = "sk-of-acme-0123456789"
 PLAN = "sk-ant-oat01-made-up-0123456789"
 AGENTS = """agents:
   - {name: claude, type: claude-code, model: claude-test}
@@ -132,6 +135,164 @@ def test_one_is_never_sent_to_another_keys_address_or_mixed_with_its_sign_in(cli
     client = openai.client  # ty: ignore[missing-attribute]
     assert (client.api_key, client.base_url.host, client.organization) == (ADDED, "api.openai.com", None)
     assert {name: own_keys.for_agents().get(name) for name in beside} == beside
+
+
+OPENAIS = {
+    "OPENAI_ORG_ID": "org-of-the-shells-key",
+    "OPENAI_PROJECT_ID": "project-of-the-shells-key",
+    "OPENAI_ADMIN_KEY": SHELL + "-admin",
+    "OPENAI_CUSTOM_HEADERS": f"x-gateway: {SHELL}-header\nauthorization: Bearer {SHELL}-bearer",
+}
+
+
+def test_what_is_openais_own_goes_to_openai_alone(repo, clis, monkeypatch, box):
+    """With OpenAI on the shell's key and a server that was added, both used by one process."""
+    monkeypatch.setenv("OPENAI_API_KEY", SHELL)
+    monkeypatch.setenv("OPENAI_BASE_URL", box.url)
+    for name, value in OPENAIS.items():
+        monkeypatch.setenv(name, value)
+    give(monkeypatch, MY_BOX_BASE_URL=box.url, MY_BOX_API_KEY=ADDED, DEEPSEEK_API_KEY=ADDED)
+    monkeypatch.setitem(own_keys.OWN_API, "DEEPSEEK", box.url)
+    monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", box.url)
+    own_keys.take()
+
+    async def ask_all() -> None:
+        for name in ("openai-api/my-box/m", "openai/gpt-4o", "deepseek/m", "openai-api/my-box/n"):
+            models.prepare(name)
+            await get_model(name).generate("Q")
+
+    anyio.run(ask_all)
+    openai, *others = sorted((headers for _, headers in box.asked), key=lambda h: h.get("openai-organization") is None)
+    assert openai["openai-organization"] == OPENAIS["OPENAI_ORG_ID"] and openai["x-gateway"] == f"{SHELL}-header"
+    assert len(others) == 3
+    for headers in others:
+        assert headers["authorization"] == f"Bearer {ADDED}"
+        assert SHELL not in str(headers) and "the-shells-key" not in str(headers)
+    # The agent has all of it, and so has what asks OpenAI next.
+    assert {name: own_keys.for_agents().get(name) for name in OPENAIS} == OPENAIS
+    assert {name: os.environ.get(name) for name in OPENAIS} == OPENAIS
+    assert models.payer("openai/gpt-4o") == "plan" and models.payer("openai-api/my-box/m") == "local"
+
+
+def test_openais_account_goes_to_no_other_provider_even_from_the_shell(monkeypatch, box):
+    monkeypatch.setenv("ACME_API_KEY", KEY_OF_ACME)
+    monkeypatch.setenv("ACME_BASE_URL", box.url)
+    for name, value in OPENAIS.items():
+        monkeypatch.setenv(name, value)
+    models.prepare("openai-api/acme/m")
+    anyio.run(get_model("openai-api/acme/m").generate, "Q")
+    [(_, headers)] = box.asked
+    assert "openai-organization" not in headers and "openai-project" not in headers
+    # The user may have set these for that server, so they stay, and the rule on subscriptions counts them.
+    assert headers["x-gateway"] == f"{SHELL}-header" and models.payer("openai-api/acme/m") == "plan"
+
+
+@pytest.mark.parametrize("sign_in", ["GOOGLE_USE_ADC", "GOOGLE_GENAI_USE_ENTERPRISE", "GOOGLE_GENAI_USE_VERTEXAI"])
+def test_googles_other_sign_ins_dont_take_its_place(monkeypatch, sign_in):
+    monkeypatch.setenv(sign_in, "true")
+    monkeypatch.setenv("GOOGLE_CLOUD_QUOTA_PROJECT", "the-shells-project")
+    give(monkeypatch, GOOGLE_API_KEY=ADDED)
+    own_keys.take()
+    api = get_model("google/gemini-4-neon", memoize=False).api
+    assert api.api_key == ADDED and "GOOGLE_CLOUD_QUOTA_PROJECT" not in os.environ
+    assert own_keys.for_agents()[sign_in] == "true"
+
+
+BOTH_WAYS = pytest.mark.parametrize("turned", [False, True], ids=["", "turned"])
+
+
+def give_in_order(monkeypatch, turned: bool, *said: dict[str, str]) -> None:
+    for each in reversed(said) if turned else said:
+        give(monkeypatch, **each)
+
+
+@BOTH_WAYS
+def test_each_keeps_its_own_key_and_address(monkeypatch, turned):
+    monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", "https://everyone.example.com/v1")
+    for name in ("MY_ONE_BASE_URL", "MY_TWO_API_BASE", "OPENAI_API_BASE", "MY_TWO_URL"):
+        monkeypatch.setenv(name, "https://theirs.example.com/v1")
+    one = {"MY_ONE_BASE_URL": "https://one.example.com/v1", "MY_ONE_API_KEY": ADDED + "1"}
+    two = {"MY_TWO_BASE_URL": "https://two.example.com/v1", "MY_TWO_API_KEY": ADDED + "2"}
+    give_in_order(monkeypatch, turned, one, two, {"OPENAI_API_KEY": ADDED})
+    own_keys.take()
+    both = {**one, **two, "OPENAI_API_KEY": ADDED, "OPENAI_BASE_URL": own_keys.OWN_API["OPENAI"]}
+    assert {name: os.environ.get(name) for name in both} == both
+    assert not {"MY_TWO_API_BASE", "OPENAI_API_BASE", "MY_TWO_URL"} & {*os.environ}
+
+
+@BOTH_WAYS
+@pytest.mark.parametrize(("one", "other"), [("MY_BOX", "MY_BOX_API"), ("GOOGLE", "GEMINI")])
+def test_two_that_can_be_taken_for_each_other_stop_the_command(clis, monkeypatch, turned, one, other):
+    said = []
+    for name in (one, other):
+        address = {} if one == "GOOGLE" else {f"{name}_BASE_URL": f"https://{name[-3:].lower()}.example.com"}
+        said.append({f"{name}_API_KEY": ADDED, **address})
+    give_in_order(monkeypatch, turned, *said)
+    result = ask("status")
+    assert result.exit_code == 1 and "can be taken for each other" in result.output and ADDED not in result.output
+
+
+@BOTH_WAYS
+def test_clearing_for_one_never_takes_what_another_was_given(monkeypatch, turned):
+    # Were such names let through.
+    monkeypatch.setattr(own_keys, "_check_names", lambda _: None)
+    monkeypatch.setenv("INSPECT_EVAL_MODEL_BASE_URL", "https://everyone.example.com/v1")
+    one = {"MY_BOX_BASE_URL": "https://box.example.com/v1", "MY_BOX_API_KEY": ADDED + "1"}
+    other = {"MY_BOX_API_BASE_URL": "https://api.example.com/v1", "MY_BOX_API_API_KEY": ADDED + "2"}
+    give_in_order(monkeypatch, turned, one, other)
+    own_keys.take()
+    assert {name: os.environ.get(name) for name in one | other} == one | other
+
+
+def test_one_whose_name_ends_as_an_address_does_keeps_its_own(monkeypatch):
+    # Which is read as MY_BOX's by the names that addresses have.
+    monkeypatch.setenv("MY_BOX_API_BASE_URL", "https://theirs.example.com/v1")
+    give(monkeypatch, MY_BOX_API_BASE_URL="https://box.example.com/v1", MY_BOX_API_API_KEY=ADDED)
+    own_keys.take()
+    assert os.environ["MY_BOX_API_BASE_URL"] == "https://box.example.com/v1"
+    assert os.environ["MY_BOX_API_API_KEY"] == ADDED
+    give(monkeypatch, MY_BOX_API_API_KEY=ADDED)
+    own_keys.take()
+    # With no address of its own, the shell's isn't for it either.
+    assert "MY_BOX_API_BASE_URL" not in os.environ
+
+
+def test_a_server_cant_have_a_name_that_means_something_already(clis, monkeypatch):
+    from inspect_ai._util.registry import registry_find, registry_info
+
+    get_model("mockllm/model")
+    inspects = {registry_info(x).name.rpartition("/")[2] for x in registry_find(lambda i: i.type == "modelapi")}
+    # Those that the tests or gg-eval itself made.
+    inspects -= {"customer", "gg-agent", "claude-code", "codex", "elsewhere"}
+    clouds = [name for cloud in models.CLOUDS.values() for name in (*cloud.addresses, *cloud.keys)]
+    ours = {*models.OWN_ADDRESS, *(name for name in models.RUNS_HERE), *(p.name for p in models.KEY_PROVIDERS)}
+    names = {name.upper().replace("-", "_") for name in ours | inspects}
+    names |= {found[1] for name in clouds if (found := own_keys.NAME.fullmatch(name))}
+    names |= {"INSPECT_EVAL_MODEL", "LOCAL_1234", "OPENAI_API", "GOOGLE_GEMINI"}
+    for name in sorted(names):
+        give(monkeypatch, **{f"{name}_BASE_URL": "https://box.example.com/v1", f"{name}_API_KEY": ADDED})
+        with pytest.raises(own_keys.OwnKeyError, match="means another already"):
+            own_keys.take()
+
+
+def test_what_didnt_stay_together_stops_the_command(clis, monkeypatch):
+    put = own_keys._set
+
+    def lose(name, value):
+        put(name, None if name == "MY_BOX_BASE_URL" else value)
+
+    monkeypatch.setattr(own_keys, "_set", lose)
+    give(monkeypatch, MY_BOX_BASE_URL="https://box.example.com/v1", MY_BOX_API_KEY=ADDED)
+    said = ask("status")
+    assert said.exit_code == 1 and "didn't stay together" in said.output and ADDED not in said.output
+
+
+def test_a_key_doesnt_follow_a_server_that_sends_a_question_on(repo, clis, monkeypatch, box, elsewhere):
+    box.sends_on = f"{elsewhere.url}/chat/completions"
+    give(monkeypatch, MY_BOX_BASE_URL=box.url, MY_BOX_API_KEY=ADDED)
+    run(repo, "bot", "--grader", "openai-api/my-box/llama")
+    assert box.asked and all(headers["authorization"] == f"Bearer {ADDED}" for _, headers in box.asked)
+    assert elsewhere.asked and ADDED not in str(elsewhere.asked)
 
 
 @pytest.mark.parametrize("provider", models.KEY_PROVIDERS, ids=lambda p: p.name)
@@ -269,6 +430,7 @@ class Box:
         self.status = 200
         self.location: str | None = None
         self.repeats_key = False
+        self.sends_on: str | None = None
 
     @property
     def url(self) -> str:
@@ -277,9 +439,21 @@ class Box:
 
 @pytest.fixture
 def box(monkeypatch):
-    fake = Box()
     # Inspect keeps the models it made, with the address of another test's server.
     monkeypatch.setattr("inspect_ai.model._model._models", {})
+    with serving() as fake:
+        yield fake
+
+
+@pytest.fixture
+def elsewhere():
+    with serving() as fake:
+        yield fake
+
+
+@contextmanager
+def serving():
+    fake = Box()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -301,6 +475,11 @@ def box(monkeypatch):
             headers = {k.lower(): v for k, v in self.headers.items()}
             fake.asked.append((self.path, headers))
             self.rfile.read(int(headers["content-length"]))
+            if fake.sends_on:
+                self.send_response(307)
+                self.send_header("Location", fake.sends_on)
+                self.end_headers()
+                return
             if fake.repeats_key:
                 return self.answer(401, {"error": {"message": f"No such key: {headers['authorization']}"}})
             choice = {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "A"}}
