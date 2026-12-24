@@ -470,7 +470,7 @@ def _keep_keys_apart() -> None:
 
         async def clean(response) -> None:
             key = (self.api_key or "").encode()
-            if response.status_code >= 400 and len(key) >= claude_codex.SHORTEST_TOKEN:
+            if response.status_code >= 400 and len(key) >= own_keys.SHORTEST_SECRET:
                 response._content = (await response.aread()).replace(key, b"[API key]")
 
         client.event_hooks = {**client.event_hooks, "response": [*client.event_hooks["response"], clean]}

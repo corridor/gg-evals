@@ -38,9 +38,9 @@ setattr(inspect_dotenv, "find_dotenv", lambda *_, **__: "")  # noqa: B010
 
 TOKEN, API_KEY = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"
 """What Claude Code can sign in with from its environment: a plan's token, or a key."""
+SIGNS_IN = (TOKEN, API_KEY, "ANTHROPIC_AUTH_TOKEN")
 PLAN_TOKEN = "sk-ant-oat"
 """How a token for a Claude plan starts, where an API key starts with sk-ant-api."""
-SHORTEST_TOKEN = 8
 ANTHROPIC = "https://api.anthropic.com"
 GUARD = Path(__file__).with_name("process_guard.py")
 RUN_TIMEOUT_S = 600
@@ -386,13 +386,14 @@ async def ask(
         args = _claude_reading_args(model, copy_of) if copy_of else _claude_args(model, tools, web)
     else:
         args = _codex_args(model, tools, web)
+    env = environment(CLIS[cli], api_key=api_key)
     steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
     lines: list[dict] = []
     message = None
 
     def hear(raw: bytes) -> None:
         nonlocal message
-        line = _decode(_without_token(raw))
+        line = _decode(_without_token(raw, env))
         # Each piece of a message as it is written. The whole message comes after, in a line of its own.
         if line.get("type") == "stream_event":
             return
@@ -408,7 +409,6 @@ async def ask(
     while not _slots.acquire(blocking=False):
         await anyio.sleep(0.1)
     try:
-        env = environment(CLIS[cli], api_key=api_key)
         ended = await _run(
             CLIS[cli],
             args,
@@ -545,15 +545,11 @@ def _failure_message(line: dict) -> str | None:
     return said.strip() or None if isinstance(said, str) else None
 
 
-def _without_token(raw: bytes) -> bytes:
-    """A line of a CLI's output without what it signs in with, which would be kept with the answer and the steps."""
-    for name in (TOKEN, API_KEY):
-        # A shorter one is no key, and could be in any text.
-        if len(token := os.environ.get(name, "").strip()) < SHORTEST_TOKEN:
-            continue
-        for form in {token, json.dumps(token)[1:-1]}:
-            raw = raw.replace(form.encode("utf-8", errors="replace"), f"[{name}]".encode())
-    return raw
+def _without_token(raw: bytes, env: dict[str, str]) -> bytes:
+    """A line of a CLI's output without what it signs in with, which would be kept with the answer and the steps. `env`
+    is what it was started with, and gg-eval can have another key or token for its own models."""
+    text = raw.decode("utf-8", errors="surrogateescape")
+    return own_keys.without_secrets(text, SIGNS_IN.__contains__, env).encode("utf-8", errors="surrogateescape")
 
 
 def _redacted(text: str) -> str:

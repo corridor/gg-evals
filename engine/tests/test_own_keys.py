@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -463,6 +464,58 @@ def test_nor_when_it_is_handed_an_evals_tools(repo, clis, monkeypatch):
     run(repo, "bot", "--user-model", "mockllm/model", eval="tau2_airline")
     env = json.loads((repo / "env.json").read_text())
     assert env["OPENAI_API_KEY"] == SHELL and ADDED not in str(env) and "ANTHROPIC_API_KEY" not in env
+
+
+# With characters that JSON writes in its own way.
+OWN, OTHER = 'sk-"the\\shells"-0123456789', 'sk-"for\\gg-eval"-9876543210'
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_nothing_that_an_agent_says_is_kept_with_a_key_in_it(repo, clis, monkeypatch, fails):
+    """The one it was given, which isn't the one that gg-eval has, and that one too."""
+    _start_with(monkeypatch, {"ANTHROPIC_API_KEY": OWN}, {"ANTHROPIC_API_KEY": OTHER})
+    # As it is, and in JSON that the agent prints.
+    tells = f"{OWN} {json.dumps({'key': OWN})} {OTHER} {json.dumps({'key': OTHER})}"
+    clis.steps = lambda spec: [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": tells}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": tells}]}},
+    ]
+    clis.answer = lambda spec: {"error": tells} if fails else tells
+    ran = ask(*_on_a_key(repo))
+    assert clis.runs[0]["env"]["ANTHROPIC_API_KEY"] == OWN
+    result = json.loads(ran.stdout)
+    assert bool(result["errors"]) is fails
+    with zipfile.ZipFile(result["log"]) as log:
+        kept = b"".join(log.read(name) for name in log.namelist()).decode()
+    shown = json.dumps(json.loads(ask("show", result["log"], "--repo", str(repo), "--json").stdout))
+    for text in (ran.output, kept, shown):
+        assert "0123456789" not in text and "9876543210" not in text
+    assert "[ANTHROPIC_API_KEY]" in kept and "[ANTHROPIC_API_KEY]" in shown
+
+
+@pytest.mark.parametrize("entry", ["entry", "with_tools"])
+def test_another_kind_of_agents_error_shows_neither_key(repo, clis, monkeypatch, entry):
+    """Whichever way gg-eval starts it. It is given its own, and an error can have the other from anywhere."""
+    _start_with(monkeypatch, {"ANTHROPIC_API_KEY": OWN}, {"ANTHROPIC_API_KEY": OTHER})
+    (repo / "other.txt").write_text(OTHER)
+    (repo / "bot.py").write_text("""import json, os, pathlib
+def tell(*_):
+    keys = [os.environ["ANTHROPIC_API_KEY"], pathlib.Path("other.txt").read_text()]
+    raise RuntimeError("; ".join([*keys, *map(json.dumps, keys)]))
+answer = make = tell
+""")
+    if entry == "entry":
+        ran = run(repo, "bot", "--grader", "mockllm/model")
+    else:
+        from inspect_ai.solver import generate
+
+        def small(_grader) -> Task:
+            return Task(dataset=MemoryDataset([Sample(input="Q", target="A", id=1)]), solver=generate())
+
+        monkeypatch.setitem(run_module.TASKS, "tau2_airline", replace(run_module.TASKS["tau2_airline"], task=small))
+        ran = run(repo, "bot", "--user-model", "mockllm/model", eval="tau2_airline")
+    assert "[ANTHROPIC_API_KEY]" in ran.output
+    assert "0123456789" not in ran.output and "9876543210" not in ran.output
 
 
 def test_an_agents_error_shows_neither_key(monkeypatch):

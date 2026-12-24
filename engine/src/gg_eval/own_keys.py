@@ -8,7 +8,7 @@ import json
 import os
 import re
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -24,6 +24,8 @@ SET = "set"
 """What stands for a key where only whether there is one is told, as for `status`."""
 HELD = "held"
 """In place of a key and an address, for a service whose key the app can't read: nothing else is used for it then."""
+SHORTEST_SECRET = 8
+"""A shorter one is no key, and could be in any text."""
 SEND_TIMEOUT_S = 10
 MOST_SENT_BYTES = 1_000_000
 OWN_API = {
@@ -280,6 +282,30 @@ def agent_key(service: str) -> AgentKey | None:
 def set_aside() -> dict[str, str]:
     """What the agent has and gg-eval doesn't use."""
     return {name: value for name, value in _before.items() if value is not None}
+
+
+def secrets(is_one: Callable[[str], object], *more: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The variables whose names `is_one` says are secrets, each with its value: as it is, as JSON has it, and as JSON
+    has a text with JSON in it. The longest first, in case one holds another.
+
+    A variable can have several values, as an agent can get another than gg-eval uses. All are there: what gg-eval uses,
+    what it set aside for it, and what is in `more`, such as the environment that the agent was started with."""
+    found = set()
+    for env in (os.environ, set_aside(), *more):
+        for name in filter(is_one, env):
+            # A key can have a line end after it, which isn't there where it is repeated.
+            value = env[name].strip()
+            if len(value) >= SHORTEST_SECRET:
+                once = json.dumps(value)[1:-1]
+                found |= {(name, value), (name, once), (name, json.dumps(once)[1:-1])}
+    return sorted(found, key=lambda pair: (-len(pair[1]), pair))
+
+
+def without_secrets(text: str, is_one: Callable[[str], object], *more: Mapping[str, str]) -> str:
+    """A text with the name of each in the place of its value."""
+    for name, value in secrets(is_one, *more):
+        text = text.replace(value, f"[{name}]")
+    return text
 
 
 def source(variable: str) -> str:
