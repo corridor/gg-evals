@@ -1,6 +1,7 @@
 import {
   AGENT_ON,
   type AgentHelp,
+  type Attacks,
   type CatalogEntry,
   type CliStatus,
   type FindResult,
@@ -48,6 +49,11 @@ function text(v: unknown, at: string): string {
   return v;
 }
 
+function bool(v: unknown, at: string): boolean {
+  if (typeof v !== 'boolean') fail(at, 'true or false');
+  return v;
+}
+
 function count(v: unknown, at: string): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) fail(at, 'a whole number');
   return v;
@@ -64,6 +70,10 @@ function list<T>(read: (v: unknown, at: string) => T, missingIsEmpty = false) {
     return v.map((item, i) => read(item, `${at}[${String(i)}]`));
   };
 }
+
+/** A field that is there only when the engine gave it. */
+const given = <K extends string, T>(key: K, value: T | null): Partial<Record<K, T>> =>
+  value === null ? {} : ({ [key]: value } as Record<K, T>);
 
 const optionalText = optional(text);
 const optionalCount = optional(count);
@@ -169,6 +179,7 @@ function publishedScore(v: unknown, at: string): PublishedScore {
     source: https(o.source, `${at}.source`),
     readOn: day(o.read_on, `${at}.read_on`),
     also: optional(shortText(60))(o.also, `${at}.also`),
+    ...given('attacksWorked', optional(fraction)(o.attacks_worked, `${at}.attacks_worked`)),
   };
 }
 
@@ -322,7 +333,8 @@ function taskOutcome(v: unknown, at: string): TaskOutcome {
     fail(`${at}.outcome`, `one of ${TASK_OUTCOMES.join(', ')}`);
   const epoch = optionalCount(o.epoch, `${at}.epoch`);
   if (epoch === 0) fail(`${at}.epoch`, 'from 1');
-  return { id, outcome: outcome as TaskOutcomeName, epoch };
+  const attackWorked = optional(bool)(o.attack_worked, `${at}.attack_worked`);
+  return { id, outcome: outcome as TaskOutcomeName, epoch, ...given('attackWorked', attackWorked) };
 }
 
 /** A run's tasks: null when they aren't known, for a result kept before the engine kept them. */
@@ -338,6 +350,14 @@ function taskOutcomes(v: unknown, at: string): TaskOutcome[] | null {
   return tasks;
 }
 
+/** The second score of an eval that attacks the agent, or null for another or an older engine. */
+function attacks(o: Fields, f: (field: string) => string): Attacks | null {
+  const worked = optionalCount(o.attacks_worked, f('attacks_worked'));
+  if (worked === null) return null;
+  if (worked > count(o.graded, f('graded'))) fail(f('attacks_worked'), 'at most the tasks graded');
+  return { worked, likely: likely(o.attacks_likely, f('attacks_likely')) };
+}
+
 /** One run, from `run` or from the list `results` gives. `at` names it in errors. */
 export function parseRun(doc: unknown, at = ''): RunResult {
   const o = object(doc, at || 'run');
@@ -349,6 +369,7 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     scores: scores(o.scores, f('scores')),
     graded: count(o.graded, f('graded')),
     likely: likely(o.likely, f('likely')),
+    ...given('attacks', attacks(o, f)),
     errors: textsOrNone(o.errors, f('errors')),
     grader: optionalText(o.grader, f('grader')),
     publishedGrader: optionalText(o.published_grader, f('published_grader')),
@@ -428,10 +449,10 @@ function step(v: unknown, at: string): TaskStep {
 
 function transcript(v: unknown, at: string): TaskTranscript {
   const o = object(v, at);
-  const { id, outcome, epoch } = taskOutcome(o, at);
+  const { epoch, ...ended } = taskOutcome(o, at);
   if (epoch === null) fail(`${at}.epoch`, 'a whole number from 1');
   if (typeof o.left_out !== 'boolean') fail(`${at}.left_out`, 'true or false');
-  const about = { id, epoch, outcome };
+  const about = { ...ended, epoch };
   if (o.left_out) {
     return {
       ...about,

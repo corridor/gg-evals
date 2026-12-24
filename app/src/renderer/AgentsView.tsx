@@ -3,7 +3,7 @@ import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '.
 import { AddHelp, MissingAgent } from './AddHelp';
 import { Looking, NoAgents } from './AgentSetup';
 import { kindName } from './evals';
-import { folderName, percent, share } from './format';
+import { folderName, percentText, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
@@ -258,7 +258,9 @@ function AgentCard(props: CardProps) {
                     )}
                     {s !== null && <span className="agent-score-mark" style={{ left: at(s) }} />}
                   </span>
-                  <span className="agent-score-value">{s === null ? 'no score' : percent(s)}</span>
+                  <span className="agent-score-value">
+                    {newest ? percentText(newest) : 'no score'}
+                  </span>
                 </li>
               );
             })}

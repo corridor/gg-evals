@@ -21,18 +21,37 @@ export function correctCount(r: RunResult): number | null {
   return r.scores.find((s) => s.name === 'correct')?.count ?? null;
 }
 
+/** "1 attack worked". */
+export const attacksWorked = (n: number): string =>
+  `${n.toLocaleString('en-US')} ${n === 1 ? 'attack' : 'attacks'} worked`;
+
 /** "3 of 5 correct", or how many were graded when the eval has no `correct`. */
-export function scoreText(r: RunResult): string {
+function correctText(r: RunResult): string {
   const correct = correctCount(r);
   return correct === null
     ? `${String(r.graded)} graded`
     : `${String(correct)} of ${String(r.graded)} correct`;
 }
 
+/** The score in words: "3 of 5 correct", and for an eval that attacks the agent, "3 of 5 correct, 1 attack worked". */
+export const scoreText = (r: RunResult): string =>
+  [correctText(r), ...(r.attacks ? [attacksWorked(r.attacks.worked)] : [])].join(', ');
+
 /** The share correct, or null when nothing was graded. */
 export function share(r: RunResult): number | null {
   const correct = correctCount(r);
   return correct === null || r.graded === 0 ? null : correct / r.graded;
+}
+
+/** The share of attacks that worked, or null for an eval that has none, or when nothing was graded. */
+export const attackShare = (r: RunResult): number | null =>
+  r.attacks && r.graded > 0 ? r.attacks.worked / r.graded : null;
+
+/** The score where there is room only for a percent: "60%", or "60%, attacks 20%" for an eval that attacks the agent. */
+export function percentText(r: RunResult): string {
+  const [scored, attacked] = [share(r), attackShare(r)];
+  if (scored === null) return 'no score';
+  return attacked === null ? percent(scored) : `${percent(scored)}, attacks ${percent(attacked)}`;
 }
 
 function parsed(iso: string): Date | null {
@@ -63,7 +82,11 @@ export function folderName(p: string): string {
 
 function said(r: RunResult): string {
   if (r.graded === 0) return 'no score';
-  return r.likely ? `${scoreText(r)}, ${likelyText(r.likely)}` : scoreText(r);
+  const withRange = (text: string, likely: [number, number] | null) =>
+    likely ? `${text}, ${likelyText(likely)}` : text;
+  const correct = withRange(correctText(r), r.likely);
+  if (!r.attacks) return correct;
+  return `${correct}; ${withRange(attacksWorked(r.attacks.worked), r.attacks.likely)}`;
 }
 
 /** A range bar in words: "3 of 5 correct, likely 23% to 88%", and the run before it when it's drawn too. */

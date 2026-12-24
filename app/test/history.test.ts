@@ -292,16 +292,16 @@ describe('two runs task by task', () => {
         t('1', 'not_graded'),
       ],
     });
-    expect(compareTasks(a, b)).toEqual({
+    expect(compareTasks(a, b)).toMatchObject({
       shared: 5,
       bothRight: 2,
       onlyA: 1,
       onlyB: 1,
       neither: 1,
       differ: [
-        { id: '2', epoch: null, a: 'correct', b: 'incorrect' },
-        { id: '9', epoch: null, a: 'incorrect', b: 'correct' },
-        { id: '1', epoch: null, a: 'error', b: 'not_graded' },
+        { id: '2', epoch: null, a: { outcome: 'correct' }, b: { outcome: 'incorrect' } },
+        { id: '9', epoch: null, a: { outcome: 'incorrect' }, b: { outcome: 'correct' } },
+        { id: '1', epoch: null, a: { outcome: 'error' }, b: { outcome: 'not_graded' } },
       ],
     });
     expect(sharedText(a, b, names)).toBe('Both ran the same 5 tasks.');

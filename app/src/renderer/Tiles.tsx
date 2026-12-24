@@ -73,7 +73,16 @@ export function Tiles({ tiles, counts, tasks, live }: Props) {
 }
 
 /** What the tiles mean and how many of each, in words. */
-export function Tally({ counts, skips }: { counts: TileCounts; skips: boolean }) {
+export function Tally({
+  counts,
+  skips,
+  attacks,
+}: {
+  counts: TileCounts;
+  skips: boolean;
+  /** How many attacks worked, for an eval that attacks the agent. */
+  attacks: number | undefined;
+}) {
   const shown = TILE_ORDER.filter(
     (t) => counts[t] > 0 || t === 'correct' || t === 'wrong' || (t === 'skipped' && skips),
   );
@@ -87,6 +96,12 @@ export function Tally({ counts, skips }: { counts: TileCounts; skips: boolean })
           <span className="tally-count">{formatCount(counts[tile])}</span> {NAMES[tile]}
         </li>
       ))}
+      {attacks !== undefined && (
+        <li>
+          <span className="tally-count">{formatCount(attacks)}</span>{' '}
+          {attacks === 1 ? 'attack' : 'attacks'} worked
+        </li>
+      )}
     </ul>
   );
 }

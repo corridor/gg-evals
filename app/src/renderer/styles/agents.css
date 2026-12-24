@@ -283,7 +283,7 @@
 
 .agent-scores li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 72px 58px;
+  grid-template-columns: minmax(0, 1fr) 72px minmax(58px, auto);
   align-items: center;
   gap: 10px;
   font-size: 13px;

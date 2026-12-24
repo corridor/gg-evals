@@ -60,6 +60,12 @@ export function publishedPercent(score: number): string {
   return `${String(tenths / 10)}%`;
 }
 
+/** "55.3%", or "55.3%, attacks 7.3%" for an eval that attacks the agent. */
+export const publishedText = (s: PublishedScore): string =>
+  s.attacksWorked === undefined
+    ? publishedPercent(s.score)
+    : `${publishedPercent(s.score)}, attacks ${publishedPercent(s.attacksWorked)}`;
+
 /** "Read Dec 20, 2026", from the engine's YYYY-MM-DD. */
 export function readOnText(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);

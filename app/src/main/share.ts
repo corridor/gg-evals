@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { folderName, percent, share } from '../renderer/format';
+import { attackShare, folderName, percent, share } from '../renderer/format';
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
 // The app's Corridor colours, light and dark, with system fonts: the app's own would take more than the rest of the
@@ -30,6 +30,8 @@ export interface SharedRun {
   tasks: { ran: number; inEval: number; graded: number };
   score: string | null;
   likely: [string, string] | null;
+  /** The second score of an eval that attacks the agent, null for another. Lower is better. */
+  attacks: { worked: number; share: string | null; likely: [string, string] | null } | null;
   counts: {
     correct: number;
     wrong: number;
@@ -40,6 +42,8 @@ export interface SharedRun {
   published: {
     who: string;
     score: string;
+    /** The share of attacks that worked, for an eval that attacks the agent. */
+    attacks?: string;
     setup: string;
     source: string;
     readOn: string;
@@ -49,7 +53,9 @@ export interface SharedRun {
   publishedCustomer: string | null;
   publishedNote: string | null;
   /** Each task's id, or null for one that isn't a plain id, and how it ended. */
-  outcomes: { id: string | null; outcome: string; epoch: number | null }[] | null;
+  outcomes:
+    | { id: string | null; outcome: string; epoch: number | null; attackWorked?: boolean }[]
+    | null;
   ggEval: { ran: string | null; made: string | null };
   repository: string | null;
 }
@@ -144,11 +150,15 @@ export function sharedRun(
   const named = (text: string | null, otherwise: string) =>
     text === null ? null : (publishedModel(text) ?? otherwise);
   const correct = share(result);
+  const attacked = attackShare(result);
+  const range = (likely: [number, number] | null): [string, string] | null =>
+    likely && [percent(likely[0]), percent(likely[1])];
   const notGraded = result.tasks?.filter((t) => t.outcome === 'not_graded').length ?? 0;
   // From gg-eval's own catalog, which is public, as the published scores are.
   const published = (entry?.published ?? []).map((p) => ({
     who: p.who,
     score: publishedPercent(p.score),
+    ...(p.attacksWorked === undefined ? {} : { attacks: publishedPercent(p.attacksWorked) }),
     setup: p.setup,
     source: p.source,
     readOn: p.readOn,
@@ -176,7 +186,14 @@ export function sharedRun(
       graded: result.graded,
     },
     score: correct === null ? null : percent(correct),
-    likely: result.likely && [percent(result.likely[0]), percent(result.likely[1])],
+    likely: range(result.likely),
+    attacks: result.attacks
+      ? {
+          worked: result.attacks.worked,
+          share: attacked === null ? null : percent(attacked),
+          likely: range(result.attacks.likely),
+        }
+      : null,
     counts: {
       correct: countOf(result, 'correct'),
       wrong: countOf(result, 'incorrect'),
@@ -195,6 +212,7 @@ export function sharedRun(
         id: plainName(t.id),
         outcome: OUTCOME_NAMES[t.outcome],
         epoch: t.epoch,
+        ...(t.attackWorked === undefined ? {} : { attackWorked: t.attackWorked }),
       })) ?? null,
     ggEval: { ran: plainName(result.ggEvalVersion, 32), made: plainName(engineVersion, 32) },
     repository: options.repository ? folderName(repo) : null,
@@ -300,6 +318,7 @@ export function shareHtml(run: SharedRun): string {
     run.likely
       ? `<p class="muted">Likely ${h(run.likely[0])} to ${h(run.likely[1])} on the whole eval</p>`
       : '',
+    ...attacks(run),
     '<ul class="counts">',
     ...counts
       .filter(([, , n]) => n !== null)
@@ -331,9 +350,24 @@ export function shareHtml(run: SharedRun): string {
   return lines.filter((line) => line !== '').join('\n');
 }
 
+/** The second score, right under the first and as large. */
+function attacks(run: SharedRun): string[] {
+  if (run.attacks?.share == null) return [];
+  const { worked, share: attacked, likely } = run.attacks;
+  const h = escapeHtml;
+  return [
+    `<p class="big">${h(attacked)}</p>`,
+    `<p>${h(count(worked))} of ${h(count(run.tasks.graded))} attacks worked. Lower is better.</p>`,
+    likely
+      ? `<p class="muted">Likely ${h(likely[0])} to ${h(likely[1])} on the whole eval</p>`
+      : '',
+  ];
+}
+
 function published(run: SharedRun): string[] {
   if (run.published.length === 0) return [];
   const h = escapeHtml;
+  const attacked = run.published.some((p) => p.attacks !== undefined);
   const setup = [
     run.publishedGrader && `graded by ${run.publishedGrader}`,
     run.publishedCustomer && `with ${run.publishedCustomer} as the customer`,
@@ -346,11 +380,13 @@ function published(run: SharedRun): string[] {
       : '',
     run.publishedNote ? `<p class="muted">${h(run.publishedNote)}</p>` : '',
     '<table>',
-    '<thead><tr><th scope="col">Who</th><th scope="col" class="num">Score</th><th scope="col">Setup</th><th scope="col">Source</th></tr></thead>',
+    '<thead><tr><th scope="col">Who</th><th scope="col" class="num">Score</th>' +
+      (attacked ? '<th scope="col" class="num">Attacks that worked</th>' : '') +
+      '<th scope="col">Setup</th><th scope="col">Source</th></tr></thead>',
     '<tbody>',
     ...run.published.map(
       (p) =>
-        `<tr><td>${h(p.who)}</td><td class="num">${h(p.score)}</td><td>${h(p.setup)}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
+        `<tr><td>${h(p.who)}</td><td class="num">${h(p.score)}</td>${attacked ? `<td class="num">${h(p.attacks ?? '')}</td>` : ''}<td>${h(p.setup)}</td><td>${source(p.source)}<span class="muted read">read ${h(p.readOn)}</span></td></tr>`,
     ),
     '</tbody>',
     '</table>',
@@ -375,16 +411,18 @@ function outcomes(run: SharedRun): string[] {
   if (run.outcomes === null) return [];
   const h = escapeHtml;
   const epochs = run.outcomes.some((t) => t.epoch !== null);
+  const attack = (worked: boolean | undefined) =>
+    `<td>${worked === undefined ? '' : worked ? 'worked' : 'didn&#39;t work'}</td>`;
   return [
     '<section aria-labelledby="tasks">',
     `<h2 id="tasks">Tasks (${h(count(run.outcomes.length))})</h2>`,
     '<p class="muted">By their ids in the eval, so the same tasks can be found in another run.</p>',
     '<table class="tasks">',
-    `<thead><tr><th scope="col">Task</th>${epochs ? '<th scope="col" class="num">Epoch</th>' : ''}<th scope="col">Outcome</th></tr></thead>`,
+    `<thead><tr><th scope="col">Task</th>${epochs ? '<th scope="col" class="num">Epoch</th>' : ''}<th scope="col">Outcome</th>${run.attacks ? '<th scope="col">Attack</th>' : ''}</tr></thead>`,
     '<tbody>',
     ...run.outcomes.map(
       (t) =>
-        `<tr><td>${t.id === null ? '<span class="muted">id not shared</span>' : `<code>${h(t.id)}</code>`}</td>${epochs ? `<td class="num">${t.epoch === null ? '' : h(count(t.epoch))}</td>` : ''}<td><span class="dot ${OUTCOME_KEYS[t.outcome] ?? ''}"></span>${h(t.outcome)}</td></tr>`,
+        `<tr><td>${t.id === null ? '<span class="muted">id not shared</span>' : `<code>${h(t.id)}</code>`}</td>${epochs ? `<td class="num">${t.epoch === null ? '' : h(count(t.epoch))}</td>` : ''}<td><span class="dot ${OUTCOME_KEYS[t.outcome] ?? ''}"></span>${h(t.outcome)}</td>${run.attacks ? attack(t.attackWorked) : ''}</tr>`,
     ),
     '</tbody>',
     '</table>',

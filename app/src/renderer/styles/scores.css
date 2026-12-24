@@ -294,6 +294,17 @@
   text-align: right;
 }
 
+.field:has(.field-attacks) {
+  --score: 86px;
+}
+
+.field-attacks {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .field-own {
   min-height: 58px;
   padding: 0 12px;

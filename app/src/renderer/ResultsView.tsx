@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
 import type { Section } from './App';
 import { CompareView } from './CompareView';
-import { folderName, percent, scoreText, share, shortDate } from './format';
+import { folderName, percent, percentText, scoreText, share, shortDate } from './format';
 import { HistoryChart } from './HistoryChart';
 import {
   changeText,
   compareFrom,
+  movement,
   noScoreShort,
   noScoreText,
   type Pair,
@@ -259,7 +260,7 @@ function PairHistory(
             {scored === null
               ? noScoreText(newest)
               : pair.runs[1]
-                ? sayChange(changeText(newest, pair.runs[1]))
+                ? sayChange(newest, pair.runs[1])
                 : 'The first run. Run it again to see whether it moves.'}
           </p>
         </div>
@@ -339,13 +340,10 @@ function PairHistory(
               label="Compare with another agent"
               items={others.map((o) => {
                 const top = o.runs[0];
-                const s = top ? share(top) : null;
                 return {
                   value: top?.log ?? o.agent,
                   label: o.agent,
-                  hint: top
-                    ? `${s === null ? 'no score' : percent(s)}, ${shortDate(top.when)}`
-                    : undefined,
+                  hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
                 };
               })}
               selected={null}
@@ -372,12 +370,14 @@ function PairHistory(
   );
 }
 
-const sayChange = (moved: string | null): string => {
+const sayChange = (newest: RunResult, before: RunResult): string => {
+  const moved = changeText(newest, before);
   if (moved === null) return 'The run before has no score to compare with.';
-  if (moved.startsWith('within')) {
-    return `About the same: ${moved}. The two ranges overlap, so the difference may be chance.`;
+  const ranges = newest.attacks ? 'The two ranges for correct' : 'The two ranges';
+  if (movement(newest, before) === 'noise') {
+    return `About the same: ${moved}. ${ranges} overlap, so the difference may be chance.`;
   }
-  return `${moved.charAt(0).toUpperCase()}${moved.slice(1)}. The two ranges don't overlap, so it likely moved.`;
+  return `${moved.charAt(0).toUpperCase()}${moved.slice(1)}. ${ranges} don't overlap, so it likely moved.`;
 };
 
 /** Before the first run: the three steps, each with the one thing to do. */

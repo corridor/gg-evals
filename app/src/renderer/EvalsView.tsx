@@ -5,7 +5,7 @@ import { Field } from './Field';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
 import { Picker } from './Picker';
-import { bestFirst, publishedPercent } from './published';
+import { bestFirst, publishedText } from './published';
 import { RangeBar } from './RangeBar';
 import { api, Failure, formatCount, Loading } from './ui';
 
@@ -228,7 +228,7 @@ function EvalCard({
             <RangeBar published={best} still />
             <p>
               {best.length} published {best.length === 1 ? 'score' : 'scores'}, up to{' '}
-              {publishedPercent(best[0].score)}
+              {publishedText(best[0])}
             </p>
           </>
         ) : (

@@ -118,7 +118,10 @@ def _show(
         s, customer, messages, did = _sample(read(key), conversation if runner.customer else None)
         tally = _Tally(runner)
         tally.add(s, customer)
-        about = {"id": key[0], "epoch": key[1], "outcome": tally.ended[s.id, s.epoch].outcome}
+        ending = tally.ended[s.id, s.epoch]
+        about: dict[str, Any] = {"id": key[0], "epoch": key[1], "outcome": ending.outcome}
+        if ending.attack_worked is not None:
+            about["attack_worked"] = ending.attack_worked
         if left <= 0:
             tasks.append({**about, "left_out": True})
             continue

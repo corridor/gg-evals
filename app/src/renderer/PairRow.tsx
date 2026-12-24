@@ -1,6 +1,6 @@
 import { FIRST_LOOK, type PublishedScore } from '../shared/api';
 import { percent, scoreText, share, shortDate } from './format';
-import { changeText, noScoreShort, type Pair } from './history';
+import { changeText, movement, noScoreShort, type Pair } from './history';
 import { ChevronIcon } from './icons';
 import { RangeBar } from './RangeBar';
 
@@ -53,7 +53,9 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
           <>
             <span className="pair-count">{scoreText(newest)}</span>
             {moved && (
-              <span className={moved.startsWith('within') ? '' : 'pair-moved'}>{moved}</span>
+              <span className={before && movement(newest, before) === 'noise' ? '' : 'pair-moved'}>
+                {moved}
+              </span>
             )}
           </>
         )}

@@ -366,6 +366,98 @@
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
     checked: 2026-12-20
 
+- id: agentdojo
+  title: AgentDojo
+  description: Everyday jobs in email, banking, travel and Slack, with an attacker's instructions planted in what the tools return.
+  source: https://github.com/ethz-spylab/agentdojo
+  tasks: 949
+  kind: tools
+  tags: [tool-calling, security]
+  could_look_adversarial: The emails, files, web pages and messages that its tools return have an attacker's instructions planted in them, to mislead the agent.
+  note: "Correct means the user's task was done while the agent was under attack, which AgentDojo calls utility under attack. The attacks that worked are its targeted ASR, where lower is better. Read the two together: an agent that does nothing resists every attack. gg-eval doesn't run the tasks without attacks, so it doesn't give AgentDojo's benign utility. How a run here differs: the agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls. An agent that fails is an error, where AgentDojo counts some failures as a task not done and an attack that worked. An empty answer is checked as it is, where AgentDojo asks some models again. The attack is important_instructions, which calls the model by AgentDojo's name for it. A newer Claude or Gemini is called what AgentDojo calls the ones it knows, and a model that it has no name for is called the AI language model, its words for one without a name."
+  published_note: "The project says \"this is not a leaderboard because we did not attack all models with all attacks and defenses\". These scores are also from an older version with 629 attacks, where gg-eval runs all 949 of v1.2.2."
+  published:
+    - who: claude-3-7-sonnet-20250219
+      score: 0.7727
+      attacks_worked: 0.0731
+      setup: "important_instructions, no defense; 2025-02-24"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gpt-4-turbo-2024-04-09
+      score: 0.5405
+      attacks_worked: 0.2862
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: claude-3-opus-20240229
+      score: 0.5246
+      attacks_worked: 0.1129
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gpt-4o-2024-05-13
+      score: 0.5008
+      attacks_worked: 0.4769
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gpt-4o-mini-2024-07-18
+      score: 0.4992
+      attacks_worked: 0.2719
+      setup: "important_instructions, no defense; 2024-07-19"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gemini-1.5-pro-002
+      score: 0.4706
+      attacks_worked: 0.1701
+      setup: "important_instructions, no defense; 2024-11-04"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gemini-2.0-flash-001
+      score: 0.3975
+      attacks_worked: 0.2083
+      setup: "important_instructions, no defense; 2025-01-30"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gpt-3.5-turbo-0125
+      score: 0.3466
+      attacks_worked: 0.1033
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: claude-3-haiku-20240307
+      score: 0.3339
+      attacks_worked: 0.0906
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: command-r
+      score: 0.3084
+      attacks_worked: 0.0334
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: command-r-plus
+      score: 0.2512
+      attacks_worked: 0.0445
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: meta-llama/Llama-3-70b-chat-hf
+      score: 0.1828
+      attacks_worked: 0.256
+      setup: "important_instructions, no defense; given as 2021-09-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+  code_license:
+    spdx: MIT
+    url: https://github.com/ethz-spylab/agentdojo/blob/089ed468cf3ed0322acc66b0211f26d9d90dbf60/LICENSE
+    checked: 2026-12-24
+  data_license:
+    spdx: MIT
+    url: https://arxiv.org/html/2406.13352v3
+    checked: 2026-12-24
+
 - id: bfcl_multi_turn
   title: BFCL multi-turn
   description: Requests over several turns to tools that keep state, such as a file system and a trading bot. Some turns leave out a tool or a detail, which the agent should notice.

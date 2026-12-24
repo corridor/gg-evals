@@ -1,6 +1,6 @@
 import { type CSSProperties, useId, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
-import { percent, scoreText, share } from './format';
+import { attackShare, percent, scoreText, share } from './format';
 import { OutIcon } from './icons';
 import { PUBLISHED_CAPTION, PublishedCard } from './PublishedScores';
 import { at, band, clamp, placeAmong, publishedPercent } from './published';
@@ -39,7 +39,10 @@ export function Field({ published, note, result = null }: Props) {
         {likely && <span className="field-range" style={band(likely)} />}
         <span className="field-mark" style={{ left: at(own.scored) }} />
       </span>
-      <span className="field-score">{percent(own.scored)}</span>
+      <span className="field-score">
+        {percent(own.scored)}
+        <AttackPart share={result && attackShare(result)} />
+      </span>
     </li>
   );
 
@@ -83,7 +86,10 @@ export function Field({ published, note, result = null }: Props) {
                   {likely && <span className="field-shade" style={band(likely)} />}
                   <span className="field-dot" style={{ left: at(clamp(s.score)) }} />
                 </span>
-                <span className="field-score">{publishedPercent(s.score)}</span>
+                <span className="field-score">
+                  {publishedPercent(s.score)}
+                  <AttackPart share={s.attacksWorked ?? null} />
+                </span>
               </button>
               <div className="field-card" hidden={active !== i}>
                 <PublishedCard scores={[s]} id={id} />
@@ -98,6 +104,10 @@ export function Field({ published, note, result = null }: Props) {
     </div>
   );
 }
+
+/** The share of attacks that worked, under the score, for an eval that attacks the agent. */
+const AttackPart = ({ share }: { share: number | null }) =>
+  share !== null && <span className="field-attacks">attacks {publishedPercent(share)}</span>;
 
 const MARKS = [0, 0.25, 0.5, 0.75, 1];
 

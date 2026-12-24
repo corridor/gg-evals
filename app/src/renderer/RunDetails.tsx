@@ -89,6 +89,12 @@ function Likely({
             ? ' No published score is inside that range.'
             : ` ${formatCount(within)} of ${formatCount(published.length)} published ${published.length === 1 ? 'score' : 'scores'} ${within === 1 ? 'is' : 'are'} inside that range.`)}
       </p>
+      {r.attacks?.likely && (
+        <p>
+          The attack worked on {formatCount(r.attacks.worked)} of {formatCount(r.graded)}. On the
+          whole eval, {likelyText(r.attacks.likely)}. Lower is better.
+        </p>
+      )}
       {r.graded < FIRST_LOOK && (
         <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
       )}
@@ -108,6 +114,12 @@ function Facts({ result: r }: { result: RunResult }) {
         <span>
           <span className="breakdown-count">{formatCount(r.graded)}</span> graded
         </span>
+        {r.attacks && (
+          <span>
+            <span className="breakdown-count">{formatCount(r.attacks.worked)}</span>{' '}
+            {r.attacks.worked === 1 ? 'attack' : 'attacks'} worked
+          </span>
+        )}
       </p>
 
       <dl className="facts">

@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { CLIS, type CliStatus, type Outcome, type Status } from '../shared/api';
 import type { Section } from './App';
 import { cliNames, foundClis, readyFrom, usableClis } from './cli-setup';
-import { folderName, percent, scoreText, share, shortDate } from './format';
+import { folderName, percentText, scoreText, share, shortDate } from './format';
 import { noScoreText } from './history';
 import {
   AgentsIcon,
@@ -176,7 +176,7 @@ function RecentScore({ run }: { run: RecentRun }) {
     </span>
   ) : (
     <span className="recent-score" title={run.result ? scoreText(run.result) : undefined}>
-      {percent(scored)}
+      {run.result && percentText(run.result)}
     </span>
   );
 }

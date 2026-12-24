@@ -37,6 +37,8 @@ class Published(BaseModel):
     read_on: date
     also: str | None = Field(default=None, min_length=1, max_length=60)
     """A second number the source ranks by, such as `F1 55.6`."""
+    attacks_worked: float | None = Field(default=None, ge=0, le=1)
+    """The share of attacks that worked, lower is better, for an eval that attacks the agent."""
 
 
 class Eval(BaseModel):

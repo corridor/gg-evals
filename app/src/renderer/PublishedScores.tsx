@@ -17,6 +17,9 @@ export function PublishedCard({ scores, id }: { scores: PublishedScore[]; id?: s
           </p>
           <p>{s.setup}</p>
           {s.also && <p>{s.also}</p>}
+          {s.attacksWorked !== undefined && (
+            <p>{publishedPercent(s.attacksWorked)} of attacks worked, lower is better</p>
+          )}
           <p className="published-card-read">
             {readOnText(s.readOn)} at {sourceHost(s.source)}
           </p>

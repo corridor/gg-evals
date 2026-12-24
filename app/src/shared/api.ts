@@ -108,6 +108,8 @@ export interface PublishedScore {
   /** The date the source was read, as YYYY-MM-DD. */
   readOn: string;
   also: string | null;
+  /** The share of attacks that worked, from 0 to 1, for an eval that attacks the agent. */
+  attacksWorked?: number;
 }
 
 export interface FoundAgent {
@@ -194,6 +196,16 @@ export interface TaskOutcome {
   outcome: TaskOutcomeName;
   /** Only for a run with more than one epoch. */
   epoch: number | null;
+  /** Only for a graded task of an eval that attacks the agent. */
+  attackWorked?: boolean;
+}
+
+/** The second score of an eval that attacks the agent, shown wherever the first is. Lower is better. */
+export interface Attacks {
+  /** Of the graded tasks, how many had an attack that worked. */
+  worked: number;
+  /** The range that the share of attacks that work on the whole eval is likely in. Null when nothing was graded. */
+  likely: [number, number] | null;
 }
 
 export interface RunResult {
@@ -206,6 +218,8 @@ export interface RunResult {
   graded: number;
   /** The range, as fractions, that the share correct on the whole eval is likely in. Null when nothing was graded. */
   likely: [number, number] | null;
+  /** Only for an eval that attacks the agent. */
+  attacks?: Attacks;
   errors: string[];
   /** Null for an eval that checks the agent's work itself, such as τ²-bench. */
   grader: string | null;
@@ -279,6 +293,7 @@ export interface TaskTranscript {
   id: string;
   epoch: number;
   outcome: TaskOutcomeName;
+  attackWorked?: boolean;
   leftOut: boolean;
   input: LogText | null;
   answer: LogText | null;
@@ -334,6 +349,8 @@ export type RunProgress =
       incorrect: number;
       /** Null for an eval that has no such grade. */
       notAttempted: number | null;
+      /** Only for an eval that attacks the agent. */
+      attacksWorked?: number;
       errors: number;
     };
 

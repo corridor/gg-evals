@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { moreTasks } from './evals';
-import { correctCount, dateTime, folderName, likelyText, scoreText } from './format';
+import { attacksWorked, correctCount, dateTime, folderName, rangeLabel } from './format';
 import { graderNote } from './grader';
 import { noScoreShort, noScoreText } from './history';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
@@ -90,6 +90,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
                 ? result.scores.some((s) => s.name === 'not_attempted')
                 : run?.progress.notAttempted != null
             }
+            attacks={result ? result.attacks?.worked : run?.progress.attacksWorked}
           />
         )}
 
@@ -170,6 +171,7 @@ function Count({
         <span className="number">{formatCount(correct ?? result.graded)}</span>
         <span className="count-of">
           {correct === null ? 'graded' : `of ${formatCount(result.graded)} correct`}
+          {result.attacks && `, ${attacksWorked(result.attacks.worked)}`}
         </span>
       </p>
     );
@@ -213,7 +215,7 @@ function Announcer({ run }: { run: SessionRun }) {
     text =
       o.value.graded === 0
         ? `Finished. ${noScoreText(o.value, run.progress.done)}`
-        : `Finished: ${scoreText(o.value)}${o.value.likely ? `, ${likelyText(o.value.likely)}` : ''}.`;
+        : `Finished: ${rangeLabel(o.value)}.`;
   } else if (o) {
     text = o.reason === 'cancelled' ? 'The run was stopped.' : 'The run failed.';
   }
