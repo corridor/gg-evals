@@ -363,7 +363,7 @@ def _trial(job: containers.Job, name: str, trial: containers.Trial | None, model
         }
         if trial and trial.reward is not None
         else None,
-        "error": _text(trial.ended if trial else containers.NO_RESULT),
+        "error": _text(trial.error or trial.ended if trial else containers.NO_RESULT),
         "tokens": {_name(model): tokens} if isinstance(model, str) and tokens is not None else {},
         "steps": steps,
         # The job's folder has all of them.

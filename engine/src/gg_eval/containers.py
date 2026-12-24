@@ -30,7 +30,7 @@ from typing import Any, BinaryIO
 import psutil
 import yaml
 
-from gg_eval import claude_codex, store
+from gg_eval import claude_codex, own_keys, store
 from gg_eval.agent_steps import Steps
 from gg_eval.agents import Agent, ClaudeCodeAgent, claude_config_files, redact
 from gg_eval.catalog import Eval, load_catalog
@@ -39,7 +39,7 @@ from gg_eval.run import NO_MESSAGE, Outcome, Result, RunError, Stopped, TaskOutc
 from gg_eval.run_on import AgentOn, PaidBy, RunOn
 
 LAUNCHER = Path(__file__).with_name("harbor_agent.py")
-BESIDE_LAUNCHER = [Path(__file__).with_name(name) for name in ("hide_key.py", "stop_on_stdin.py")]
+BESIDE_LAUNCHER = [Path(__file__).with_name(name) for name in ("hide_key.py", "no_links.py", "stop_on_stdin.py")]
 NO_NETWORK = Path(__file__).with_name("harbor_no_network.py")
 AGENT = "harbor_agent:ClaudeCodeWithRepoFiles"
 ENVIRONMENT = "harbor_agent:DockerWithPrivateGrading"
@@ -623,7 +623,7 @@ def _pull(image: str, source: Dataset, machine: Machine) -> str | None:
 
 
 # What a task is made of, and what is left out of it, as harbor/publisher/packager.py has them.
-TASK_FILES = ("task.toml", "instruction.md", "README.md")
+TASK_FILES = ("task.toml", "instruction.md", "README.md", "trajectory.json")
 TASK_FOLDERS = ("environment", "tests", "solution", "steps")
 NOT_PUBLISHED = re.compile(r"(^|/)(__pycache__/.*|\.DS_Store|.*\.(pyc|swp|swo)|.*~)$")
 
@@ -724,7 +724,9 @@ def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, .
         say(f"{emulated['what']} {emulated['why']}")
     if short := short_of_disk(_disk_mb(taken, machine) / 1000, machine.free_bytes / 1e9):
         say(short)
-    say("What Claude Code uses is billed to your Anthropic API key.")
+    source = claude_codex.agent_key_source()
+    said = f", {claude_codex.KEY_FROM[source]}" if source else ""
+    say(f"What Claude Code uses is billed to your Anthropic API key{said}.")
     say(f"{KEY_CAN_BE_SEEN} {WHY_IT_CAN}")
     say()
     return at_once
@@ -825,7 +827,10 @@ def _harbors_own(path: str) -> dict[str, str]:
 
 def harbor_environment(source: Dataset, staged: Path | None, path: str) -> dict[str, str]:
     env = _harbors_own(path)
-    env["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY", "")
+    key = own_keys.agent_key("ANTHROPIC")
+    if key is None:
+        raise RunError(claude_codex.agent_key_problem() or "The agent can't run on your API key.")
+    env["ANTHROPIC_API_KEY"] = key.value
     # Docker elsewhere, as on Apple Silicon, otherwise looks for images of its own kind, which there are none of.
     env["DOCKER_DEFAULT_PLATFORM"] = source.platform
     if staged:
@@ -1090,7 +1095,8 @@ def _not_known(job: Path) -> str:
 def _hide_key(job: Path) -> list[str]:
     """Takes the key out of the job's files, as Harbor's own clean-up doesn't for all of them, or at all when it is
     stopped before the end. Returns what to tell the user of any that it may still be in."""
-    left = hide_key(job, os.environ.get("ANTHROPIC_API_KEY", ""))
+    keys = dict.fromkeys(value for _, value in own_keys.secrets(claude_codex.SIGNS_IN.__contains__))
+    left = list(dict.fromkeys(path for key in keys for path in hide_key(job, key)))
     if not left:
         return []
     shown = ", ".join(_visible(path) for path in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
@@ -1155,8 +1161,7 @@ class Trial:
             return "Harbor's result.json can't be read."
         info = self.result.get("exception_info")
         if isinstance(info, dict) and info.get("exception_type") in NO_GRADE:
-            said = _shown(_first_line(self))
-            return "The task's own grader couldn't run, so there is no grade." + (f" It said: {said}" if said else "")
+            return f"The task's own grader couldn't run, so there is no grade.{self._graders_words}"
         if isinstance(info, dict) and info.get("exception_type") not in (TIMED_OUT, *AGENT_EXITS):
             return _failure(info)
         if self.ending.fault:
@@ -1190,7 +1195,17 @@ class Trial:
     @property
     def error(self) -> str | None:
         """Why there is no grade."""
-        return (self.ended or "No reward from the task's tests.") if self.reward is None else None
+        if self.reward is not None or self.problem:
+            return self.problem
+        # The agent had its try, however that ended, and Harbor says no more than that.
+        ended = self.ended or ""
+        ended += "" if ended.endswith((".", "!", "?")) else "."
+        return f"{ended} The task's own grader gave no grade.{self._graders_words}".removeprefix(". ")
+
+    @property
+    def _graders_words(self) -> str:
+        said = _shown(_first_line(self))
+        return f" It said: {said}" if said else ""
 
     @property
     def ended(self) -> str | None:
@@ -1404,8 +1419,7 @@ ANTHROPIC_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
 
 def _without_key(text: str) -> str:
     """Without the API key, which is taken out of a job's files, but not if that is cut short."""
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    text = text.replace(key, "[ANTHROPIC_API_KEY]") if key else text
+    text = own_keys.without_secrets(text, claude_codex.SIGNS_IN.__contains__)
     # The key may be another one since the run.
     return ANTHROPIC_KEY.sub("[ANTHROPIC_API_KEY]", text)
 

@@ -14,11 +14,13 @@ their containers. When Harbor is done, the API key is taken out of the job's fil
 import os
 import shlex
 import shutil
-import stat
 import sys
-import tempfile
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
+
+# Beside this file, where gg-eval puts it.
+import no_links  # ty: ignore[import-not-found]
 
 # Installed where this runs, and not where gg-eval does.
 from harbor.agents.installed.claude_code import ClaudeCode  # ty: ignore[import-not-found]
@@ -29,6 +31,7 @@ FILES = "GG_EVAL_CLAUDE_FILES"
 """The variable that names the folder of files for Claude Code's config folder, laid out as that folder is."""
 PRINTED = "claude-code.txt"
 """What Claude Code prints, in the trial's folder. Harbor has a copy by that name in the agent's."""
+TRAJECTORY = "trajectory.json"
 UPLOADED = "/tmp/gg-eval-claude-files"
 """Where they are in the container before they are copied there."""
 
@@ -63,56 +66,24 @@ class ClaudeCodeWithRepoFiles(ClaudeCode):
         """As Harbor does it, from copies. The agent can leave links in its folder, which Harbor would read through, and
         write its trajectory.json through, to anywhere on this computer."""
         logs = self.logs_dir
-        with tempfile.TemporaryDirectory(prefix="gg-eval-logs-") as copies:
-            self.logs_dir = Path(copies)
+        # In the trial's folder, where the key is taken out of what is left when this is cut short.
+        with no_links.fresh(logs.parent) as folder:
+            read, made = Path(folder, "read"), Path(folder, "made")
+            read.mkdir()
+            made.mkdir()
+            self.logs_dir = read
             try:
-                copy_sessions(logs, self.logs_dir)
+                no_links.copy_sessions(logs, read)
                 with suppress(FileNotFoundError):
-                    shutil.copyfile(logs.parent / PRINTED, self.logs_dir / PRINTED)
+                    shutil.copyfile(logs.parent / PRINTED, read / PRINTED)
                 super().populate_context_post_run(context)
-                put_in_place(self.logs_dir / "trajectory.json", logs / "trajectory.json")
+                with suppress(FileNotFoundError):
+                    (read / TRAJECTORY).rename(made / TRAJECTORY)
+                no_links.put_in(logs.parent, logs, made, gone=[TRAJECTORY])
             except OSError as err:
                 self.logger.warning(f"Claude Code's own logs couldn't be read: {err}")
             finally:
                 self.logs_dir = logs
-
-
-def copy_sessions(logs: Path, to: Path) -> None:
-    """Copies the session files that Harbor reads out of the agent's folder, and follows no link there, even one that is
-    put in a folder's place meanwhile."""
-    # Windows can't open a file by its folder, and there the links are looked for first.
-    walk = os.fwalk(logs) if hasattr(os, "fwalk") else ((*found, None) for found in os.walk(logs))
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    for root, _, files, folder in walk:
-        inside = Path(root).relative_to(logs)
-        if inside.parts[:2] != ("sessions", "projects"):
-            continue
-        for name in files:
-            path = Path(root, name)
-            if not name.endswith(".jsonl") or path.is_symlink():
-                continue
-            with (
-                suppress(OSError),
-                os.fdopen(os.open(path if folder is None else name, flags, dir_fd=folder), "rb") as f,
-            ):
-                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    (to / inside).mkdir(parents=True, exist_ok=True)
-                    with (to / inside / name).open("wb") as copy:
-                        shutil.copyfileobj(f, copy)
-
-
-def put_in_place(made: Path, target: Path) -> None:
-    """Moves a file into the agent's folder, in the place of whatever the agent left by that name."""
-    with suppress(FileNotFoundError):
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
-    if made.exists():
-        handle, beside = tempfile.mkstemp(dir=target.parent, prefix=".gg-eval-")
-        with os.fdopen(handle, "wb") as f:
-            f.write(made.read_bytes())
-        os.replace(beside, target)
 
 
 class DockerWithPrivateGrading(DockerEnvironment):
@@ -142,18 +113,64 @@ class DockerWithPrivateGrading(DockerEnvironment):
             # Empty and the container's own, for a task that expects it to be there.
             await self.ensure_dirs([EnvironmentPaths.verifier_dir])
 
-    async def download_dir(self, source_dir, target_dir) -> None:
-        self._empty_for_the_grade(target_dir)
-        await super().download_dir(source_dir, target_dir)
+    # What is copied out of a container goes to a folder that no container has, and from there to its place, which can
+    # have a link of the agent's by now, that Docker would write through. Harbor copies some of it again when it stops.
 
-    async def download_dir_filtered(self, *, target_dir, **kwargs) -> None:
-        self._empty_for_the_grade(target_dir)
-        await super().download_dir_filtered(target_dir=target_dir, **kwargs)
+    async def download_file(self, source_path, target_path) -> None:
+        await self._a_file(target_path, partial(super().download_file, source_path))
+
+    async def download_dir(self, source_dir, target_dir) -> None:
+        await self._a_folder(target_dir, partial(super().download_dir, source_dir))
+
+    async def download_dir_filtered(self, *, target_dir, **asked) -> None:
+        copy = super().download_dir_filtered
+        await self._a_folder(target_dir, lambda to: copy(target_dir=to, **asked))
+
+    async def download_dir_with_exclusions(self, *, target_dir, **asked) -> None:
+        copy = super().download_dir_with_exclusions
+        await self._a_folder(target_dir, lambda to: copy(target_dir=to, **asked))
+
+    # The same from the services beside the agent's container. Harbor sends what is asked of the agent's own to the ones
+    # above.
+
+    async def service_download_file(self, source_path, target_path, *, service=None) -> None:
+        copy = partial(super().service_download_file, source_path, service=service)
+        await (copy(target_path) if self.is_main_service(service) else self._a_file(target_path, copy))
+
+    async def service_download_dir(self, source_dir, target_dir, *, service=None) -> None:
+        copy = partial(super().service_download_dir, source_dir, service=service)
+        await (copy(target_dir) if self.is_main_service(service) else self._a_folder(target_dir, copy))
+
+    async def service_download_dir_with_exclusions(self, *, target_dir, service=None, **asked) -> None:
+        copy = super().service_download_dir_with_exclusions
+        await self._a_folder(target_dir, lambda to: copy(target_dir=to, service=service, **asked))
+
+    async def _a_file(self, target, copy) -> None:
+        trial, target = self.trial_paths.trial_dir, Path(target)
+        if not target.is_relative_to(trial):
+            # A folder of Harbor's own, made for this.
+            return await copy(target)
+        with no_links.fresh(trial) as folder:
+            made = Path(folder, "made")
+            made.mkdir()
+            await copy(made / target.name)
+            no_links.put_in(trial, target.parent, made)
+
+    async def _a_folder(self, target, copy) -> None:
+        trial, target = self.trial_paths.trial_dir, Path(target)
+        if not target.is_relative_to(trial):
+            return await copy(target)
+        self._empty_for_the_grade(target)
+        with no_links.fresh(trial) as folder:
+            made = Path(folder, "made")
+            made.mkdir()
+            await copy(made)
+            no_links.put_in(trial, target, made, as_made=True)
 
     def _empty_for_the_grade(self, target_dir) -> None:
         """So that all that is there is from the tests. When this fails, Harbor ends the task without a grade."""
         folder = self.trial_paths.verifier_dir
-        if Path(target_dir) != folder:
+        if target_dir != folder:
             return
         if folder.is_symlink():
             raise RuntimeError(f"{folder} is a link.")

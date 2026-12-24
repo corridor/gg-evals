@@ -12,8 +12,10 @@ import random
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -25,7 +27,7 @@ import psutil
 import pytest
 from typer.testing import CliRunner
 
-from gg_eval import claude_codex, containers
+from gg_eval import claude_codex, containers, no_links, own_keys
 from gg_eval.agents import claude_config_files
 from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
@@ -150,6 +152,8 @@ class Machine:
 
 @pytest.fixture
 def machine(tmp_path_factory, monkeypatch, dataset):
+    # Without what a command before this in the same process was given.
+    own_keys.take()
     folder = tmp_path_factory.mktemp("machine")
     made_up = Machine(folder, dataset)
     made_up.write()
@@ -226,7 +230,7 @@ def test_the_command_and_environment_given_to_harbor(machine, repo, monkeypatch)
         "python",
     ]
     # A copy, with what it imports, alone in its folder.
-    assert given["beside_launcher"] == ["harbor_agent.py", "hide_key.py", "stop_on_stdin.py"]
+    assert given["beside_launcher"] == ["harbor_agent.py", "hide_key.py", "no_links.py", "stop_on_stdin.py"]
     assert given["launcher"] == containers.LAUNCHER.read_text(encoding="utf-8")
     assert Path(args[9]).name == "harbor_agent.py" and not Path(args[9]).exists()
     run = args[10:]
@@ -974,6 +978,31 @@ def test_a_grader_that_could_not_run_is_said_to_be_the_tasks_own(machine, repo, 
     assert f"{why} It said: " in first and "Worker isolation failed" in first
     assert KEY not in first and "\x1b" not in first and "Traceback" not in first
     assert second.endswith(why)
+
+
+@pytest.mark.parametrize(
+    ("kind", "message", "said"),
+    [
+        (
+            "AgentTimeoutError",
+            "Agent execution timed out after 900.0 seconds",
+            "timed out after 900.0 seconds. The task's own",
+        ),
+        ("NonZeroAgentExitCodeError", "Command failed (exit 1): claude", "Claude Code stopped with exit code 1."),
+        (None, "", ""),
+    ],
+)
+def test_no_grade_is_said_to_be_the_graders_however_the_try_ended(machine, repo, kind, message, said):
+    ended = trial(None, kind, message)
+    ended["files"]["verifier/test-stdout.txt"] = f"FATAL: snapshot missing with {KEY}\nmore\n"
+    machine.harbor["trials"] = [ended]
+    result = run_json(machine, repo, "--agent", "claude", "--limit", "1")
+    [why] = result["errors"]
+    assert result["tasks"][0]["outcome"] == "error" and said in why
+    assert why.endswith(
+        "The task's own grader gave no grade. It said: FATAL: snapshot missing with [ANTHROPIC_API_KEY]"
+    )
+    assert ": ." not in why and why.endswith(show(repo, result["log"])["tasks"][0]["error"]["text"])
 
 
 def test_a_subagents_error_does_not_end_the_try(machine, repo):
@@ -1792,6 +1821,38 @@ def test_the_key_is_taken_out_of_harbors_files_after_it_is_stopped(machine, repo
     assert KEY not in result.output
 
 
+def test_an_agent_gets_its_own_key_and_every_other_is_taken_out_too(machine, repo, monkeypatch):
+    """The one for gg-eval's own models is what gg-eval has, and isn't the agent's."""
+    for_gg_eval = 'sk-"for\\gg-eval"-9876543210'
+    monkeypatch.setenv("GG_EVAL_ONLY_ANTHROPIC_API_KEY", for_gg_eval)
+    texts = "\n".join([KEY, for_gg_eval, json.dumps(for_gg_eval), json.dumps(json.dumps(for_gg_eval))])
+    ended = trial(None, "RuntimeError", f"{KEY} {for_gg_eval}")
+    ended["files"] |= {"agent/said.txt": texts}
+    machine.harbor |= {"trials": [ended], "files": {"job.log": texts}}
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1", "--json")
+    assert machine.harbor_was_given["env"]["ANTHROPIC_API_KEY"] == KEY
+    assert os.environ["ANTHROPIC_API_KEY"] == for_gg_eval
+    assert "billed to your Anthropic API key, from your shell." in result.stderr
+    job = Path(json.loads(result.stdout)["log"])
+    kept = [path.read_text(encoding="utf-8") for path in job.rglob("*") if path.is_file()]
+    for text in (result.output, *kept):
+        assert "0123456789" not in text and "9876543210" not in text
+    assert (job / "job.log").read_text(encoding="utf-8").count("[ANTHROPIC_API_KEY]") == 4
+    # And of what is shown, when they are still in a file.
+    assert containers._visible(texts.replace("\n", " ")).count("[ANTHROPIC_API_KEY]") == 4
+
+
+def test_a_key_for_gg_evals_own_models_alone_runs_no_agent(machine, repo, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("GG_EVAL_ONLY_ANTHROPIC_API_KEY", KEY)
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1")
+    assert result.exit_code == 1 and "not for your agent" in result.output and KEY not in result.output
+    assert not Path(machine.harbor["record"]).exists()
+    # Nor would Harbor be started without the check before it.
+    with pytest.raises(containers.RunError, match="not for your agent"):
+        containers.harbor_environment(containers.EVALS[EVAL], None, "/usr/bin")
+
+
 @pytest.mark.parametrize("how", ["Ctrl-C", "SIGTERM"])
 def test_a_finished_run_is_not_lost_to_a_stop_while_the_key_is_taken_out(machine, repo, monkeypatch, how):
     if how == "SIGTERM" and sys.platform == "win32":
@@ -2187,12 +2248,51 @@ class DockerEnvironment:
     async def upload_dir(self, source_dir, target_dir):
         self.uploads.append((source_dir, target_dir))
 
-    async def download_dir(self, source_dir, target_dir):
-        # As `docker cp`, beside what is there.
+    @staticmethod
+    def is_main_service(service):
+        return service in (None, "main")
+
+    # As `docker cp`, which writes through a link, and beside what is there.
+    async def _file(self, target_path):
+        self.meanwhile(target_path)
+        with open(target_path, "wb") as f:
+            f.write((self.container / "reward.txt").read_bytes())
+
+    async def _dir(self, target_dir):
+        self.meanwhile(target_dir)
         shutil.copytree(self.container, target_dir, dirs_exist_ok=True)
 
+    def meanwhile(self, target):
+        pass
+
+    async def download_file(self, source_path, target_path):
+        await self._file(target_path)
+
+    async def download_dir(self, source_dir, target_dir):
+        await self._dir(target_dir)
+
     async def download_dir_filtered(self, *, source_dir, target_dir, include=None, exclude=None, protect=None):
-        shutil.copytree(self.container, target_dir, dirs_exist_ok=True)
+        await self._dir(target_dir)
+
+    async def download_dir_with_exclusions(self, *, source_dir, target_dir, exclude):
+        await self._dir(target_dir)
+
+    async def service_download_file(self, source_path, target_path, *, service=None):
+        if self.is_main_service(service):
+            return await self.download_file(source_path, target_path)
+        await self._file(target_path)
+
+    async def service_download_dir(self, source_dir, target_dir, *, service=None):
+        if self.is_main_service(service):
+            return await self.download_dir(source_dir, target_dir)
+        await self._dir(target_dir)
+
+    async def service_download_dir_with_exclusions(self, *, source_dir, target_dir, exclude, service=None):
+        if self.is_main_service(service):
+            return await self.download_dir_with_exclusions(
+                source_dir=source_dir, target_dir=target_dir, exclude=exclude
+            )
+        await self._dir(target_dir)
 
     @property
     def capabilities(self):
@@ -2257,6 +2357,7 @@ def stub_harbor(tmp_path):
 @pytest.fixture
 def harbor_agent(stub_harbor, monkeypatch):
     monkeypatch.syspath_prepend(str(stub_harbor))
+    monkeypatch.setitem(sys.modules, "no_links", no_links)
     before = set(sys.modules)
     spec = importlib.util.spec_from_file_location("harbor_agent_under_test", containers.LAUNCHER)
     assert spec and spec.loader
@@ -2296,7 +2397,7 @@ def graded(harbor_agent, tmp_path):
     container.mkdir()
     folder.mkdir(parents=True)
     (container / "reward.txt").write_text("0", encoding="utf-8")
-    paths = SimpleNamespace(verifier_dir=folder)
+    paths = SimpleNamespace(verifier_dir=folder, trial_dir=folder.parent)
     return harbor_agent.DockerWithPrivateGrading(
         mounts=_folders_of("verifier"), trial_paths=paths, container=container
     ), folder
@@ -2357,6 +2458,117 @@ def test_the_folder_of_the_grade_is_never_a_link(graded, tmp_path):
     with pytest.raises(RuntimeError, match="is a link"):
         _copy_out(made, folder, "whole")
     assert (outside / "kept.txt").exists()
+
+
+COPIES = {
+    "a file": lambda made, to: made.download_file("/app/out", to / "reward.txt"),
+    "a folder": lambda made, to: made.download_dir("/app", to),
+    "some of a folder": lambda made, to: made.download_dir_filtered(source_dir="/app", target_dir=to, include=["*"]),
+    "most of a folder": lambda made, to: made.download_dir_with_exclusions(
+        source_dir="/app", target_dir=to, exclude=["x"]
+    ),
+    "a service's file": lambda made, to: made.service_download_file("/app/out", to / "reward.txt", service="api"),
+    "a service's folder": lambda made, to: made.service_download_dir("/app", to, service="api"),
+    "most of a service's folder": lambda made, to: made.service_download_dir_with_exclusions(
+        source_dir="/app", target_dir=to, exclude=["x"], service="api"
+    ),
+    "the agent's own, as a service": lambda made, to: made.service_download_dir("/app", to, service="main"),
+}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+@pytest.mark.parametrize("when", ["before", "meanwhile"])
+@pytest.mark.parametrize("planted", ["a link to a file", "a link to a folder", "a link on the way"])
+@pytest.mark.parametrize("copied", COPIES)
+def test_nothing_is_copied_out_of_a_container_through_a_link(graded, tmp_path, copied, planted, when):
+    """A link that an agent hands in is copied as a link, and Harbor copies the same again when it is stopped."""
+    made, folder = graded
+    outside, to = tmp_path / "outside", folder.parent / "artifacts" / "app"
+    outside.mkdir()
+    (outside / "reward.txt").write_text("the user's", encoding="utf-8")
+    to.mkdir(parents=True)
+
+    def plant(target: Path) -> None:
+        # Where the copy goes first is in no folder that a container has.
+        assert target == to or Path(target).relative_to(folder.parent).parts[0].startswith(".gg-eval-")
+        if planted == "a link to a file":
+            (to / "reward.txt").symlink_to(outside / "reward.txt")
+        else:
+            place = to if planted == "a link to a folder" else to.parent
+            shutil.rmtree(place)
+            leads = outside if place == to else tmp_path / "above"
+            leads.mkdir(exist_ok=True)
+            place.symlink_to(leads, target_is_directory=True)
+
+    if when == "before":
+        plant(to)
+    else:
+        made.meanwhile = plant
+    asyncio.run(COPIES[copied](made, to))
+    assert (outside / "reward.txt").read_text(encoding="utf-8") == "the user's"
+    assert [path.name for path in outside.iterdir()] == ["reward.txt"]
+    assert not list((tmp_path / "above").glob("*"))
+    assert (to / "reward.txt").read_text(encoding="utf-8") == "0" and not (to / "reward.txt").is_symlink()
+    assert not to.is_symlink() and not to.parent.is_symlink()
+    # Nothing is left of the way there.
+    assert sorted(path.name for path in folder.parent.iterdir()) == ["artifacts", "verifier"]
+
+
+def test_what_harbor_copies_to_a_folder_of_its_own_goes_straight_there(graded, tmp_path):
+    made, _ = graded
+    asked = []
+    made.meanwhile = asked.append
+    asyncio.run(made.download_file("/app/out", tmp_path / "reward.txt"))
+    assert asked == [tmp_path / "reward.txt"] and asked[0].read_text(encoding="utf-8") == "0"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such permissions")
+def test_a_copied_folder_keeps_the_permissions_that_docker_gave_it(graded):
+    made, folder = graded
+    (made.container / "closed").mkdir(0o500)
+    made.container.chmod(0o500)
+    asyncio.run(made.download_dir("/logs/verifier", folder))
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o500
+    # And makes way for the next all the same.
+    to = folder.parent / "artifacts" / "app"
+    for _ in range(2):
+        asyncio.run(made.download_dir("/app", to / "inside"))
+        asyncio.run(made.download_dir("/app", to))
+    assert (to / "reward.txt").read_text(encoding="utf-8") == "0"
+    assert stat.S_IMODE((to / "closed").stat().st_mode) == 0o500
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_without_folder_handles_links_are_looked_for_first(tmp_path):
+    """As on Windows, which has none."""
+    trial, made, old, outside = (tmp_path / name for name in ("trial", "made", "old", "outside"))
+    for folder in (trial, made / "both", old, outside):
+        folder.mkdir(parents=True)
+    (made / "one.txt").write_text("new", encoding="utf-8")
+    (outside / "one.txt").write_text("the user's", encoding="utf-8")
+    (trial / "agent").symlink_to(outside, target_is_directory=True)
+    names = ["both", "one.txt"]
+    no_links._put_in_by_path(trial, ("agent", "app"), made, names, ["gone.json"], old)
+    assert sorted(path.name for path in (trial / "agent" / "app").iterdir()) == names
+    assert (outside / "one.txt").read_text(encoding="utf-8") == "the user's" and len(list(outside.iterdir())) == 1
+    # A link in the place of a file.
+    (made / "one.txt").write_text("newer", encoding="utf-8")
+    (trial / "agent" / "app" / "one.txt").unlink()
+    (trial / "agent" / "app" / "one.txt").symlink_to(outside / "one.txt")
+    (trial / "agent" / "app" / "gone.json").symlink_to(outside / "one.txt")
+    no_links._put_in_by_path(trial, ("agent", "app"), made, ["one.txt"], ["gone.json"], old)
+    assert sorted(path.name for path in (trial / "agent" / "app").iterdir()) == names
+    assert (trial / "agent" / "app" / "one.txt").read_text(encoding="utf-8") == "newer"
+    assert (outside / "one.txt").read_text(encoding="utf-8") == "the user's"
+
+
+def test_nothing_is_put_out_of_the_trials_folder(tmp_path):
+    (tmp_path / "trial").mkdir()
+    (tmp_path / "made").mkdir()
+    with pytest.raises(ValueError):
+        no_links.put_in(tmp_path / "trial", tmp_path / "trial" / ".." / "out", tmp_path / "made")
+    with pytest.raises(ValueError):
+        no_links.put_in(tmp_path / "trial", tmp_path / "out", tmp_path / "made")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
@@ -2428,6 +2640,31 @@ def test_harbor_reads_and_writes_the_agents_logs_through_no_link(harbor_agent, t
         assert json.loads(trajectory.read_text(encoding="utf-8")) == {"1.jsonl": "mine"}
     assert [path.name for path in outside.iterdir()] == ["private.jsonl"]
     assert (outside / "private.jsonl").read_text(encoding="utf-8") == "private"
+
+
+def test_a_run_killed_while_harbor_reads_the_logs_leaves_no_copy_elsewhere(harbor_agent, monkeypatch, tmp_path):
+    """Where the key would stay in it. What is in the trial's folder has it taken out."""
+    trial, temp = tmp_path / "job" / "trial", tmp_path / "temp"
+    session = trial / "agent" / "sessions" / "projects" / "app" / "1.jsonl"
+    session.parent.mkdir(parents=True)
+    temp.mkdir()
+    session.write_text(KEY, encoding="utf-8")
+    (trial / "claude-code.txt").write_text(KEY, encoding="utf-8")
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    found = {}
+
+    def killed(self, context) -> None:
+        copies = [path for path in self.logs_dir.rglob("*") if path.is_file()]
+        assert len(copies) == 2 and not list(temp.iterdir())
+        # Nor in the folder that the agent has.
+        assert not any(path.is_relative_to(trial / "agent") for path in copies)
+        assert containers.hide_key(tmp_path / "job", KEY) == []
+        found.update({path.name: path.read_text(encoding="utf-8") for path in copies})
+
+    monkeypatch.setattr(harbor_agent.ClaudeCode, "populate_context_post_run", killed)
+    harbor_agent.ClaudeCodeWithRepoFiles(trial / "agent").populate_context_post_run({})
+    assert found == dict.fromkeys(["1.jsonl", "claude-code.txt"], "[ANTHROPIC_API_KEY]")
+    assert sorted(path.name for path in trial.iterdir()) == ["agent", "claude-code.txt"]
 
 
 class Container:
@@ -2608,6 +2845,8 @@ def test_a_digest_is_made_as_harbor_makes_it(tmp_path):
     files = {
         "task.toml": b"a",
         "instruction.md": b"b",
+        "README.md": b"r",
+        "trajectory.json": b"{}",
         "tests/z.sh": b"c",
         "tests/.hidden": b"d",
         "environment/f": b"e",
@@ -2823,6 +3062,48 @@ built.populate_context_post_run(after)
 DockerEnvironment._egress_control_kernel_support = classmethod(lambda cls: True)
 
 
+# `docker cp` out of a container, which writes through a link.
+async def compose(self, command, **options):
+    source, target = command[1:]
+    with open(Path(target, "out") if source.endswith("/.") else target, "w") as f:
+        f.write("the agent's")
+
+
+def copied(trial):
+    made = EnvironmentFactory.create_environment_from_config(
+        config.environment,
+        environment_dir=Path(sys.argv[5]) / "environment",
+        environment_name="task-00",
+        session_id="task-00__x",
+        trial_paths=TrialPaths(trial),
+        task_env_config=EnvironmentConfig(docker_image="made-up"),
+    )
+    made._run_docker_compose_command = compose.__get__(made)
+    got = []
+    for n, copy in enumerate([
+        lambda to: made.download_file("/app/out", to / "out"),
+        lambda to: made.download_dir("/app", to),
+        lambda to: made.service_download_file("/app/out", to / "out", service="api"),
+        lambda to: made.service_download_dir("/app", to, service="api"),
+        lambda to: made.service_download_file("/app/out", to / "out", service="main"),
+        lambda to: made.service_download_dir("/app", to, service="main"),
+    ]):
+        for place in ("out", "."):
+            to = trial / f"artifacts-{n}{len(place)}{place == '.'}" / "app"
+            to.parent.mkdir(parents=True)
+            private = trial.parent / f"private-{to.parent.name}"
+            private.mkdir()
+            (private / "out").write_text("the user's")
+            if place == ".":
+                to.symlink_to(private)
+            else:
+                to.mkdir()
+                (to / "out").symlink_to(private / "out")
+            asyncio.run(copy(to))
+            got.append([(private / "out").read_text(), len(list(private.iterdir())), (to / "out").read_text()])
+    return got
+
+
 def container(network, *folders):
     made = EnvironmentFactory.create_environment_from_config(
         config.environment,
@@ -2875,6 +3156,8 @@ print(json.dumps({
     "exec_as_agent": list(inspect.signature(ClaudeCode.exec_as_agent).parameters)[:3],
     "containers": containers,
     "read": [after.n_output_tokens, (logs / "trajectory.json").is_symlink(), outside.read_text()],
+    "copied_out": copied(logs.parent / "copies"),
+    "downloads": sorted(name for name in dir(DockerEnvironment) if "download" in name and name[0] != "_"),
     "download_dir": list(inspect.signature(DockerEnvironment.download_dir).parameters),
     "download_dir_filtered": list(inspect.signature(DockerEnvironment.download_dir_filtered).parameters),
     "scoped_output_callback": hasattr(BaseEnvironment, "scoped_output_callback"),
@@ -2901,7 +3184,8 @@ print(json.dumps({
 
 
 @pytest.mark.skipif(_harbor_python() is None, reason="Harbor isn't installed here. GG_EVAL_HARBOR_PYTHON names one.")
-def test_what_gg_eval_needs_from_harbor(tmp_path):
+def test_what_gg_eval_needs_from_harbor(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
     python = _harbor_python()
     assert python
     tasks = tmp_path / "tasks"
@@ -2909,6 +3193,10 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
     (tasks / "task-00" / "tests").mkdir()
     (tasks / "task-00" / "tests" / "test.sh").write_text("true\n", encoding="utf-8")
     (tasks / "task-00" / "tests" / ".DS_Store").write_text("x", encoding="utf-8")
+    # Everything that Harbor takes to be of a task, and a file that it doesn't.
+    for name in ("README.md", "trajectory.json", "notes.txt"):
+        if not (tasks / "task-00" / name).exists():
+            (tasks / "task-00" / name).write_text("{}", encoding="utf-8")
     job, logs = tmp_path / "jobs" / "a-job", tmp_path / "trial" / "agent"
     logs.mkdir(parents=True)
     args = containers.harbor_args(tasks, ["task-00"], "anthropic/claude-sonnet-5-5", False, job)
@@ -2922,8 +3210,7 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
         [python, "-c", CHECK_HARBOR, *launcher, str(tasks / "task-00")],
         capture_output=True,
         text=True,
-        env=containers.harbor_environment(containers.EVALS[EVAL], None, os.environ["PATH"])
-        | {"ANTHROPIC_API_KEY": KEY},
+        env=containers.harbor_environment(containers.EVALS[EVAL], None, os.environ["PATH"]),
     )
     assert done.returncode == 0, done.stderr
     found = json.loads(done.stdout.splitlines()[-1])
@@ -2947,6 +3234,17 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
         [name, False, 0, True, True],
     ]
     assert found["read"] == [3, False, "the user's"] and found["scoped_output_callback"]
+    assert found["copied_out"] == [["the user's", 1, "the agent's"]] * 12
+    # Each is guarded in harbor_agent.py.
+    assert found["downloads"] == [
+        "download_dir",
+        "download_dir_filtered",
+        "download_dir_with_exclusions",
+        "download_file",
+        "service_download_dir",
+        "service_download_dir_with_exclusions",
+        "service_download_file",
+    ]
     assert found["download_dir"] == ["self", "source_dir", "target_dir"]
     assert found["download_dir_filtered"] == ["self", "source_dir", "target_dir", "include", "exclude", "protect"]
     assert found["no_network"] == []
