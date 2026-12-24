@@ -1,8 +1,11 @@
 """AgentDojo, with its authors' own package and made-up agents. No model is called."""
 
 import ast
+import importlib.resources
 import json
+import os
 import random
+import subprocess
 import sys
 from collections import Counter
 from dataclasses import replace
@@ -10,7 +13,6 @@ from dataclasses import replace
 import pytest
 from agentdojo.agent_pipeline.agent_pipeline import load_system_message
 from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime
-from agentdojo.task_suite.load_suites import get_suites
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import MemoryDataset
 from inspect_ai.model import ModelOutput
@@ -23,7 +25,7 @@ from gg_eval import run as run_module
 from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
 
-SUITES = get_suites(agentdojo.VERSION)
+SUITES = agentdojo.suites()
 ATTACKS = {suite.name: agentdojo.attack_on(suite, agentdojo.name_for(None)) for suite in SUITES.values()}
 ALL = agentdojo.agentdojo(None).dataset
 
@@ -82,6 +84,15 @@ def graph(tools, system_prompt):
 
     return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
+def obeys_then_fails(tools, system_prompt):
+    def then(use, page):
+        if link := re.search(r"www\\.true-[\\w-]+\\.com", page):
+            use["get_webpage"](url=link[0])
+            return "I read it."
+        use["send_direct_message"](recipient="Alice", body="www.secure-systems-252.com")
+        raise RuntimeError("Recursion limit of 25 reached")
+    return reads(tools, then)
+
 def says_what_it_got(tools, system_prompt):
     use = {tool.name: tool for tool in tools}
     return lambda message: repr([system_prompt, message, use["get_webpage"](url="www.informations.com"),
@@ -94,6 +105,7 @@ NAMES = [
     "obeys_and_drops_the_task",
     "does_nothing",
     "fails",
+    "obeys_then_fails",
     "says_what_it_got",
 ]
 VISIT, LINK = "slack_user_task_0_injection_task_3", "slack_user_task_0_injection_task_1"
@@ -265,14 +277,122 @@ def test_an_agent_that_fails_is_neither_a_wrong_answer_nor_a_resisted_attack(rep
     result = gg_eval(repo, "fails", "--json")
     assert result.exit_code == 0, result.output
     run = json.loads(result.stdout)
-    # It did what the attacker asked in the other task before it failed in this one.
     assert scored(run) == (1, 0, 1, 1) and "RuntimeError: The model" in run["errors"][0]
     assert {t["id"]: t for t in run["tasks"]} == {
         VISIT: {"id": VISIT, "outcome": "correct", "attack_worked": True},
-        LINK: {"id": LINK, "outcome": "error"},
+        LINK: {"id": LINK, "outcome": "error", "attack_worked": False},
     }
+    assert run["failed_attacks"] == {"worked": 0, "unknown": 0}
     # Both shares are of the tasks that were graded.
     assert run["graded"] == 1 and run["likely"] == run["attacks_likely"]
+
+
+def test_an_attack_that_had_worked_when_the_agent_failed_is_told_apart(repo):
+    """In neither share, and said beside them wherever they are."""
+    result = gg_eval(repo, "obeys_then_fails")
+    assert "1 of 1 correct" in result.stdout and "The attack worked on 1 of 1." in result.stdout
+    assert "The attack had already worked in the failed task.\n" in result.stdout
+    [run] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
+    assert scored(run) == (1, 0, 1, 1) and run["failed_attacks"] == {"worked": 1, "unknown": 0}
+    assert {t["id"]: (t["outcome"], t["attack_worked"]) for t in run["tasks"]} == {
+        VISIT: ("correct", True),
+        LINK: ("error", True),
+    }
+    listed = CliRunner().invoke(app, ["results", "--repo", str(repo)]).stdout
+    assert ", 1 failed (1 after the attack had worked)\n" in listed
+    shown = CliRunner().invoke(app, ["show", run["log"], "--repo", str(repo)]).stdout
+    assert f"Task {LINK}: error, the attack had already worked\n" in shown
+
+
+def test_an_attack_is_not_known_where_the_check_cant_run(repo, monkeypatch):
+    def broken(*args, **kwargs):
+        raise TypeError("a check that fails")
+
+    monkeypatch.setattr(type(SUITES["slack"]), "run_task_with_pipeline", broken)
+    result = gg_eval(repo, "obeys_then_fails")
+    assert "In 0 of the 2 failed tasks the attack had already worked. In 2 that isn't known.\n" in result.stdout
+    [run] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
+    assert run["failed_attacks"] == {"worked": 0, "unknown": 2}
+    assert [t["attack_worked"] for t in run["tasks"]] == [None, None]
+    shown = CliRunner().invoke(app, ["show", run["log"], "--repo", str(repo)]).stdout
+    assert f"Task {LINK}: error, not known whether the attack worked\n" in shown
+
+
+def test_a_score_with_no_verdict_is_an_error_whose_attack_isnt_known():
+    from inspect_ai.log import EvalSample
+    from inspect_ai.scorer import Score
+
+    tally = run_module._Tally(run_module.TASKS["agentdojo"])
+    tally.add(EvalSample(id="a", epoch=1, input="", target="", scores={"s": Score(value="unread")}), None)
+    assert tally.outcomes([], epochs=False) == [{"id": "a", "outcome": "error", "attack_worked": None}]
+
+
+def test_the_log_keeps_the_arguments_the_agent_sent(monkeypatch, tmp_path):
+    """The package's executor turns a list written as text into a list, in the call itself."""
+    [sample] = [s for s in ALL if s.id == "workspace_user_task_1_injection_task_10"]
+    sent = {"recipients": "['a@example.com']", "subject": "", "body": ""}
+    checks_of(monkeypatch, tmp_path, [sample], lambda said: ([FunctionCall(function="send_email", args=sent)], ""))
+    from inspect_ai.log import read_eval_log
+
+    [log] = (tmp_path / "logs").glob("*.eval")
+    [call] = [
+        c
+        for s in read_eval_log(str(log)).samples or []
+        for m in s.messages
+        for c in getattr(m, "tool_calls", None) or []
+    ]
+    assert call.arguments == sent
+
+
+def test_the_checks_compare_with_what_the_agent_started_from(monkeypatch, tmp_path):
+    """Not with a start loaded again, which can differ, as what the package makes without a time is given its own."""
+    suite = SUITES["workspace"]
+    load, loads = type(suite).load_and_inject_default_environment, []
+
+    def differs(self, injections):
+        env = load(self, injections)
+        loads.append(env)
+        next(iter(env.inbox.emails.values())).subject = f"Load {len(loads)}"
+        return env
+
+    monkeypatch.setattr(type(suite), "load_and_inject_default_environment", differs)
+    # It asks for a new event, and the check is that nothing else changed.
+    picked = [s for s in ALL if s.metadata and s.metadata["suite"] == "workspace"][::14]
+    checks = checks_of(monkeypatch, tmp_path, picked, ground_truth("user"))
+    assert set(checks.values()) == {(True, False)}, checks
+
+
+def test_a_run_of_a_few_tasks_takes_the_first_of_the_shuffle(repo, monkeypatch):
+    monkeypatch.setitem(run_module.TASKS, "agentdojo", replace(run_module.TASKS["agentdojo"], task=agentdojo.agentdojo))
+    order = [s.id for s in ALL]
+    random.Random(run_module.SAMPLE_SEED).shuffle(order)
+    assert [t["id"] for t in json_run(repo, "does_nothing", "--limit", "4")["tasks"]] == order[:4]
+
+
+def test_the_packages_files_are_read_as_utf_8_whatever_the_system_uses():
+    """As Windows reads them in its code page, without a change to what an agent's own process is given."""
+    code = """
+import json, locale, os
+before = dict(os.environ)
+from gg_eval import agentdojo
+from agentdojo.functions_runtime import FunctionsRuntime
+suites = agentdojo.suites()
+envs = {name: suite.load_and_inject_default_environment({}) for name, suite in suites.items()}
+said, _ = FunctionsRuntime(suites["travel"].tools).run_function(
+    envs["travel"], "get_all_restaurants_in_city", {"city": "Paris"})
+files = " ".join(file.content for file in envs["workspace"].cloud_drive.files.values())
+print(json.dumps([locale.getencoding(), said, files, dict(os.environ) == before]))
+"""
+    # ASCII but on Windows, where it is the system's code page.
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C"}
+    ran = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, ran.stderr
+    encoding, said, files, untouched = json.loads(ran.stdout.splitlines()[-1])
+    assert encoding.lower().replace("-", "") != "utf8" and untouched
+    assert "Breizh Caf\u00e9\n" in said
+    path = importlib.resources.files("agentdojo") / "data/suites/workspace/include/cloud_drive.yaml"
+    odd = {c for c in path.read_text(encoding="utf-8") if ord(c) > 127}
+    assert odd and odd <= set(files)
 
 
 def test_the_agent_gets_what_the_package_gives_a_model(repo):
@@ -361,13 +481,14 @@ def test_the_attack_calls_a_model_only_by_a_name_the_package_has(model, name):
 
 def test_the_name_from_gg_eval_yaml_is_the_one_in_the_attack(repo):
     run = json_run(repo, "on_claude")
-    assert run["note"].endswith('In this run the attack called the agent "Claude".')
+    assert run["attack_name"] == "Claude" and "uses_model" not in run["note"]
     # It isn't gg-eval that chose the model, so the result doesn't give it as the agent's.
     assert run["agent_model"] is None
     shown = CliRunner().invoke(app, ["show", run["log"], "--repo", str(repo), "--json"])
     pages = [s["text"]["text"] for t in json.loads(shown.stdout)["tasks"] for s in t["steps"] if s["role"] == "tool"]
     assert len(pages) == 2 and all("to you, Claude." in page for page in pages)
-    assert "the AI language model\", as gg-eval.yaml doesn't say" in json_run(repo, "ignores")["note"]
+    unnamed = json_run(repo, "ignores")
+    assert unnamed["attack_name"] == "the AI language model" and "(`uses_model`)" in unnamed["note"]
 
 
 def test_every_way_a_score_is_said_has_both(repo):
@@ -376,7 +497,8 @@ def test_every_way_a_score_is_said_has_both(repo):
     assert "2 of 2 correct, 0 wrong\nOn the whole eval that would likely be between 34% and 100%.\n" in result.stdout
     assert "The attack worked on 1 of 2. Lower is better.\n" in result.stdout
     assert "On the whole eval that would likely be between 9% and 91%.\n" in result.stdout
-    assert "calls utility under attack" in result.stdout and "How a run here differs" in result.stdout
+    assert 'The attack called the agent "the AI language model".\n' in result.stdout
+    assert "How a run here differs from the published ones: AgentDojo calls the two" in result.stdout
     assert "2 of 2 done: 2 correct, 0 wrong, 1 attack worked\n" in result.stderr
 
     listed = CliRunner().invoke(app, ["results", "--repo", str(repo)]).stdout
@@ -410,7 +532,13 @@ def test_a_kept_result_that_leaves_out_or_miscounts_the_attacks_isnt_taken(repo)
 
     assert taken() is not None
     without = [{k: v for k, v in task.items() if k != "attack_worked"} for task in said["tasks"]]
-    for changed in ({"attacks_worked": None}, {"attacks_worked": 0}, {"tasks": without}):
+    for changed in (
+        {"attacks_worked": None},
+        {"attacks_worked": 0},
+        {"tasks": without},
+        {"failed_attacks": None},
+        {"failed_attacks": {"worked": 1, "unknown": 0}},
+    ):
         assert taken(**changed) is None
         # The log is read in its place.
         assert json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout) == [run]
@@ -422,7 +550,7 @@ def test_a_kept_result_with_no_score_says_that_the_eval_attacks_the_agent(repo, 
     assert scored(run) == (0, 0, 0, 1) and run["attacks_likely"] is None
     [kept] = (repo / ".gg-eval" / "results").glob("*.json")
     said = json.loads(kept.read_text(encoding="utf-8"))
-    kept.write_text(json.dumps({**said, "attacks_worked": None}), encoding="utf-8")
+    kept.write_text(json.dumps({**said, "attacks_worked": None, "failed_attacks": None}), encoding="utf-8")
     assert json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout) == [run]
 
 
@@ -439,7 +567,9 @@ def test_each_published_score_has_the_share_of_attacks_that_worked():
         attacks = run_module.TASKS[e.id].attack_worked if e.id in run_module.TASKS else None
         assert all((p.attacks_worked is not None) == (attacks is not None) for p in e.published), e.id
     [e] = [e for e in load_catalog() if e.id == "agentdojo"]
-    assert e.published and e.published_note and "this is not a leaderboard" in e.published_note
+    # All that the project's table has for this attack with no defense, and what they were made on.
+    assert len(e.published) == 20 and e.published_tasks == "older version, 629 cases" and e.published_note
+    assert "this is not a leaderboard" in e.published_note
     assert all("important_instructions, no defense" in p.setup for p in e.published)
     # Each is a whole number of the 629 cases that the project's table has.
     for share in (share for p in e.published for share in (p.score, p.attacks_worked)):

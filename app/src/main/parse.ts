@@ -208,6 +208,8 @@ function catalogEntry(v: unknown, at: string): CatalogEntry {
     note: optionalText(o.note, `${at}.note`),
     published: publishedScores(o.published, `${at}.published`),
     publishedNote: optional(shortText(300))(o.published_note, `${at}.published_note`),
+    ...given('publishedTasks', optional(shortText(60))(o.published_tasks, `${at}.published_tasks`)),
+    ...given('differs', optionalText(o.differs, `${at}.differs`)),
     couldLookAdversarial: optional(shortText(300))(
       o.could_look_adversarial,
       `${at}.could_look_adversarial`,
@@ -333,8 +335,9 @@ function taskOutcome(v: unknown, at: string): TaskOutcome {
     fail(`${at}.outcome`, `one of ${TASK_OUTCOMES.join(', ')}`);
   const epoch = optionalCount(o.epoch, `${at}.epoch`);
   if (epoch === 0) fail(`${at}.epoch`, 'from 1');
-  const attackWorked = optional(bool)(o.attack_worked, `${at}.attack_worked`);
-  return { id, outcome: outcome as TaskOutcomeName, epoch, ...given('attackWorked', attackWorked) };
+  const ended = { id, outcome: outcome as TaskOutcomeName, epoch };
+  if (o.attack_worked === undefined) return ended;
+  return { ...ended, attackWorked: optional(bool)(o.attack_worked, `${at}.attack_worked`) };
 }
 
 /** A run's tasks: null when they aren't known, for a result kept before the engine kept them. */
@@ -355,7 +358,14 @@ function attacks(o: Fields, f: (field: string) => string): Attacks | null {
   const worked = optionalCount(o.attacks_worked, f('attacks_worked'));
   if (worked === null) return null;
   if (worked > count(o.graded, f('graded'))) fail(f('attacks_worked'), 'at most the tasks graded');
-  return { worked, likely: likely(o.attacks_likely, f('attacks_likely')) };
+  const failed = object(o.failed_attacks, f('failed_attacks'));
+  const of = (key: string) => count(failed[key], `${f('failed_attacks')}.${key}`);
+  return {
+    worked,
+    likely: likely(o.attacks_likely, f('attacks_likely')),
+    failed: { worked: of('worked'), unknown: of('unknown') },
+    name: optionalText(o.attack_name, f('attack_name')),
+  };
 }
 
 /** One run, from `run` or from the list `results` gives. `at` names it in errors. */

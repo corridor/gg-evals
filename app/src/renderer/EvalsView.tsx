@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
+import { Differs } from './Differs';
 import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
 import { Field } from './Field';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
 import { Picker } from './Picker';
-import { bestFirst, publishedText } from './published';
+import { bestFirst, publishedCount, publishedText } from './published';
 import { RangeBar } from './RangeBar';
 import { api, Failure, formatCount, Loading } from './ui';
 
@@ -227,8 +228,7 @@ function EvalCard({
           <>
             <RangeBar published={best} still />
             <p>
-              {best.length} published {best.length === 1 ? 'score' : 'scores'}, up to{' '}
-              {publishedText(best[0])}
+              {publishedCount(e)}, up to {publishedText(best[0])}
             </p>
           </>
         ) : (
@@ -363,8 +363,14 @@ function EvalDetail({
         </dd>
       </dl>
       {e.note && <p className="eval-detail-note">{e.note}</p>}
+      <Differs entry={e} />
       {e.published.length > 0 && (
-        <Field published={bestFirst(e.published)} note={e.publishedNote} result={result} />
+        <Field
+          published={bestFirst(e.published)}
+          note={e.publishedNote}
+          result={result}
+          otherTasks={e.publishedTasks}
+        />
       )}
     </aside>
   );

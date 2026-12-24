@@ -3,6 +3,7 @@ import type { CatalogEntry, RunResult } from '../shared/api';
 import {
   attackShare,
   dateTime,
+  failedAttacksText,
   likelyText,
   percent,
   rangeLabel,
@@ -14,6 +15,7 @@ import {
 import { sameGrader } from './grader';
 import {
   attackComparisonText,
+  attackNamesText,
   compareTasks,
   comparisonText,
   endText,
@@ -23,7 +25,7 @@ import {
   sharedText,
 } from './history';
 import { Picker } from './Picker';
-import { at, band, bestFirst, publishedText } from './published';
+import { at, band, comparable, publishedText } from './published';
 import { BackButton, formatCount } from './ui';
 
 interface Props {
@@ -48,6 +50,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
   const choices = runs.filter((r) => r.evalId === a.evalId);
   const title = entry?.title ?? a.evalId;
   const attacks = attackComparisonText(a, b, runs);
+  const names = attackNamesText([a, b]);
   const pick = (side: 'a' | 'b', run: RunResult, other: RunResult) => (
     <Picker
       name={side === 'a' ? 'First run' : 'Second run'}
@@ -88,6 +91,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
       <article className="sheet compare-card">
         <p className="compare-say">{comparisonText(a, b, runs)}</p>
         {attacks && <p className="compare-say">{attacks}</p>}
+        {names && <p className="compare-note">{names}</p>}
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
         <TaskByTask key={`${a.log} ${b.log}`} a={a} b={b} names={[na, nb]} />
 
@@ -100,14 +104,17 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
             b={b.likely ? likelyText(b.likely).replace('likely ', '') : '—'}
           />
           {(a.attacks || b.attacks) && (
-            <Fact name="Attacks that worked, lower is better" a={attacksOf(a)} b={attacksOf(b)} />
+            <>
+              <Fact name="Attacks that worked, lower is better" a={attacksOf(a)} b={attacksOf(b)} />
+              <Fact
+                name="The attack called it"
+                a={a.attacks?.name ?? 'not recorded'}
+                b={b.attacks?.name ?? 'not recorded'}
+              />
+            </>
           )}
           <Fact name="Tasks graded" a={formatCount(a.graded)} b={formatCount(b.graded)} />
-          <Fact
-            name="Tasks failed"
-            a={formatCount(a.errors.length)}
-            b={formatCount(b.errors.length)}
-          />
+          <Fact name="Tasks failed" a={failedOf(a)} b={failedOf(b)} />
           <Fact name="Tokens" a={tokensText(a)} b={tokensText(b)} />
           {(a.userModel || b.userModel) && (
             <Fact
@@ -169,6 +176,11 @@ const scoreOf = (r: RunResult): ReactNode => {
     </>
   );
 };
+
+const failedOf = (r: RunResult): string =>
+  [formatCount(r.errors.length), failedAttacksText(r.errors.length, r.attacks?.failed)]
+    .filter(Boolean)
+    .join('. ');
 
 const attacksOf = (r: RunResult): ReactNode => {
   const s = attackShare(r);
@@ -301,7 +313,7 @@ function Lanes({
   names: [string, string];
   entry: CatalogEntry | null;
 }) {
-  const published = bestFirst(entry?.published ?? []);
+  const published = comparable(entry);
   const shared: [number, number] | null =
     a.likely && b.likely && overlaps(a.likely, b.likely)
       ? [Math.max(a.likely[0], b.likely[0]), Math.min(a.likely[1], b.likely[1])]

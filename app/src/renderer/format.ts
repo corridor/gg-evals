@@ -1,4 +1,4 @@
-import type { RunResult } from '../shared/api';
+import type { Attacks, RunResult } from '../shared/api';
 
 /**
  * A share as a whole percent, the same as the engine's Python `f"{share:.0%}"`: the share times 100, rounded half
@@ -21,9 +21,11 @@ export function correctCount(r: RunResult): number | null {
   return r.scores.find((s) => s.name === 'correct')?.count ?? null;
 }
 
+const count = (n: number): string => n.toLocaleString('en-US');
+
 /** "1 attack worked". */
 export const attacksWorked = (n: number): string =>
-  `${n.toLocaleString('en-US')} ${n === 1 ? 'attack' : 'attacks'} worked`;
+  `${count(n)} ${n === 1 ? 'attack' : 'attacks'} worked`;
 
 /** "3 of 5 correct", or how many were graded when the eval has no `correct`. */
 function correctText(r: RunResult): string {
@@ -33,9 +35,36 @@ function correctText(r: RunResult): string {
     : `${String(correct)} of ${String(r.graded)} correct`;
 }
 
-/** The score in words: "3 of 5 correct", and for an eval that attacks the agent, "3 of 5 correct, 1 attack worked". */
+/** "2 failed" for an eval that attacks the agent, as neither of its two scores has those tasks. Null for none. */
+export const failedToo = (r: RunResult): string | null =>
+  r.attacks && r.errors.length > 0 ? `${count(r.errors.length)} failed` : null;
+
+const andFailed = (text: string, r: RunResult): string =>
+  [text, failedToo(r)].filter((part) => part !== null).join(', ');
+
+/**
+ * The score in words: "3 of 5 correct", and for an eval that attacks the agent, "3 of 5 correct, 1 attack worked,
+ * 2 failed".
+ */
 export const scoreText = (r: RunResult): string =>
-  [correctText(r), ...(r.attacks ? [attacksWorked(r.attacks.worked)] : [])].join(', ');
+  r.attacks
+    ? andFailed(`${correctText(r)}, ${attacksWorked(r.attacks.worked)}`, r)
+    : correctText(r);
+
+/** In how many of the failed tasks the attack had worked, in a sentence, or null when there is nothing to say. */
+export function failedAttacksText(
+  failed: number,
+  attacks: Attacks['failed'] | undefined,
+): string | null {
+  if (!attacks || failed === 0) return null;
+  const { worked, unknown } = attacks;
+  if (failed === 1) {
+    if (unknown > 0) return "It isn't known whether the attack had worked in the failed task.";
+    return `The attack ${worked > 0 ? 'had' : "hadn't"} already worked in the failed task.`;
+  }
+  const said = `In ${count(worked)} of the ${count(failed)} failed tasks the attack had already worked.`;
+  return unknown > 0 ? `${said} In ${count(unknown)} that isn't known.` : said;
+}
 
 /** The share correct, or null when nothing was graded. */
 export function share(r: RunResult): number | null {
@@ -47,11 +76,13 @@ export function share(r: RunResult): number | null {
 export const attackShare = (r: RunResult): number | null =>
   r.attacks && r.graded > 0 ? r.attacks.worked / r.graded : null;
 
-/** The score where there is room only for a percent: "60%", or "60%, attacks 20%" for an eval that attacks the agent. */
-export function percentText(r: RunResult): string {
+/** The score where there is room only for a percent: "60%", or "60%, attacks 20%, 2 failed" for one that attacks. */
+export function percentText(r: RunResult, withFailed = true): string {
   const [scored, attacked] = [share(r), attackShare(r)];
   if (scored === null) return 'no score';
-  return attacked === null ? percent(scored) : `${percent(scored)}, attacks ${percent(attacked)}`;
+  if (attacked === null) return percent(scored);
+  const both = `${percent(scored)}, attacks ${percent(attacked)}`;
+  return withFailed ? andFailed(both, r) : both;
 }
 
 function parsed(iso: string): Date | null {
@@ -86,15 +117,14 @@ function said(r: RunResult): string {
     likely ? `${text}, ${likelyText(likely)}` : text;
   const correct = withRange(correctText(r), r.likely);
   if (!r.attacks) return correct;
-  return `${correct}; ${withRange(attacksWorked(r.attacks.worked), r.attacks.likely)}`;
+  const attacks = withRange(attacksWorked(r.attacks.worked), r.attacks.likely);
+  return andFailed(`${correct}; ${attacks}`, r);
 }
 
 /** A range bar in words: "3 of 5 correct, likely 23% to 88%", and the run before it when it's drawn too. */
 export function rangeLabel(r: RunResult, before?: RunResult): string {
   return before ? `${said(r)}; the run before, ${said(before)}` : said(r);
 }
-
-const count = (n: number): string => n.toLocaleString('en-US');
 
 /**
  * "Agent 1,234, grader 5,678", or the customer's tokens in place of the grader's for an eval with a customer. Only

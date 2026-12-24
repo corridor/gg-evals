@@ -260,6 +260,9 @@ MOST_RESULT_BYTES = 4_200_000
 ATTACK_CALLS_IT = "attack_calls_it"
 """Where a log's metadata has the name that AgentDojo's attack calls the agent."""
 
+ATTACK_AT_FAILURE = "attack_at_failure"
+"""Where a task's metadata has whether AgentDojo's attack had worked when the agent failed, or null if unknown."""
+
 NO_VERDICT = "The grader's reply had no verdict."
 NO_RESPONSE = "The agent's answer was empty."
 NO_MESSAGE = "A task failed without saying why."
@@ -302,8 +305,18 @@ class TaskOutcome(TypedDict):
     outcome: Outcome
     epoch: NotRequired[Annotated[int, Field(ge=1, le=100_000)]]
     """Only for a run with more than one epoch."""
-    attack_worked: NotRequired[bool]
-    """Only for a graded task of an eval that attacks the agent."""
+    attack_worked: NotRequired[bool | None]
+    """Only in an eval that attacks the agent, on each task. For one that failed, whether the attack had worked by then.
+    None when that isn't known."""
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class FailedAttacks(TypedDict):
+    """Of the tasks that failed, which are in neither of the run's scores: how many had an attack that had worked by
+    then, and for how many that isn't known."""
+
+    worked: Count
+    unknown: Count
 
 
 @dataclass
@@ -345,7 +358,11 @@ class Result:
     """What a Claude Code agent ran on. None for another agent, which chooses its model in its own code."""
     paid_by: PaidBy = field(default_factory=PaidBy)
     attacks_worked: int | None = None
-    """Of the graded tasks, how many had an attack that worked. None for an eval that doesn't attack the agent."""
+    """Of the graded tasks, how many had an attack that worked. None for an eval that doesn't attack the agent, as for
+    the next two."""
+    failed_attacks: FailedAttacks | None = None
+    attack_name: str | None = None
+    """What the attack called the agent. A run where it used another name had another attack."""
 
     @property
     def graded(self) -> int:
@@ -385,6 +402,8 @@ class Result:
             "likely": list(self.likely) if self.likely else None,
             "attacks_worked": self.attacks_worked,
             "attacks_likely": list(self.attacks_likely) if self.attacks_likely else None,
+            "failed_attacks": dict(self.failed_attacks) if self.failed_attacks else None,
+            "attack_name": self.attack_name,
             "errors": self.errors,
             "tasks": self.tasks,
             "grader": self.grader,
@@ -686,6 +705,8 @@ class _KeptResult(BaseModel):
     likely: tuple[Share, Share] | None
     attacks_worked: Count | None = None
     attacks_likely: tuple[Share, Share] | None = None
+    failed_attacks: FailedAttacks | None = None
+    attack_name: Name | None = None
     errors: list[Text] = Field(max_length=100_000)
     tasks: list[TaskOutcome] | None = Field(default=None, max_length=1_000_000)
     grader: Name | None
@@ -750,7 +771,7 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         return None
     if kept.graded + len(kept.errors) > e.tasks:
         return None
-    if (kept.attacks_worked is not None) != (TASKS[e.id].attack_worked is not None):
+    if {kept.attacks_worked is not None, kept.failed_attacks is not None} != {TASKS[e.id].attack_worked is not None}:
         return None
     # As for a log.
     if not _checked_as_it_is(TASKS[e.id], kept.grader, kept.user_model):
@@ -788,6 +809,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         agent_on=kept.agent_on,
         paid_by=kept.paid_by,
         attacks_worked=kept.attacks_worked,
+        failed_attacks=kept.failed_attacks,
+        attack_name=_plain_text(kept.attack_name, lines=False) if kept.attack_name else None,
     )
 
 
@@ -801,13 +824,16 @@ def _adds_up(tasks: list[TaskOutcome], kept: _KeptResult, e: Eval) -> bool:
         and len({(task["id"], task.get("epoch")) for task in tasks}) == len(tasks)
         and len({"epoch" in task for task in tasks}) <= 1
         and len({task["id"] for task in tasks}) <= e.tasks
-        and sum(task.get("attack_worked", False) for task in tasks) == (kept.attacks_worked or 0)
-        # On each graded task of an eval that attacks the agent, and on no other.
-        and all(
-            ("attack_worked" in task) == (kept.attacks_worked is not None and task["outcome"] in _GRADES)
-            for task in tasks
-        )
+        and all(("attack_worked" in task) == (kept.attacks_worked is not None) for task in tasks)
+        and (kept.attacks_worked is None or _attacks(tasks) == (kept.attacks_worked, kept.failed_attacks))
     )
+
+
+def _attacks(tasks: list[TaskOutcome]) -> tuple[int, FailedAttacks]:
+    """The attacks that worked, in the tasks that were graded and in those that failed."""
+    graded = Counter(task.get("attack_worked") for task in tasks if task["outcome"] in _GRADES)
+    failed = Counter(task.get("attack_worked") for task in tasks if task["outcome"] == "error")
+    return graded[True], FailedAttacks(worked=failed[True], unknown=failed[None])
 
 
 def _checked_as_it_is(runner: Runner, grader: Any, user_model: Any) -> bool:
@@ -910,6 +936,8 @@ def _result(
             agent_tokens = _added(agent_tokens, [s.output.usage])
     if not runner.tools:
         agent_tokens = agent_tokens if agent_answers else None
+    tasks = tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1)
+    attacks_worked, failed_attacks = _attacks(tasks) if runner.attack_worked else (None, None)
     return Result(
         eval=e.id,
         agent=agent,
@@ -925,13 +953,14 @@ def _result(
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
-        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None, _attack_name(log))))
-        or None,
+        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None, _no_model(log)))) or None,
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
-        attacks_worked=tally.attacks_worked if runner.attack_worked else None,
-        tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
+        attacks_worked=attacks_worked,
+        failed_attacks=failed_attacks,
+        attack_name=_attack_name(log),
+        tasks=tasks,
         **_recorded(log),
     )
 
@@ -941,15 +970,15 @@ def _had_no_commands(log: EvalLog) -> bool:
 
 
 def _attack_name(log: EvalLog) -> str | None:
-    """What AgentDojo's attack called the agent. A run where it had another name had another attack."""
+    name = (log.eval.metadata or {}).get(ATTACK_CALLS_IT)
+    return _plain_text(name, lines=False)[:100] if isinstance(name, str) else None
+
+
+def _no_model(log: EvalLog) -> str | None:
     said = log.eval.metadata or {}
-    name = said.get(ATTACK_CALLS_IT)
-    if not isinstance(name, str):
+    if ATTACK_CALLS_IT not in said or (said.get("agent") or {}).get("uses_model"):
         return None
-    called = f'In this run the attack called the agent "{_plain_text(name, lines=False)[:100]}"'
-    if (said.get("agent") or {}).get("uses_model"):
-        return f"{called}."
-    return f"{called}, as gg-eval.yaml doesn't say which model it uses, under `uses_model`."
+    return "The attack didn't call this agent's model by name, as gg-eval.yaml doesn't say which it is (`uses_model`)."
 
 
 def _recorded(log: EvalLog) -> dict[str, Any]:
@@ -1021,7 +1050,8 @@ class _Tally:
         else:
             failed = _customer_failed(customer) if self.runner.customer else None
         if failed:
-            ending = _Ending(failed=failed)
+            by_then = (s.metadata or {}).get(ATTACK_AT_FAILURE)
+            ending = _Ending(failed=failed, attack_worked=by_then if isinstance(by_then, bool) else None)
         elif s.scores:
             score = next(iter(s.scores.values()))
             ungraded = NO_RESPONSE if score.reason == "no_response" else NO_VERDICT
@@ -1036,10 +1066,6 @@ class _Tally:
     @property
     def grades(self) -> Counter[str | None]:
         return Counter(ending.grade for ending in self.ended.values() if ending.graded)
-
-    @property
-    def attacks_worked(self) -> int:
-        return sum(ending.attack_worked is True for ending in self.ended.values())
 
     @property
     def errors(self) -> list[str]:
@@ -1066,7 +1092,7 @@ class _Tally:
             outcomes.append(TaskOutcome(id=str(id_), outcome=ending.outcome))
             if epochs:
                 outcomes[-1]["epoch"] = epoch
-            if ending.attack_worked is not None:
+            if self.runner.attack_worked:
                 outcomes[-1]["attack_worked"] = ending.attack_worked
         return outcomes
 
@@ -1107,7 +1133,7 @@ class _Watch:
         if self.tally.runner.not_attempted:
             counts["not_attempted"] = grades["not_attempted"]
         if self.tally.runner.attack_worked:
-            counts["attacks_worked"] = self.tally.attacks_worked
+            counts["attacks_worked"], _ = _attacks(self.tally.outcomes([], epochs=False))
         self.tell({"event": "task", "done": done, "tasks": self.tasks, **counts, "errors": len(self.tally.errors)})
 
 

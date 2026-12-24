@@ -91,6 +91,10 @@ export interface CatalogEntry {
   published: PublishedScore[];
   /** A caution about comparing with `published`, in the engine's words. */
   publishedNote: string | null;
+  /** What `published` was made on, when it isn't the tasks here: a run isn't placed among them then. */
+  publishedTasks?: string;
+  /** How a run here differs from the published ones, where that is more than a sentence. */
+  differs?: string;
   /**
    * Why the eval could look adversarial to a model's provider, in a sentence, or null for one that doesn't. The engine
    * never runs one that does on a Claude or ChatGPT subscription.
@@ -196,8 +200,8 @@ export interface TaskOutcome {
   outcome: TaskOutcomeName;
   /** Only for a run with more than one epoch. */
   epoch: number | null;
-  /** Only for a graded task of an eval that attacks the agent. */
-  attackWorked?: boolean;
+  /** Only in an eval that attacks the agent. For a task that failed, whether it had by then. Null when not known. */
+  attackWorked?: boolean | null;
 }
 
 /** The second score of an eval that attacks the agent, shown wherever the first is. Lower is better. */
@@ -206,6 +210,10 @@ export interface Attacks {
   worked: number;
   /** The range that the share of attacks that work on the whole eval is likely in. Null when nothing was graded. */
   likely: [number, number] | null;
+  /** Of the tasks that failed, which neither score has: how many attacks had worked by then, and how many aren't known. */
+  failed: { worked: number; unknown: number };
+  /** What the attack called the agent: runs with different names had different attacks. */
+  name: string | null;
 }
 
 export interface RunResult {
@@ -293,7 +301,7 @@ export interface TaskTranscript {
   id: string;
   epoch: number;
   outcome: TaskOutcomeName;
-  attackWorked?: boolean;
+  attackWorked?: boolean | null;
   leftOut: boolean;
   input: LogText | null;
   answer: LogText | null;

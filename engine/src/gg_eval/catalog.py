@@ -65,8 +65,13 @@ class Eval(BaseModel):
     """The model that played the customer in the published results, when the eval has one."""
     note: str | None = None
     """What someone needs to know to read a score. Shown after each run."""
+    differs: str | None = None
+    """How a run here differs from the published ones, where that is more than a sentence. The app folds it away."""
     published: tuple[Published, ...] = ()
     """Scores others have published for this eval, best first."""
+    published_tasks: str | None = Field(default=None, min_length=1, max_length=60)
+    """What the published scores were made on, when it isn't the tasks here, such as `older version, 629 cases`. A run
+    is then not placed among them."""
     published_note: str | None = Field(default=None, max_length=300)
     """A sentence of caution about comparing with `published`, shown once for the eval."""
     could_look_adversarial: str | None = Field(default=None, min_length=1, max_length=300)

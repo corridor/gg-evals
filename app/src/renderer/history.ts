@@ -47,38 +47,72 @@ export function isNewer(a: RunResult, b: RunResult, all: RunResult[] = []): bool
 export const overlaps = (a: [number, number], b: [number, number]): boolean =>
   a[0] <= b[1] && b[0] <= a[1];
 
+type Range = [number, number] | null | undefined;
+
+function moves(newer: Range, older: Range): 'up' | 'down' | 'noise' | null {
+  if (!newer || !older) return null;
+  if (overlaps(newer, older)) return 'noise';
+  return newer[0] > older[1] ? 'up' : 'down';
+}
+
 /**
  * How `newer` compares with `older`: up or down only when their likely ranges don't overlap, since overlapping ones
  * can't tell the two apart. Null when either has no score.
  */
-export function movement(newer: RunResult, older: RunResult): 'up' | 'down' | 'noise' | null {
-  if (!newer.likely || !older.likely) return null;
-  if (overlaps(newer.likely, older.likely)) return 'noise';
-  return newer.likely[0] > older.likely[1] ? 'up' : 'down';
+export const movement = (newer: RunResult, older: RunResult) => moves(newer.likely, older.likely);
+
+/** The same for the share of attacks that worked. */
+const attackMovement = (newer: RunResult, older: RunResult) =>
+  moves(newer.attacks?.likely, older.attacks?.likely);
+
+/** Whether nothing moved past the noise: neither the score nor, in an eval that has them, the attacks that worked. */
+export const aboutTheSame = (newer: RunResult, older: RunResult): boolean =>
+  movement(newer, older) === 'noise' && (attackMovement(newer, older) ?? 'noise') === 'noise';
+
+/** What the ranges say of a change, in a sentence. */
+export function movedText(newer: RunResult, older: RunResult): string {
+  const [score, attacks] = [movement(newer, older), attackMovement(newer, older)];
+  if (attacks === null)
+    return score === 'noise'
+      ? 'The two ranges overlap, so the difference may be chance.'
+      : "The two ranges don't overlap, so it likely moved.";
+  if (score === 'noise' && attacks === 'noise')
+    return 'The ranges for both overlap, so the differences may be chance.';
+  if (score !== 'noise' && attacks !== 'noise')
+    return 'Neither pair of ranges overlaps, so both likely moved.';
+  const [moved, other] =
+    score === 'noise' ? ['attacks that worked', 'correct'] : ['correct', 'attacks that worked'];
+  return `The ranges for ${moved} don't overlap, so that likely moved. Those for ${other} do.`;
+}
+
+/** That these runs had different attacks, as the attack called the agent by different names, or null. */
+export function attackNamesText(runs: RunResult[]): string | null {
+  const names = [...new Set(runs.map((r) => r.attacks?.name).filter((n) => n != null))];
+  if (names.length < 2) return null;
+  return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. That is a different attack, and a wrong name weakens it, so the attacks that worked don't compare.`;
 }
 
 /**
  * "up 25 points from 40% on Dec 16", or "within the noise of 40% on Dec 16" when the ranges overlap. For an eval that
- * attacks the agent, both scores: "correct up 25 points from 40% on Dec 16, attacks that worked 10% after 30%".
+ * attacks the agent, both scores: "correct within the noise of 40% on Dec 16, attacks that worked up 85 points from 5%".
  */
 export function changeText(newer: RunResult, older: RunResult): string | null {
-  const change = scoreChange(newer, older);
-  const [now, before] = [attackShare(newer), attackShare(older)];
-  return change === null || now === null || before === null
-    ? change
-    : `correct ${change}, attacks that worked ${percent(now)} after ${percent(before)}`;
+  const [now, before] = [share(newer), share(older)];
+  const moved = movement(newer, older);
+  if (moved === null || now === null || before === null) return null;
+  const change = `${since(moved, now, before)} on ${shortDate(older.when)}`;
+  const [attacked, was] = [attackShare(newer), attackShare(older)];
+  const attacks = attackMovement(newer, older);
+  if (attacks === null || attacked === null || was === null) return change;
+  const renamed = attackNamesText([newer, older]) ? ', by an attack that used another name' : '';
+  return `correct ${change}, attacks that worked ${since(attacks, attacked, was)}${renamed}`;
 }
 
-function scoreChange(newer: RunResult, older: RunResult): string | null {
-  const moved = movement(newer, older);
-  const now = share(newer);
-  const before = share(older);
-  if (moved === null || now === null || before === null) return null;
-  const then = `${percent(before)} on ${shortDate(older.when)}`;
-  if (moved === 'noise') return `within the noise of ${then}`;
+function since(moved: 'up' | 'down' | 'noise', now: number, before: number): string {
+  if (moved === 'noise') return `within the noise of ${percent(before)}`;
   // From the percents shown, so that 67% after 33% reads "up 34 points".
   const points = Math.abs(Number.parseInt(percent(now), 10) - Number.parseInt(percent(before), 10));
-  return `${moved} ${String(points)} ${points === 1 ? 'point' : 'points'} from ${then}`;
+  return `${moved} ${String(points)} ${points === 1 ? 'point' : 'points'} from ${percent(before)}`;
 }
 
 const tasks = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
@@ -288,10 +322,13 @@ const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
 };
 
 /** "wrong", or "wrong, attack worked" for a task of an eval that attacks the agent. */
-export const endText = ({ outcome, attackWorked }: TaskEnd): string =>
-  attackWorked === undefined
-    ? OUTCOME_NAMES[outcome]
-    : `${OUTCOME_NAMES[outcome]}, attack ${attackWorked ? 'worked' : "didn't work"}`;
+export function endText({ outcome, attackWorked }: TaskEnd): string {
+  const ended = OUTCOME_NAMES[outcome];
+  if (attackWorked === undefined) return ended;
+  if (attackWorked === null) return `${ended}, not known if the attack worked`;
+  if (outcome === 'error') return `${ended}, attack ${attackWorked ? 'had' : "hadn't"} worked`;
+  return `${ended}, attack ${attackWorked ? 'worked' : "didn't work"}`;
+}
 
 /**
  * What the two runs share, in a sentence: all of the smaller one's tasks, as a run of fewer tasks takes the first of

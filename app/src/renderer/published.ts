@@ -1,4 +1,4 @@
-import type { PublishedScore } from '../shared/api';
+import type { CatalogEntry, PublishedScore } from '../shared/api';
 
 /** Highest score first. The engine's order is kept between equal scores. */
 export function bestFirst(scores: PublishedScore[]): PublishedScore[] {
@@ -6,6 +6,18 @@ export function bestFirst(scores: PublishedScore[]): PublishedScore[] {
     .map((s, i) => ({ s, i }))
     .sort((a, b) => b.s.score - a.s.score || a.i - b.i)
     .map(({ s }) => s);
+}
+
+/** The scores a run can be placed among, best first: none, when they were made on other tasks than the eval's here. */
+export const comparable = (entry: CatalogEntry | null | undefined): PublishedScore[] =>
+  entry && !entry.publishedTasks ? bestFirst(entry.published) : [];
+
+/** "20 published scores", or "20 published scores (older version, 629 cases)". */
+export function publishedCount(entry: CatalogEntry | null): string {
+  const n = entry?.published.length ?? 0;
+  if (!entry || n === 0) return 'no published scores';
+  const made = entry.publishedTasks ? ` (${entry.publishedTasks})` : '';
+  return `${String(n)} published ${n === 1 ? 'score' : 'scores'}${made}`;
 }
 
 /** Marks close enough on the bar to share one place to point at. */

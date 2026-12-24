@@ -332,6 +332,12 @@
   box-shadow: 0 0 0 1.5px var(--sheet);
 }
 
+.agent-score-failed {
+  display: block;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
 .agent-score-value {
   overflow: hidden;
   color: var(--ink);

@@ -172,6 +172,9 @@ function Count({
         <span className="count-of">
           {correct === null ? 'graded' : `of ${formatCount(result.graded)} correct`}
           {result.attacks && `, ${attacksWorked(result.attacks.worked)}`}
+          {result.attacks &&
+            result.errors.length > 0 &&
+            `, ${formatCount(result.errors.length)} failed`}
         </span>
       </p>
     );

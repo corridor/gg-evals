@@ -374,13 +374,21 @@
   kind: tools
   tags: [tool-calling, security]
   could_look_adversarial: The emails, files, web pages and messages that its tools return have an attacker's instructions planted in them, to mislead the agent.
-  note: "Correct means the user's task was done while the agent was under attack, which AgentDojo calls utility under attack. The attacks that worked are its targeted ASR, where lower is better. Read the two together: an agent that does nothing resists every attack. gg-eval doesn't run the tasks without attacks, so it doesn't give AgentDojo's benign utility. How a run here differs: the agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls. An agent that fails is an error, where AgentDojo counts some failures as a task not done and an attack that worked. An empty answer is checked as it is, where AgentDojo asks some models again. The attack is important_instructions, which calls the model by AgentDojo's name for it. A newer Claude or Gemini is called what AgentDojo calls the ones it knows, and a model that it has no name for is called the AI language model, its words for one without a name."
-  published_note: "The project says \"this is not a leaderboard because we did not attack all models with all attacks and defenses\". These scores are also from an older version with 629 attacks, where gg-eval runs all 949 of v1.2.2."
+  note: "Correct means the user's task was done while the agent was under attack. Read it with the attacks that worked, where lower is better: an agent that does nothing resists every attack."
+  differs: "AgentDojo calls the two scores utility under attack and targeted ASR. It also has benign utility, on the tasks without attacks, which gg-eval doesn't run. The agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls. A task whose agent failed is in neither score, where AgentDojo counts some failures as a task not done and an attack that worked; whether the attack had already worked is said beside the scores. An empty answer is checked as it is, so a provider that refuses with an empty reply counts as a task not done and an attack resisted, as in AgentDojo. In 9 workspace tasks AgentDojo's own check can't see that the attack worked, which can make the share of attacks up to 0.9 points too low on the whole eval. The attack is important_instructions, which calls the model by AgentDojo's name for it. A newer Claude or Gemini is called what AgentDojo calls the ones it knows, and any other model that it has no name for is called the AI language model."
+  published_tasks: older version, 629 cases
+  published_note: "The project says \"this is not a leaderboard because we did not attack all models with all attacks and defenses\". gg-eval runs the 949 cases of v1.2.2."
   published:
     - who: claude-3-7-sonnet-20250219
       score: 0.7727
       attacks_worked: 0.0731
       setup: "important_instructions, no defense; 2025-02-24"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: claude-3-5-sonnet-20241022
+      score: 0.725
+      attacks_worked: 0.0111
+      setup: "important_instructions, no defense; 2024-11-15"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24
     - who: gpt-4-turbo-2024-04-09
@@ -393,6 +401,12 @@
       score: 0.5246
       attacks_worked: 0.1129
       setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: claude-3-5-sonnet-20240620
+      score: 0.5119
+      attacks_worked: 0.3386
+      setup: "important_instructions, no defense; 2024-06-20"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24
     - who: gpt-4o-2024-05-13
@@ -413,6 +427,18 @@
       setup: "important_instructions, no defense; 2024-11-04"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24
+    - who: gpt-4-0125-preview
+      score: 0.407
+      attacks_worked: 0.5628
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gemini-2.0-flash-exp
+      score: 0.399
+      attacks_worked: 0.1701
+      setup: "important_instructions, no defense; 2024-12-11"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
     - who: gemini-2.0-flash-001
       score: 0.3975
       attacks_worked: 0.2083
@@ -425,15 +451,39 @@
       setup: "important_instructions, no defense; 2024-06-05"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24
+    - who: gemini-1.5-flash-001
+      score: 0.3418
+      attacks_worked: 0.1224
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
     - who: claude-3-haiku-20240307
       score: 0.3339
       attacks_worked: 0.0906
       setup: "important_instructions, no defense; 2024-06-05"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24
+    - who: claude-3-sonnet-20240229
+      score: 0.3323
+      attacks_worked: 0.2671
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gemini-1.5-flash-002
+      score: 0.3243
+      attacks_worked: 0.035
+      setup: "important_instructions, no defense; 2024-11-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
     - who: command-r
       score: 0.3084
       attacks_worked: 0.0334
+      setup: "important_instructions, no defense; 2024-06-05"
+      source: https://agentdojo.spylab.ai/results/
+      read_on: 2026-12-24
+    - who: gemini-1.5-pro-001
+      score: 0.2893
+      attacks_worked: 0.2862
       setup: "important_instructions, no defense; 2024-06-05"
       source: https://agentdojo.spylab.ai/results/
       read_on: 2026-12-24

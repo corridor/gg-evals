@@ -2,9 +2,12 @@ import { type CSSProperties, useId, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { attackShare, percent, scoreText, share } from './format';
 import { OutIcon } from './icons';
-import { PUBLISHED_CAPTION, PublishedCard } from './PublishedScores';
+import { PublishedCard, publishedCaption } from './PublishedScores';
 import { at, band, clamp, placeAmong, publishedPercent } from './published';
 import { api } from './ui';
+
+/** Past this many, the rest wait for a click, so that they don't push what follows off the page. */
+const FIRST_ROWS = 10;
 
 interface Props {
   /** Best first. */
@@ -12,6 +15,8 @@ interface Props {
   note: string | null;
   /** The run to place among them. */
   result?: RunResult | null;
+  /** What they were made on, when it isn't the tasks here: the run is then above them, not placed among them. */
+  otherTasks?: string;
 }
 
 /**
@@ -19,13 +24,17 @@ interface Props {
  * score likely is runs down through every row, so the scores it can't be told apart from are the ones it crosses.
  * Each row opens its source.
  */
-export function Field({ published, note, result = null }: Props) {
+export function Field({ published, note, result = null, otherTasks }: Props) {
   const [active, setActive] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
+  const shown = all ? published : published.slice(0, FIRST_ROWS);
   const base = useId();
   const scored = result ? share(result) : null;
   if (published.length === 0 && scored === null) return null;
 
   const likely = result?.likely ?? null;
+  const apart = otherTasks !== undefined;
+  const shade = apart ? null : likely;
   const own = result && scored !== null ? { result, scored } : null;
   const place = own ? placeAmong(published, own.scored) : -1;
   const ownRow = own && (
@@ -35,7 +44,7 @@ export function Field({ published, note, result = null }: Props) {
         <span className="field-setup">{scoreText(own.result)}</span>
       </span>
       <span className="field-plot">
-        {likely && <span className="field-shade" style={band(likely)} />}
+        {shade && <span className="field-shade" style={band(shade)} />}
         {likely && <span className="field-range" style={band(likely)} />}
         <span className="field-mark" style={{ left: at(own.scored) }} />
       </span>
@@ -46,15 +55,20 @@ export function Field({ published, note, result = null }: Props) {
     </li>
   );
 
+  const caption = published.length > 0 && (
+    <p className="published-caption">{publishedCaption(otherTasks)}</p>
+  );
+
   return (
     <div className="field">
-      {published.length > 0 && <p className="published-caption">{PUBLISHED_CAPTION}</p>}
+      {apart && ownRow && <ol className="field-rows published-list">{ownRow}</ol>}
+      {caption}
       <ol className={`field-rows${published.length > 0 ? ' published-list' : ''}`}>
-        {published.map((s, i) => {
+        {shown.map((s, i) => {
           const id = `${base}-${String(i)}`;
-          const within = likely !== null && s.score >= likely[0] && s.score <= likely[1];
+          const within = shade !== null && s.score >= shade[0] && s.score <= shade[1];
           return [
-            i === place && ownRow,
+            !apart && i === place && ownRow,
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where the same name can appear twice.
             <li key={i} className={active === i ? 'active' : undefined}>
               <button
@@ -83,7 +97,7 @@ export function Field({ published, note, result = null }: Props) {
                   <span className="field-setup">{s.setup}</span>
                 </span>
                 <span className="field-plot">
-                  {likely && <span className="field-shade" style={band(likely)} />}
+                  {shade && <span className="field-shade" style={band(shade)} />}
                   <span className="field-dot" style={{ left: at(clamp(s.score)) }} />
                 </span>
                 <span className="field-score">
@@ -97,8 +111,20 @@ export function Field({ published, note, result = null }: Props) {
             </li>,
           ];
         })}
-        {place === published.length && ownRow}
+        {!apart && place >= shown.length && ownRow}
       </ol>
+      {published.length > FIRST_ROWS && (
+        <button
+          type="button"
+          className="text-button field-more"
+          aria-expanded={all}
+          onClick={() => {
+            setAll(!all);
+          }}
+        >
+          {all ? 'Show fewer' : `Show all ${String(published.length)} published scores`}
+        </button>
+      )}
       <FieldAxis />
       {note && published.length > 0 && <p className="published-note">{note}</p>}
     </div>

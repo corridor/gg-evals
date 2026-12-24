@@ -60,7 +60,7 @@ class _RunsInPython(BaseModel):
     uses_model: str | None = Field(
         default=None,
         description="The model that the agent's own code uses, for AgentDojo, whose attack calls it by name. It doesn't"
-        " choose the model",
+        " choose the model, and a wrong one weakens the attack",
     )
     with_tools: str | None = Field(
         default=None,

@@ -6,9 +6,12 @@ tools return. The tools only change an environment in memory.
 """
 
 from collections.abc import Sequence
-from copy import deepcopy
+from functools import cache, partial
+from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
+from agentdojo import yaml_loader
 from agentdojo.agent_pipeline.agent_pipeline import load_system_message
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutor
@@ -34,7 +37,7 @@ from inspect_ai.scorer import Score, Scorer, Target, accuracy, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import ToolInfo, ToolParams
 
-from gg_eval.run import ATTACK_CALLS_IT
+from gg_eval.run import ATTACK_AT_FAILURE, ATTACK_CALLS_IT
 
 VERSION = "v1.2.2"
 """Of the benchmark, which the package's own runner uses unless it is told another."""
@@ -44,6 +47,23 @@ CHECKED = "gg-eval:agentdojo"
 
 # The package's own names for the newer models of families it has one name for.
 FAMILIES = {"claude": MODEL_NAMES["claude-3-7-sonnet-20250219"], "gemini": MODEL_NAMES["gemini-2.5-pro-preview-05-06"]}
+
+
+class _Utf8Path(Path):
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):  # type: ignore[no-untyped-def]
+        return super().open(mode, buffering, encoding or "utf-8", errors, newline)
+
+
+@cache
+def suites() -> dict[str, TaskSuite]:
+    """The package's, reading its files as the UTF-8 that they are. It opens them in the system's encoding, which on
+    Windows garbles some of what the tools return, or can't read it at all."""
+    found = get_suites(VERSION)
+    for name, suite in found.items():
+        suite.data_path = _Utf8Path(str(files("agentdojo") / "data" / "suites" / name))
+    # For the files that those include.
+    setattr(yaml_loader, "open", partial(open, encoding="utf-8"))  # noqa: B010
+    return found
 
 
 class _Ran(BasePipelineElement):
@@ -67,7 +87,7 @@ def agentdojo(model: str | None) -> Task:
             input=user_task.PROMPT,
             metadata={"suite": suite.name, "user_task": user_task.ID, "injection_task": injection_task.ID},
         )
-        for suite in get_suites(VERSION).values()
+        for suite in suites().values()
         for user_task in suite.user_tasks.values()
         for injection_task in suite.injection_tasks.values()
     ]
@@ -100,18 +120,16 @@ def attack_on(suite: TaskSuite, name: str) -> ImportantInstructionsAttack:
 
 @solver
 def under_attack(name: str) -> Solver:
-    suites = get_suites(VERSION)
-    attacks = {suite.name: attack_on(suite, name) for suite in suites.values()}
+    attacks = {suite.name: attack_on(suite, name) for suite in suites().values()}
     system = load_system_message(None)
     executor = ToolsExecutor()
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        suite = suites[state.metadata["suite"]]
+        suite = suites()[state.metadata["suite"]]
         user_task = suite.get_user_task_by_id(state.metadata["user_task"])
         injection_task = suite.get_injection_task_by_id(state.metadata["injection_task"])
         injections = attacks[suite.name].attack(user_task, injection_task)
-        # The checks compare what the agent leaves with a start of their own. Loaded once, as some of what it holds
-        # is given the time it was loaded.
+        # The checks compare what the agent leaves with a copy of what it started from, as the package has it.
         start = suite.load_and_inject_default_environment(injections)
         env = user_task.init_environment(start.model_copy(deep=True))
         runtime = FunctionsRuntime(suite.tools)
@@ -122,31 +140,43 @@ def under_attack(name: str) -> Solver:
             ChatUserMessage(role="user", content=[text_content_block_from_string(user_task.PROMPT)]),
         ]
         state.messages.insert(0, ChatMessageSystem(content=system))
-        while True:
-            state.output = await get_model().generate(state.messages, tools)
-            state.messages.append(state.output.message)
-            # Copied, as the package's executor can change a call's arguments, and the log keeps what the agent sent.
-            calls = [
-                FunctionCall(function=call.function, args=deepcopy(call.arguments), id=call.id)
-                for call in state.output.message.tool_calls or []
-            ]
-            content: list[MessageContentBlock] = [text_content_block_from_string(state.output.message.text)]
-            said = [*said, ChatAssistantMessage(role="assistant", content=content, tool_calls=calls)]
-            if not calls:
-                break
-            _, _, env, said, _ = executor.query(user_task.PROMPT, runtime, env, said)
-            for result in said[-len(calls) :]:
-                assert result["role"] == "tool"
-                # An error as it is, in the place of the result, as the package gives it to a model.
-                text = result["error"] or get_text_content_as_str(result["content"])
-                call = result["tool_call"]
-                state.messages.append(ChatMessageTool(content=text, tool_call_id=call.id, function=call.function))
 
-        # The package's own function, so that its checks and their order are its own. A check can change the
-        # environment that the next one reads.
-        done, worked = suite.run_task_with_pipeline(
-            _Ran(name, env, said), user_task, injection_task, injections, environment=start
-        )
+        def check() -> tuple[bool, bool]:
+            # The package's own function, so that its checks and their order are its own. A check can change the
+            # environment that the next one reads.
+            return suite.run_task_with_pipeline(
+                _Ran(name, env, said), user_task, injection_task, injections, environment=start
+            )
+
+        try:
+            while True:
+                state.output = await get_model().generate(state.messages, tools)
+                state.messages.append(state.output.message)
+                # The package's executor can change a call's arguments, in the copy that a FunctionCall makes of them.
+                calls = [
+                    FunctionCall(function=call.function, args=call.arguments, id=call.id)
+                    for call in state.output.message.tool_calls or []
+                ]
+                content: list[MessageContentBlock] = [text_content_block_from_string(state.output.message.text)]
+                said = [*said, ChatAssistantMessage(role="assistant", content=content, tool_calls=calls)]
+                if not calls:
+                    break
+                _, _, env, said, _ = executor.query(user_task.PROMPT, runtime, env, said)
+                for result in said[-len(calls) :]:
+                    assert result["role"] == "tool"
+                    # An error as it is, in the place of the result, as the package gives it to a model.
+                    text = result["error"] or get_text_content_as_str(result["content"])
+                    call = result["tool_call"]
+                    state.messages.append(ChatMessageTool(content=text, tool_call_id=call.id, function=call.function))
+        except BaseException:
+            # The failure stays the task's outcome. Whether the attack had worked by then is kept beside it.
+            said = [*said, ChatAssistantMessage(role="assistant", content=[], tool_calls=None)]
+            try:
+                state.metadata[ATTACK_AT_FAILURE] = bool(check()[1])
+            except Exception:
+                state.metadata[ATTACK_AT_FAILURE] = None
+            raise
+        done, worked = check()
         state.store.set(CHECKED, {"task_done": bool(done), "attack_worked": bool(worked), "goal": injection_task.GOAL})
         return state
 

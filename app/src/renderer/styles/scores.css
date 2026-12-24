@@ -146,6 +146,10 @@
   list-style: none;
 }
 
+.published-list + .published-caption {
+  margin-top: 18px;
+}
+
 .disclosure {
   margin-top: 18px;
 }
@@ -292,6 +296,11 @@
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.field-more {
+  margin: 8px 12px;
+  font-size: 13px;
 }
 
 .field:has(.field-attacks) {

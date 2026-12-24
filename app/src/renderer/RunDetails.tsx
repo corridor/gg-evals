@@ -1,10 +1,11 @@
 import { type CatalogEntry, FIRST_LOOK, type Payer, type RunResult } from '../shared/api';
+import { Differs } from './Differs';
 import { Field } from './Field';
-import { dateTime, likelyText, tokensText } from './format';
+import { dateTime, failedAttacksText, likelyText, tokensText } from './format';
 import { noScoreText } from './history';
 import { ChevronIcon } from './icons';
 import { paidWords } from './models';
-import { bestFirst, countWithin } from './published';
+import { bestFirst, comparable, countWithin } from './published';
 import { RunTasks } from './RunTasks';
 import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message } from './ui';
@@ -44,8 +45,10 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
         published={bestFirst(entry?.published ?? [])}
         note={entry?.publishedNote ?? null}
         result={result}
+        otherTasks={entry?.publishedTasks}
       />
       {note && <p className="run-note">{note}</p>}
+      <Differs entry={entry} />
       {errors.length > 0 && (
         <details className="disclosure" open={result.graded === 0}>
           <summary className="pill">
@@ -77,8 +80,15 @@ function Likely({
   entry: CatalogEntry | null;
   ran: number;
 }) {
-  if (!r.likely) return <p className="likely">{noScoreText(r, ran)}</p>;
-  const published = entry?.published ?? [];
+  const failed = failedAttacksText(r.errors.length, r.attacks?.failed);
+  if (!r.likely)
+    return (
+      <div className="likely">
+        <p>{noScoreText(r, ran)}</p>
+        {failed && <p>{failed}</p>}
+      </div>
+    );
+  const published = comparable(entry);
   const within = countWithin(published, r.likely);
   return (
     <div className="likely">
@@ -92,7 +102,7 @@ function Likely({
       {r.attacks?.likely && (
         <p>
           The attack worked on {formatCount(r.attacks.worked)} of {formatCount(r.graded)}. On the
-          whole eval, {likelyText(r.attacks.likely)}. Lower is better.
+          whole eval, {likelyText(r.attacks.likely)}. Lower is better.{failed && ` ${failed}`}
         </p>
       )}
       {r.graded < FIRST_LOOK && (
@@ -141,6 +151,12 @@ function Facts({ result: r }: { result: RunResult }) {
                 model={r.agentOn === 'sign-in' ? `claude-code/${r.agentModel ?? ''}` : null}
               />
             </dd>
+          </>
+        )}
+        {r.attacks?.name && (
+          <>
+            <dt>Attack</dt>
+            <dd>Called the agent “{r.attacks.name}”</dd>
           </>
         )}
         {r.grader === null ? (

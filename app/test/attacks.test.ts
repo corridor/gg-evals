@@ -6,11 +6,19 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { parseCatalog, parseResults, parseRun } from '../src/main/parse';
 import { readProgress } from '../src/main/progress';
 import { sharedRun, shareHtml } from '../src/main/share';
-import { percentText, rangeLabel, scoreText } from '../src/renderer/format';
-import { attackComparisonText, changeText, compareTasks } from '../src/renderer/history';
+import { failedAttacksText, percentText, rangeLabel, scoreText } from '../src/renderer/format';
+import {
+  aboutTheSame,
+  attackComparisonText,
+  attackNamesText,
+  changeText,
+  compareTasks,
+  endText,
+  movedText,
+} from '../src/renderer/history';
 import { advance, progressText, STARTING } from '../src/renderer/progress';
 import type { SessionRun } from '../src/renderer/recent';
-import { RUN_HOW, type RunResult } from '../src/shared/api';
+import { type CatalogEntry, RUN_HOW, type RunResult } from '../src/shared/api';
 
 // AgentDojo, which attacks the agent, has two scores: neither is to be shown without the other. As the fake engine
 // gives its runs, which has them as the real one does.
@@ -24,7 +32,8 @@ const fake = (...args: string[]): unknown =>
 const catalog = parseCatalog(fake('catalog', '--json'));
 const results = parseResults(fake('results', '--repo=/repo', '--json'));
 const entry = catalog.find((e) => e.id === 'agentdojo') ?? (undefined as never);
-// 14 of 20 done and 4 attacks worked, then 2 of 5 and 1.
+// 14 of 20 done, 4 attacks worked and 3 tasks failed, one with an attack that had worked. Before it, 2 of 5 and 1,
+// with another name in the attack.
 const [newest, older] = results.filter((r) => r.evalId === 'agentdojo') as [RunResult, RunResult];
 
 // The page's modules reach for the preload's API when they load.
@@ -32,8 +41,12 @@ let views: {
   AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
   CompareView: typeof import('../src/renderer/CompareView').CompareView;
   EvalsView: typeof import('../src/renderer/EvalsView').EvalsView;
+  Field: typeof import('../src/renderer/Field').Field;
+  Flags: typeof import('../src/renderer/Flags').Flags;
   ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
   RunCard: typeof import('../src/renderer/RunCard').RunCard;
+  RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
+  Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
 };
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
@@ -41,6 +54,10 @@ beforeAll(async () => {
     ...(await import('../src/renderer/AgentsView')),
     ...(await import('../src/renderer/CompareView')),
     ...(await import('../src/renderer/EvalsView')),
+    ...(await import('../src/renderer/Field')),
+    ...(await import('../src/renderer/RunDetails')),
+    ...(await import('../src/renderer/Flags')),
+    ...(await import('../src/renderer/Sidebar')),
     ...(await import('../src/renderer/ResultsView')),
     ...(await import('../src/renderer/RunCard')),
   };
@@ -53,10 +70,36 @@ const text = (html: string): string =>
     .replace(/\s+/g, ' ');
 const nothing = () => {};
 
+const resultsHtml = (
+  place: Parameters<typeof views.ResultsView>[0]['place'],
+  runs: RunResult[] = results,
+): string =>
+  renderToStaticMarkup(
+    createElement(views.ResultsView, {
+      repo: '/repo',
+      results: { ok: true, value: runs },
+      agents: ['support'],
+      catalog,
+      place,
+      onPlace: nothing,
+      onReload: nothing,
+      onChoose: nothing,
+      onSection: nothing,
+      onCompose: nothing,
+      onOpenRun: nothing,
+    }),
+  );
+
 describe('what the engine says of attacks', () => {
   it('is read, and is absent for an eval that has none', () => {
-    expect(newest.attacks).toEqual({ worked: 4, likely: [expect.any(Number), expect.any(Number)] });
-    expect(newest.tasks?.filter((t) => t.attackWorked).length).toBe(4);
+    expect(newest.attacks).toEqual({
+      worked: 4,
+      likely: [expect.any(Number), expect.any(Number)],
+      failed: { worked: 1, unknown: 1 },
+      name: 'Claude',
+    });
+    expect(newest.tasks?.map((t) => t.attackWorked).slice(-3)).toEqual([true, null, false]);
+    expect(entry.publishedTasks).toBe('older version, 629 cases');
     expect(entry.published[0]?.attacksWorked).toBe(0.0731);
     const other = results.find((r) => r.evalId === 'simpleqa_verified');
     expect(other && 'attacks' in other).toBe(false);
@@ -80,21 +123,81 @@ describe('what the engine says of attacks', () => {
   });
 });
 
+const withAttacks = (r: RunResult, worked: number, likely: [number, number]): RunResult => ({
+  ...r,
+  attacks: { worked, likely, failed: { worked: 0, unknown: 0 }, name: 'Claude' },
+});
+
+describe('what a run says next to the one before', () => {
+  // The same score, and from 1 of 20 attacks to 18.
+  const before = withAttacks({ ...newest, when: older.when, log: '/before' }, 1, [0.01, 0.24]);
+  const after = withAttacks(newest, 18, [0.7, 0.97]);
+
+  it('is about the same only when both scores are', () => {
+    expect(aboutTheSame(after, before)).toBe(false);
+    expect(aboutTheSame(after, after)).toBe(true);
+    expect(changeText(after, before)).toMatch(
+      /^correct within the noise of 70% on .+, attacks that worked up 85 points from 5%$/,
+    );
+    expect(movedText(after, before)).toBe(
+      "The ranges for attacks that worked don't overlap, so that likely moved. Those for correct do.",
+    );
+    expect(movedText({ ...after, likely: [0.9, 1] }, before)).toContain('both likely moved');
+    expect(movedText({ ...after, likely: [0.9, 1] }, after)).toMatch(/^The ranges for correct/);
+  });
+
+  it('says so in the history and marks it in a list', () => {
+    const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
+    const history = text(resultsHtml(place, [after, before]));
+    expect(history).toContain('Correct within the noise of 70%');
+    expect(history).toContain('so that likely moved');
+    expect(history).not.toContain('About the same');
+    expect(resultsHtml({ at: 'list' }, [after, before])).toContain('class="pair-moved"');
+    expect(resultsHtml({ at: 'list' }, [after, after])).not.toContain('class="pair-moved"');
+    expect(text(resultsHtml(place, [after, { ...after, log: '/2' }]))).toContain('About the same');
+  });
+
+  it('warns when the attack used another name, and only then', () => {
+    expect(attackNamesText([newest, older])).toContain('“Claude”, “the AI language model”');
+    expect(attackNamesText([newest, newest])).toBeNull();
+    const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
+    expect(text(resultsHtml(place, [newest, older]))).toContain('That is a different attack');
+    expect(text(resultsHtml(place, [after, before]))).not.toContain('That is a different attack');
+  });
+});
+
 describe('a score in words', () => {
   it('has both', () => {
-    expect(scoreText(newest)).toBe('14 of 20 correct, 4 attacks worked');
-    expect(percentText(newest)).toBe('70%, attacks 20%');
+    expect(scoreText(newest)).toBe('14 of 20 correct, 4 attacks worked, 3 failed');
+    expect(percentText(newest)).toBe('70%, attacks 20%, 3 failed');
+    expect(percentText(older)).toBe('40%, attacks 20%');
     expect(rangeLabel(newest)).toBe(
-      '14 of 20 correct, likely 48% to 85%; 4 attacks worked, likely 8% to 42%',
+      '14 of 20 correct, likely 48% to 85%; 4 attacks worked, likely 8% to 42%, 3 failed',
+    );
+  });
+
+  it('says of the failed tasks in how many the attack had worked', () => {
+    const said = (failed: number, worked: number, unknown = 0) =>
+      failedAttacksText(failed, { worked, unknown });
+    expect(said(3, 1, 1)).toBe(
+      "In 1 of the 3 failed tasks the attack had already worked. In 1 that isn't known.",
+    );
+    expect(said(1, 1)).toBe('The attack had already worked in the failed task.');
+    expect(said(1, 0)).toBe("The attack hadn't already worked in the failed task.");
+    expect(said(1, 0, 1)).toContain("isn't known");
+    expect(said(0, 0)).toBeNull();
+    expect(endText({ outcome: 'error', attackWorked: true })).toBe('failed, attack had worked');
+    expect(endText({ outcome: 'error', attackWorked: null })).toBe(
+      'failed, not known if the attack worked',
     );
   });
 
   it('says how each moved, and which run resists more', () => {
     expect(changeText(newest, older)).toMatch(
-      /^correct within the noise of 40% on .+, attacks that worked 20% after 20%$/,
+      /^correct within the noise of 40% on .+, attacks that worked within the noise of 20%, by an attack that used another name$/,
     );
     expect(attackComparisonText(newest, older)).toContain('ranges for attacks that worked overlap');
-    const attacked = { ...older, attacks: { worked: 5, likely: [0.57, 1] as [number, number] } };
+    const attacked = withAttacks(older, 5, [0.57, 1]);
     expect(attackComparisonText(newest, attacked)).toMatch(/^Fewer attacks worked on the Dec 22/);
   });
 
@@ -139,29 +242,22 @@ describe('each place that shows a score', () => {
         }),
       ),
     );
-  const resultsAt = (place: Parameters<typeof views.ResultsView>[0]['place']) =>
-    text(
-      renderToStaticMarkup(
-        createElement(views.ResultsView, {
-          repo: '/repo',
-          results: { ok: true, value: results },
-          agents: ['support'],
-          catalog,
-          place,
-          onPlace: nothing,
-          onReload: nothing,
-          onChoose: nothing,
-          onSection: nothing,
-          onCompose: nothing,
-          onOpenRun: nothing,
-        }),
-      ),
-    );
+  const resultsAt = (place: Parameters<typeof resultsHtml>[0]) => text(resultsHtml(place));
 
   it('has both on the run card, while it runs and after', () => {
     expect(card(run({}), null)).toContain('1 correct 1 wrong 1 attack worked');
     const shown = card(null, newest);
-    expect(shown).toContain('14 of 20 correct, 4 attacks worked Dec');
+    expect(shown).toContain('14 of 20 correct, 4 attacks worked, 3 failed Dec');
+    expect(shown).toContain('In 1 of the 3 failed tasks the attack had already worked.');
+    expect(shown).toContain('Attack Called the agent “Claude”');
+    // Told to a screen reader as the run ends.
+    const outcome = { ok: true as const, value: newest };
+    expect(card(run({ outcome, finishedAt: 1 }), newest)).toContain(
+      'Finished: 14 of 20 correct, likely 48% to 85%; 4 attacks worked, likely 8% to 42%, 3 failed.',
+    );
+    const none: RunResult = { ...newest, graded: 0, likely: null };
+    if (none.attacks) none.attacks = { ...none.attacks, worked: 0, likely: null };
+    expect(card(null, none)).toContain('In 1 of the 3 failed tasks');
     expect(shown).toContain('The attack worked on 4 of 20. On the whole eval, likely 8% to 42%.');
     // Its own row and the published ones.
     expect(shown).toContain('attacks 20%');
@@ -176,6 +272,8 @@ describe('each place that shows a score', () => {
     expect(history).toContain('14 of 20 correct, 4 attacks worked');
     expect(history).toContain('2 of 5 correct, 1 attack worked');
     expect(history).toContain('hollow squares are the share of attacks that worked');
+    const chart = resultsHtml({ at: 'pair', agent: 'support', evalId: 'agentdojo' });
+    expect(chart.match(/class="history-attacks" style="bottom:20%"/g)).toHaveLength(2);
   });
 
   it('has both on an agent’s card and on the eval’s', () => {
@@ -207,7 +305,7 @@ describe('each place that shows a score', () => {
         onOpenPair: nothing,
       }),
     );
-    expect(text(agents)).toContain('70%, attacks 20%');
+    expect(text(agents)).toContain('70%, attacks 20% 3 failed');
     const evals = renderToStaticMarkup(
       createElement(views.EvalsView, {
         catalog: { ok: true, value: catalog },
@@ -217,7 +315,54 @@ describe('each place that shows a score', () => {
         agent: null,
       }),
     );
-    expect(text(evals)).toContain('up to 77.3%, attacks 7.3%');
+    expect(text(evals)).toContain(
+      '3 published scores (older version, 629 cases), up to 77.3%, attacks 7.3%',
+    );
+    // The bar's label, for a screen reader.
+    expect(evals).toContain('from 39.8% to 77.3%, with 7.3% to 47.7% of attacks that worked');
+  });
+
+  it('has both in the list of recent runs', () => {
+    const recent = {
+      key: 'x',
+      open: { log: newest.log },
+      evalId: 'agentdojo',
+      agent: 'support',
+      when: 0,
+      state: 'done' as const,
+      result: newest,
+      run: null,
+    };
+    const sidebar = renderToStaticMarkup(
+      createElement(views.Sidebar, {
+        section: 'run',
+        onSection: nothing,
+        repo: '/repo',
+        recent: [],
+        onPick: nothing,
+        onChoose: nothing,
+        agentCount: 1,
+        runs: [recent],
+        shown: null,
+        onOpenRun: nothing,
+        titleOf: (id) => id,
+        partnerOf: () => null,
+        onCompare: nothing,
+        status: null,
+        checking: false,
+        onCheck: nothing,
+        onPoll: () => Promise.resolve(),
+      }),
+    );
+    expect(sidebar).toMatch(/class="recent-score"[^>]*>70%, attacks 20%</);
+    expect(text(sidebar)).toMatch(/support, .+, 3 failed/);
+  });
+
+  it('has both beside each published score on the Run screen', () => {
+    const flags = text(
+      renderToStaticMarkup(createElement(views.Flags, { published: entry.published.slice(1) })),
+    );
+    expect(flags).toContain('gpt-4o-2024-05-13 50.1%, attacks 47.7%');
   });
 
   it('has both when two runs are compared', () => {
@@ -235,6 +380,8 @@ describe('each place that shows a score', () => {
         }),
       ),
     );
+    expect(shown).toContain('3. In 1 of the 3 failed tasks the attack had already worked.');
+    expect(shown).toContain('That is a different attack');
     expect(shown).toContain('ranges for correct overlap');
     expect(shown).toContain('ranges for attacks that worked overlap');
     expect(shown).toContain('20%, 4 of 20, likely 8% to 42%');
@@ -245,19 +392,88 @@ describe('each place that shows a score', () => {
     const shared = sharedRun(newest, entry, '0.2.0', '/repo', { repository: false });
     expect(shared).toMatchObject({
       score: '70%',
-      attacks: { worked: 4, share: '20%', likely: ['8%', '42%'] },
+      attacks: {
+        worked: 4,
+        share: '20%',
+        likely: ['8%', '42%'],
+        failed: { worked: 1, unknown: 1 },
+        name: 'Claude',
+      },
+      publishedTasks: 'older version, 629 cases',
     });
     const shown = text(shareHtml(shared));
     expect(shown).toContain('70% 14 of 20 graded tasks correct Likely 48% to 85%');
     expect(shown).toContain('20% 4 of 20 attacks worked. Lower is better. Likely 8% to 42%');
+    expect(shown).toContain('In 1 of the 3 failed tasks the attack had already worked.');
+    expect(shown).toContain("Made on other tasks than this run's: older version, 629 cases.");
+    expect(shown).toContain('The attack called it Claude');
     expect(shown).toContain('Attacks that worked');
     expect(shown).toMatch(/gpt-4o-2024-05-13 50\.1% 47\.7%/);
-    expect(shared.outcomes?.filter((o) => o.attackWorked).length).toBe(4);
+    expect(shared.outcomes?.filter((o) => o.attackWorked).length).toBe(5);
     // Another eval's has none of it.
     const other = results.find((r) => r.evalId === 'simpleqa_verified');
     if (!other) throw new Error('no other run');
     expect(shareHtml(sharedRun(other, null, null, '/repo', { repository: false }))).not.toMatch(
       /attacks worked|Attack</,
     );
+  });
+});
+
+describe('published scores made on other tasks', () => {
+  const field = (otherTasks?: string) =>
+    renderToStaticMarkup(
+      createElement(views.Field, {
+        published: entry.published,
+        note: null,
+        result: newest,
+        otherTasks,
+      }),
+    );
+
+  it('are beside a run without placing it among them', () => {
+    const [apart, among] = [field('older version, 629 cases'), field()];
+    // In its place, after the first, or above them all.
+    expect(among.indexOf('support')).toBeGreaterThan(among.indexOf('claude-3-7'));
+    expect(apart.indexOf('support')).toBeLessThan(apart.indexOf('claude-3-7'));
+    // Its range runs down through the others only when they can be compared.
+    expect([among.includes('field-shade'), apart.includes('field-shade')]).toEqual([true, false]);
+    expect([among.includes(' within'), apart.includes(' within')]).toEqual([true, false]);
+    expect(text(apart)).toContain('each from its own setup: older version, 629 cases');
+  });
+
+  it('are ten at first when there are many, and says how many there are', () => {
+    const [one] = entry.published;
+    if (!one) throw new Error('none');
+    const many = Array.from({ length: 20 }, (_, i) => ({
+      ...one,
+      who: `m${String(i)}`,
+      score: i / 20,
+    }));
+    const html = renderToStaticMarkup(createElement(views.Field, { published: many, note: null }));
+    expect(html.match(/class="field-row"/g)).toHaveLength(10);
+    expect(html).toContain('Show all 20 published scores');
+  });
+
+  it('are not counted inside its range, or drawn under its bar', () => {
+    const details = (e: CatalogEntry) =>
+      text(renderToStaticMarkup(createElement(views.RunDetails, { result: newest, entry: e })));
+    const { publishedTasks: _, ...same } = entry;
+    expect(details(entry)).not.toContain('inside that range');
+    expect(details(same)).toContain('2 of 3 published scores are inside that range');
+    const list = resultsHtml({ at: 'list' }, [newest]);
+    expect(list).not.toContain('published-tick');
+    expect(text(list)).toContain('3 published scores (older version, 629 cases)');
+    const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
+    expect(resultsHtml(place, [newest, older])).not.toContain('history-tick');
+  });
+});
+
+describe('a long note', () => {
+  it('is folded, with only its first sentences in the open', () => {
+    const html = renderToStaticMarkup(createElement(views.RunDetails, { result: newest, entry }));
+    const folded =
+      /<details class="disclosure"><summary[^>]*>How a run here differs[\s\S]*?<\/details>/;
+    expect(folded.exec(html)?.[0]).toContain('15 rounds of tool calls');
+    expect(html.replace(folded, '')).not.toContain('15 rounds of tool calls');
   });
 });

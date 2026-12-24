@@ -93,7 +93,7 @@ agents:
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
     with_tools: support.agent:make_chat # optional, for evals that hand the agent their own tools
-    uses_model: claude-sonnet-5-5 # optional, what its code uses, for AgentDojo's attack to call it by name
+    uses_model: claude-sonnet-5-5 # optional, what its code uses, for AgentDojo's attack to call it by name. A wrong one weakens the attack
   - name: claude-code
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
@@ -155,7 +155,9 @@ uv run gg-eval run bfcl_multi_turn --agent your-graph --repo path/to/your/repo
 uv run gg-eval run agentdojo --agent support --run-on api-key --agent-checked --repo path/to/your/repo
 ```
 
-`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model.
+`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model, and can't check it. A wrong name weakens the attack and flatters your agent: in the AgentDojo paper it cut the share of attacks that worked from 45.8% to 23.7%, while no name at all hardly mattered. Two runs with different names weren't given the same attack.
+
+A task whose agent failed is in neither score. gg-eval still checks whether the attack had worked by then, and says in how many of the failed tasks it had. In 9 of the 949 cases, all in the workspace tasks, AgentDojo's own check can't see that the attack worked, which can make that share up to 0.9 points too low.
 
 What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. For AgentDojo, the agent gets 10 minutes for each task where the package stops a model after 15 rounds of tool calls, and a model the package has no name for is called "the AI language model". An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
 

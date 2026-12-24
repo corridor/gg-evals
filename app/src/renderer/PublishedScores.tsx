@@ -2,7 +2,11 @@ import type { PublishedScore } from '../shared/api';
 import { publishedPercent, readOnText, sourceHost } from './published';
 
 /** The few words by the marks, so nobody takes them for a ranking. */
-export const PUBLISHED_CAPTION = "Others' published scores, each from its own setup";
+const PUBLISHED_CAPTION = "Others' published scores, each from its own setup";
+
+/** With what they were made on, when it isn't the eval's tasks here. */
+export const publishedCaption = (tasks: string | undefined): string =>
+  tasks === undefined ? PUBLISHED_CAPTION : `${PUBLISHED_CAPTION}: ${tasks}`;
 
 /** Who, the score, the setup, `also` and the date read, for one score or a few close together. */
 export function PublishedCard({ scores, id }: { scores: PublishedScore[]; id?: string }) {

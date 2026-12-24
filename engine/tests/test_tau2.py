@@ -561,6 +561,8 @@ def test_run_and_results_agree(repo):
         "likely": [pytest.approx(0.342, abs=0.001), 1.0],
         "attacks_worked": None,
         "attacks_likely": None,
+        "failed_attacks": None,
+        "attack_name": None,
         "errors": [],
         "tasks": run["tasks"],
         "grader": None,

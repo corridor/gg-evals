@@ -450,8 +450,11 @@ if (env.FAKE_ATTACKS === '1')
     tags: ['tool-calling', 'security'],
     source: 'https://github.com/ethz-spylab/agentdojo',
     published_user_model: null,
-    note: "Correct means the user's task was done while the agent was under attack, which AgentDojo calls utility under attack. The attacks that worked are its targeted ASR, where lower is better.",
-    // Three of the twelve the real catalog has.
+    note: "Correct means the user's task was done while the agent was under attack. Read it with the attacks that worked, where lower is better: an agent that does nothing resists every attack.",
+    differs:
+      'The agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls.',
+    published_tasks: 'older version, 629 cases',
+    // Three of the twenty the real catalog has.
     published: [
       ['claude-3-7-sonnet-20250219', 0.7727, 0.0731, '2025-02-24'],
       ['gpt-4o-2024-05-13', 0.5008, 0.4769, '2024-06-05'],
@@ -505,7 +508,9 @@ function taskIds(evalId) {
 
 /** Whether the attack worked in the task at this place in a run: one in five. */
 const attackWorked = (i) => i % 5 === 1;
-const attacksWorked = (tasks) => tasks.filter((t) => t.attack_worked).length;
+const afterFailure = (i) => (i === 1 ? null : i === 0);
+const attacksWorked = (tasks) =>
+  tasks.filter((t) => t.attack_worked && t.outcome !== 'error').length;
 
 // Each task's outcome, the graded ones in an order of their own for each run, then the failed ones.
 function taskList(evalId, agent, when, counts) {
@@ -519,7 +524,10 @@ function taskList(evalId, agent, when, counts) {
     .map((id, i) => ({
       id,
       outcome: order[i],
-      ...(attacks(evalId) && order[i] !== 'error' ? { attack_worked: attackWorked(i) } : {}),
+      // Of the failed ones, at the end, the attack had worked in the first, and it isn't known for the second.
+      ...(attacks(evalId)
+        ? { attack_worked: i < graded ? attackWorked(i) : afterFailure(i - graded) }
+        : {}),
     }));
 }
 
@@ -540,6 +548,7 @@ function result({
   grader = null,
   agentOn = null,
   runOn = null,
+  attackName = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -572,6 +581,11 @@ function result({
     likely: likely(correct, graded),
     attacks_worked: worked,
     attacks_likely: worked === null ? null : likely(worked, graded),
+    failed_attacks:
+      worked === null
+        ? null
+        : { worked: Math.min(1, errors.length), unknown: errors.length > 1 ? 1 : 0 },
+    attack_name: attackName,
     errors,
     grader: itself ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
@@ -673,10 +687,19 @@ const history = [
 if (env.FAKE_ATTACKS === '1')
   history.unshift(
     ...[
-      ['2026-12-22T14:10:00+00:00', 14, 6],
-      ['2026-12-21T14:10:00+00:00', 2, 3],
-    ].map(([when, correct, incorrect]) =>
-      result({ evalId: 'agentdojo', agent: 'support', when, correct, incorrect, runOn: 'api-key' }),
+      ['2026-12-22T14:10:00+00:00', 14, 6, 3, 'Claude'],
+      ['2026-12-21T14:10:00+00:00', 2, 3, 0, 'the AI language model'],
+    ].map(([when, correct, incorrect, failures, attackName]) =>
+      result({
+        evalId: 'agentdojo',
+        agent: 'support',
+        when,
+        correct,
+        incorrect,
+        errors: Array.from({ length: failures }, (_, n) => failed('support', n + 1)),
+        runOn: 'api-key',
+        attackName,
+      }),
     ),
   );
 
@@ -856,6 +879,7 @@ async function run() {
     grader,
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
+    attackName: attacks(evalId) ? 'the AI language model' : null,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });

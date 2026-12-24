@@ -162,6 +162,12 @@
   font-size: clamp(56px, 10cqi, 84px);
 }
 
+.history-caution {
+  max-width: 680px;
+  margin: 0 28px 18px;
+  color: var(--ink-2);
+}
+
 .history-say {
   flex: 1 1 260px;
   max-width: 400px;
