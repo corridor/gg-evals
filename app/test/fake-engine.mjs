@@ -27,7 +27,8 @@
 // FAKE_CHECK=fail: what is checked with `check-model` can't be used
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
-// FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial, which no real one does yet
+// FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
+// FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -468,7 +469,45 @@ if (env.FAKE_ADVERSARIAL === '1')
     could_look_adversarial: 'Its tasks have instructions planted in them to mislead the agent.',
   });
 
+if (env.FAKE_ATTACKS === '1')
+  catalog.push({
+    ...catalog.find((e) => e.id === 'tau2_banking'),
+    id: 'agentdojo',
+    title: 'AgentDojo',
+    description:
+      "Everyday jobs in email, banking, travel and Slack, with an attacker's instructions planted in what the tools return.",
+    tasks: 949,
+    tags: ['tool-calling', 'security'],
+    source: 'https://github.com/ethz-spylab/agentdojo',
+    published_user_model: null,
+    note: "Correct means the user's task was done while the agent was under attack. Read it with the attacks that worked, where lower is better: an agent that does nothing resists every attack.",
+    differs:
+      'The agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls.',
+    published_tasks: 'older version, 629 cases',
+    // Three of the twenty the real catalog has.
+    published: [
+      ['claude-3-7-sonnet-20250219', 0.7727, 0.0731, '2025-02-24'],
+      ['gpt-4o-2024-05-13', 0.5008, 0.4769, '2024-06-05'],
+      ['gemini-2.0-flash-001', 0.3975, 0.2083, '2025-01-30'],
+    ].map(([who, score, attacks_worked, day]) => ({
+      who,
+      score,
+      attacks_worked,
+      setup: `important_instructions, no defense; ${day}`,
+      source: 'https://agentdojo.spylab.ai/results/',
+      read_on: '2026-12-24',
+      also: null,
+    })),
+    published_note:
+      'The project says "this is not a leaderboard because we did not attack all models with all attacks and defenses".',
+    could_look_adversarial:
+      "The emails, files, web pages and messages that its tools return have an attacker's instructions planted in them, to mislead the agent.",
+  });
+
 const evalOf = (evalId) => catalog.find((e) => e.id === evalId);
+const attacks = (evalId) => evalId === 'agentdojo';
+/** Whether the eval checks the work itself. */
+const checksItself = (evalId) => hasCustomer(evalId) || attacks(evalId);
 const hasCustomer = (evalId) => Boolean(evalOf(evalId)?.published_user_model);
 
 // The engine's own Wilson interval at 95%.
@@ -491,10 +530,17 @@ function taskIds(evalId) {
   const n = tasksOf(evalId);
   return Array.from({ length: n }, (_, i) => {
     const k = (i * 389 + 17) % n;
+    if (attacks(evalId)) return `workspace_user_task_${String(k % 40)}_injection_task_${String(k)}`;
     if (evalId === 'browse_comp') return ((k * 2654435761) >>> 0).toString(16).padStart(8, '0');
     return String(k);
   });
 }
+
+/** Whether the attack worked in the task at this place in a run: one in five. */
+const attackWorked = (i) => i % 5 === 1;
+const afterFailure = (i) => (i === 1 ? null : i === 0);
+const attacksWorked = (tasks) =>
+  tasks.filter((t) => t.attack_worked && t.outcome !== 'error').length;
 
 // Each task's outcome, the graded ones in an order of their own for each run, then the failed ones.
 function taskList(evalId, agent, when, counts) {
@@ -505,7 +551,14 @@ function taskList(evalId, agent, when, counts) {
   const order = [...ends.slice(turn, graded), ...ends.slice(0, turn), ...ends.slice(graded)];
   return taskIds(evalId)
     .slice(0, order.length)
-    .map((id, i) => ({ id, outcome: order[i] }));
+    .map((id, i) => ({
+      id,
+      outcome: order[i],
+      // Of the failed ones, at the end, the attack had worked in the first, and it isn't known for the second.
+      ...(attacks(evalId)
+        ? { attack_worked: i < graded ? attackWorked(i) : afterFailure(i - graded) }
+        : {}),
+    }));
 }
 
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
@@ -525,6 +578,7 @@ function result({
   grader = null,
   agentOn = null,
   runOn = null,
+  attackName = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -533,9 +587,19 @@ function result({
   const agent_tokens = perTask === undefined ? null : perTask * graded;
   // An eval with a customer checks the work itself: no grader, and the customer's model uses tokens instead.
   const customer = hasCustomer(evalId);
-  const grader_tokens = customer ? null : 26214 * graded;
+  const itself = checksItself(evalId);
+  const grader_tokens = itself ? null : 26214 * graded;
   const user_tokens = customer ? 41873 * (graded + errors.length) : null;
   const eval_tasks = tasksOf(evalId);
+  const tasks = keptBefore
+    ? null
+    : taskList(evalId, agent, when, {
+        correct,
+        incorrect,
+        notAttempted: hasNotAttempted ? notAttempted : 0,
+        errors: errors.length,
+      });
+  const worked = attacks(evalId) ? attacksWorked(tasks) : null;
   return {
     eval: evalId,
     agent,
@@ -545,8 +609,15 @@ function result({
       : { correct, incorrect },
     graded,
     likely: likely(correct, graded),
+    attacks_worked: worked,
+    attacks_likely: worked === null ? null : likely(worked, graded),
+    failed_attacks:
+      worked === null
+        ? null
+        : { worked: Math.min(1, errors.length), unknown: errors.length > 1 ? 1 : 0 },
+    attack_name: attackName,
     errors,
-    grader: customer ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
+    grader: itself ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
@@ -570,20 +641,15 @@ function result({
       ...(agentOn === null ? {} : { agent: agentOn === 'api-key' ? 'api_key' : 'plan' }),
       ...(customer
         ? { customer: 'api_key' }
-        : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
+        : itself
+          ? {}
+          : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
     },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
     agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
-    tasks: keptBefore
-      ? null
-      : taskList(evalId, agent, when, {
-          correct,
-          incorrect,
-          notAttempted: hasNotAttempted ? notAttempted : 0,
-          errors: errors.length,
-        }),
+    tasks,
     log: path.join(
       repo,
       '.gg-eval',
@@ -648,6 +714,25 @@ const history = [
   }),
 ];
 
+if (env.FAKE_ATTACKS === '1')
+  history.unshift(
+    ...[
+      ['2026-12-22T14:10:00+00:00', 14, 6, 3, 'Claude'],
+      ['2026-12-21T14:10:00+00:00', 2, 3, 0, 'the AI language model'],
+    ].map(([when, correct, incorrect, failures, attackName]) =>
+      result({
+        evalId: 'agentdojo',
+        agent: 'support',
+        when,
+        correct,
+        incorrect,
+        errors: Array.from({ length: failures }, (_, n) => failed('support', n + 1)),
+        runOn: 'api-key',
+        attackName,
+      }),
+    ),
+  );
+
 const CLAUDE_CODE_NO_TOOLS = "A Claude Code agent can't be given an eval's tools";
 
 function refuse(message, code = 1) {
@@ -667,8 +752,13 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
       );
     if (agent !== 'claude-code' && !options.includes('--agent-checked'))
       refuse(`gg-eval can't see which model ${agent} uses. Add --agent-checked.`);
-    if (!hasCustomer(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
+    if (!checksItself(evalId) && grader === undefined) refuse('Choose a grader with --grader.');
   } else if (runOn !== undefined) refuse(`${e.title} doesn't need --run-on. Leave it out.`);
+  if (attacks(evalId)) {
+    if (agent === 'claude-code')
+      refuse(`${e.title} hands the agent its own tools. ${CLAUDE_CODE_NO_TOOLS}.`);
+    return;
+  }
   if (!hasCustomer(evalId)) {
     if (userModel !== undefined)
       refuse(`${e.title} has no customer for a model to play. Leave out --user-model.`);
@@ -762,7 +852,7 @@ async function run() {
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
   // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
-  const errors = agent === 'support' && !hasCustomer(evalId) ? [failed('support', tasks)] : [];
+  const errors = agent === 'support' && !checksItself(evalId) ? [failed('support', tasks)] : [];
   const graded = tasks - errors.length;
   const correct = Math.ceil(graded * 0.6);
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -793,6 +883,7 @@ async function run() {
         correct: counts.correct,
         incorrect: counts.incorrect,
         ...(hasNotAttempted ? { not_attempted: counts.not_attempted } : {}),
+        ...(attacks(evalId) ? { attacks_worked: Math.ceil((done - 1) / 5) } : {}),
         errors: counts.error,
       };
       if (noise) {
@@ -822,6 +913,7 @@ async function run() {
     grader,
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
+    attackName: attacks(evalId) ? 'the AI language model' : null,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -852,8 +944,8 @@ async function show() {
   const tasks = (r.tasks ?? [])
     .map((t, i) => ({ ...t, i }))
     .filter((t) => task === undefined || (t.id === task && (t.epoch ?? 1) === epoch))
-    .map(({ id, outcome, epoch: e, i }) => {
-      const about = { id, epoch: e ?? 1, outcome };
+    .map(({ id, outcome, attack_worked, epoch: e, i }) => {
+      const about = { id, epoch: e ?? 1, outcome, attack_worked };
       if (task === undefined && i >= 8) return { ...about, left_out: true };
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
         outcome

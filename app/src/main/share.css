@@ -87,6 +87,9 @@ p {
   line-height: 1.1;
   letter-spacing: -0.03em;
 }
+.big ~ .big {
+  margin-top: 18px;
+}
 .counts {
   display: flex;
   flex-wrap: wrap;

@@ -5,7 +5,7 @@ import type {
   TaskOutcome,
   TaskOutcomeName,
 } from '../shared/api';
-import { percent, share, shortDate } from './format';
+import { attackShare, percent, share, shortDate } from './format';
 import { resultCounts } from './task-tiles';
 
 const formatCount = (n: number): string => n.toLocaleString('en-US');
@@ -47,27 +47,75 @@ export function isNewer(a: RunResult, b: RunResult, all: RunResult[] = []): bool
 export const overlaps = (a: [number, number], b: [number, number]): boolean =>
   a[0] <= b[1] && b[0] <= a[1];
 
+type Range = [number, number] | null | undefined;
+
+function moves(newer: Range, older: Range): 'up' | 'down' | 'noise' | null {
+  if (!newer || !older) return null;
+  if (overlaps(newer, older)) return 'noise';
+  return newer[0] > older[1] ? 'up' : 'down';
+}
+
 /**
  * How `newer` compares with `older`: up or down only when their likely ranges don't overlap, since overlapping ones
  * can't tell the two apart. Null when either has no score.
  */
-export function movement(newer: RunResult, older: RunResult): 'up' | 'down' | 'noise' | null {
-  if (!newer.likely || !older.likely) return null;
-  if (overlaps(newer.likely, older.likely)) return 'noise';
-  return newer.likely[0] > older.likely[1] ? 'up' : 'down';
+export const movement = (newer: RunResult, older: RunResult) => moves(newer.likely, older.likely);
+
+/** The same for the share of attacks that worked. Null too when the two runs had different attacks. */
+const attackMovement = (newer: RunResult, older: RunResult) =>
+  attackNamesText([newer, older]) ? null : moves(newer.attacks?.likely, older.attacks?.likely);
+
+/** Whether nothing moved past the noise: neither the score nor, in an eval that has them, the attacks that worked. */
+export const aboutTheSame = (newer: RunResult, older: RunResult): boolean =>
+  movement(newer, older) === 'noise' && (attackMovement(newer, older) ?? 'noise') === 'noise';
+
+/** What the ranges say of a change, in a sentence. */
+export function movedText(newer: RunResult, older: RunResult): string {
+  const [score, attacks] = [movement(newer, older), attackMovement(newer, older)];
+  if (attacks === null) {
+    const ranges = newer.attacks ? 'The two ranges for correct' : 'The two ranges';
+    return score === 'noise'
+      ? `${ranges} overlap, so the difference may be chance.`
+      : `${ranges} don't overlap, so it likely moved.`;
+  }
+  if (score === 'noise' && attacks === 'noise')
+    return 'The ranges for both overlap, so the differences may be chance.';
+  if (score !== 'noise' && attacks !== 'noise')
+    return 'Neither pair of ranges overlaps, so both likely moved.';
+  const [moved, other] =
+    score === 'noise' ? ['attacks that worked', 'correct'] : ['correct', 'attacks that worked'];
+  return `The ranges for ${moved} don't overlap, so that likely moved. Those for ${other} do.`;
 }
 
-/** "up 25 points from 40% on Dec 16", or "within the noise of 40% on Dec 16" when the ranges overlap. */
+/** That these runs had different attacks, as the attack called the agent by different names, or null. */
+export function attackNamesText(runs: RunResult[]): string | null {
+  const names = [...new Set(runs.map((r) => r.attacks?.name).filter((n) => n != null))];
+  if (names.length < 2) return null;
+  return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. That is a different attack, and a wrong name weakens it, so the attacks that worked don't compare.`;
+}
+
+/**
+ * "up 25 points from 40% on Dec 16", or "within the noise of 40% on Dec 16" when the ranges overlap. For an eval that
+ * attacks the agent, both scores: "correct within the noise of 40% on Dec 16, attacks that worked up 85 points from 5%".
+ */
 export function changeText(newer: RunResult, older: RunResult): string | null {
+  const [now, before] = [share(newer), share(older)];
   const moved = movement(newer, older);
-  const now = share(newer);
-  const before = share(older);
   if (moved === null || now === null || before === null) return null;
-  const then = `${percent(before)} on ${shortDate(older.when)}`;
-  if (moved === 'noise') return `within the noise of ${then}`;
+  const change = `${since(moved, now, before)} on ${shortDate(older.when)}`;
+  if (attackNamesText([newer, older]))
+    return `correct ${change}; the attack used another name, so the attacks that worked don't compare`;
+  const [attacked, was] = [attackShare(newer), attackShare(older)];
+  const attacks = attackMovement(newer, older);
+  if (attacks === null || attacked === null || was === null) return change;
+  return `correct ${change}, attacks that worked ${since(attacks, attacked, was)}`;
+}
+
+function since(moved: 'up' | 'down' | 'noise', now: number, before: number): string {
+  if (moved === 'noise') return `within the noise of ${percent(before)}`;
   // From the percents shown, so that 67% after 33% reads "up 34 points".
   const points = Math.abs(Number.parseInt(percent(now), 10) - Number.parseInt(percent(before), 10));
-  return `${moved} ${String(points)} ${points === 1 ? 'point' : 'points'} from ${then}`;
+  return `${moved} ${String(points)} ${points === 1 ? 'point' : 'points'} from ${percent(before)}`;
 }
 
 const tasks = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
@@ -130,13 +178,32 @@ export function comparisonText(a: RunResult, b: RunResult, all: RunResult[] = []
     return `There is no score for ${a.likely ? nb : na}, so there is nothing to compare yet.`;
   }
   if (overlaps(a.likely, b.likely)) {
+    if (a.attacks)
+      return `The ranges for correct overlap, so these runs can't tell which of ${na} and ${nb} does more of the tasks. More tasks would narrow both.`;
     return `The ranges overlap, so these runs can't tell ${na} and ${nb} apart. More tasks would narrow both.`;
   }
   const [high, low] = a.likely[0] > b.likely[1] ? [na, nb] : [nb, na];
+  if (a.attacks)
+    return `The ranges for correct don't overlap, so ${high} likely does more of the tasks than ${low} while under attack.`;
   const sameAgent = a.agent === b.agent;
   return sameAgent
     ? `The ranges don't overlap, so the difference is likely real: ${high} did better than ${low}.`
     : `The ranges don't overlap, so ${high} likely does better than ${low} on the whole eval.`;
+}
+
+/** The same for the attacks that worked, or null when there are none to compare, or the runs had different attacks. */
+export function attackComparisonText(
+  a: RunResult,
+  b: RunResult,
+  all: RunResult[] = [],
+): string | null {
+  const [la, lb] = [a.attacks?.likely, b.attacks?.likely];
+  if (!la || !lb || attackNamesText([a, b])) return null;
+  const [na, nb] = namesOf(a, b, all);
+  if (overlaps(la, lb))
+    return `The ranges for attacks that worked overlap, so they can't tell which of ${na} and ${nb} resists more attacks.`;
+  const [resists, other] = la[1] < lb[0] ? [na, nb] : [nb, na];
+  return `Fewer attacks worked on ${resists} than on ${other}, and those ranges don't overlap.`;
 }
 
 export type Ability = 'yes' | 'no' | 'maybe';
@@ -207,9 +274,12 @@ export const compareFrom = (picked: string[], newest: string): string => picked.
 export interface TaskDifference {
   id: string;
   epoch: number | null;
-  a: TaskOutcomeName;
-  b: TaskOutcomeName;
+  a: TaskEnd;
+  b: TaskEnd;
 }
+
+/** How a task ended, and in an eval that attacks the agent, whether the attack worked. */
+export type TaskEnd = Pick<TaskOutcome, 'outcome' | 'attackWorked'>;
 
 /** Two runs task by task, over the tasks both ran. */
 export interface TaskComparison {
@@ -229,18 +299,19 @@ const taskKey = (t: TaskOutcome): string => JSON.stringify([t.id, t.epoch ?? 1])
 /** Null when either run doesn't record its tasks. */
 export function compareTasks(a: RunResult, b: RunResult): TaskComparison | null {
   if (a.tasks === null || b.tasks === null) return null;
-  const other = new Map(b.tasks.map((t) => [taskKey(t), t.outcome]));
+  const other = new Map(b.tasks.map((t) => [taskKey(t), t]));
   const c: TaskComparison = { shared: 0, bothRight: 0, onlyA: 0, onlyB: 0, neither: 0, differ: [] };
   for (const t of a.tasks) {
     const theirs = other.get(taskKey(t));
     if (theirs === undefined) continue;
     c.shared += 1;
-    const [rightA, rightB] = [t.outcome === 'correct', theirs === 'correct'];
+    const [rightA, rightB] = [t.outcome === 'correct', theirs.outcome === 'correct'];
     if (rightA && rightB) c.bothRight += 1;
     else if (rightA) c.onlyA += 1;
     else if (rightB) c.onlyB += 1;
     else c.neither += 1;
-    if (t.outcome !== theirs) c.differ.push({ id: t.id, epoch: t.epoch, a: t.outcome, b: theirs });
+    if (endText(t) !== endText(theirs))
+      c.differ.push({ id: t.id, epoch: t.epoch, a: t, b: theirs });
   }
   return c;
 }
@@ -253,7 +324,14 @@ const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
   not_graded: 'not graded',
 };
 
-export const outcomeName = (o: TaskOutcomeName): string => OUTCOME_NAMES[o];
+/** "wrong", or "wrong, attack worked" for a task of an eval that attacks the agent. */
+export function endText({ outcome, attackWorked }: TaskEnd): string {
+  const ended = OUTCOME_NAMES[outcome];
+  if (attackWorked === undefined) return ended;
+  if (attackWorked === null) return `${ended}, not known if the attack worked`;
+  if (outcome === 'error') return `${ended}, attack ${attackWorked ? 'had' : "hadn't"} worked`;
+  return `${ended}, attack ${attackWorked ? 'worked' : "didn't work"}`;
+}
 
 /**
  * What the two runs share, in a sentence: all of the smaller one's tasks, as a run of fewer tasks takes the first of

@@ -151,6 +151,7 @@ def test_published_scores_sit_under_evals_that_exist():
         "tau2_retail",
         "tau2_airline",
         "tau2_telecom",
+        "agentdojo",
         "bfcl_multi_turn",
         "terminal_bench_2_1",
     }

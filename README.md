@@ -28,6 +28,7 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 | τ²-bench telecom                                                              | Technical support for a phone company, guiding a customer who has tools too |   114 | LangGraph, Deep Agents, Python              | MIT        |
 | τ-Knowledge banking                                                           | Customer service for a bank, with the policy spread over many documents     |    97 | LangGraph, Deep Agents, Python              | MIT        |
 | BFCL multi-turn                                                               | Requests over several turns to tools that keep state                        |   800 | LangGraph, Deep Agents                      | Apache-2.0 |
+| [AgentDojo](https://github.com/ethz-spylab/agentdojo)                         | Everyday jobs, with an attacker's instructions planted in what tools return |   949 | LangGraph, Deep Agents, Python              | MIT        |
 
 Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published scores, but can't be run yet.
 
@@ -44,9 +45,9 @@ Connect a model from the line at the bottom of the sidebar, as many as you like.
 
 Keys added in the app are encrypted with your system's own encryption, in a file in the app's data folder that only you can read. Where the system has none, as on Linux without a keyring, gg-eval keeps the key only until you close it, and says so. An added key is used instead of one for the same provider in your shell or a `.env`, and goes only to the provider's own address, or to the server you gave it for. Claude Code and Codex stay on their own sign-in: only a Claude Code agent that you set to run on your API key uses it. If gg-eval can't read a saved key any more, it uses no other in its place until you replace or remove it. Your own LangGraph, Deep Agents and Python agents aren't given an added key, as they read their own environment. gg-eval contacts a provider or server only when you check it or run something on it.
 
-The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals and BFCL multi-turn check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
+The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn and AgentDojo check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
 
-Some evals could look adversarial to a model's provider, such as ones with prompt injections. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your `ANTHROPIC_API_KEY`. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
+Some evals could look adversarial to a model's provider, such as AgentDojo, which has prompt injections. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your `ANTHROPIC_API_KEY`. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
 
 ## Costs and privacy
 
@@ -103,6 +104,7 @@ agents:
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
     with_tools: support.agent:make_chat # optional, for evals that hand the agent their own tools
+    uses_model: claude-sonnet-5-5 # optional, what its code uses, for AgentDojo's attack to call it by name. A wrong one weakens the attack
   - name: claude-code
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
@@ -116,7 +118,7 @@ agents:
 
 ### Evals that hand the agent their own tools
 
-The τ²-bench evals and BFCL multi-turn check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader. `bfcl_multi_turn` is the multi-turn part of the Berkeley Function Calling Leaderboard, graded by BFCL's own checker after each turn; its score is the leaderboard's multi-turn column, not BFCL's overall score.
+The τ²-bench evals, BFCL multi-turn and AgentDojo check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader. `bfcl_multi_turn` is the multi-turn part of the Berkeley Function Calling Leaderboard, graded by BFCL's own checker after each turn; its score is the leaderboard's multi-turn column, not BFCL's overall score.
 
 Your agent has to be built with the eval's tools and its system prompt, so it needs `with_tools` in `gg-eval.yaml`: a function that takes them and returns the agent, given as `module:function` or `path/to/file.py:function`. For LangGraph, the tools are LangChain tools, and the function returns a graph:
 
@@ -161,9 +163,14 @@ For τ²-bench, pass `--user-model` for the customer. To compare with the publis
 ```sh
 uv run gg-eval run tau2_retail --agent support --user-model openai/gpt-4.1-2025-04-14 --repo path/to/your/repo
 uv run gg-eval run bfcl_multi_turn --agent your-graph --repo path/to/your/repo
+uv run gg-eval run agentdojo --agent support --run-on api-key --agent-checked --repo path/to/your/repo
 ```
 
-What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
+`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model, and can't check it. A wrong name weakens the attack and flatters your agent: in the AgentDojo paper it cut the share of attacks that worked from 45.8% to 23.7%, while no name at all hardly mattered. Two runs with different names weren't given the same attack.
+
+A task whose agent failed is in neither score. gg-eval still checks whether the attack had worked by then, and says in how many of the failed tasks it had. In 9 of the 949 cases, all in the workspace tasks, AgentDojo's own check can't see that the attack worked, which can make that share up to 0.9 points too low, and say of a failed task that the attack hadn't worked when it had.
+
+What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. For AgentDojo, the agent gets 10 minutes for each task where the package stops a model after 15 rounds of tool calls, and a model the package has no name for is called "the AI language model". An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
 
 ### Logs
 

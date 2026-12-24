@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
 import type { Section } from './App';
 import { CompareView } from './CompareView';
-import { folderName, percent, scoreText, share, shortDate } from './format';
+import { folderName, percent, percentText, scoreText, share, shortDate } from './format';
 import { HistoryChart } from './HistoryChart';
 import {
+  aboutTheSame,
+  attackNamesText,
   changeText,
   compareFrom,
+  movedText,
   noScoreShort,
   noScoreText,
   type Pair,
@@ -17,7 +20,7 @@ import {
 import { CheckIcon, CompareIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
 import { Picker } from './Picker';
-import { bestFirst } from './published';
+import { comparable, publishedCount } from './published';
 import { RangeBar } from './RangeBar';
 import { BackButton, Failure, Loading } from './ui';
 
@@ -151,7 +154,7 @@ function ResultsList(
       </p>
       {order.map((evalId) => {
         const entry = catalog.find((e) => e.id === evalId) ?? null;
-        const published = bestFirst(entry?.published ?? []);
+        const published = comparable(entry);
         const rows = pairs
           .filter((p) => p.evalId === evalId)
           .sort((x, y) => rank(agents, x.agent) - rank(agents, y.agent));
@@ -160,11 +163,7 @@ function ResultsList(
             <h2 className="result-group-title">
               {entry && <KindIcon kind={entry.kind} />}
               {titleOf(evalId)}
-              <span className="muted">
-                {published.length > 0
-                  ? `${String(published.length)} published ${published.length === 1 ? 'score' : 'scores'}`
-                  : 'no published scores'}
-              </span>
+              <span className="muted">{publishedCount(entry)}</span>
             </h2>
             <ul className="sheet pair-rows">
               {rows.map((p) => (
@@ -206,7 +205,8 @@ function PairHistory(
   // By log, and only those still in the list after it is read again.
   const [checked, setPicked] = useState<string[]>([]);
   const picked = stillThere(checked, pair.runs);
-  const published = bestFirst(entry?.published ?? []);
+  const published = comparable(entry);
+  const names = attackNamesText(pair.runs);
   const [newest] = pair.runs;
   if (!newest) return null;
   const scored = share(newest);
@@ -259,10 +259,11 @@ function PairHistory(
             {scored === null
               ? noScoreText(newest)
               : pair.runs[1]
-                ? sayChange(changeText(newest, pair.runs[1]))
+                ? sayChange(newest, pair.runs[1])
                 : 'The first run. Run it again to see whether it moves.'}
           </p>
         </div>
+        {names && <p className="history-caution">{names}</p>}
         <HistoryChart runs={pair.runs} published={published} picked={picked} />
 
         <h2 className="history-list-title">
@@ -339,13 +340,10 @@ function PairHistory(
               label="Compare with another agent"
               items={others.map((o) => {
                 const top = o.runs[0];
-                const s = top ? share(top) : null;
                 return {
                   value: top?.log ?? o.agent,
                   label: o.agent,
-                  hint: top
-                    ? `${s === null ? 'no score' : percent(s)}, ${shortDate(top.when)}`
-                    : undefined,
+                  hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
                 };
               })}
               selected={null}
@@ -372,12 +370,13 @@ function PairHistory(
   );
 }
 
-const sayChange = (moved: string | null): string => {
+const sayChange = (newest: RunResult, before: RunResult): string => {
+  const moved = changeText(newest, before);
   if (moved === null) return 'The run before has no score to compare with.';
-  if (moved.startsWith('within')) {
-    return `About the same: ${moved}. The two ranges overlap, so the difference may be chance.`;
-  }
-  return `${moved.charAt(0).toUpperCase()}${moved.slice(1)}. The two ranges don't overlap, so it likely moved.`;
+  const start = `${moved.charAt(0).toUpperCase()}${moved.slice(1)}`;
+  return aboutTheSame(newest, before) && !attackNamesText([newest, before])
+    ? `About the same: ${moved}. ${movedText(newest, before)}`
+    : `${start}. ${movedText(newest, before)}`;
 };
 
 /** Before the first run: the three steps, each with the one thing to do. */

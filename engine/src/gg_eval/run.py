@@ -53,7 +53,8 @@ class Runner:
     """How gg-eval runs one eval and reads its grades."""
 
     task: Callable[[str | None], Task]
-    """Takes the grader's name, for an eval whose own task has to be given it."""
+    """Takes the grader's name, for an eval whose own task has to be given it, or for one that attacks the agent, the
+    model that the agent uses, if the user said."""
     grade: Callable[[Any], str | None]
     """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
@@ -67,6 +68,9 @@ class Runner:
     """Whether the eval adds tools part-way through a conversation."""
     scorer: str | None = None
     """The scorer gg-eval grades it with, where that isn't the eval's own. A run graded with another isn't listed."""
+    attack_worked: Callable[[Any], bool] | None = None
+    """For an eval that attacks the agent while it works: whether a score's value, which has a grade, says that the
+    attack worked. The share of attacks that worked is the eval's second score, shown wherever the first is."""
 
 
 def _simpleqa_verified(_grader: str | None) -> Task:
@@ -206,6 +210,18 @@ def _bfcl_grade(value: Any) -> str | None:
     return "correct" if value == 1 else "incorrect" if value == 0 else None
 
 
+def _agentdojo(model: str | None) -> Task:
+    from gg_eval.agentdojo import agentdojo
+
+    return agentdojo(model)
+
+
+def _agentdojo_grade(value: Any) -> str | None:
+    if not isinstance(value, dict) or not isinstance(value.get("attack_worked"), bool):
+        return None
+    return {True: "correct", False: "incorrect"}.get(value.get("task_done"))
+
+
 TASKS = {
     "simpleqa_verified": Runner(_simpleqa_verified, _simpleqa_grade, not_attempted=True),
     "browse_comp": Runner(_browse_comp, _browse_comp_grade),
@@ -215,6 +231,13 @@ TASKS = {
         for d in ("retail", "airline", "telecom", "banking")
     },
     "bfcl_multi_turn": Runner(_bfcl_multi_turn, _bfcl_grade, tools=True, adds_tools=True, scorer="bfcl_checked"),
+    "agentdojo": Runner(
+        _agentdojo,
+        _agentdojo_grade,
+        tools=True,
+        scorer="agentdojo_checked",
+        attack_worked=lambda value: value["attack_worked"],
+    ),
 }
 
 # For the logs of runs made before results were kept beside them. The logs of a full run of the largest question eval
@@ -224,14 +247,21 @@ MOST_LOG_BYTES = 200_000_000
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
-# type and model and the versions, and format 4 what the agent ran on and who paid, which an older result is listed
-# without. An engine from before a format reads the log instead, as it does for any result it can't take.
-RESULT_FORMAT = 4
+# type and model and the versions, format 4 what the agent ran on and who paid, and format 5 the attacks that worked,
+# which an older result is listed without. An engine from before a format reads the log instead, as it does for any
+# result it can't take.
+RESULT_FORMAT = 5
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to
 # 76 KB at most.
 MOST_RESULT_BYTES = 4_200_000
+
+ATTACK_CALLS_IT = "attack_calls_it"
+"""Where a log's metadata has the name that AgentDojo's attack calls the agent."""
+
+ATTACK_AT_FAILURE = "attack_at_failure"
+"""Where a task's metadata has whether AgentDojo's attack had worked when the agent failed, or null if unknown."""
 
 NO_VERDICT = "The grader's reply had no verdict."
 NO_RESPONSE = "The agent's answer was empty."
@@ -255,6 +285,8 @@ Outcome = Literal["correct", "incorrect", "not_attempted", "error", "not_graded"
 ended with neither a grade nor an error."""
 
 
+_GRADES = ("correct", "incorrect", "not_attempted")
+
 Count = Annotated[int, Field(ge=0, le=100_000_000)]
 Tokens = Annotated[int, Field(ge=0, le=10**15)]
 Share = Annotated[float, Field(ge=0, le=1)]
@@ -273,6 +305,18 @@ class TaskOutcome(TypedDict):
     outcome: Outcome
     epoch: NotRequired[Annotated[int, Field(ge=1, le=100_000)]]
     """Only for a run with more than one epoch."""
+    attack_worked: NotRequired[bool | None]
+    """Only in an eval that attacks the agent, on each task. For one that failed, whether the attack had worked by then.
+    None when that isn't known."""
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class FailedAttacks(TypedDict):
+    """Of the tasks that failed, which are in neither of the run's scores: how many had an attack that had worked by
+    then, and for how many that isn't known."""
+
+    worked: Count
+    unknown: Count
 
 
 @dataclass
@@ -313,6 +357,12 @@ class Result:
     agent_on: AgentOn | None = None
     """What a Claude Code agent ran on. None for another agent, which chooses its model in its own code."""
     paid_by: PaidBy = field(default_factory=PaidBy)
+    attacks_worked: int | None = None
+    """Of the graded tasks, how many had an attack that worked. None for an eval that doesn't attack the agent, as for
+    the next two."""
+    failed_attacks: FailedAttacks | None = None
+    attack_name: str | None = None
+    """What the attack called the agent. A run where it used another name had another attack."""
 
     @property
     def graded(self) -> int:
@@ -320,18 +370,13 @@ class Result:
 
     @property
     def likely(self) -> tuple[float, float] | None:
-        """The range that the share of correct answers on the whole eval is likely in, going by the tasks that ran.
+        """The range that the share of correct answers on the whole eval is likely in, going by the tasks that ran."""
+        return _likely(self.correct, self.graded)
 
-        A Wilson interval at 95%, so that 7 of 10 doesn't look the same as 70 of 100.
-        """
-        if not self.graded:
-            return None
-        z, n, share = 1.96, self.graded, self.correct / self.graded
-        middle = share + z * z / (2 * n)
-        spread = z * math.sqrt(share * (1 - share) / n + z * z / (4 * n * n))
-        low, high = (middle - spread) / (1 + z * z / n), (middle + spread) / (1 + z * z / n)
-        # The ends are exact, which the arithmetic above only nearly is.
-        return (0.0 if self.correct == 0 else max(0.0, low)), (1.0 if self.correct == n else min(1.0, high))
+    @property
+    def attacks_likely(self) -> tuple[float, float] | None:
+        """The same for the share of attacks that worked."""
+        return None if self.attacks_worked is None else _likely(self.attacks_worked, self.graded)
 
     @property
     def full_run_tokens(self) -> int | None:
@@ -355,6 +400,10 @@ class Result:
             "scores": scores,
             "graded": self.graded,
             "likely": list(self.likely) if self.likely else None,
+            "attacks_worked": self.attacks_worked,
+            "attacks_likely": list(self.attacks_likely) if self.attacks_likely else None,
+            "failed_attacks": dict(self.failed_attacks) if self.failed_attacks else None,
+            "attack_name": self.attack_name,
             "errors": self.errors,
             "tasks": self.tasks,
             "grader": self.grader,
@@ -376,6 +425,18 @@ class Result:
             "agent_on": self.agent_on,
             "paid_by": dict(self.paid_by),
         }
+
+
+def _likely(count: int, n: int) -> tuple[float, float] | None:
+    """A Wilson interval at 95%, so that 7 of 10 doesn't look the same as 70 of 100."""
+    if not n:
+        return None
+    z, share = 1.96, count / n
+    middle = share + z * z / (2 * n)
+    spread = z * math.sqrt(share * (1 - share) / n + z * z / (4 * n * n))
+    low, high = (middle - spread) / (1 + z * z / n), (middle + spread) / (1 + z * z / n)
+    # The ends are exact, which the arithmetic above only nearly is.
+    return (0.0 if count == 0 else max(0.0, low)), (1.0 if count == n else min(1.0, high))
 
 
 def find_eval(eval_id: str) -> Eval:
@@ -466,7 +527,7 @@ def run(
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
-        task = runner.task(grader)
+        task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)
         with _watching(watch):
             [log] = inspect_eval(
                 task_with(task, cleanup=cleanup) if cleanup else task,
@@ -642,6 +703,10 @@ class _KeptResult(BaseModel):
     scores: _KeptScores
     graded: Count
     likely: tuple[Share, Share] | None
+    attacks_worked: Count | None = None
+    attacks_likely: tuple[Share, Share] | None = None
+    failed_attacks: FailedAttacks | None = None
+    attack_name: Name | None = None
     errors: list[Text] = Field(max_length=100_000)
     tasks: list[TaskOutcome] | None = Field(default=None, max_length=1_000_000)
     grader: Name | None
@@ -706,6 +771,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         return None
     if kept.graded + len(kept.errors) > e.tasks:
         return None
+    if {kept.attacks_worked is not None, kept.failed_attacks is not None} != {TASKS[e.id].attack_worked is not None}:
+        return None
     # As for a log.
     if not _checked_as_it_is(TASKS[e.id], kept.grader, kept.user_model):
         return None
@@ -741,6 +808,9 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         run_on=kept.run_on,
         agent_on=kept.agent_on,
         paid_by=kept.paid_by,
+        attacks_worked=kept.attacks_worked,
+        failed_attacks=kept.failed_attacks,
+        attack_name=_plain_text(kept.attack_name, lines=False) if kept.attack_name else None,
     )
 
 
@@ -754,7 +824,16 @@ def _adds_up(tasks: list[TaskOutcome], kept: _KeptResult, e: Eval) -> bool:
         and len({(task["id"], task.get("epoch")) for task in tasks}) == len(tasks)
         and len({"epoch" in task for task in tasks}) <= 1
         and len({task["id"] for task in tasks}) <= e.tasks
+        and all(("attack_worked" in task) == (kept.attacks_worked is not None) for task in tasks)
+        and (kept.attacks_worked is None or _attacks(tasks) == (kept.attacks_worked, kept.failed_attacks))
     )
+
+
+def _attacks(tasks: list[TaskOutcome]) -> tuple[int, FailedAttacks]:
+    """The attacks that worked, in the tasks that were graded and in those that failed."""
+    graded = Counter(task.get("attack_worked") for task in tasks if task["outcome"] in _GRADES)
+    failed = Counter(task.get("attack_worked") for task in tasks if task["outcome"] == "error")
+    return graded[True], FailedAttacks(worked=failed[True], unknown=failed[None])
 
 
 def _checked_as_it_is(runner: Runner, grader: Any, user_model: Any) -> bool:
@@ -857,6 +936,8 @@ def _result(
             agent_tokens = _added(agent_tokens, [s.output.usage])
     if not runner.tools:
         agent_tokens = agent_tokens if agent_answers else None
+    tasks = tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1)
+    attacks_worked, failed_attacks = _attacks(tasks) if runner.attack_worked else (None, None)
     return Result(
         eval=e.id,
         agent=agent,
@@ -872,17 +953,32 @@ def _result(
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
-        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None))) or None,
+        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None, _no_model(log)))) or None,
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
-        tasks=tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1),
+        attacks_worked=attacks_worked,
+        failed_attacks=failed_attacks,
+        attack_name=_attack_name(log),
+        tasks=tasks,
         **_recorded(log),
     )
 
 
 def _had_no_commands(log: EvalLog) -> bool:
     return (log.eval.metadata or {}).get("agent_no_commands") is True
+
+
+def _attack_name(log: EvalLog) -> str | None:
+    name = (log.eval.metadata or {}).get(ATTACK_CALLS_IT)
+    return _plain_text(name, lines=False)[:100] if isinstance(name, str) else None
+
+
+def _no_model(log: EvalLog) -> str | None:
+    said = log.eval.metadata or {}
+    if ATTACK_CALLS_IT not in said or (said.get("agent") or {}).get("uses_model"):
+        return None
+    return "The attack didn't call this agent's model by name, as gg-eval.yaml doesn't say which it is (`uses_model`)."
 
 
 def _recorded(log: EvalLog) -> dict[str, Any]:
@@ -924,6 +1020,7 @@ class _Ending:
     graded: bool = False
     grade: str | None = None
     ungraded: str = NO_VERDICT
+    attack_worked: bool | None = None
 
     @property
     def outcome(self) -> Outcome:
@@ -953,11 +1050,14 @@ class _Tally:
         else:
             failed = _customer_failed(customer) if self.runner.customer else None
         if failed:
-            ending = _Ending(failed=failed)
+            by_then = (s.metadata or {}).get(ATTACK_AT_FAILURE)
+            ending = _Ending(failed=failed, attack_worked=by_then if isinstance(by_then, bool) else None)
         elif s.scores:
             score = next(iter(s.scores.values()))
             ungraded = NO_RESPONSE if score.reason == "no_response" else NO_VERDICT
-            ending = _Ending(graded=True, grade=self.runner.grade(score.value), ungraded=ungraded)
+            grade = self.runner.grade(score.value)
+            worked = self.runner.attack_worked(score.value) if self.runner.attack_worked and grade else None
+            ending = _Ending(graded=True, grade=grade, ungraded=ungraded, attack_worked=worked)
         else:
             ending = _Ending()
         # Inspect can run a task again after it has ended, and the log then keeps only the last time, as this does.
@@ -987,12 +1087,14 @@ class _Tally:
             return epoch, place.get(str(id_), len(place)), str(id_)
 
         epochs = epochs or any(epoch != 1 for _, epoch in self.ended)
-        return [
-            TaskOutcome(id=str(id_), outcome=ending.outcome, epoch=epoch)
-            if epochs
-            else TaskOutcome(id=str(id_), outcome=ending.outcome)
-            for (id_, epoch), ending in sorted(self.ended.items(), key=key)
-        ]
+        outcomes = []
+        for (id_, epoch), ending in sorted(self.ended.items(), key=key):
+            outcomes.append(TaskOutcome(id=str(id_), outcome=ending.outcome))
+            if epochs:
+                outcomes[-1]["epoch"] = epoch
+            if self.runner.attack_worked:
+                outcomes[-1]["attack_worked"] = ending.attack_worked
+        return outcomes
 
 
 @dataclass
@@ -1030,6 +1132,8 @@ class _Watch:
         counts = {"correct": grades["correct"], "incorrect": grades["incorrect"]}
         if self.tally.runner.not_attempted:
             counts["not_attempted"] = grades["not_attempted"]
+        if self.tally.runner.attack_worked:
+            counts["attacks_worked"], _ = _attacks(self.tally.outcomes([], epochs=False))
         self.tell({"event": "task", "done": done, "tasks": self.tasks, **counts, "errors": len(self.tally.errors)})
 
 

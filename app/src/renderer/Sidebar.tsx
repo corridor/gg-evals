@@ -3,7 +3,7 @@ import type { Outcome, Status } from '../shared/api';
 import type { Section } from './App';
 import { ConnectDialog } from './ConnectModel';
 import { connectedText, readyNames } from './connect';
-import { folderName, percent, scoreText, share, shortDate } from './format';
+import { failedToo, folderName, percentText, scoreText, share, shortDate } from './format';
 import { noScoreText } from './history';
 import {
   AgentsIcon,
@@ -112,6 +112,7 @@ export function Sidebar(props: Props) {
                       {r.run && r.run.repo !== props.repo
                         ? ` in ${folderName(r.run.repo)}`
                         : `, ${shortDate(new Date(r.when).toISOString())}`}
+                      {r.result && failedToo(r.result) && `, ${failedToo(r.result) ?? ''}`}
                     </span>
                     <RecentRange run={r} />
                   </button>
@@ -177,7 +178,7 @@ function RecentScore({ run }: { run: RecentRun }) {
     </span>
   ) : (
     <span className="recent-score" title={run.result ? scoreText(run.result) : undefined}>
-      {percent(scored)}
+      {run.result && percentText(run.result, false)}
     </span>
   );
 }

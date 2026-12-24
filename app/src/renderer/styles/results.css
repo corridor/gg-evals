@@ -162,6 +162,12 @@
   font-size: clamp(56px, 10cqi, 84px);
 }
 
+.history-caution {
+  max-width: 680px;
+  margin: 0 28px 18px;
+  color: var(--ink-2);
+}
+
 .history-say {
   flex: 1 1 260px;
   max-width: 400px;
@@ -213,6 +219,7 @@
 
 .history-range,
 .history-dot,
+.history-attacks,
 .history-none {
   position: absolute;
   left: 50%;
@@ -252,6 +259,14 @@
   border: 2px solid var(--sheet);
   border-radius: 50%;
   background: var(--ink);
+}
+
+.history-attacks {
+  width: 9px;
+  height: 9px;
+  margin: 0 0 -5px -5px;
+  border: 2px solid var(--ink);
+  background: var(--sheet);
 }
 
 .history-none {

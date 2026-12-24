@@ -1,5 +1,5 @@
-"""An eval that could look adversarial never runs on a Claude or ChatGPT subscription. None in the catalog is one yet,
-so a made-up one stands in."""
+"""An eval that could look adversarial never runs on a Claude or ChatGPT subscription. AgentDojo, the one in the
+catalog, has no grader and no customer, so made-up ones stand in."""
 
 import json
 import os
@@ -291,7 +291,8 @@ def test_the_catalog_says_which_and_why(repo):
     assert listed["simpleqa_verified"]["could_look_adversarial"] == REASON
     assert listed["browse_comp"]["could_look_adversarial"] is None
     said = CliRunner().invoke(app, ["catalog"]).output.splitlines()
-    assert [line.split()[0] for line in said if "not on a subscription" in line] == ["simpleqa_verified", "tau2_retail"]
+    marked = [line.split()[0] for line in said if "not on a subscription" in line]
+    assert marked == ["simpleqa_verified", "tau2_retail", "agentdojo"]
 
 
 def test_nothing_in_the_real_catalog_is_marked_without_a_reason():
