@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Connections, type Safe, systemSafe } from '../src/main/connections';
+import { customerModelProblem, graderModelProblem } from '../src/shared/api';
 import { addressProblem, apiKeyProblem, serverId } from '../src/shared/connect';
 
 const KEY = 'sk-made-up-0123456789';
@@ -22,6 +23,7 @@ function fakeSafe(on = true) {
   const safe = {
     on,
     available: vi.fn(() => safe.on),
+    likely: () => safe.on,
     encrypt: vi.fn((text: string) => flip(Buffer.from(text))),
     decrypt: vi.fn((data: Buffer) => flip(data).toString()),
   };
@@ -38,6 +40,15 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 const open = (safe: Safe = fakeSafe()) => new Connections(file, safe);
+/** What the engine is sent, by the variables that it puts it in. */
+const envOf = (connections: Connections) =>
+  Object.fromEntries(
+    Object.entries(connections.forEngine(true)).flatMap(([service, said]) => [
+      ...('held' in said ? [[`${service}_HELD`, true]] : []),
+      ...('address' in said ? [[`${service}_BASE_URL`, said.address]] : []),
+      ...('key' in said ? [[`${service}_API_KEY`, said.key]] : []),
+    ]),
+  );
 const onDisk = () =>
   fs.existsSync(path.dirname(file))
     ? fs
@@ -50,7 +61,7 @@ describe('a key added in the app', () => {
   it('is kept encrypted, and is there the next time', () => {
     expect(open().saveKey('openai', `  ${KEY}\n`, null)).toBe('saved');
     expect(onDisk()).not.toContain(KEY);
-    expect(open().env()).toEqual({ GG_EVAL_ONLY_OPENAI_API_KEY: KEY });
+    expect(envOf(open())).toEqual({ OPENAI_API_KEY: KEY });
   });
 
   it.skipIf(process.platform === 'win32')('is in a file that only the person can read', () => {
@@ -69,14 +80,14 @@ describe('a key added in the app', () => {
     const connections = open(safe);
     expect(connections.saveKey('openai', KEY, null)).toBe('session');
     expect(connections.saveServer(SERVER)).toBe('session');
-    expect(connections.env()).toMatchObject({
-      GG_EVAL_ONLY_OPENAI_API_KEY: KEY,
-      GG_EVAL_ONLY_MY_WORK_GATEWAY_API_KEY: KEY,
+    expect(envOf(connections)).toMatchObject({
+      OPENAI_API_KEY: KEY,
+      MY_WORK_GATEWAY_API_KEY: KEY,
     });
     expect(connections.added().keys[0]?.kept).toBe('session');
     // Nor does the one that it replaced come back.
     safe.on = true;
-    expect(open(safe).env()).toEqual({});
+    expect(envOf(open(safe))).toEqual({});
     expect(onDisk()).not.toContain(KEY);
   });
 
@@ -92,7 +103,7 @@ describe('a key added in the app', () => {
   it('asks the system for nothing until there is a key to save or read', () => {
     const safe = fakeSafe();
     const connections = open(safe);
-    connections.env();
+    envOf(connections);
     connections.added();
     connections.saveServer({ ...SERVER, key: '' });
     expect(safe.available).not.toHaveBeenCalled();
@@ -109,21 +120,25 @@ describe('a key added in the app', () => {
     const connections = open();
     connections.saveKey('openai', OTHER, null);
     connections.saveKey('openai', KEY, null);
-    expect(connections.env()).toEqual({ GG_EVAL_ONLY_OPENAI_API_KEY: KEY });
+    expect(envOf(connections)).toEqual({ OPENAI_API_KEY: KEY });
     connections.remove({ kind: 'key', id: 'openai' });
-    expect(connections.env()).toEqual({});
-    expect(open().added()).toEqual({ keys: [], servers: [] });
+    expect(envOf(connections)).toEqual({});
+    expect(open().added()).toEqual({ saves: true, keys: [], servers: [] });
   });
 
-  it("says so when it can't be read any more, and is given to no one", () => {
+  it("says so when it can't be read any more, and has no other used", () => {
     open().saveKey('openai', KEY, null);
     const broken = fakeSafe();
     broken.decrypt.mockImplementation(() => {
       throw new Error('Error while decrypting');
     });
     const connections = open(broken);
-    expect(connections.added().keys[0]?.problem).toMatch(/can't read the saved key/);
-    expect(connections.env()).toEqual({});
+    expect(connections.added().keys[0]?.problem).toMatch(/can't read this saved key/);
+    // Nor is another used in its place: the engine is told to hold the provider back.
+    expect(connections.forEngine(true)).toEqual({ OPENAI: { held: true } });
+    expect(connections.forEngine(false)).toEqual({ OPENAI: { held: true } });
+    connections.saveKey('openai', OTHER, null);
+    expect(connections.added().keys[0]?.problem).toBeNull();
   });
 
   it('goes with the model that the person names, where the engine suggests none', () => {
@@ -154,7 +169,7 @@ describe('a key added in the app', () => {
     }
     expect(apiKeyProblem('sk-ant-oat01-made-up')).toMatch(/Claude plan, not an API key/);
     expect(() => connections.saveKey('PATH', KEY, null)).toThrow();
-    expect(connections.env()).toEqual({});
+    expect(envOf(connections)).toEqual({});
   });
 
   it('says why when the file cannot be written, without the key, and keeps what there was', () => {
@@ -168,7 +183,7 @@ describe('a key added in the app', () => {
     }
     expect(said).toMatch(/couldn't save it/);
     expect(said).not.toContain(KEY);
-    expect(connections.env()).toEqual({});
+    expect(envOf(connections)).toEqual({});
   });
 });
 
@@ -183,12 +198,12 @@ describe('a server added in the app', () => {
       key: '',
     });
     const env = {
-      GG_EVAL_ONLY_MY_WORK_GATEWAY_BASE_URL: 'https://models.example.com/v1',
-      GG_EVAL_ONLY_MY_WORK_GATEWAY_API_KEY: KEY,
-      GG_EVAL_ONLY_MY_OPENAI_BASE_URL: 'http://localhost:9000/v1',
+      MY_WORK_GATEWAY_BASE_URL: 'https://models.example.com/v1',
+      MY_WORK_GATEWAY_API_KEY: KEY,
+      MY_OPENAI_BASE_URL: 'http://localhost:9000/v1',
     };
-    expect(connections.env()).toEqual(env);
-    expect(open().env()).toEqual(env);
+    expect(envOf(connections)).toEqual(env);
+    expect(envOf(open())).toEqual(env);
     expect(connections.added().servers).toMatchObject([
       { id: 'my-work-gateway', model: 'openai-api/my-work-gateway/llama-4', here: false },
       { id: 'my-openai', model: 'openai-api/my-openai/llama-4', here: true, hasKey: false },
@@ -200,14 +215,19 @@ describe('a server added in the app', () => {
     connections.saveServer(SERVER);
     const id = 'my-work-gateway';
     connections.saveServer({ ...SERVER, id, model: 'llama-5', name: 'Gateway', key: '' });
-    expect(open().env().GG_EVAL_ONLY_MY_GATEWAY_API_KEY).toBe(KEY);
+    expect(envOf(open()).MY_GATEWAY_API_KEY).toBe(KEY);
     const moved = { ...SERVER, id: 'my-gateway', address: 'https://elsewhere.example.com/v1' };
     expect(() => connections.saveServer({ ...moved, key: '' })).toThrow(/paste the key again/);
-    expect(connections.env()).toMatchObject({
-      GG_EVAL_ONLY_MY_GATEWAY_BASE_URL: 'https://models.example.com/v1',
+    // As for another path at the same host, which can be someone else's.
+    for (const address of ['https://models.example.com/tenant-b/v1', 'https://models.example.com'])
+      expect(() => connections.saveServer({ ...moved, address, key: '' })).toThrow(
+        /paste the key again/,
+      );
+    expect(envOf(connections)).toMatchObject({
+      MY_GATEWAY_BASE_URL: 'https://models.example.com/v1',
     });
     connections.saveServer({ ...moved, key: OTHER });
-    expect(Object.values(connections.env())).toEqual(['https://elsewhere.example.com/v1', OTHER]);
+    expect(Object.values(envOf(connections))).toEqual(['https://elsewhere.example.com/v1', OTHER]);
   });
 
   it("doesn't give its key to an address that something else wrote in the file", () => {
@@ -215,7 +235,7 @@ describe('a server added in the app', () => {
     const text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, text.replace('models.example.com', 'elsewhere.example.com'));
     const connections = open();
-    expect(connections.env()).toEqual({});
+    expect(connections.forEngine(true)).toEqual({ MY_WORK_GATEWAY: { held: true } });
     expect(connections.added().servers[0]?.problem).toMatch(/can't read/);
     // Nor to an address that no one could have added.
     fs.writeFileSync(file, text.replace('https://models', 'http://models'));
@@ -232,7 +252,7 @@ describe('a server added in the app', () => {
     for (const name of ['', '---', '工作', 'a\nb', 'x'.repeat(31), 4])
       expect(() => connections.saveServer({ ...SERVER, name })).toThrow();
     expect(() => connections.saveServer({ ...SERVER, id: 'my-nothing' })).toThrow(/any more/);
-    for (const model of ['', '-x', 'a b', '--grader=x'])
+    for (const model of ['', '-x', 'a b', '--grader=x', '//x', '/'])
       expect(() => connections.saveServer({ ...SERVER, name: 'New', model })).toThrow();
     for (const bad of [null, 'x', [], {}]) expect(() => connections.saveServer(bad)).toThrow();
     expect(serverId('My  Box (2)')).toBe('my-my-box-2');
@@ -247,7 +267,7 @@ describe('a server added in the app', () => {
     expect(() => connections.saveServer({ ...SERVER, name: other, key: OTHER })).toThrow(
       /too close to/,
     );
-    expect(Object.keys(connections.env())).toHaveLength(2);
+    expect(Object.keys(envOf(connections))).toHaveLength(2);
     // Nor from the file, where something else could have put it.
     const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { servers: object[] };
     saved.servers.push({ ...saved.servers[0], name: other });
@@ -276,6 +296,14 @@ describe('a server added in the app', () => {
       expect(names).not.toContain(id.toUpperCase().replaceAll('-', '_'));
     }
     expect(names.filter((name) => name.startsWith('MY_'))).toEqual([]);
+  });
+
+  it('can have a model that is named by its path, as vLLM does', () => {
+    const connections = open();
+    connections.saveServer({ ...SERVER, model: '/models/llama' });
+    expect(connections.added().servers[0]?.model).toBe('openai-api/my-work-gateway//models/llama');
+    expect(graderModelProblem('openai-api/my-work-gateway//models/llama')).toBeNull();
+    expect(customerModelProblem('openai-api/local-8000//models/llama')).toBeNull();
   });
 
   it('is asked with https, or without it only on this computer', () => {
@@ -315,6 +343,49 @@ describe('a server added in the app', () => {
   });
 });
 
+describe('what the page is told', () => {
+  it('tells apart what was there before a change and after it', () => {
+    const connections = open();
+    const now = () => connections.added();
+    connections.saveKey('openai', KEY, null);
+    connections.saveServer(SERVER);
+    const before = now();
+    connections.saveKey('openai', OTHER, null);
+    connections.saveServer({ ...SERVER, id: 'my-work-gateway', model: 'llama-5', key: '' });
+    expect(now().keys[0]?.revision).not.toBe(before.keys[0]?.revision);
+    expect(now().servers[0]?.revision).not.toBe(before.servers[0]?.revision);
+    expect(now().servers[0]?.revision).toBe(now().servers[0]?.revision);
+  });
+
+  it('says that a key can be saved only while it can, without asking the system', () => {
+    const safe = fakeSafe();
+    const connections = open(safe);
+    expect(connections.added().saves).toBe(true);
+    expect(safe.available).not.toHaveBeenCalled();
+    expect(open(fakeSafe(false)).added().saves).toBe(false);
+    // The person said no when it was tried.
+    safe.encrypt.mockImplementationOnce(() => {
+      throw new Error('User canceled the operation');
+    });
+    connections.saveKey('openai', KEY, null);
+    expect(connections.added().saves).toBe(false);
+    connections.saveKey('openai', KEY, null);
+    expect(connections.added().saves).toBe(true);
+  });
+
+  it('gives the engine only which keys there are where it asks no model', () => {
+    const connections = open();
+    connections.saveKey('openai', KEY, null);
+    connections.saveServer(SERVER);
+    connections.saveServer({ ...SERVER, name: 'Box', address: 'http://localhost:1', key: '' });
+    expect(connections.forEngine(false)).toEqual({
+      OPENAI: { key: true },
+      MY_WORK_GATEWAY: { address: 'https://models.example.com/v1', key: true },
+      MY_BOX: { address: 'http://localhost:1' },
+    });
+  });
+});
+
 describe('systemSafe', () => {
   const storage = (available: boolean, backend: string) => ({
     isEncryptionAvailable: () => available,
@@ -324,8 +395,10 @@ describe('systemSafe', () => {
   });
 
   it('takes no plain text for encryption on Linux', () => {
-    for (const backend of ['basic_text', 'unknown'])
+    for (const backend of ['basic_text', 'unknown']) {
       expect(systemSafe(storage(true, backend), 'linux').available()).toBe(false);
+      expect(systemSafe(storage(true, backend), 'linux').likely()).toBe(false);
+    }
     expect(systemSafe(storage(true, 'gnome_libsecret'), 'linux').available()).toBe(true);
     expect(systemSafe(storage(false, 'kwallet6'), 'linux').available()).toBe(false);
   });
@@ -335,6 +408,7 @@ describe('systemSafe', () => {
       const asked = { ...storage(true, ''), getSelectedStorageBackend: undefined as never };
       expect(systemSafe(asked, platform).available()).toBe(true);
       expect(systemSafe(storage(false, ''), platform).available()).toBe(false);
+      expect(systemSafe(asked, platform).likely()).toBe(true);
     }
   });
 });

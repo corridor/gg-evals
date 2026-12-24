@@ -70,9 +70,12 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
   // As in programs that offer a subscription as a server of models. The engine knows if Inspect loads one itself.
   if (
     (isLocalName(name) || provider.startsWith('openai-api')) &&
-    rest.some((part) => PLAN_MODEL.test(part))
+    rest.some((part, i) =>
+      // Without the `my-` that comes before the name that the person gave a server.
+      PLAN_MODEL.test(i === 0 && !isLocalName(name) ? part.replace(/^my-/, '') : part),
+    )
   )
-    return "It has a Claude or ChatGPT model's name, so it can be a subscription that a server passes on.";
+    return 'It has the name of Claude or ChatGPT, so it can be a subscription that a server passes on.';
   const elsewhere =
     !here || /^ollama\/.*[:-]cloud$/.test(name) || Boolean(serverOf(name, status)?.problem);
   return on === 'local' && elsewhere ? "It doesn't run on this computer." : null;
@@ -153,6 +156,8 @@ function named(name: string, status: Status | null): ModelRow {
   if (deeper !== undefined && CLOUDS.includes(service))
     return { ...row, pays: `your account with ${service}` };
   if (RUNS_HERE.includes(prefix)) return { ...row, pays: 'this computer or a server of your own' };
+  const broken = status.added?.keys.find((k) => k.provider === prefix)?.problem;
+  if (broken) return { ...row, problem: broken };
   const provider = status.keys.find((k) => k.provider === prefix);
   if (provider === undefined) {
     const paid = prefix.startsWith('openai-api') ? service : prefix;

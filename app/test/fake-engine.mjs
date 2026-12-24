@@ -22,9 +22,9 @@
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
-// FAKE_KEYS_FILE: a file to add a line to, with the names of the GG_EVAL_ONLY_ variables that each command got, as JSON
-// GG_EVAL_ONLY_*: what the app gives for its own models, as the real engine takes it. No value is ever printed
-// FAKE_CHECK=fail: what is checked with `check` can't be used
+// FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
+// --keys-on-stdin: what the app sends for its own models, as the real engine takes it. No key is ever printed
+// FAKE_CHECK=fail: what is checked with `check-model` can't be used
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial, which no real one does yet
@@ -41,12 +41,31 @@ const mode = env.FAKE_ENGINE_MODE ?? 'ok';
 if (env.FAKE_ENGINE_ARGV) fs.writeFileSync(env.FAKE_ENGINE_ARGV, JSON.stringify(args));
 if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, `${JSON.stringify(args)}\n`);
 
-/** Whether the app gave a key or an address of this name for gg-eval's own models. */
-const given = (name) => Boolean(env[`GG_EVAL_ONLY_${name}`]);
-if (env.FAKE_KEYS_FILE) {
-  const names = Object.keys(env).filter((name) => name.startsWith('GG_EVAL_ONLY_'));
-  fs.appendFileSync(env.FAKE_KEYS_FILE, `${JSON.stringify([args[0], ...names.sort()])}\n`);
+/** The first line of stdin, and nothing after it. */
+function firstLine() {
+  const byte = Buffer.alloc(1);
+  let line = '';
+  while (!line.endsWith('\n')) {
+    try {
+      if (fs.readSync(0, byte, 0, 1, null) === 0) break;
+      line += byte.toString('latin1');
+    } catch (err) {
+      if (err.code !== 'EAGAIN') throw err;
+    }
+  }
+  return line;
 }
+const sent = args[0] === '--keys-on-stdin' ? JSON.parse(firstLine()) : null;
+if (sent) args.shift();
+if (env.FAKE_KEYS_FILE)
+  fs.appendFileSync(env.FAKE_KEYS_FILE, `${JSON.stringify([args[0], sent])}\n`);
+/** Whether the app gave a key or an address of this name for gg-eval's own models. */
+const given = (name) => {
+  const [, service, what] = /^(.*)_(API_KEY|BASE_URL)$/.exec(name);
+  return Boolean(sent?.[service]?.[what === 'API_KEY' ? 'key' : 'address']);
+};
+/** Whether the app has a key for it that it can't read. */
+const held = (name) => sent?.[name.replace(/_API_KEY$/, '')]?.held === true;
 
 const dashdash = args.indexOf('--');
 const options = dashdash === -1 ? args : args.slice(0, dashdash);
@@ -967,7 +986,7 @@ function keys() {
   const token = env.FAKE_ANTHROPIC_TOKEN === '1' && !given('ANTHROPIC_API_KEY');
   const key = (provider, title, variable, where, models, payer = 'api_key') => {
     const own = given(variable);
-    const set = own || where !== null;
+    const set = own || (where !== null && !held(variable));
     return {
       provider,
       title,
@@ -976,7 +995,7 @@ function keys() {
       payer: set ? payer : null,
       problem: set ? null : `${variable} isn't set.`,
       models: models.map((m) => `${provider}/${m}`),
-      source: own ? 'gg-eval' : where,
+      source: own ? 'gg-eval' : set ? where : null,
       instead_of: own ? where : null,
     };
   };
@@ -1023,11 +1042,11 @@ async function answer() {
         keys: keys(),
         local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
       });
-    case 'check': {
+    case 'check-model': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       const bad = env.FAKE_CHECK === 'fail';
-      const [, , model] = positional[0].split('/');
-      if (model === undefined)
+      const model = positional[0].split('/').slice(2).join('/');
+      if (model === '')
         return print({
           ok: !bad,
           said: `${keys().find((k) => k.provider === positional[0])?.title} ${bad ? "didn't take" : 'takes'} the key.`,

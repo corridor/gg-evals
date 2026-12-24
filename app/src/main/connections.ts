@@ -14,7 +14,7 @@ import {
   serverId,
   serverNameProblem,
   serversMix,
-  serverVariable,
+  serviceVariable,
   type Target,
 } from '../shared/connect';
 import { InvalidArgument } from './args';
@@ -22,6 +22,8 @@ import { InvalidArgument } from './args';
 /** The system's own encryption, or none that is worth the name. */
 export interface Safe {
   available: () => boolean;
+  /** The same as far as can be told without asking the system, which may ask the person first. */
+  likely: () => boolean;
   encrypt: (text: string) => Buffer;
   decrypt: (data: Buffer) => string;
 }
@@ -34,23 +36,20 @@ export function systemSafe(
   >,
   platform: NodeJS.Platform,
 ): Safe {
+  // Without a keyring, Linux has a password that is the same for everyone, which is as good as plain text.
+  const likely = () =>
+    platform !== 'linux' ||
+    !['basic_text', 'unknown'].includes(storage.getSelectedStorageBackend());
   return {
-    available: () => {
-      if (!storage.isEncryptionAvailable()) return false;
-      // Without a keyring, Linux has a password that is the same for everyone, which is as good as plain text.
-      return (
-        platform !== 'linux' ||
-        !['basic_text', 'unknown'].includes(storage.getSelectedStorageBackend())
-      );
-    },
+    available: () => storage.isEncryptionAvailable() && likely(),
+    likely,
     encrypt: (text) => storage.encryptString(text),
     decrypt: (data) => storage.decryptString(data),
   };
 }
 
-/** The engine's prefix for what is for its own models and not for the person's agent: see own_keys.py. */
-const ONLY = 'GG_EVAL_ONLY_';
-const UNREADABLE = "gg-eval can't read the saved key on this computer any more. Add it again.";
+const UNREADABLE =
+  "gg-eval can't read this saved key any more, and uses no other in its place, such as one from your shell. Replace or remove it.";
 const MAX_SERVERS = 50;
 
 interface Entry {
@@ -61,7 +60,11 @@ interface Entry {
   secret: string | null;
   /** The key, once it is known. Undefined until the file's is read, and null when it can't be. */
   key: string | null | undefined;
+  revision: number;
 }
+
+/** What the engine is told of a service, by how its variables start: see sent_on_stdin in own_keys.py. */
+export type Sent = { key?: string | true; address?: string } | { held: true };
 
 interface KeyEntry extends Entry {
   provider: string;
@@ -84,6 +87,9 @@ interface ServerEntry extends Entry {
 export class Connections {
   private keys: KeyEntry[] = [];
   private servers: ServerEntry[] = [];
+  private revisions = 0;
+  /** Whether the system couldn't save a key when it was asked to. */
+  private refused = false;
 
   constructor(
     private readonly file: string,
@@ -95,10 +101,12 @@ export class Connections {
   /** What there is, without a key or any part of one. */
   added(): Added {
     return {
+      saves: !this.refused && this.safe.likely(),
       keys: this.keys.map((k) => ({
         provider: k.provider,
         model: k.model === null ? null : `${k.provider}/${k.model}`,
         kept: k.kept,
+        revision: k.revision,
         problem: this.keyOf(k) === null ? UNREADABLE : null,
       })),
       servers: this.servers.map((s) => ({
@@ -109,26 +117,29 @@ export class Connections {
         hasKey: s.hasKey,
         here: isHere(s.address),
         kept: s.kept,
+        revision: s.revision,
         problem: s.hasKey && this.keyOf(s) === null ? UNREADABLE : null,
       })),
     };
   }
 
-  /** What the engine is given. Only its environment ever has a key. */
-  env(): Record<string, string> {
-    const env: Record<string, string> = {};
+  /**
+   * What the engine is sent, with the keys or only whether there is one. A key that can't be read is held: another for
+   * the same service, such as one from the shell, would have someone else pay without the person knowing.
+   */
+  forEngine(keys: boolean): Record<string, Sent> {
+    const sent: Record<string, Sent> = {};
+    const add = (service: string, entry: Entry, about: { address?: string }, hasKey = true) => {
+      const key = hasKey ? this.keyOf(entry) : undefined;
+      if (key === null) sent[service] = { held: true };
+      else sent[service] = key === undefined ? about : { ...about, key: keys ? key : true };
+    };
     for (const k of this.keys) {
       const service = keyService(k.provider);
-      const key = this.keyOf(k);
-      if (service && key !== null) env[ONLY + service.variable] = key;
+      if (service) add(service.variable.replace(/_API_KEY$/, ''), k, {});
     }
-    for (const s of this.servers) {
-      const key = s.hasKey ? this.keyOf(s) : '';
-      if (key === null) continue;
-      env[ONLY + serverVariable(s.id, 'BASE_URL')] = s.address;
-      if (key !== '') env[ONLY + serverVariable(s.id, 'API_KEY')] = key;
-    }
-    return env;
+    for (const s of this.servers) add(serviceVariable(s.id), s, { address: s.address }, s.hasKey);
+    return sent;
   }
 
   saveKey(provider: unknown, key: unknown, model: unknown): Kept {
@@ -165,14 +176,17 @@ export class Connections {
       throw new InvalidArgument('That is as many servers as gg-eval keeps. Remove one first.');
     let key = typed;
     if (key === null && before?.hasKey) {
-      // A key is for the server that it was given for.
-      if (new URL(before.address).origin !== new URL(address).origin)
-        throw new InvalidArgument('The address is another server’s, so paste the key again.');
+      // A key is for the address that it was given for. Another path can be someone else's, as at a shared gateway.
+      if (before.address !== address)
+        throw new InvalidArgument('The address changed, so paste the key again.');
       key = this.keyOf(before);
       if (key === null) throw new InvalidArgument(UNREADABLE);
     }
     const boundTo = `${id} ${address}`;
-    const none = { boundTo, kept: 'saved' as const, secret: null, key: undefined };
+    const none = {
+      ...{ boundTo, kept: 'saved' as const, secret: null, key: undefined },
+      revision: ++this.revisions,
+    };
     const entry: ServerEntry = {
       id,
       name,
@@ -218,15 +232,18 @@ export class Connections {
   }
 
   private keep(boundTo: string, key: string): Entry {
+    const revision = ++this.revisions;
     try {
       if (this.safe.available()) {
         const secret = this.safe.encrypt(JSON.stringify([boundTo, key])).toString('base64');
-        return { boundTo, kept: 'saved', secret, key };
+        this.refused = false;
+        return { boundTo, kept: 'saved', secret, key, revision };
       }
     } catch {
       // The person may have said no to the Keychain.
     }
-    return { boundTo, kept: 'session', secret: null, key };
+    this.refused = true;
+    return { boundTo, kept: 'session', secret: null, key, revision };
   }
 
   private keyOf(entry: Entry): string | null {
@@ -305,6 +322,7 @@ export class Connections {
         kept: 'saved',
         secret,
         key: undefined,
+        revision: 0,
       });
     }
     for (const { name, address, model, secret } of list(said.servers).slice(0, MAX_SERVERS)) {
@@ -323,6 +341,7 @@ export class Connections {
         kept: 'saved',
         secret: has ? secret : null,
         key: undefined,
+        revision: 0,
       });
     }
   }

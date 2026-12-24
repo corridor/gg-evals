@@ -111,7 +111,7 @@ function keyProvider(v: unknown, at: string): KeyProvider {
 const cameFrom = (v: unknown): 'shell' | 'dotenv' | null =>
   v === 'dotenv' ? 'dotenv' : v === 'environment' || v === 'gg-eval' ? 'shell' : null;
 
-export function parseCheck(doc: unknown): Checked {
+export function parseCheckModel(doc: unknown): Checked {
   const o = object(doc, 'check');
   return { ok: o.ok === true, said: text(o.said, 'said') };
 }

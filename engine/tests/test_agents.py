@@ -3,8 +3,10 @@ import sys
 import time
 from pathlib import Path
 
+import anyio
 import psutil
 import pytest
+from inspect_ai.util._concurrency import init_concurrency
 from pydantic import ValidationError
 
 from gg_eval import agents
@@ -48,6 +50,64 @@ def answer(q):
         ask(tmp_path, "bot:answer")
     assert time.monotonic() - began < 30
     assert not psutil.pid_exists(int((tmp_path / "pid").read_text()))
+
+
+def test_no_more_run_at_once_than_inspect_lets_programs(tmp_path, monkeypatch):
+    code = """import pathlib, time, uuid
+def answer(q):
+    began = time.time()
+    time.sleep(0.5)
+    pathlib.Path(uuid.uuid4().hex).with_suffix(".ran").write_text(f"{began} {time.time()}")
+    return q
+"""
+    write(tmp_path, {"bot.py": code})
+    monkeypatch.setattr(agents.inspects, "default_max_subprocesses", lambda: 2)
+    # As each eval does, since a limit stays as it was first set.
+    init_concurrency()
+    ask_ = PythonAgent(name="a", type="python", entry="bot:answer", python=sys.executable).connect(tmp_path)
+
+    async def many() -> None:
+        await asyncio.gather(*(ask_("q") for _ in range(6)))
+
+    asyncio.run(many())
+    ran = [tuple(map(float, file.read_text().split())) for file in tmp_path.glob("*.ran")]
+    at_once = [sum(began <= when < ended for began, ended in ran) for when, _ in ran]
+    assert len(ran) == 6 and max(at_once) == 2
+
+
+def test_an_exit_that_is_missed_isnt_waited_for_without_end(tmp_path, monkeypatch):
+    """asyncio can miss one, and then says that the program still runs."""
+    write(tmp_path, {"bot.py": "import time\ndef answer(q):\n    time.sleep(60)\n"})
+    open_process = anyio.open_process
+
+    class Lost:
+        def __init__(self, process):
+            self.process = process
+
+        def __getattr__(self, name):
+            return getattr(self.process, name)
+
+        @property
+        def returncode(self):
+            return None
+
+        async def wait(self):
+            await anyio.sleep_forever()
+
+        async def aclose(self):
+            with anyio.CancelScope(shield=True):
+                await anyio.sleep(30)
+
+    async def lost(*args, **kwargs):
+        return Lost(await open_process(*args, **kwargs))
+
+    monkeypatch.setattr(anyio, "open_process", lost)
+    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 1)
+    monkeypatch.setattr(agents.inspects, "LOST_SUBPROCESS_WAIT_TIMEOUT", 1)
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):
+        ask(tmp_path, "bot:answer")
+    assert time.monotonic() - began < 15
 
 
 def test_more_than_a_pipe_holds_goes_both_ways(tmp_path):

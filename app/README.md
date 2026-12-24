@@ -2,7 +2,7 @@
 
 An Electron window over the command line in `../engine`. It runs `gg-eval` commands with `--json` and shows what they return. It doesn't talk to a model or to the network itself: the engine does, also when you check a key.
 
-Keys and servers added in the app are in `connections.json` in its data folder, with the keys encrypted by Electron's `safeStorage`. The engine gets them as `GG_EVAL_ONLY_...` variables, and only for the commands that use a model. The window sends a key once and is only told whether one is set.
+Keys and servers added in the app are in `connections.json` in its data folder, with the keys encrypted by Electron's `safeStorage`. For a command that asks a model, the engine gets them as the first line of its stdin (`--keys-on-stdin`), and never in its environment or arguments, which the person's other programs can read. `status` is only told which there are. The window sends a key once and is only told whether one is set.
 
 ## Run it in development
 

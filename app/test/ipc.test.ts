@@ -79,6 +79,7 @@ beforeAll(() => {
     } as unknown as RepoStore,
     connections: new Connections(path.join(os.tmpdir(), 'gg-eval-none', 'connections.json'), {
       available: () => false,
+      likely: () => false,
       encrypt: (text) => Buffer.from(text),
       decrypt: (data) => data.toString(),
     }),

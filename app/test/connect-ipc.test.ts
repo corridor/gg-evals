@@ -25,13 +25,14 @@ vi.mock('electron', () => ({
 
 const { registerIpc, killAll } = await import('../src/main/ipc');
 const { Connections } = await import('../src/main/connections');
-const { usesKeys } = await import('../src/main/connect-ipc');
+const { withKeys } = await import('../src/main/connect-ipc');
 
 const KEY = 'sk-made-up-0123456789';
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
 let repo: string;
 let trusted: boolean;
+let readable: boolean;
 let env: Record<string, string>;
 
 beforeEach(() => {
@@ -44,23 +45,37 @@ beforeEach(() => {
     FAKE_ENGINE_LOG: path.join(dir, 'argv'),
     FAKE_KEYS_FILE: path.join(dir, 'names'),
   };
+  readable = true;
+  connect();
+});
+
+/** The app as it opens, with what the file has. */
+function connect() {
   const connections = new Connections(path.join(dir, 'connections.json'), {
     available: () => true,
+    likely: () => true,
     encrypt: (t) => Buffer.from(Buffer.from(t).map((x) => x ^ 0x5a)),
-    decrypt: (b) => Buffer.from(b.map((x) => x ^ 0x5a)).toString(),
+    decrypt: (b) => {
+      if (!readable) throw new Error('Error while decrypting');
+      return Buffer.from(b.map((x) => x ^ 0x5a)).toString();
+    },
   });
   registerIpc({
-    engine: (command) => ({
-      file: process.execPath,
-      args: [fake],
-      env: { ...process.env, ...env, ...(usesKeys(command) ? connections.env() : {}) },
-      viaUv: false,
-    }),
+    engine: (command) => {
+      const made = withKeys(
+        { file: process.execPath, args: [fake], env: { ...process.env, ...env }, viaUv: false },
+        command,
+        connections,
+      );
+      // What any other program of the person's can read.
+      expect(JSON.stringify([made.args, made.env])).not.toMatch(/sk-made-up|GG_EVAL_ONLY/);
+      return made;
+    },
     repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
     connections,
     trusted: () => trusted,
   });
-});
+}
 afterEach(() => {
   killAll();
   fs.rmSync(dir, { recursive: true, force: true });
@@ -71,6 +86,9 @@ const invoke = async (channel: string, ...args: unknown[]) => {
   expect(JSON.stringify(outcome)).not.toContain(KEY);
   return outcome as Outcome<unknown>;
 };
+type Sent = Record<string, { key?: unknown; address?: string; held?: true }> | null;
+const sentTo = (): Record<string, Sent> =>
+  Object.fromEntries((lines('names') as unknown as [string, Sent][]).map(([c, sent]) => [c, sent]));
 const lines = (name: string): string[][] =>
   fs.existsSync(path.join(dir, name))
     ? fs
@@ -108,7 +126,7 @@ describe('connecting over IPC', () => {
     expect(gone.value.keys[0]).toMatchObject({ set: true, from: 'shell', insteadOf: null });
   });
 
-  it('gives keys only to the commands that use a model, and only in the environment', async () => {
+  it('gives keys only to the commands that ask a model, on stdin alone', async () => {
     await invoke(CHANNELS.saveKey, 'openai', KEY, null);
     await invoke(CHANNELS.saveServer, SERVER);
     await invoke(CHANNELS.catalog);
@@ -120,30 +138,34 @@ describe('connecting over IPC', () => {
     await invoke(CHANNELS.suggest, repo, 'research', false, 'openai/gpt-6.2-sol');
     await invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1, null, 'openai/x');
     await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
-    const given = Object.fromEntries(lines('names').map(([command, ...names]) => [command, names]));
-    const all = [
-      'GG_EVAL_ONLY_MY_BOX_API_KEY',
-      'GG_EVAL_ONLY_MY_BOX_BASE_URL',
-      'GG_EVAL_ONLY_OPENAI_API_KEY',
-    ];
-    expect(given).toEqual({
-      ...{ catalog: [], find: [], add: [], results: [], propose: [] },
-      ...{ status: all, suggest: all, run: all, check: all },
+    const box = { address: SERVER.address, key: KEY };
+    const all = { OPENAI: { key: KEY }, MY_BOX: box };
+    expect(sentTo()).toEqual({
+      ...{ catalog: null, find: null, add: null, results: null, propose: null },
+      // Only which there are, and where.
+      status: { OPENAI: { key: true }, MY_BOX: { ...box, key: true } },
+      ...{ suggest: all, run: all, 'check-model': all },
     });
     expect(lines('argv')).toHaveLength(9);
     expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
-    expect(lines('argv').find((a) => a[0] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
+    expect(lines('argv').find((a) => a[1] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
   });
 
   it('asks no provider or server but when it is told to check one', async () => {
     await invoke(CHANNELS.saveServer, SERVER);
     await invoke(CHANNELS.status, null);
-    expect(lines('argv').map((a) => a[0])).toEqual(['status']);
+    expect(lines('argv').map((a) => a[1])).toEqual(['status']);
     expect(await invoke(CHANNELS.checkConnection, { kind: 'server', id: 'my-box' })).toEqual({
       ok: true,
       value: { ok: true, said: 'The server answers, and has m.' },
     });
-    expect(lines('argv').at(-1)).toEqual(['check', '--json', '--', 'openai-api/my-box/m']);
+    expect(lines('argv').at(-1)).toEqual([
+      '--keys-on-stdin',
+      'check-model',
+      '--json',
+      '--',
+      'openai-api/my-box/m',
+    ]);
     expect(await invoke(CHANNELS.checkConnection, { kind: 'server', id: '--x' })).toMatchObject({
       ok: false,
       reason: 'invalid',
@@ -169,6 +191,34 @@ describe('connecting over IPC', () => {
     expect(await invoke(CHANNELS.saveServer, { ...SERVER, name: KEY.repeat(3) })).toMatchObject({
       ok: false,
     });
+  });
+
+  it("doesn't answer a check with what was said of the key before", async () => {
+    env.FAKE_ENGINE_DELAY_MS = '300';
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    const target = { kind: 'key', id: 'openai' };
+    const old = invoke(CHANNELS.checkConnection, target);
+    await vi.waitFor(() => expect(lines('names')).toHaveLength(1), 5000);
+    await invoke(CHANNELS.saveKey, 'openai', `${KEY}-next`, null);
+    await Promise.all([old, invoke(CHANNELS.checkConnection, target)]);
+    expect(lines('names').map((l) => (l as unknown as [string, Sent])[1]?.OPENAI?.key)).toEqual([
+      KEY,
+      `${KEY}-next`,
+    ]);
+  });
+
+  it('has a key that it cannot read held back, not stood in for by the one in the shell', async () => {
+    env.FAKE_OPENAI_KEY = '1';
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    readable = false;
+    connect();
+    const said = (await invoke(CHANNELS.status, null)) as { value: Status };
+    expect(sentTo().status).toEqual({ OPENAI: { held: true } });
+    expect(said.value.keys[0]).toMatchObject({ set: false, from: null });
+    expect(said.value.keys[0]?.problem).toMatch(/uses no other in its place/);
+    await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
+    const after = (await invoke(CHANNELS.status, null)) as { value: Status };
+    expect(after.value.keys[0]).toMatchObject({ set: true, from: 'shell' });
   });
 
   it("doesn't answer with a status from before a key was added", async () => {

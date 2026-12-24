@@ -3,12 +3,26 @@ import { CHANNELS } from '../shared/channels';
 import type { Checked } from '../shared/connect';
 import { InvalidArgument } from './args';
 import type { Connections } from './connections';
+import type { EngineCommand } from './engine-command';
 
-/** The engine's commands that ask a model or say which can be asked. No other is given a key. */
-const USES_KEYS = ['status', 'suggest', 'run', 'check'];
+/** The engine's commands that ask a model. `status` is told which keys there are, and no other command anything. */
+const USES_KEYS = ['suggest', 'run', 'check-model'];
 
-export const usesKeys = (command: string | undefined): boolean =>
-  command !== undefined && USES_KEYS.includes(command);
+/**
+ * The engine, given what was added in the app where the command needs it. As the first line of its stdin, and never in
+ * its environment or arguments, which any other program of the person's can read, their agent included.
+ */
+export function withKeys(
+  engine: EngineCommand,
+  command: string | undefined,
+  connections: Connections,
+): EngineCommand {
+  if (command === undefined || !['status', ...USES_KEYS].includes(command)) return engine;
+  const sent = connections.forEngine(USES_KEYS.includes(command));
+  if (Object.keys(sent).length === 0) return engine;
+  const args = [...engine.args, '--keys-on-stdin'];
+  return { ...engine, args, input: `${JSON.stringify(sent)}\n` };
+}
 
 interface Context {
   /** Registers a handler that only the app's own page can call. */

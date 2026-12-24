@@ -205,7 +205,7 @@ export const engineArgs = {
       plainName(agent, 'agent'),
     ];
   },
-  check: (name: string): string[] => ['check', '--json', '--', name],
+  checkModel: (name: string): string[] => ['check-model', '--json', '--', name],
   // With --progress, stdout is a line of JSON for each event and last the result.
   run: (
     repo: string,

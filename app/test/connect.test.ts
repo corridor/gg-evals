@@ -12,7 +12,7 @@ import {
   modelRow,
 } from '../src/renderer/models';
 import type { CliStatus, KeyProvider, Status } from '../src/shared/api';
-import { KEY_SERVICES, type OtherServer, withAdded } from '../src/shared/connect';
+import { KEY_SERVICES, type OtherServer, serverId, withAdded } from '../src/shared/connect';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
 const ABSENT: CliStatus = { found: false, version: null, signedIn: null, billing: null };
@@ -38,7 +38,7 @@ const status = (more: Partial<Status> = {}): Status => ({
   agentKeyProblem: null,
   keys: [key('openai', false), key('anthropic', false), key('google', false)],
   local: [],
-  added: { keys: [], servers: [] },
+  added: { saves: true, keys: [], servers: [] },
   ...more,
 });
 const OLLAMA = {
@@ -55,13 +55,14 @@ const server = (more: Partial<OtherServer> = {}): OtherServer => ({
   hasKey: true,
   here: false,
   kept: 'saved',
+  revision: 1,
   problem: null,
   ...more,
 });
 const only = {
   key: status({ keys: [key('openai', false), key('google', true)] }),
   local: status({ local: [OLLAMA] }),
-  server: status({ added: { keys: [], servers: [server()] } }),
+  server: status({ added: { saves: true, keys: [], servers: [server()] } }),
 };
 
 const engine = (file: string) =>
@@ -78,16 +79,6 @@ describe('what the app and the engine both name', () => {
     expect(found).toEqual(KEY_SERVICES.map((s) => `"${s.provider}" "${s.title}" "${s.variable}"`));
     const suggested = [...list.matchAll(/models=\("(\w+)\//g)].map((m) => m[1]);
     expect(suggested).toEqual(KEY_SERVICES.filter((s) => s.suggests).map((s) => s.provider));
-  });
-
-  it('starts what is for gg-eval alone as the engine does', () => {
-    const prefix = /^ONLY = "(.*)"$/m.exec(engine('dotenv_keys.py'))?.[1];
-    const main = fs.readFileSync(
-      path.join(import.meta.dirname, '../src/main/connections.ts'),
-      'utf8',
-    );
-    expect(prefix).toBe('GG_EVAL_ONLY_');
-    expect(main).toContain(`const ONLY = '${prefix ?? ''}';`);
   });
 });
 
@@ -110,7 +101,7 @@ describe('the sidebar line', () => {
     const s = status({
       clis: { claude, codex: ABSENT },
       local: [{ ...OLLAMA, models: [] }],
-      added: { keys: [], servers: [broken] },
+      added: { saves: true, keys: [], servers: [broken] },
     });
     expect(said(s)).toBe('Connect a model');
     expect(connections(s)).toMatchObject([{ name: 'Gateway', problem: 'Unreadable.' }]);
@@ -120,9 +111,16 @@ describe('the sidebar line', () => {
 describe('the list of what is connected', () => {
   it('says where each came from, and lets only what the app added be changed', () => {
     const added = {
+      saves: true,
       keys: [
-        { provider: 'openai', model: null, kept: 'saved' as const, problem: null },
-        { provider: 'deepseek', model: 'deepseek/chat', kept: 'session' as const, problem: null },
+        { provider: 'openai', model: null, kept: 'saved' as const, revision: 1, problem: null },
+        {
+          provider: 'deepseek',
+          model: 'deepseek/chat',
+          kept: 'session' as const,
+          revision: 1,
+          problem: null,
+        },
       ],
       servers: [server()],
     };
@@ -160,6 +158,23 @@ describe('the list of what is connected', () => {
   });
 });
 
+describe('the answer to a check', () => {
+  it('goes with what it was about: another key or server is another row', () => {
+    const ids = (revision: number) =>
+      connections(
+        withAdded(status({ keys: [key('openai', true)] }), {
+          saves: true,
+          keys: [{ provider: 'openai', model: null, kept: 'saved', revision, problem: null }],
+          servers: [server({ revision })],
+        }),
+      ).map((c) => c.id);
+    expect(ids(1)).toEqual(ids(1));
+    expect(ids(1).some((id) => ids(2).includes(id))).toBe(false);
+    // The shell's own, once the one that was added is removed.
+    expect(ids(1)).not.toContain(connections(status({ keys: [key('openai', true)] }))[0]?.id);
+  });
+});
+
 describe('with only one kind of model connected', () => {
   it.each(Object.entries(only))('is never stuck: %s', (_kind, s) => {
     expect(connectedAny(s)).toBe(true);
@@ -185,7 +200,11 @@ describe('with only one kind of model connected', () => {
     expect(titles(only.local)).toEqual(['This computer']);
     expect(titles(only.server)).toEqual(['Other servers']);
     const here = status({
-      added: { keys: [], servers: [server({ here: true, address: 'http://localhost:1/v1' })] },
+      added: {
+        saves: true,
+        keys: [],
+        servers: [server({ here: true, address: 'http://localhost:1/v1' })],
+      },
     });
     expect(titles(here)).toEqual(['This computer']);
     expect(modelRow('grader', 'openai-api/my-gateway/llama-4', here)).toMatchObject({
@@ -208,17 +227,58 @@ describe('with only one kind of model connected', () => {
     );
     expect(choice?.value).toBe('openrouter/');
     expect(firstChoice('grader', null, s)).toBeNull();
-    const named = { provider: 'openrouter', model: 'openrouter/a/b', kept: 'saved' as const };
-    const added = { keys: [{ ...named, problem: null }], servers: [] };
+    const named = {
+      provider: 'openrouter',
+      model: 'openrouter/a/b',
+      kept: 'saved' as const,
+      revision: 1,
+    };
+    const added = { saves: true, keys: [{ ...named, problem: null }], servers: [] };
     expect(firstChoice('grader', null, withAdded(s, added))?.value).toBe('openrouter/a/b');
+  });
+});
+
+describe('a saved key that can no longer be read', () => {
+  const problem = "gg-eval can't read this saved key any more.";
+  const broken = (provider: string, ...keys: KeyProvider[]) =>
+    withAdded(status({ clis: { claude: IN, codex: ABSENT }, keys }), {
+      saves: true,
+      keys: [{ provider, model: null, kept: 'saved', revision: 0, problem }],
+      servers: [],
+    });
+
+  it("isn't stood in for by the shell's, whatever the engine says", () => {
+    const s = broken('openai', key('openai', true), key('anthropic', false));
+    expect(s.keys[0]).toMatchObject({ set: false, problem, from: null, payer: null });
+    expect(connections(s).filter((c) => c.name === 'OpenAI API key')).toMatchObject([
+      { problem, check: null, added: { kind: 'key', id: 'openai' } },
+    ]);
+    expect(connectedText({ ok: true, value: s })).toBe('Claude Code ready');
+    // A model that the person named too: another account would pay.
+    for (const chosen of [true, false])
+      expect(modelRow('grader', PUBLISHED, s, chosen)).toMatchObject({ pays: null, problem });
+    const groups = modelGroups('grader', PUBLISHED, s).flatMap((g) => g.choices);
+    expect(groups.find((c) => c.value === PUBLISHED)?.problem).toBe(problem);
+    expect(firstChoice('customer', PUBLISHED, s)).toBeNull();
+  });
+
+  it('holds back a Claude Code agent that was to run on it, and a provider that is only listed with a key', () => {
+    expect(broken('anthropic', key('anthropic', true)).agentKeyProblem).toBe(problem);
+    expect(modelRow('grader', 'deepseek/chat', broken('deepseek')).problem).toBe(problem);
+    expect(connections(broken('deepseek')).map((c) => c.name)).toContain('DeepSeek API key');
   });
 });
 
 describe('an eval that could look adversarial', () => {
   const problem = (on: 'api-key' | 'local', more: Partial<OtherServer>, model = 'llama-4') => {
     const s = server({ ...more, model: `openai-api/my-gateway/${model}` });
-    return modelRow('grader', s.model, status({ added: { keys: [], servers: [s] } }), true, on)
-      .problem;
+    return modelRow(
+      'grader',
+      s.model,
+      status({ added: { saves: true, keys: [], servers: [s] } }),
+      true,
+      on,
+    ).problem;
   };
 
   it('takes another server for a local model only at an address of this computer', () => {
@@ -231,6 +291,39 @@ describe('an eval that could look adversarial', () => {
     for (const here of [true, false])
       for (const on of ['api-key', 'local'] as const)
         expect(problem(on, { here }, 'claude-opus-5-6')).toMatch(/subscription/);
+  });
+
+  it('takes none on a server that the person called by a subscription’s name', () => {
+    const named = (name: string) => {
+      const id = serverId(name) ?? '';
+      const s = server({ id, name, here: true, model: `openai-api/${id}/default` });
+      return modelRow(
+        'grader',
+        s.model,
+        status({ added: { saves: true, keys: [], servers: [s] } }),
+        true,
+        'local',
+      ).problem;
+    };
+    for (const name of [
+      'Claude Max proxy',
+      'ChatGPT gateway',
+      'Codex',
+      'GPT-6 box',
+      'o3',
+      'Opus server',
+    ])
+      expect(named(name), name).toMatch(/subscription/);
+    for (const name of ['Box', 'GPT-OSS box', 'Opusculum', 'Work gateway'])
+      expect(named(name), name).toBeNull();
+    const own = modelRow(
+      'grader',
+      'ollama/my-claude',
+      status({ local: [{ ...OLLAMA, models: ['ollama/my-claude'] }] }),
+      true,
+      'local',
+    );
+    expect(own.problem).toBeNull();
   });
 
   it('offers nothing on a sign-in', () => {

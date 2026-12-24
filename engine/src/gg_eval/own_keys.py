@@ -1,12 +1,16 @@
 """Keys and addresses for gg-eval's own models and not for the user's agent, such as GG_EVAL_ONLY_OPENAI_API_KEY.
 
-The desktop app gives the keys that were added in it this way. One is used in place of what is set for the same service,
-which the agent still gets, as its own code reads its own environment."""
+One is used in place of what is set for the same service, which the agent still gets, as its own code reads its own
+environment. The desktop app gives the keys that were added in it on standard input, as the environment that a program
+starts with can be read by any other of the same user's, the agent included."""
 
+import json
 import os
 import re
+import threading
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from typing import Any
 from urllib.parse import urlsplit
 
 from gg_eval import dotenv_keys
@@ -15,6 +19,12 @@ from gg_eval.dotenv_keys import ADDRESS, EVERY_ADDRESS, ONLY, SAME_SERVICE
 KEY, URL = "_API_KEY", "_BASE_URL"
 NO_KEY = "none"
 """What a server that needs no key is given, as Inspect asks for one."""
+SET = "set"
+"""What stands for a key where only whether there is one is told, as for `status`."""
+HELD = "held"
+"""In place of a key and an address, for a service whose key the app can't read: nothing else is used for it then."""
+SEND_TIMEOUT_S = 10
+MOST_SENT_BYTES = 1_000_000
 OWN_API = {
     "OPENAI": "https://api.openai.com/v1",
     "ANTHROPIC": "https://api.anthropic.com",
@@ -58,13 +68,19 @@ class OwnKeyError(Exception):
 
 given: set[str] = set()
 """The services that a key or an address was given for, to gg-eval alone, by how their variables start."""
+held: set[str] = set()
+"""Those whose key the app has but can't read."""
 _before: dict[str, str | None] = {}
 """What was set where those are now, and beside them, or None for nothing."""
 
 
-def take() -> None:
-    """Puts what was given to gg-eval alone where Inspect looks for it. After the .env, as that is the agent's too."""
+def take(sent: dict[str, dict[str, str]] | None = None) -> None:
+    """Puts what was given to gg-eval alone where Inspect looks for it. After the .env, as that is the agent's too.
+    `sent` is what the app sent, which comes before the same service's variables."""
+    for name, value in _before.items():
+        _put(name, value)
     given.clear()
+    held.clear()
     _before.clear()
     said = {name.removeprefix(ONLY): os.environ.pop(name).strip() for name in [*os.environ] if name.startswith(ONLY)}
     said = {name: value for name, value in said.items() if value}
@@ -75,11 +91,15 @@ def take() -> None:
         if name.endswith(URL) and (problem := address_problem(value)):
             raise OwnKeyError(f"{ONLY}{name} {problem}")
         services.setdefault(found[1], {})[found[2]] = value
+    services |= sent or {}
+    held.update(service for service, values in services.items() if HELD in values)
     _check_names(services)
     everyones = bool(os.environ.get(EVERY_ADDRESS))
     # All that is there goes before anything is put there, so that none of it goes with another's.
     for service in services:
         _clear(service)
+    for service in held:
+        del services[service]
     for service, values in services.items():
         if URL not in values and everyones:
             # Which would have the key sent there.
@@ -94,6 +114,58 @@ def take() -> None:
         # With no address, the provider's own.
         if any(os.environ.get(service + ending) != values.get(ending) for ending in (KEY, URL)):
             raise OwnKeyError(f"What was given for {service} didn't stay together, so gg-eval stopped.")
+
+
+def sent_on_stdin(*, status: bool) -> dict[str, dict[str, str]]:
+    """What the app sent as the first line of standard input: {"OPENAI": {"key": ...}, "MY_BOX": {"address": ...,
+    "key": ...}, "GOOGLE": {"held": true}}. For `status` a key is only said to be there, as true.
+
+    Read a byte at a time, so that what comes after the line is left for who reads that. Nothing is waited for long."""
+    line = bytearray()
+
+    def read() -> None:
+        with suppress(OSError):
+            while not line.endswith(b"\n") and len(line) <= MOST_SENT_BYTES and (byte := os.read(0, 1)):
+                line.extend(byte)
+        done.set()
+
+    done = threading.Event()
+    if not os.isatty(0):
+        threading.Thread(target=read, daemon=True).start()
+        done.wait(SEND_TIMEOUT_S)
+    try:
+        if not done.is_set() or not line.endswith(b"\n"):
+            raise ValueError
+        return {service: _sent(service, values, status) for service, values in json.loads(line).items()}
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        # Without what it was, which can have a key in it.
+        raise OwnKeyError("The keys didn't come on standard input as the desktop app sends them.") from None
+
+
+def _sent(service: str, values: dict[str, Any], status: bool) -> dict[str, str]:
+    key, address = values.get("key"), values.get("address")
+    if not re.fullmatch("[A-Z][A-Z0-9_]*", service) or {*values} - {"key", "address", HELD}:
+        raise ValueError
+    if values.get(HELD) is True and len(values) == 1:
+        return {HELD: ""}
+    # One that is only said to be there can't be used to ask a model.
+    if key is not None and not (key is True if status else isinstance(key, str) and key.strip()):
+        raise ValueError
+    if address is not None and (not isinstance(address, str) or address_problem(address)):
+        raise ValueError
+    if key is None and address is None:
+        raise ValueError
+    return ({KEY: key if isinstance(key, str) else SET} if key else {}) | ({URL: address} if address else {})
+
+
+def held_problem(service: str) -> str | None:
+    """Why nothing can be asked with a service's key, for one that the app has and can't read."""
+    if service not in held:
+        return None
+    return (
+        "gg-eval can't read the key that was added in the app, and uses no other in its place. Replace or remove it in "
+        "the app."
+    )
 
 
 def _check_names(services: dict[str, dict[str, str]]) -> None:
@@ -148,10 +220,24 @@ def without_openais(service: str) -> Generator[None]:
 
 def _set(name: str, value: str | None) -> None:
     _before.setdefault(name, os.environ.get(name))
+    _put(name, value)
+
+
+def _put(name: str, value: str | None) -> None:
+    """Sets or clears a variable for this process's own Python code, such as Inspect, and for no one else.
+
+    os.environ would tell the system too. Then what is started without an environment of its own would get it, such as
+    the `git` that Inspect runs, and on Windows other programs could read it from this one."""
+    environ: Any = os.environ
     if value is None:
-        os.environ.pop(name, None)
+        environ._data.pop(environ.encodekey(name), None)
     else:
-        os.environ[name] = value
+        environ._data[environ.encodekey(name)] = environ.encodevalue(value)
+
+
+def only_here(name: str, value: str) -> None:
+    """Sets a variable that the user's agent isn't to have."""
+    _set(name, value)
 
 
 def for_agents() -> dict[str, str]:

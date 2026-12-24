@@ -61,6 +61,8 @@ export function ConnectModel(props: ConnectProps) {
     if (missing) setOpen({ way: 'cli', change: null });
   }, [missing]);
   usePolling(!any || missing || open?.way === 'cli' || open?.way === 'local', onPoll);
+  /** Counts what was added, changed or removed here, as the answer to a check is about what there was before. */
+  const [changes, setChanges] = useState(0);
   const [said, setSaid] = useState<{ text: string; warn: boolean } | null>(null);
   const ways = useRef<HTMLFieldSetElement>(null);
   const id = useId();
@@ -81,6 +83,7 @@ export function ConnectModel(props: ConnectProps) {
     // The form goes with the key that was in it, so the focus goes on to the way it was under.
     if (open) ways.current?.querySelector<HTMLElement>(`[data-way="${open.way}"]`)?.focus();
     setOpen(null);
+    setChanges((n) => n + 1);
     setSaid({ text: kept === 'saved' ? text : `${text} ${SESSION_ONLY}`, warn: kept !== 'saved' });
     await props.onChanged();
   };
@@ -98,13 +101,13 @@ export function ConnectModel(props: ConnectProps) {
       <p className="guide-why">
         {missing
           ? `The agent or the grader you chose is on ${names}, so no other model can take its place. Set it up, or change what the run uses.`
-          : 'Models grade answers and play customers. Connect as many as you like, of any kind.'}
+          : 'Some evals need a model to grade answers or play a customer. Connect as many as you like.'}
       </p>
       {list.length > 0 && (
         <ul className="connect-list" aria-label="Connected">
           {list.map((c) => (
             <Row
-              key={c.id}
+              key={`${c.id} ${String(changes)}`}
               connection={c}
               onChange={(target) => {
                 show({ way: target.kind === 'key' ? 'key' : 'server', change: target });
@@ -353,7 +356,8 @@ const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 const NOT_THE_AGENTS =
   "Your own LangGraph, Deep Agents and Python agents don't get this key: they use the ones in their own environment.";
 
-function KeyForm({
+/** Exported for the tests. */
+export function KeyForm({
   status,
   provider: first,
   onSaved,
@@ -443,7 +447,10 @@ function KeyForm({
         </Field>
       )}
       <p className="connect-note">
-        Saved on this computer, encrypted, and never shown again. {NOT_THE_AGENTS}
+        {status.added?.saves === false
+          ? 'This computer has no safe place to save a key, so gg-eval keeps it only until you close it.'
+          : 'Saved on this computer, encrypted, and never shown again.'}{' '}
+        {NOT_THE_AGENTS}
       </p>
       <SaveRow saving={saving} problem={problem} onSave={go} />
     </div>
@@ -518,7 +525,11 @@ function ServerForm({ server, onSaved }: { server: OtherServer | null; onSaved: 
       </Field>
       <Field
         label="Key, if it needs one"
-        hint={server?.hasKey ? 'Leave this empty to keep the key you added.' : undefined}
+        hint={
+          server?.hasKey
+            ? 'Leave this empty to keep the key you added. A new address needs it again.'
+            : undefined
+        }
       >
         {(id, hint) => (
           <input

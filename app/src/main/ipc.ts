@@ -21,7 +21,7 @@ import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './en
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
   parseCatalog,
-  parseCheck,
+  parseCheckModel,
   parseFind,
   parsePropose,
   parseResults,
@@ -301,13 +301,14 @@ export function registerIpc(ctx: IpcContext): void {
   registerConnect({
     handle,
     connections: ctx.connections,
-    // A status still being asked for is from before.
+    // A status or a check still being asked for is from before.
     changed: () => {
-      for (const slot of slots.keys()) if (slot.startsWith('[["status"')) slots.delete(slot);
+      for (const slot of slots.keys())
+        if (/^\[\["(status|check-model)"/.test(slot)) slots.delete(slot);
     },
     check: (name) =>
-      call(ctx, () => engineArgs.check(name()), {
-        parse: parseCheck,
+      call(ctx, () => engineArgs.checkModel(name()), {
+        parse: parseCheckModel,
         timeoutMs: SHORT,
         slot: sameQuestion,
       }),

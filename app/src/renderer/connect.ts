@@ -1,10 +1,11 @@
 import { CLIS, type KeyProvider, type Outcome, type Status } from '../shared/api';
-import type { Kept, Target } from '../shared/connect';
+import { type Kept, keyService, type Target } from '../shared/connect';
 import { CLI_NAMES, usableClis } from './cli-setup';
 import { cliPays, connectedAny, hostOf } from './models';
 
 /** One thing that is connected, as the screen lists it. */
 export interface Connection {
+  /** Another once what it stands for changes, so that an answer about the one before goes with it. */
   id: string;
   name: string;
   /** Where it came from, and what else there is to know of it. */
@@ -58,12 +59,13 @@ export function connections(status: Status): Connection[] {
     check: null,
     added: null,
   }));
+  const own = (provider: string) => status.added?.keys.find((k) => k.provider === provider);
   const keys = status.keys
     .filter((k) => k.set)
     .map((k) => {
       const target = { kind: 'key' as const, id: k.provider };
       return {
-        id: `key ${k.provider}`,
+        id: `key ${k.provider} ${String(own(k.provider)?.revision ?? '')}`,
         name: keyName(k),
         about: keyAbout(k, status),
         problem: null,
@@ -76,7 +78,7 @@ export function connections(status: Status): Connection[] {
     .filter((k) => k.problem !== null)
     .map((k) => ({
       id: `added ${k.provider}`,
-      name: `${status.keys.find((x) => x.provider === k.provider)?.title ?? k.provider} API key`,
+      name: `${keyService(k.provider)?.title ?? k.provider} API key`,
       about: 'Added in this app.',
       problem: k.problem,
       check: null,
@@ -95,7 +97,7 @@ export function connections(status: Status): Connection[] {
   const servers = (status.added?.servers ?? []).map((s) => {
     const target = { kind: 'server' as const, id: s.id };
     return {
-      id: s.id,
+      id: `${s.id} ${String(s.revision)}`,
       name: s.name,
       about: `Added in this app${forNow(s.kept)}. ${s.model.slice(`openai-api/${s.id}/`.length)} at ${hostOf(s.address)}, ${s.hasKey ? 'with a key' : 'without a key'}.`,
       problem: s.problem,

@@ -62,7 +62,7 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
                         break
     except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError):
         return False, f"{who} didn't answer at {url}."
-    if status in (401, 403):
+    if status in (401, 403) or (status == 400 and _is_googles_no(data)):
         return False, f"{who} {'needs a key' if keyless else "didn't take the key"}."
     if 300 <= status < 400:
         return False, f"{who} sends gg-eval on to another address, so gg-eval stopped there. Use that address instead."
@@ -76,6 +76,16 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
     if model not in names:
         return False, f"{who} answers, but {model} isn't among its models. It has: {models.some(names)}."
     return True, f"{who} answers, and has {model}."
+
+
+def _is_googles_no(data: bytes) -> bool:
+    """Whether an error is Google's for a key that isn't valid, which comes as 400 with this reason in its details:
+    https://docs.cloud.google.com/php/docs/reference/common-protos/latest/Api.ErrorReason"""
+    try:
+        details = json.loads(data)["error"]["details"]
+        return any(detail.get("reason") == "API_KEY_INVALID" for detail in details)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
 
 
 def _names(data: bytes) -> list[str] | None:

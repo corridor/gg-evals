@@ -42,7 +42,7 @@ Connect a model from the line at the bottom of the sidebar, as many as you like.
 - **This computer.** Models from Ollama, LM Studio, vLLM or llama.cpp are listed while it runs. gg-eval looks for them only on `127.0.0.1`.
 - **Another server** that works like OpenAI's API: a name, a web address, a model and a key if it needs one. The address starts with `https`, or `http` for a server on this computer.
 
-Keys added in the app are encrypted with your system's own encryption, in a file in the app's data folder that only you can read. Where the system has none, as on Linux without a keyring, gg-eval keeps the key only until you close it, and says so. An added key is used instead of one for the same provider in your shell or a `.env`, and goes only to the provider's own address, or to the server you gave it for. Claude Code and Codex stay on their own sign-in: only a Claude Code agent that you set to run on your API key uses it. Your own LangGraph, Deep Agents and Python agents aren't given it, as they read their own environment. gg-eval contacts a provider or server only when you check it or run something on it.
+Keys added in the app are encrypted with your system's own encryption, in a file in the app's data folder that only you can read. Where the system has none, as on Linux without a keyring, gg-eval keeps the key only until you close it, and says so. An added key is used instead of one for the same provider in your shell or a `.env`, and goes only to the provider's own address, or to the server you gave it for. Claude Code and Codex stay on their own sign-in: only a Claude Code agent that you set to run on your API key uses it. If gg-eval can't read a saved key any more, it uses no other in its place until you replace or remove it. Your own LangGraph, Deep Agents and Python agents aren't given an added key, as they read their own environment. gg-eval contacts a provider or server only when you check it or run something on it.
 
 The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals and BFCL multi-turn check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
 
@@ -69,12 +69,12 @@ uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
 uv run gg-eval show LOG [--task ID]                                # what each task asked and how it was graded
 uv run gg-eval status                                              # which models are ready: Claude Code, Codex, API keys, local
-uv run gg-eval check openai                                        # ask a provider if it takes your key, without running a model
+uv run gg-eval check-model openai                                  # ask a provider if it takes your key, without running a model
 ```
 
 `run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
 
-Keys come from your environment. One that only gg-eval's own models should use, and not your agent, goes in a variable that starts with `GG_EVAL_ONLY_`, such as `GG_EVAL_ONLY_OPENAI_API_KEY`: it is used instead of `OPENAI_API_KEY`, which your agent still gets. For another server, set its address and key under a name of your own and use that name in the model's:
+Keys come from your environment. One that only gg-eval's own models should use, and not your agent, goes in a variable that starts with `GG_EVAL_ONLY_`, such as `GG_EVAL_ONLY_OPENAI_API_KEY`: it is used instead of `OPENAI_API_KEY`, which your agent still gets. gg-eval doesn't pass it on, but other programs you run, your agent included, can read the environment that gg-eval was started with, as `ps -E` and `/proc` show it. So this keeps a key from being used by mistake, not from a program that looks for it. The app gives its engine keys another way, which those don't show. For another server, set its address and key under a name of your own and use that name in the model's:
 
 ```sh
 export GG_EVAL_ONLY_ACME_BASE_URL=https://models.example.com/v1 GG_EVAL_ONLY_ACME_API_KEY=...

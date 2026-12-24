@@ -30,7 +30,8 @@ REACH_TIMEOUT_S = 10
 MOST_BYTES = 1_000_000
 MOST_MODELS = 100
 # As the app takes a model's name too.
-MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,149}")
+# vLLM calls one that it loads from a folder by its path.
+MODEL_NAME = re.compile(r"/?[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,149}")
 LOCAL_SERVER = re.compile(r"openai-api/local-(\d{1,5})/(.+)")
 """How a model of a server on this computer is named: openai-api/local-PORT/MODEL, for Inspect's openai-api."""
 SERVICES = ("openai-api", "openai-api-completions")
@@ -170,7 +171,10 @@ def keys() -> list[dict]:
             "variable": p.used or p.variable,
             "set": p.used is not None,
             "payer": payer(f"{p.name}/any") if p.used else None,
-            "problem": None if p.used else with_reason(f"{p.variable} isn't set.", *p.others),
+            "problem": None
+            if p.used
+            else own_keys.held_problem(p.variable.removesuffix("_API_KEY"))
+            or with_reason(f"{p.variable} isn't set.", *p.others),
             "models": list(p.models),
             "source": own_keys.source(p.used) if p.used else None,
             "instead_of": own_keys.instead_of(p.variable.removesuffix("_API_KEY")),
@@ -316,8 +320,7 @@ def _on_a_plans_token(provider: str, model: str) -> bool:
     cloud = cloud_of(provider, model)
     if provider == "anthropic" and not cloud and os.environ.get(AUTH_TOKEN, "").strip():
         return True
-    of_a_service = provider in SERVICES
-    named = _variable(model.partition("/")[0] if of_a_service else provider)
+    named = _service(provider, model)
     # What the providers' own libraries add to every question. Most of Inspect's providers use OpenAI's, which adds
     # nothing for one that was given to gg-eval alone: see own_keys.without_openais.
     library = "ANTHROPIC" if provider == "anthropic" else None if provider in NOT_OPENAIS else "OPENAI"
@@ -340,6 +343,11 @@ NOT_OPENAIS = ("google", "hf", "mockllm")
 
 def _variable(name: str) -> str:
     return name.upper().replace("-", "_")
+
+
+def _service(provider: str, model: str) -> str:
+    """How the variables of who is asked start."""
+    return _variable(model.partition("/")[0] if provider in SERVICES else provider)
 
 
 def cloud_of(provider: str, model: str) -> Cloud | None:
@@ -389,6 +397,8 @@ def prepare(name: str) -> None:
     """Makes a model on this computer ready to be used by its name, or says in plain words why it can't be."""
     provider, _, model = name.partition("/")
     _keep_keys_apart()
+    if not cloud_of(provider, model) and (problem := own_keys.held_problem(_service(provider, model))):
+        raise ModelError(problem)
     if server := LOCAL_SERVER.fullmatch(name):
         port = int(server[1])
         if not 0 < port < 65536:
@@ -414,15 +424,24 @@ def prepare(name: str) -> None:
         # Inspect would try again without end. Through a proxy, only the question itself can tell.
         if there and (is_here(there[1]) or not getproxies()) and not _listens(there[1]):
             raise ModelError(f"Nothing answers at {there[1]}. Check the address and that the server is running.")
-        if not there or not is_here(there[1]):
-            return
+        if there and is_here(there[1]):
+            for variable, value in _no_proxy([HERE, "localhost", "::1"]).items():
+                own_keys.only_here(variable, value)
+        return
     else:
         return
     # A proxy that is set for everything else would be sent what is meant for this computer.
+    os.environ.update(_no_proxy([HERE, "localhost"]))
+
+
+def _no_proxy(hosts: list[str]) -> dict[str, str]:
+    """The variables that say what is asked without a proxy, with these hosts too."""
+    env = {name: os.environ[name] for name in ("NO_PROXY", "no_proxy") if name in os.environ}
     for variable in ("NO_PROXY", "no_proxy"):
-        kept = os.environ.get(variable) or os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
+        kept = env.get(variable) or env.get("no_proxy") or env.get("NO_PROXY") or ""
         if kept != "*":
-            os.environ[variable] = ",".join(filter(None, [kept, HERE, "localhost", "::1"]))
+            env[variable] = ",".join(filter(None, [kept, *hosts]))
+    return env
 
 
 def _listens(url: str) -> bool:

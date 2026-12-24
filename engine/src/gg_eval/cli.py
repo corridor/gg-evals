@@ -34,15 +34,22 @@ def _print_version(value: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     _version: Annotated[
         bool, typer.Option("--version", callback=_print_version, is_eager=True, help="Show the version.")
+    ] = False,
+    keys_on_stdin: Annotated[
+        bool,
+        # For the desktop app: see own_keys.py.
+        typer.Option("--keys-on-stdin", hidden=True, help="Take keys from the first line of standard input."),
     ] = False,
 ) -> None:
     """Run public evals on your own agents."""
     # Before any command looks at what is set.
     take_api_keys()
     try:
-        own_keys.take()
+        status = ctx.invoked_subcommand == "status"
+        own_keys.take(own_keys.sent_on_stdin(status=status) if keys_on_stdin else None)
     except own_keys.OwnKeyError as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -103,7 +110,7 @@ def status(
 
 
 @app.command()
-def check(
+def check_model(
     name: Annotated[
         str,
         typer.Argument(help="A provider whose key is set, such as openai, or openai-api/NAME/MODEL for a server."),

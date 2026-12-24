@@ -740,6 +740,29 @@ describe('ConnectModel', () => {
     expect(text(html)).not.toContain('Done');
   });
 
+  it('says only what a key is for, and that it is encrypted only where it can be', async () => {
+    const { KeyForm } = await import('../src/renderer/ConnectModel');
+    const form = (saves: boolean) =>
+      text(
+        renderToStaticMarkup(
+          createElement(KeyForm, {
+            status: {
+              ...{ ...NO_MODELS, version: '1', clis: usable() },
+              added: { saves, keys: [], servers: [] },
+            },
+            provider: null,
+            onSaved: () => Promise.resolve(),
+          }),
+        ),
+      );
+    expect(form(true)).toContain('Saved on this computer, encrypted');
+    expect(form(false)).not.toMatch(/encrypted|Saved/);
+    expect(form(false)).toContain('keeps it only until you close it');
+    expect(text(screen({}))).toContain(
+      'Some evals need a model to grade answers or play a customer. Connect as many as you like.',
+    );
+  });
+
   it("says what is wrong with an engine that doesn't answer", () => {
     const html = renderToStaticMarkup(
       createElement(ConnectModel, {

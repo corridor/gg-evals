@@ -3,12 +3,18 @@ what the user's agent gets, and that no key is written or shown anywhere."""
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import anyio
+import psutil
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
@@ -16,7 +22,7 @@ from inspect_ai.model import get_model
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
-from gg_eval import agents, models, own_keys, run_on
+from gg_eval import agents, claude_codex, models, own_keys, run_on
 from gg_eval import run as run_module
 from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
@@ -52,9 +58,9 @@ def nothing_set(monkeypatch, tmp_path_factory):
     before = dict(os.environ)
     monkeypatch.chdir(tmp_path_factory.mktemp("started in"))
     yield
+    own_keys.take()
     for name in {*os.environ} - {*before}:
         del os.environ[name]
-    own_keys.take()
 
 
 @pytest.fixture
@@ -426,6 +432,7 @@ class Box:
     def __init__(self) -> None:
         self.port = 0
         self.asked: list[tuple[str, dict[str, str]]] = []
+        self.said: list[dict] = []
         self.models: object = {"data": [{"id": "llama"}]}
         self.status = 200
         self.location: str | None = None
@@ -474,7 +481,7 @@ def serving():
         def do_POST(self):
             headers = {k.lower(): v for k, v in self.headers.items()}
             fake.asked.append((self.path, headers))
-            self.rfile.read(int(headers["content-length"]))
+            fake.said.append(json.loads(self.rfile.read(int(headers["content-length"]))))
             if fake.sends_on:
                 self.send_response(307)
                 self.send_header("Location", fake.sends_on)
@@ -554,6 +561,21 @@ def test_a_server_that_isnt_running_is_said_before_the_run(repo, clis, monkeypat
     assert not (repo / "env.json").exists()
 
 
+@pytest.mark.parametrize("on", ["api-key", "local"])
+@pytest.mark.parametrize(
+    ("server", "taken"),
+    [
+        *[(name, False) for name in ("claude-max-proxy", "chatgpt-gateway", "codex", "gpt-6-box", "o3", "opus-server")],
+        *[(name, True) for name in ("box", "gpt-oss-box", "opusculum", "work-gateway")],
+    ],
+)
+def test_a_servers_name_is_held_to_it_as_the_app_has_it_too(monkeypatch, server, taken, on):
+    give(monkeypatch, **{f"MY_{server.upper().replace('-', '_')}_BASE_URL": "http://127.0.0.1:8317/v1"})
+    own_keys.take()
+    for name in (f"openai-api/my-{server}/default", f"openai-api/{server}/default"):
+        assert (run_on.on_a_subscription(name) is None) is taken, name
+
+
 @pytest.mark.parametrize(
     ("address", "model", "on", "why"),
     [
@@ -586,7 +608,7 @@ def test_a_plans_token_given_as_a_key_is_still_a_plans(monkeypatch):
 
 
 def check(name: str) -> tuple[bool, str]:
-    said = ask("check", name, "--json")
+    said = ask("check-model", name, "--json")
     assert said.exit_code == 0 and ADDED not in said.output, said.output
     return tuple(json.loads(said.stdout).values())
 
@@ -616,6 +638,15 @@ def test_what_a_check_says(clis, monkeypatch, box, status, said, ok, words):
     give(monkeypatch, MY_BOX_BASE_URL=box.url, MY_BOX_API_KEY=ADDED)
     found = check("openai-api/my-box/llama")
     assert found[0] is ok and words in found[1]
+
+
+def test_a_check_knows_googles_answer_to_a_bad_key(clis, monkeypatch, box):
+    monkeypatch.setitem(own_keys.OWN_API, "GOOGLE", box.url)
+    reason = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}
+    for details, words in (([reason], "Google didn't take the key."), ([], "Google answered with error 400.")):
+        box.status, box.models = 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "details": details}}
+        give(monkeypatch, GOOGLE_API_KEY=ADDED)
+        assert check("google") == (False, words)
 
 
 def test_a_check_doesnt_follow_a_redirect(clis, monkeypatch, box):
@@ -651,3 +682,187 @@ def test_a_check_asks_no_one_when_it_cant_tell_who_that_is(clis, monkeypatch, bo
     assert check("openai")[0] is False and check("anthropic") == (False, "ANTHROPIC_API_KEY isn't set.")
     assert check("nonsense")[0] is False and check("openai-api/nowhere/m")[0] is False
     assert box.asked == []
+
+
+def test_a_model_can_be_named_by_its_path(repo, clis, monkeypatch, box):
+    box.models = {"data": [{"id": "/models/llama"}]}
+    monkeypatch.setattr(models, "OTHER_SERVERS", {box.port: "vLLM"})
+    [found] = models.local_servers()
+    assert found["models"] == [f"openai-api/local-{box.port}//models/llama"]
+    for name in (f"openai-api/local-{box.port}//models/llama", "openai-api/my-box//models/llama"):
+        give(monkeypatch, MY_BOX_BASE_URL=box.url)
+        assert run(repo, "bot", "--grader", name).exit_code == 0
+        assert box.said[-1]["model"] == "/models/llama"
+    give(monkeypatch, MY_BOX_BASE_URL=box.url)
+    assert check("openai-api/my-box//models/llama") == (True, "The server answers, and has /models/llama.")
+
+
+WINDOWS = sys.platform == "win32"
+NO_PROXY = {"NO_PROXY": "corp.example.com", "no_proxy": "corp.example.com"}
+
+
+@pytest.mark.parametrize("before", [{}, NO_PROXY, {"NO_PROXY": "corp.example.com"}], ids=["none", "both", "one"])
+def test_the_agents_no_proxy_stays_as_it_was(repo, clis, monkeypatch, box, before):
+    for name in NO_PROXY:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in before.items():
+        monkeypatch.setenv(name, value)
+    clis.answer = lambda spec: "A"
+    for agent, args in (("bot", []), ("claude", ["--agent-on", "sign-in"])):
+        give(monkeypatch, MY_BOX_BASE_URL=box.url)
+        ran = run(repo, agent, "--grader", "openai-api/my-box/llama", *args)
+        assert ran.exit_code == 0, ran.output
+        env = json.loads((repo / "env.json").read_text()) if agent == "bot" else clis.runs[-1]["env"]
+        # Windows takes the two names for one.
+        was = {"NO_PROXY": before["NO_PROXY"]} if WINDOWS and before else before
+        assert {name: env[name] for name in NO_PROXY if name in env} == was
+        assert "127.0.0.1" in os.environ["NO_PROXY"] and "::1" in os.environ["no_proxy"]
+
+
+def test_for_a_model_found_here_it_is_as_before(monkeypatch, box):
+    """As gg-eval has had it, doubled names and all."""
+    for name in NO_PROXY:
+        monkeypatch.setenv(name, "")
+    models.prepare(f"openai-api/local-{box.port}/llama")
+    env = own_keys.for_agents()
+    twice = "127.0.0.1,localhost,127.0.0.1,localhost"
+    assert env["NO_PROXY"] == (twice if WINDOWS else "127.0.0.1,localhost")
+    assert WINDOWS or env["no_proxy"] == twice
+
+
+HELD = "can't read the key that was added in the app"
+
+
+def test_nothing_is_used_in_place_of_a_key_that_cant_be_read(repo, clis, monkeypatch):
+    """With another account's in the shell, which would pay without the person knowing."""
+    beside = {name: SHELL for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY")}
+    for name, value in {**beside, "MY_BOX_BASE_URL": "https://box.example.com", "MY_BOX_API_KEY": SHELL}.items():
+        monkeypatch.setenv(name, value)
+    held = {service: {own_keys.HELD: ""} for service in ("ANTHROPIC", "OPENAI", "GOOGLE", "MY_BOX")}
+    own_keys.take(held)
+    for key in models.keys():
+        assert not key["set"] and HELD in key["problem"] and key["payer"] is None and key["source"] is None
+    for name in ("openai/gpt-4o", "anthropic/claude-sonnet-5-6", "google/gemini-4-neon", "openai-api/my-box/m"):
+        with pytest.raises(models.ModelError, match=HELD):
+            models.prepare(name)
+    assert HELD in (claude_codex.api_key_problem() or "")
+    assert SHELL not in str(dict(os.environ))
+    # The person's own agent has what it had.
+    assert beside.items() <= own_keys.for_agents().items()
+
+
+def send(*args: str, line: str | bytes | None, **more) -> subprocess.CompletedProcess:
+    """The command as the desktop app starts it, without what the tests put in the place of the real things."""
+    env = {**os.environ, "HOME": os.getcwd(), "USERPROFILE": os.getcwd()}
+    said = line.encode() if isinstance(line, str) else line
+    start = "from gg_eval import cli, models; models.OLLAMA_PORT = 9; models.OTHER_SERVERS = {}; cli.start()"
+    command = [sys.executable, "-c", start, "--keys-on-stdin", *args]
+    return subprocess.run(command, input=said, capture_output=True, env=env, timeout=120, **more)
+
+
+def test_the_app_sends_keys_on_standard_input(tmp_path):
+    sent = {"OPENAI": {"key": True}, "GOOGLE": {"held": True}}
+    said = send("status", "--json", line=json.dumps(sent) + "\n")
+    assert said.returncode == 0, said.stderr
+    keys = {k["provider"]: k for k in json.loads(said.stdout)["keys"]}
+    assert (keys["openai"]["set"], keys["openai"]["source"]) == (True, "gg-eval")
+    assert keys["google"]["set"] is False and HELD in keys["google"]["problem"]
+
+
+def test_so_it_does_through_uv(box):
+    """As in the app, and on every system that CI has."""
+    uv = os.environ.get("UV") or shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv isn't here")
+    sent = {"MY_BOX": {"address": box.url, "key": ADDED}}
+    project = str(Path(__file__).parents[1])
+    command = [uv, "run", "--no-sync", "--project", project, "gg-eval", "--keys-on-stdin", "check-model"]
+    said = subprocess.run(
+        [*command, "openai-api/my-box/llama"], input=json.dumps(sent).encode() + b"\n", capture_output=True, timeout=120
+    )
+    assert said.returncode == 0, said.stderr
+    [(_, headers)] = box.asked
+    assert headers["authorization"] == f"Bearer {ADDED}" and ADDED.encode() not in said.stdout + said.stderr
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "\n",
+        "not json\n",
+        json.dumps({"OPENAI": {"key": ADDED}}),
+        json.dumps({"OPENAI": {"key": True}}) + "\n",
+        json.dumps({"OPENAI": {"key": ADDED, "more": ADDED}}) + "\n",
+        json.dumps({"path": {"key": ADDED}}) + "\n",
+        json.dumps({"OPENAI": ADDED}) + "\n",
+        json.dumps([ADDED]) + "\n",
+        json.dumps({"MY_BOX": {"address": "http://box.example.com", "key": ADDED}}) + "\n",
+        json.dumps({"OPENAI": {}}) + "\n",
+        b"\xff\xfe\n",
+    ],
+)
+def test_what_isnt_a_line_of_keys_stops_the_command_without_a_key_in_it(line, monkeypatch, capfd):
+    read, write = os.pipe()
+    os.write(write, line.encode() if isinstance(line, str) else line)
+    os.close(write)
+    kept = os.dup(0)
+    os.dup2(read, 0)
+    try:
+        with pytest.raises(own_keys.OwnKeyError) as stopped:
+            own_keys.sent_on_stdin(status=False)
+    finally:
+        os.dup2(kept, 0)
+        os.close(kept)
+        os.close(read)
+    assert "didn't come" in str(stopped.value) and ADDED not in str(stopped.value)
+
+
+def reader(code: str) -> subprocess.Popen:
+    """A process that takes keys as the engine does, then does what `code` says."""
+    start = "import os, sys, time\nfrom gg_eval import own_keys\nown_keys.SEND_TIMEOUT_S = 1\n"
+    pipe = subprocess.PIPE
+    return subprocess.Popen([sys.executable, "-c", start + code], stdin=pipe, stdout=pipe, stderr=pipe)
+
+
+def test_it_doesnt_wait_for_keys_that_never_come():
+    began = time.monotonic()
+    with reader("own_keys.sent_on_stdin(status=False)") as waiting:
+        # Standard input stays open.
+        assert waiting.wait(60) == 1
+        assert waiting.stderr and b"didn't come" in waiting.stderr.read()
+    assert time.monotonic() - began < 60
+
+
+def test_what_comes_after_the_line_is_left_to_be_read():
+    """As `stop`, which can come at once, or once the run goes on."""
+    code = "own_keys.sent_on_stdin(status=False)\n" + 2 * "print(os.read(0, 100), flush=True)\n"
+    with reader(code) as run_:
+        assert run_.stdin and run_.stdout
+        run_.stdin.write(json.dumps({"OPENAI": {"key": ADDED}}).encode() + b"\nstop\n")
+        run_.stdin.flush()
+        assert run_.stdout.readline().strip() == b"b'stop\\n'"
+        run_.stdin.write(b"stop\n")
+        run_.stdin.flush()
+        assert run_.stdout.readline().strip() == b"b'stop\\n'"
+
+
+def test_no_program_can_read_them_from_its_environment_or_get_them_from_it():
+    """Which any program of the same user's can, the agent among them, for what a program starts with."""
+    code = """import subprocess
+own_keys.take(own_keys.sent_on_stdin(status=False))
+assert os.environ["OPENAI_API_KEY"].startswith("sk-added")
+show = [sys.executable, "-c", "import os; print(sorted(os.environ.items()))"]
+print(subprocess.run(show, capture_output=True).stdout, flush=True)
+time.sleep(60)"""
+    with reader(code) as engine:
+        assert engine.stdin and engine.stdout
+        engine.stdin.write(json.dumps({"OPENAI": {"key": ADDED}}).encode() + b"\n")
+        engine.stdin.flush()
+        # What it starts without saying its environment, as Inspect does `git`.
+        started = engine.stdout.readline()
+        try:
+            assert started and ADDED.encode() not in started
+            assert ADDED not in str(psutil.Process(engine.pid).environ())
+        finally:
+            engine.kill()

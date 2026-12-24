@@ -78,6 +78,8 @@ export interface AddedKey {
   /** The model the person named, as the engine takes it, for a provider that the engine suggests none of. */
   model: string | null;
   kept: Kept;
+  /** Changes each time the key does, so that what was said of the one before isn't taken for this one's. */
+  revision: number;
   /** Why it can't be used, or null when it can. */
   problem: string | null;
 }
@@ -94,10 +96,14 @@ export interface OtherServer {
   /** Whether its address is this computer's. */
   here: boolean;
   kept: Kept;
+  /** Changes each time anything of it does. */
+  revision: number;
   problem: string | null;
 }
 
 export interface Added {
+  /** Whether a key can be saved, as far as can be told without asking the system, which may ask the person. */
+  saves: boolean;
   keys: AddedKey[];
   servers: OtherServer[];
 }
@@ -150,7 +156,8 @@ export function apiKeyProblem(key: string): string | null {
 
 /** As the engine takes a model's name after its provider's. */
 export const modelNameProblem = (model: string): string | null =>
-  /^[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,127}$/.test(model)
+  // vLLM calls a model that it loads from a folder by its path.
+  /^\/?[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,126}$/.test(model)
     ? null
     : model === ''
       ? 'Name the model.'
@@ -220,17 +227,20 @@ export function serverNameProblem(name: string): string | null {
   return null;
 }
 
-/** The variable a server's address or key is in, as Inspect makes it from the server's name. */
-export const serverVariable = (id: string, what: 'BASE_URL' | 'API_KEY'): string =>
-  `${id.toUpperCase().replaceAll('-', '_')}_${what}`;
+/** How the variables of a server start, as Inspect makes them from the server's name. */
+export const serviceVariable = (id: string): string => id.toUpperCase().replaceAll('-', '_');
 
 /** The engine's status with what was added in the app, which the engine only knows as given to it alone. */
 export function withAdded(status: Status, added: Added): Status {
   const keys = status.keys.map((key) => {
     const own = added.keys.find((k) => k.provider === key.provider);
     if (!own) return key;
+    // The engine uses no other in its place either, whoever's that is.
+    if (own.problem !== null)
+      return { ...key, set: false, payer: null, problem: own.problem, from: null, insteadOf: null };
     const models = own.model === null || key.models.includes(own.model) ? [] : [own.model];
     return { ...key, from: 'app' as const, models: [...models, ...key.models] };
   });
-  return { ...status, keys, added };
+  const anthropic = added.keys.find((k) => k.provider === 'anthropic')?.problem ?? null;
+  return { ...status, keys, agentKeyProblem: anthropic ?? status.agentKeyProblem, added };
 }

@@ -17,8 +17,8 @@ import yaml
 from anyio.abc import ByteReceiveStream, ByteSendStream
 from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
+from inspect_ai.util import _subprocess as inspects
 from inspect_ai.util import concurrency
-from inspect_ai.util._subprocess import default_max_subprocesses, gracefully_terminate_cancelled_subprocess
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from gg_eval import claude_codex, own_keys
@@ -28,8 +28,6 @@ AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
-# How long an agent that was stopped has to be gone.
-END_WAIT_S = 5
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
@@ -248,7 +246,7 @@ def _without_password(word: re.Match) -> str:
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
-        async with concurrency("agents", default_max_subprocesses()):
+        async with concurrency("agents", inspects.default_max_subprocesses()):
             with anyio.fail_after(TASK_TIMEOUT_S):
                 code, said, printed = await _run(launch, json.dumps(question))
         if code != 0:
@@ -276,11 +274,21 @@ async def _run(launch: Launch, question: str) -> tuple[int, str, str]:
         code = await process.wait()
         return code, said.decode(errors="replace"), printed.decode(errors="replace")
     except anyio.get_cancelled_exc_class():
-        await gracefully_terminate_cancelled_subprocess(process)
+        await inspects.gracefully_terminate_cancelled_subprocess(process)
         raise
     finally:
-        with anyio.CancelScope(shield=True), anyio.move_on_after(END_WAIT_S):
-            await process.aclose()
+        # Not process.aclose(), which waits without end for an exit that asyncio missed, as it can. See Inspect's own.
+        with anyio.CancelScope(shield=True):
+            for stream in (process.stdin, process.stdout, process.stderr):
+                with suppress(Exception):
+                    await stream.aclose()
+            with suppress(Exception):
+                inspects._close_pipe_transports(process)
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+            with anyio.move_on_after(inspects.LOST_SUBPROCESS_WAIT_TIMEOUT):
+                await process.wait()
 
 
 async def _read(stream: ByteReceiveStream, kept: bytearray) -> None:
