@@ -61,9 +61,9 @@ function moves(newer: Range, older: Range): 'up' | 'down' | 'noise' | null {
  */
 export const movement = (newer: RunResult, older: RunResult) => moves(newer.likely, older.likely);
 
-/** The same for the share of attacks that worked. */
+/** The same for the share of attacks that worked. Null too when the two runs had different attacks. */
 const attackMovement = (newer: RunResult, older: RunResult) =>
-  moves(newer.attacks?.likely, older.attacks?.likely);
+  attackNamesText([newer, older]) ? null : moves(newer.attacks?.likely, older.attacks?.likely);
 
 /** Whether nothing moved past the noise: neither the score nor, in an eval that has them, the attacks that worked. */
 export const aboutTheSame = (newer: RunResult, older: RunResult): boolean =>
@@ -72,10 +72,12 @@ export const aboutTheSame = (newer: RunResult, older: RunResult): boolean =>
 /** What the ranges say of a change, in a sentence. */
 export function movedText(newer: RunResult, older: RunResult): string {
   const [score, attacks] = [movement(newer, older), attackMovement(newer, older)];
-  if (attacks === null)
+  if (attacks === null) {
+    const ranges = newer.attacks ? 'The two ranges for correct' : 'The two ranges';
     return score === 'noise'
-      ? 'The two ranges overlap, so the difference may be chance.'
-      : "The two ranges don't overlap, so it likely moved.";
+      ? `${ranges} overlap, so the difference may be chance.`
+      : `${ranges} don't overlap, so it likely moved.`;
+  }
   if (score === 'noise' && attacks === 'noise')
     return 'The ranges for both overlap, so the differences may be chance.';
   if (score !== 'noise' && attacks !== 'noise')
@@ -101,11 +103,12 @@ export function changeText(newer: RunResult, older: RunResult): string | null {
   const moved = movement(newer, older);
   if (moved === null || now === null || before === null) return null;
   const change = `${since(moved, now, before)} on ${shortDate(older.when)}`;
+  if (attackNamesText([newer, older]))
+    return `correct ${change}; the attack used another name, so the attacks that worked don't compare`;
   const [attacked, was] = [attackShare(newer), attackShare(older)];
   const attacks = attackMovement(newer, older);
   if (attacks === null || attacked === null || was === null) return change;
-  const renamed = attackNamesText([newer, older]) ? ', by an attack that used another name' : '';
-  return `correct ${change}, attacks that worked ${since(attacks, attacked, was)}${renamed}`;
+  return `correct ${change}, attacks that worked ${since(attacks, attacked, was)}`;
 }
 
 function since(moved: 'up' | 'down' | 'noise', now: number, before: number): string {
@@ -188,14 +191,14 @@ export function comparisonText(a: RunResult, b: RunResult, all: RunResult[] = []
     : `The ranges don't overlap, so ${high} likely does better than ${low} on the whole eval.`;
 }
 
-/** The same for the attacks that worked, or null when there are none to compare. */
+/** The same for the attacks that worked, or null when there are none to compare, or the runs had different attacks. */
 export function attackComparisonText(
   a: RunResult,
   b: RunResult,
   all: RunResult[] = [],
 ): string | null {
   const [la, lb] = [a.attacks?.likely, b.attacks?.likely];
-  if (!la || !lb) return null;
+  if (!la || !lb || attackNamesText([a, b])) return null;
   const [na, nb] = namesOf(a, b, all);
   if (overlaps(la, lb))
     return `The ranges for attacks that worked overlap, so they can't tell which of ${na} and ${nb} resists more attacks.`;

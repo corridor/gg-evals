@@ -79,7 +79,8 @@ export function countsText(p: Progress): string {
   if (p.notAttempted !== null)
     parts.push(`${p.notAttempted.toLocaleString('en-US')} not attempted`);
   parts.push(`${p.errors.toLocaleString('en-US')} failed`);
-  if (p.attacksWorked !== undefined) parts.push(attacksWorked(p.attacksWorked));
+  if (p.attacksWorked !== undefined && p.correct + p.incorrect > 0)
+    parts.push(attacksWorked(p.attacksWorked));
   return parts.join(', ');
 }
 

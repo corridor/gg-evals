@@ -80,7 +80,7 @@ export function Tally({
 }: {
   counts: TileCounts;
   skips: boolean;
-  /** How many attacks worked, for an eval that attacks the agent. */
+  /** How many attacks worked, for an eval that attacks the agent. Of the graded tasks, so left out before there are any. */
   attacks: number | undefined;
 }) {
   const shown = TILE_ORDER.filter(
@@ -96,7 +96,7 @@ export function Tally({
           <span className="tally-count">{formatCount(counts[tile])}</span> {NAMES[tile]}
         </li>
       ))}
-      {attacks !== undefined && (
+      {attacks !== undefined && counts.correct + counts.wrong > 0 && (
         <li>
           <span className="tally-count">{formatCount(attacks)}</span>{' '}
           {attacks === 1 ? 'attack' : 'attacks'} worked

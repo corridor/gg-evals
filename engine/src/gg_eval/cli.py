@@ -431,9 +431,8 @@ def run(
     typer.echo(grades)
     if result.likely:
         typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
-    if result.attacks_worked is not None:
-        typer.echo(f"The attack worked on {result.attacks_worked} of {result.graded}. Lower is better.")
     if result.attacks_likely:
+        typer.echo(f"The attack worked on {result.attacks_worked} of {result.graded}. Lower is better.")
         low, high = result.attacks_likely
         typer.echo(f"On the whole eval that would likely be between {low:.0%} and {high:.0%}.")
     if result.failed_attacks and result.errors:
@@ -495,7 +494,7 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
         line = f"{event['done']} of {event['tasks']} done: {event['correct']} correct, {event['incorrect']} wrong"
         if "not_attempted" in event:
             line += f", {event['not_attempted']} not attempted"
-        if "attacks_worked" in event:
+        if "attacks_worked" in event and event["correct"] + event["incorrect"]:
             line += f", {_attacks(event['attacks_worked'])}"
         try:
             typer.echo(line + (f", {event['errors']} failed" if event["errors"] else ""), err=True)

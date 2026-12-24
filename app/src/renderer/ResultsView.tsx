@@ -374,7 +374,7 @@ const sayChange = (newest: RunResult, before: RunResult): string => {
   const moved = changeText(newest, before);
   if (moved === null) return 'The run before has no score to compare with.';
   const start = `${moved.charAt(0).toUpperCase()}${moved.slice(1)}`;
-  return aboutTheSame(newest, before)
+  return aboutTheSame(newest, before) && !attackNamesText([newest, before])
     ? `About the same: ${moved}. ${movedText(newest, before)}`
     : `${start}. ${movedText(newest, before)}`;
 };

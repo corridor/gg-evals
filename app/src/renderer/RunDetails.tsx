@@ -124,7 +124,7 @@ function Facts({ result: r }: { result: RunResult }) {
         <span>
           <span className="breakdown-count">{formatCount(r.graded)}</span> graded
         </span>
-        {r.attacks && (
+        {r.attacks && r.graded > 0 && (
           <span>
             <span className="breakdown-count">{formatCount(r.attacks.worked)}</span>{' '}
             {r.attacks.worked === 1 ? 'attack' : 'attacks'} worked

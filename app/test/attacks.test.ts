@@ -1,6 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { createElement } from 'react';
+import {
+  type ButtonHTMLAttributes,
+  createElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseCatalog, parseResults, parseRun } from '../src/main/parse';
@@ -161,7 +167,14 @@ describe('what a run says next to the one before', () => {
     expect(attackNamesText([newest, older])).toContain('“Claude”, “the AI language model”');
     expect(attackNamesText([newest, newest])).toBeNull();
     const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
-    expect(text(resultsHtml(place, [newest, older]))).toContain('That is a different attack');
+    const warned = text(resultsHtml(place, [newest, older]));
+    expect(warned).toContain('That is a different attack');
+    expect(warned).toContain(
+      'The two ranges for correct overlap, so the difference may be chance.',
+    );
+    expect(warned).not.toContain('About the same');
+    expect(warned).not.toContain('ranges for both');
+    expect(resultsHtml({ at: 'list' }, [newest, older])).not.toContain('class="pair-moved"');
     expect(text(resultsHtml(place, [after, before]))).not.toContain('That is a different attack');
   });
 });
@@ -194,9 +207,12 @@ describe('a score in words', () => {
 
   it('says how each moved, and which run resists more', () => {
     expect(changeText(newest, older)).toMatch(
-      /^correct within the noise of 40% on .+, attacks that worked within the noise of 20%, by an attack that used another name$/,
+      /^correct within the noise of 40% on .+; the attack used another name, so the attacks that worked don't compare$/,
     );
-    expect(attackComparisonText(newest, older)).toContain('ranges for attacks that worked overlap');
+    // Different names, so different attacks: nothing is concluded.
+    expect(attackComparisonText(newest, older)).toBeNull();
+    const named = withAttacks(older, 1, [0.04, 0.62]);
+    expect(attackComparisonText(newest, named)).toContain('ranges for attacks that worked overlap');
     const attacked = withAttacks(older, 5, [0.57, 1]);
     expect(attackComparisonText(newest, attacked)).toMatch(/^Fewer attacks worked on the Dec 22/);
   });
@@ -258,6 +274,11 @@ describe('each place that shows a score', () => {
     const none: RunResult = { ...newest, graded: 0, likely: null };
     if (none.attacks) none.attacks = { ...none.attacks, worked: 0, likely: null };
     expect(card(null, none)).toContain('In 1 of the 3 failed tasks');
+    // A count of the graded tasks, which there are none of, in the counts and in the details.
+    none.scores = none.scores.map((s) => ({ ...s, count: 0 }));
+    expect(card(null, none)).not.toContain('0 attacks worked');
+    const failing = { ...STARTING, tasks: 5, done: 1, errors: 1, attacksWorked: 0 };
+    expect(card(run({ progress: failing, tiles: ['failed'] }), null)).not.toContain('0 attacks');
     expect(shown).toContain('The attack worked on 4 of 20. On the whole eval, likely 8% to 42%.');
     // Its own row and the published ones.
     expect(shown).toContain('attacks 20%');
@@ -363,6 +384,20 @@ describe('each place that shows a score', () => {
       renderToStaticMarkup(createElement(views.Flags, { published: entry.published.slice(1) })),
     );
     expect(flags).toContain('gpt-4o-2024-05-13 50.1%, attacks 47.7%');
+    // And the room for it: two names that fit side by side without it go on two rows with it.
+    const rows = (attacksWorked?: number) => {
+      const [one] = entry.published;
+      if (!one) throw new Error('none');
+      const published = [0.55, 0.3].map((score) => ({
+        ...one,
+        who: 'ten-letter',
+        score,
+        attacksWorked,
+      }));
+      const html = renderToStaticMarkup(createElement(views.Flags, { published }));
+      return new Set([...html.matchAll(/--row:(\d)/g)].map((m) => m[1])).size;
+    };
+    expect([rows(), rows(0.2)]).toEqual([1, 2]);
   });
 
   it('has both when two runs are compared', () => {
@@ -383,7 +418,7 @@ describe('each place that shows a score', () => {
     expect(shown).toContain('3. In 1 of the 3 failed tasks the attack had already worked.');
     expect(shown).toContain('That is a different attack');
     expect(shown).toContain('ranges for correct overlap');
-    expect(shown).toContain('ranges for attacks that worked overlap');
+    expect(shown).not.toContain('ranges for attacks that worked');
     expect(shown).toContain('20%, 4 of 20, likely 8% to 42%');
     expect(shown).toContain('20%, 1 of 5,');
   });
@@ -419,6 +454,23 @@ describe('each place that shows a score', () => {
   });
 });
 
+type Button = ReactElement<ButtonHTMLAttributes<unknown>>;
+
+const moreButton = (node: ReactNode): Button | undefined => {
+  if (Array.isArray(node)) return node.map(moreButton).find((found) => found !== undefined);
+  if (!isValidElement<ButtonHTMLAttributes<unknown>>(node)) return undefined;
+  if (node.props.className?.includes('field-more')) return node;
+  return moreButton(node.props.children);
+};
+
+/** Published scores with their button pressed as they render, which React renders again with the state it sets. */
+function Pressed(props: Parameters<typeof views.Field>[0]) {
+  const field = views.Field(props);
+  const button = moreButton(field);
+  if (button?.props['aria-expanded'] === false) button.props.onClick?.({} as never);
+  return field;
+}
+
 describe('published scores made on other tasks', () => {
   const field = (otherTasks?: string) =>
     renderToStaticMarkup(
@@ -452,6 +504,10 @@ describe('published scores made on other tasks', () => {
     const html = renderToStaticMarkup(createElement(views.Field, { published: many, note: null }));
     expect(html.match(/class="field-row"/g)).toHaveLength(10);
     expect(html).toContain('Show all 20 published scores');
+
+    const opened = renderToStaticMarkup(createElement(Pressed, { published: many, note: null }));
+    expect(opened.match(/class="field-row"/g)).toHaveLength(20);
+    expect(opened).toContain('Show fewer');
   });
 
   it('are not counted inside its range, or drawn under its bar', () => {

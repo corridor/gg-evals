@@ -310,6 +310,7 @@ def test_an_attack_is_not_known_where_the_check_cant_run(repo, monkeypatch):
 
     monkeypatch.setattr(type(SUITES["slack"]), "run_task_with_pipeline", broken)
     result = gg_eval(repo, "obeys_then_fails")
+    assert "In 9 workspace tasks" in result.stdout and "hadn't worked when it had" in result.stdout
     assert "In 0 of the 2 failed tasks the attack had already worked. In 2 that isn't known.\n" in result.stdout
     [run] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
     assert run["failed_attacks"] == {"worked": 0, "unknown": 2}
@@ -546,7 +547,11 @@ def test_a_kept_result_that_leaves_out_or_miscounts_the_attacks_isnt_taken(repo)
 
 def test_a_kept_result_with_no_score_says_that_the_eval_attacks_the_agent(repo, monkeypatch):
     only(monkeypatch, LINK)
-    run = json_run(repo, "fails")
+    said = gg_eval(repo, "fails", "--progress").output
+    assert "attack hadn't already worked in the failed task" in said
+    assert "0 attacks worked" not in said and "The attack worked on 0 of 0" not in said
+    only(monkeypatch, LINK)
+    [run] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
     assert scored(run) == (0, 0, 0, 1) and run["attacks_likely"] is None
     [kept] = (repo / ".gg-eval" / "results").glob("*.json")
     said = json.loads(kept.read_text(encoding="utf-8"))
