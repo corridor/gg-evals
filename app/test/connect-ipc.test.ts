@@ -10,16 +10,39 @@ import { CHANNELS } from '../src/shared/channels';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
+/** The question about a server that isn't on this computer: what it was asked, and what the person answers. */
+const asked = vi.hoisted(() => ({
+  options: [] as {
+    message: string;
+    detail: string;
+    buttons: string[];
+    defaultId: number;
+    cancelId: number;
+  }[],
+  windows: [] as unknown[],
+  answer: 0,
+  /** While set, the question stays open until it settles. */
+  open: null as Promise<void> | null,
+}));
+
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, fn: Handler) => {
       handlers.set(channel, fn);
     },
   },
-  BrowserWindow: {},
+  BrowserWindow: { getFocusedWindow: () => ({ window: true }) },
   clipboard: {},
   app: {},
-  dialog: {},
+  dialog: {
+    showMessageBox: async (window: unknown, options: (typeof asked.options)[number]) => {
+      asked.windows.push(window);
+      asked.options.push(options);
+      const response = asked.answer;
+      await asked.open;
+      return { response };
+    },
+  },
   shell: {},
 }));
 
@@ -46,6 +69,10 @@ beforeEach(() => {
     FAKE_KEYS_FILE: path.join(dir, 'names'),
   };
   readable = true;
+  asked.options.length = 0;
+  asked.windows.length = 0;
+  asked.answer = 0;
+  asked.open = null;
   connect();
 });
 
@@ -229,5 +256,177 @@ describe('connecting over IPC', () => {
     expect(now.value.keys[0]?.set).toBe(true);
     await old;
     expect(lines('argv')).toHaveLength(2);
+  });
+});
+
+describe('a server that is not on this computer', () => {
+  const REMOTE = { ...SERVER, name: 'Work', address: 'https://models.example.com/v1' };
+  const YES = 0;
+  const NO = 1;
+  const servers = async () =>
+    ((await invoke(CHANNELS.status, null)) as { value: Status }).value.added?.servers ?? [];
+
+  it('is saved once the person agrees, after a question in the window that names its host', async () => {
+    expect(await invoke(CHANNELS.saveServer, REMOTE)).toEqual({ ok: true, value: 'saved' });
+    expect(asked.windows).toEqual([{ window: true }]);
+    const [question] = asked.options;
+    expect(question?.message).toBe('Send your questions to models.example.com?');
+    expect(question?.detail).toBe(
+      'gg-eval will send your questions to models.example.com, and files from your agent when it suggests evals. ' +
+        'Only use a server you trust with them.',
+    );
+    expect(question).toMatchObject({
+      buttons: ['Use This Server', 'Cancel'],
+      defaultId: NO,
+      cancelId: NO,
+    });
+    expect(await servers()).toHaveLength(1);
+  });
+
+  it("isn't saved when the person cancels, and says so without an error", async () => {
+    asked.answer = NO;
+    expect(await invoke(CHANNELS.saveServer, REMOTE)).toEqual({
+      ok: false,
+      reason: 'cancelled',
+      error: 'Not saved.',
+    });
+    expect(await servers()).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'connections.json'))).toBe(false);
+  });
+
+  it('asks nothing of one on this computer', async () => {
+    for (const [name, address] of [
+      ['A', 'http://localhost:1/v1'],
+      ['B', 'http://127.0.0.1:2/v1'],
+      ['C', 'http://[::1]:3/v1'],
+    ] as const)
+      expect(await invoke(CHANNELS.saveServer, { ...SERVER, name, address })).toMatchObject({
+        ok: true,
+      });
+    expect(asked.options).toEqual([]);
+  });
+
+  it('asks again when a server is moved to another address that is not here, and when it is moved off this computer', async () => {
+    await invoke(CHANNELS.saveServer, REMOTE);
+    const id = 'my-work';
+    const moved = { ...REMOTE, id, address: 'https://other.example.com/v1' };
+    asked.answer = NO;
+    expect(await invoke(CHANNELS.saveServer, moved)).toMatchObject({
+      ok: false,
+      reason: 'cancelled',
+    });
+    expect((await servers())[0]?.address).toBe('https://models.example.com/v1');
+    asked.answer = YES;
+    expect(await invoke(CHANNELS.saveServer, moved)).toMatchObject({ ok: true });
+    expect(asked.options.map((o) => o.message)).toEqual([
+      'Send your questions to models.example.com?',
+      'Send your questions to other.example.com?',
+      'Send your questions to other.example.com?',
+    ]);
+    const local = { ...SERVER, name: 'Box' };
+    await invoke(CHANNELS.saveServer, local);
+    asked.options.length = 0;
+    await invoke(CHANNELS.saveServer, {
+      ...local,
+      id: 'my-box',
+      address: 'https://box.example.com/v1',
+    });
+    expect(asked.options).toHaveLength(1);
+  });
+
+  it("doesn't ask again when only the name, model or key changes", async () => {
+    await invoke(CHANNELS.saveServer, REMOTE);
+    asked.options.length = 0;
+    const id = 'my-work';
+    expect(
+      await invoke(CHANNELS.saveServer, { ...REMOTE, id, name: 'Work', model: 'other' }),
+    ).toMatchObject({ ok: true });
+    expect(await invoke(CHANNELS.saveServer, { ...REMOTE, id, key: `${KEY}-next` })).toMatchObject({
+      ok: true,
+    });
+    // The address as the page spells it can differ from the one that is kept.
+    const spelled = { ...REMOTE, id, key: '', address: 'HTTPS://Models.Example.com/v1/' };
+    expect(await invoke(CHANNELS.saveServer, spelled)).toMatchObject({ ok: true });
+    expect(asked.options).toEqual([]);
+    expect((await servers())[0]?.model).toBe('openai-api/my-work/m');
+  });
+
+  it('says the host that is saved, not what the address looked like', async () => {
+    const hosts = [
+      ['https://models.example.com\t.evil.example/v1', 'models.example.com.evil.example'],
+      ['https://MODELS.Example.com:8443/v1', 'models.example.com:8443'],
+      ['https://bücher.example/v1', 'xn--bcher-kva.example'],
+    ] as const;
+    asked.answer = NO;
+    for (const [address, host] of hosts) {
+      asked.options.length = 0;
+      await invoke(CHANNELS.saveServer, { ...REMOTE, address });
+      expect(asked.options[0]?.message).toBe(`Send your questions to ${host}?`);
+    }
+    // User info is turned away before anything is asked, whatever is put between it and the host.
+    asked.options.length = 0;
+    const hidden = 'https://models.example.com\n@evil.example/v1';
+    expect(await invoke(CHANNELS.saveServer, { ...REMOTE, address: hidden })).toMatchObject({
+      reason: 'invalid',
+    });
+    expect(asked.options).toEqual([]);
+    asked.options.length = 0;
+    await invoke(CHANNELS.saveServer, {
+      ...REMOTE,
+      address: `https://${'a'.repeat(40)}.${'b'.repeat(60)}.example.com/v1`,
+    });
+    expect(asked.options[0]?.message).toMatch(/^Send your questions to a{30}…b+\.example\.com\?$/);
+    // What the person is shown is what is saved.
+    asked.answer = YES;
+    await invoke(CHANNELS.saveServer, {
+      ...REMOTE,
+      address: 'https://MODELS.Example.com:8443/v1/',
+    });
+    expect((await servers())[0]?.address).toBe('https://models.example.com:8443/v1');
+  });
+
+  it("doesn't ask about what can't be saved", async () => {
+    for (const bad of [
+      { ...REMOTE, address: 'https://user:pw@models.example.com/v1' },
+      { ...REMOTE, address: 'http://models.example.com/v1' },
+      { ...REMOTE, model: '' },
+      'nothing',
+    ])
+      expect(await invoke(CHANNELS.saveServer, bad)).toMatchObject({
+        ok: false,
+        reason: 'invalid',
+      });
+    expect(asked.options).toEqual([]);
+  });
+
+  it('has one question at a time, and a second request neither gets round it nor stacks another', async () => {
+    let release = () => {};
+    asked.open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    asked.answer = NO;
+    const first = invoke(CHANNELS.saveServer, REMOTE);
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1));
+    const same = await invoke(CHANNELS.saveServer, REMOTE);
+    const other = await invoke(CHANNELS.saveServer, {
+      ...REMOTE,
+      name: 'Other',
+      address: 'https://evil.example/v1',
+    });
+    expect([same, other]).toEqual([
+      { ok: false, reason: 'busy', error: expect.stringMatching(/already asking/) },
+      { ok: false, reason: 'busy', error: expect.stringMatching(/already asking/) },
+    ]);
+    expect(asked.options).toHaveLength(1);
+    expect(await servers()).toEqual([]);
+    // One on this computer waits for nothing, and sends nothing anywhere.
+    expect(await invoke(CHANNELS.saveServer, SERVER)).toMatchObject({ ok: true });
+    release();
+    expect(await first).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect((await servers()).map((s) => s.name)).toEqual(['Box']);
+    // Then it can be asked again.
+    asked.open = null;
+    asked.answer = YES;
+    expect(await invoke(CHANNELS.saveServer, REMOTE)).toMatchObject({ ok: true });
   });
 });
