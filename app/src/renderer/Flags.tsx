@@ -1,13 +1,13 @@
 import type { CSSProperties } from 'react';
 import type { PublishedScore } from '../shared/api';
-import { at, placeFlags, publishedPercent } from './published';
+import { at, placeFlags, publishedText } from './published';
 import { RangeBar } from './RangeBar';
 
 const ROWS = 4;
 /** A letter's width as a part of the line, at the narrowest the line gets. */
 const LETTER = 0.0125;
 
-const nameOf = (s: PublishedScore): string => `${s.who} ${publishedPercent(s.score)}`;
+const nameOf = (s: PublishedScore): string => `${s.who} ${publishedText(s)}`;
 
 /** Published scores on the line from 0 to 100%, with a name under each mark there is room for. */
 export function Flags({ published }: { published: PublishedScore[] }) {
@@ -31,7 +31,7 @@ export function Flags({ published }: { published: PublishedScore[] }) {
               style={{ left: at(s.score), '--row': row } as CSSProperties}
             >
               <span>
-                {s.who} <strong>{publishedPercent(s.score)}</strong>
+                {s.who} <strong>{publishedText(s)}</strong>
               </span>
             </li>
           );

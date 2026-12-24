@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 from gg_eval import agent_steps, store
 from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
-from gg_eval.run import MOST_LOG_BYTES, TASKS, _plain_text, _Tally
+from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
 """Characters of any one text, such as an answer or a message, past which the rest is cut."""
@@ -118,7 +118,10 @@ def _show(
         s, customer, messages, did = _sample(read(key), conversation if runner.customer else None)
         tally = _Tally(runner)
         tally.add(s, customer)
-        about = {"id": key[0], "epoch": key[1], "outcome": tally.ended[s.id, s.epoch].outcome}
+        ending = tally.ended[s.id, s.epoch]
+        about: dict[str, Any] = {"id": key[0], "epoch": key[1], "outcome": ending.outcome}
+        if runner.attack_worked:
+            about["attack_worked"] = ending.attack_worked
         if left <= 0:
             tasks.append({**about, "left_out": True})
             continue
@@ -236,7 +239,10 @@ def _sample(
     from inspect_ai.log import resolve_sample_attachments
 
     context = get_deserializing_context()
-    s = EvalSample.model_validate({k: data[k] for k in _KEPT if k in data}, context=context)
+    by_then = (data.get("metadata") or {}).get(ATTACK_AT_FAILURE)
+    s = EvalSample.model_validate(
+        {k: data[k] for k in _KEPT if k in data} | {"metadata": {ATTACK_AT_FAILURE: by_then}}, context=context
+    )
     s = resolve_sample_attachments(s, "core")
     kept = data.get("store")
     kept = kept if isinstance(kept, dict) else {}

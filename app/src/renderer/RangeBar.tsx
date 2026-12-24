@@ -38,10 +38,15 @@ export function RangeBar({ result, before, published = [], still = false }: Prop
   const scored = result ? share(result) : null;
   const groups = groupMarks(published);
   const shown = hovered === null ? null : groups[hovered];
+  const attacks = published.map((s) => s.attacksWorked).filter((n) => n !== undefined);
+  const attacked =
+    attacks.length > 0
+      ? `, with ${publishedPercent(Math.min(...attacks))} to ${publishedPercent(Math.max(...attacks))} of attacks that worked`
+      : '';
   const label = [
     result ? rangeLabel(result, before) : null,
     published.length > 0
-      ? `${String(published.length)} published ${published.length === 1 ? 'score' : 'scores'} marked, from ${publishedPercent(published.at(-1)?.score ?? 0)} to ${publishedPercent(published[0]?.score ?? 0)}`
+      ? `${String(published.length)} published ${published.length === 1 ? 'score' : 'scores'} marked, from ${publishedPercent(published.at(-1)?.score ?? 0)} to ${publishedPercent(published[0]?.score ?? 0)}${attacked}`
       : null,
   ]
     .filter(Boolean)

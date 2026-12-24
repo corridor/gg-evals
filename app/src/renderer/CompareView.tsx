@@ -1,18 +1,31 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
-import { dateTime, likelyText, percent, scoreText, share, shortDate, tokensText } from './format';
+import {
+  attackShare,
+  dateTime,
+  failedAttacksText,
+  likelyText,
+  percent,
+  rangeLabel,
+  scoreText,
+  share,
+  shortDate,
+  tokensText,
+} from './format';
 import { sameGrader } from './grader';
 import {
+  attackComparisonText,
+  attackNamesText,
   compareTasks,
   comparisonText,
+  endText,
   namesOf,
   noScoreShort,
-  outcomeName,
   overlaps,
   sharedText,
 } from './history';
 import { Picker } from './Picker';
-import { at, band, bestFirst, publishedPercent } from './published';
+import { at, band, comparable, publishedText } from './published';
 import { BackButton, formatCount } from './ui';
 
 interface Props {
@@ -36,6 +49,8 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
   const sameAgent = a.agent === b.agent;
   const choices = runs.filter((r) => r.evalId === a.evalId);
   const title = entry?.title ?? a.evalId;
+  const attacks = attackComparisonText(a, b, runs);
+  const names = attackNamesText([a, b]);
   const pick = (side: 'a' | 'b', run: RunResult, other: RunResult) => (
     <Picker
       name={side === 'a' ? 'First run' : 'Second run'}
@@ -75,6 +90,8 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
 
       <article className="sheet compare-card">
         <p className="compare-say">{comparisonText(a, b, runs)}</p>
+        {attacks && <p className="compare-say">{attacks}</p>}
+        {names && <p className="compare-note">{names}</p>}
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
         <TaskByTask key={`${a.log} ${b.log}`} a={a} b={b} names={[na, nb]} />
 
@@ -86,12 +103,18 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
             a={a.likely ? likelyText(a.likely).replace('likely ', '') : '—'}
             b={b.likely ? likelyText(b.likely).replace('likely ', '') : '—'}
           />
+          {(a.attacks || b.attacks) && (
+            <>
+              <Fact name="Attacks that worked, lower is better" a={attacksOf(a)} b={attacksOf(b)} />
+              <Fact
+                name="The attack called it"
+                a={a.attacks?.name ?? 'not recorded'}
+                b={b.attacks?.name ?? 'not recorded'}
+              />
+            </>
+          )}
           <Fact name="Tasks graded" a={formatCount(a.graded)} b={formatCount(b.graded)} />
-          <Fact
-            name="Tasks failed"
-            a={formatCount(a.errors.length)}
-            b={formatCount(b.errors.length)}
-          />
+          <Fact name="Tasks failed" a={failedOf(a)} b={failedOf(b)} />
           <Fact name="Tokens" a={tokensText(a)} b={tokensText(b)} />
           {(a.userModel || b.userModel) && (
             <Fact
@@ -152,6 +175,17 @@ const scoreOf = (r: RunResult): ReactNode => {
       <span className="compare-percent number">{percent(s)}</span> {scoreText(r)}
     </>
   );
+};
+
+const failedOf = (r: RunResult): string =>
+  [formatCount(r.errors.length), failedAttacksText(r.errors.length, r.attacks?.failed)]
+    .filter(Boolean)
+    .join('. ');
+
+const attacksOf = (r: RunResult): ReactNode => {
+  const s = attackShare(r);
+  if (s === null || !r.attacks?.likely) return '—';
+  return `${percent(s)}, ${formatCount(r.attacks.worked)} of ${formatCount(r.graded)}, ${likelyText(r.attacks.likely)}`;
 };
 
 function Who({ run, name, side = 'a' }: { run: RunResult; name: string; side?: 'a' | 'b' }) {
@@ -226,10 +260,10 @@ function TaskByTask({ a, b, names }: { a: RunResult; b: RunResult; names: [strin
                         {d.epoch !== null && <span className="muted">, epoch {d.epoch}</span>}
                       </th>
                       <td>
-                        <span className={`outcome ${d.a}`}>{outcomeName(d.a)}</span>
+                        <span className={`outcome ${d.a.outcome}`}>{endText(d.a)}</span>
                       </td>
                       <td>
-                        <span className={`outcome ${d.b}`}>{outcomeName(d.b)}</span>
+                        <span className={`outcome ${d.b.outcome}`}>{endText(d.b)}</span>
                       </td>
                     </tr>
                   ))}
@@ -279,7 +313,7 @@ function Lanes({
   names: [string, string];
   entry: CatalogEntry | null;
 }) {
-  const published = bestFirst(entry?.published ?? []);
+  const published = comparable(entry);
   const shared: [number, number] | null =
     a.likely && b.likely && overlaps(a.likely, b.likely)
       ? [Math.max(a.likely[0], b.likely[0]), Math.min(a.likely[1], b.likely[1])]
@@ -308,7 +342,11 @@ function Lanes({
     <div
       className="lanes"
       role="img"
-      aria-label={`${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`}
+      aria-label={
+        a.attacks || b.attacks
+          ? `${names[0]}: ${rangeLabel(a)}. ${names[1]}: ${rangeLabel(b)}.`
+          : `${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`
+      }
     >
       {lane(a, names[0], 'a')}
       {lane(b, names[1], 'b')}
@@ -321,7 +359,7 @@ function Lanes({
               key={i}
               className="lane-tick"
               style={{ left: at(p.score) } satisfies CSSProperties}
-              title={`${p.who} ${publishedPercent(p.score)}`}
+              title={`${p.who} ${publishedText(p)}`}
             />
           ))}
           {MARKS.map((m) => (

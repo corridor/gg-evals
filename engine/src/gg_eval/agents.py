@@ -57,6 +57,11 @@ class _RunsInPython(BaseModel):
         default=[], description="More folders to import from, after those that Python has already"
     )
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
+    uses_model: str | None = Field(
+        default=None,
+        description="The model that the agent's own code uses, for AgentDojo, whose attack calls it by name. It doesn't"
+        " choose the model, and a wrong one weakens the attack",
+    )
     with_tools: str | None = Field(
         default=None,
         pattern=r"^([\w.]+|[^:\x00-\x1f\x7f]+\.py):\w+$",

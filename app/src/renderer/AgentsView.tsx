@@ -3,11 +3,11 @@ import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '.
 import { AddHelp, MissingAgent } from './AddHelp';
 import { Looking, NoAgents } from './AgentSetup';
 import { kindName } from './evals';
-import { folderName, percent, share } from './format';
+import { failedToo, folderName, percentText, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
-import { at, band, bestFirst } from './published';
+import { at, band, comparable } from './published';
 import { finished, NOT_SAVING, type Saving, started, toSend } from './saving';
 import { BackButton, Failure, Loading, Message } from './ui';
 
@@ -258,7 +258,12 @@ function AgentCard(props: CardProps) {
                     )}
                     {s !== null && <span className="agent-score-mark" style={{ left: at(s) }} />}
                   </span>
-                  <span className="agent-score-value">{s === null ? 'no score' : percent(s)}</span>
+                  <span className="agent-score-value">
+                    {newest ? percentText(newest, false) : 'no score'}
+                    {newest && failedToo(newest) && (
+                      <span className="agent-score-failed">{failedToo(newest)}</span>
+                    )}
+                  </span>
                 </li>
               );
             })}
@@ -389,7 +394,7 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
                 <PairRow
                   pair={p}
                   name={entry?.title ?? p.evalId}
-                  published={bestFirst(entry?.published ?? [])}
+                  published={comparable(entry)}
                   onOpen={() => {
                     props.onOpenPair(agent.name, p.evalId);
                   }}

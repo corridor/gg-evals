@@ -15,6 +15,7 @@ import {
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { cliNames, readyFrom, setUp } from './cli-setup';
+import { Differs } from './Differs';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
@@ -23,7 +24,7 @@ import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
 import { agentOnOr, graderOr } from './models';
 import { Picker, type PickerItem } from './Picker';
-import { PUBLISHED_CAPTION } from './PublishedScores';
+import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
 import { SetupGuide } from './SetupGuide';
@@ -442,11 +443,12 @@ function Chosen({
       </dl>
       {published.length > 0 && (
         <div className="chosen-published">
-          <p>{PUBLISHED_CAPTION}</p>
+          <p>{publishedCaption(entry.publishedTasks)}</p>
           <Flags published={published} />
         </div>
       )}
       {entry.note && <p className="chosen-note">{entry.note}</p>}
+      <Differs entry={entry} />
     </div>
   );
 }

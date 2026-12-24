@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { LogText, RunResult, RunTranscript, TaskOutcome, TaskTranscript } from '../shared/api';
-import { outcomeName } from './history';
+import { endText } from './history';
 import { ChevronIcon } from './icons';
 import {
   FIRST_TASKS,
@@ -78,7 +78,7 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
                 <summary>
                   <code className="task-id">{t.id}</code>
                   {t.epoch !== null && <span className="muted">epoch {t.epoch}</span>}
-                  <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
+                  <span className={`outcome ${t.outcome}`}>{endText(t)}</span>
                   <ChevronIcon />
                 </summary>
                 {open.includes(k) && (
@@ -175,7 +175,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
         </dd>
         <dt>Grade</dt>
         <dd>
-          <span className={`outcome ${t.outcome}`}>{outcomeName(t.outcome)}</span>
+          <span className={`outcome ${t.outcome}`}>{endText(t)}</span>
         </dd>
         {t.score?.explanation && t.score.explanation.text.trim() !== '' ? (
           <>
