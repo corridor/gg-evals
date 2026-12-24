@@ -480,6 +480,11 @@ def test_a_download_of_images_can_be_stopped(machine, repo, monkeypatch, dataset
     threading.Thread(target=stop, daemon=True).start()
     result = gg_eval(machine, repo, "--agent", "claude", "--limit", "2")
     assert result.exit_code == 1 and "Stopped before any task started." in result.output
+    # On Windows it is started by a Python that is the one ended, and ends with it a moment later.
+    for _ in range(100):
+        if not psutil.pid_exists(int(pulling.read_text(encoding="utf-8"))):
+            break
+        time.sleep(0.05)
     assert not psutil.pid_exists(int(pulling.read_text(encoding="utf-8")))
     assert len(pulled(machine)) == 1 and not Path(machine.harbor["record"]).exists()
 
@@ -871,20 +876,30 @@ def harbors_name(output: str) -> str:
     return next((name for end, name in found if end == last), "NonZeroAgentExitCodeError")
 
 
+def tried(folder: Path, said: str | None, kind: str | None, reward: float = 0.0) -> containers.Trial:
+    """A try as Harbor leaves it, read without a run of its own."""
+    folder.mkdir()
+    if said is not None:
+        (folder / "claude-code.txt").write_text(said, encoding="utf-8")
+    ended = {"exception_type": kind, "exception_message": FAILED} if kind else None
+    return containers.Trial(
+        folder, "a-task", {"exception_info": ended, "verifier_result": {"rewards": {"reward": reward}}}
+    )
+
+
 @pytest.mark.parametrize("how", ENDINGS)
-def test_a_try_counts_by_how_claude_code_says_it_ended_and_not_by_harbors_name_for_it(machine, repo, how):
+def test_a_try_counts_by_how_claude_code_says_it_ended_and_not_by_harbors_name_for_it(tmp_path, how):
     said, name, outcome = ENDINGS[how]
     output = printed(**said)
     assert harbors_name(output) == name
     # With an exit code of 0 too, for which Harbor has no error.
-    machine.harbor["trials"] = [trial(0.0, name, FAILED, said=output), trial(0.0, said=output)]
+    tries = [tried(tmp_path / "failed", output, name), tried(tmp_path / "ended", output, None)]
     if outcome == "error":
         # Nor does a try that was cut short count when the tests pass.
-        machine.harbor["trials"].append(trial(1.0, said=output))
-    result = run_json(machine, repo, "--agent", "claude", "--limit", str(len(machine.harbor["trials"])))
-    assert {task["outcome"] for task in result["tasks"]} == {outcome}
+        tries.append(tried(tmp_path / "passed", output, name, reward=1.0))
+    assert {one.outcome for one in tries} == {outcome}
     if outcome == "error" and "text" in said:
-        assert all(error.endswith(f"It said: {said['text']}") for error in result["errors"])
+        assert all((one.error or "").endswith(f"It said: {said['text']}") for one in tries)
 
 
 @pytest.mark.parametrize(
@@ -896,10 +911,10 @@ def test_a_try_counts_by_how_claude_code_says_it_ended_and_not_by_harbors_name_f
     ],
 )
 @pytest.mark.parametrize("kind", ["NonZeroAgentExitCodeError", "AgentTimeoutError", None])
-def test_a_try_in_which_the_model_never_answered_is_an_error(machine, repo, said, why, kind):
-    machine.harbor["trials"] = [trial(0.0, kind, FAILED, tokens=None, said=said)]
-    [error] = run_json(machine, repo, "--agent", "claude", "--limit", "1")["errors"]
-    assert "Claude Code didn't start, or never got an answer from the model." in error and error.endswith(why)
+def test_a_try_in_which_the_model_never_answered_is_an_error(tmp_path, said, why, kind):
+    one = tried(tmp_path / "try", said, kind)
+    assert one.outcome == "error" and one.error and one.error.endswith(why)
+    assert one.error.startswith("Claude Code didn't start, or never got an answer from the model.")
 
 
 def test_how_a_long_output_ended_is_read_from_its_end_and_its_start(machine, repo, monkeypatch):
@@ -1900,6 +1915,7 @@ from gg_eval.cli import app
 
 given = json.loads(sys.argv[1])
 containers.UV, containers.DOCKER = given["uv"], given["docker"]
+containers.SECOND_LOOK_S = 0.1
 containers.PASSED = containers.PASSED | {"GG_TEST_DOCKER", "GG_TEST_HARBOR"}
 tasks = tuple(containers.Needs(**task) for task in given["dataset"].pop("tasks"))
 containers.EVALS[given["eval"]] = containers.Dataset(**given["dataset"], tasks=tasks)
@@ -1944,7 +1960,7 @@ def _open(machine: Machine, repo: Path, output, *args: str, keys: dict | None = 
 @pytest.mark.parametrize("how", ["asked", "gone"])
 def test_a_run_stops_when_its_standard_input_says_so(machine, repo, how, tmp_path):
     """As the desktop app stops it, on Windows too."""
-    machine.harbor |= {"wait": True, "teardown_s": 2}
+    machine.harbor |= {"wait": True, "teardown_s": 1}
     with open(tmp_path / "gg-eval.txt", "wb") as output:
         process = _start(machine, repo, output, "--stop-on-stdin", stdin=subprocess.PIPE)
         assert process.stdin
@@ -2047,7 +2063,7 @@ def test_a_stopped_run_says_so_in_its_json(machine, repo, tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals to send")
 @pytest.mark.parametrize("how", ["killed", "asked, then killed"])
 def test_harbor_removes_its_containers_when_gg_eval_is_killed(machine, repo, how, tmp_path):
-    machine.harbor |= {"wait": True, "teardown_s": 2}
+    machine.harbor |= {"wait": True, "teardown_s": 1}
     with open(tmp_path / "gg-eval.txt", "wb") as output:
         # In a session of its own, as the desktop app starts it, so that stopping its group stops nothing else here.
         process = _start(machine, repo, output, start_new_session=True)
