@@ -184,6 +184,7 @@ vi.mock('electron', () => {
       setApplicationMenu: (menu: Item[]) => h.menus.push(menu),
     },
     nativeTheme: { themeSource: 'system', shouldUseDarkColors: false },
+    safeStorage: {},
     screen: {
       getPrimaryDisplay: () => ({ id: 1, workArea: area }),
       getAllDisplays: () => [{ id: 1, workArea: area }],

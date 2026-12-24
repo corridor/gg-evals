@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
-import { likelyText, percent, share, shortDate } from './format';
-import { clamp, publishedPercent } from './published';
+import { attackShare, likelyText, percent, rangeLabel, share, shortDate } from './format';
+import { clamp, publishedText } from './published';
 
 const LINES = [0, 0.25, 0.5, 0.75, 1];
 /** Past this many runs, only some have their date under them. */
@@ -29,7 +29,7 @@ export function HistoryChart({ runs, published, picked }: Props) {
   const scored = newest ? share(newest) : null;
   const label = `${String(runs.length)} ${runs.length === 1 ? 'run' : 'runs'}${
     newest && scored !== null && newest.likely
-      ? `; the newest ${percent(scored)}, ${likelyText(newest.likely)}`
+      ? `; the newest ${newest.attacks ? rangeLabel(newest) : `${percent(scored)}, ${likelyText(newest.likely)}`}`
       : ''
   }`;
 
@@ -44,6 +44,7 @@ export function HistoryChart({ runs, published, picked }: Props) {
         <div className="history-runs">
           {oldestFirst.map((r, i) => {
             const s = share(r);
+            const attacked = attackShare(r);
             const last = i === oldestFirst.length - 1;
             return (
               <div
@@ -57,6 +58,9 @@ export function HistoryChart({ runs, published, picked }: Props) {
                       style={{ bottom: up(r.likely[0]), top: up(1 - r.likely[1]) }}
                     />
                     <span className="history-dot" style={{ bottom: up(s) }} />
+                    {attacked !== null && (
+                      <span className="history-attacks" style={{ bottom: up(attacked) }} />
+                    )}
                   </>
                 ) : (
                   <span className="history-none" title="no score">
@@ -77,11 +81,16 @@ export function HistoryChart({ runs, published, picked }: Props) {
               key={i}
               className="history-tick"
               style={{ bottom: up(p.score) } satisfies CSSProperties}
-              title={`${p.who} ${publishedPercent(p.score)}`}
+              title={`${p.who} ${publishedText(p)}`}
             />
           ))}
         </div>
       </div>
+      {newest?.attacks && (
+        <p className="history-caption">
+          The hollow squares are the share of attacks that worked, where lower is better.
+        </p>
+      )}
       {published.length > 0 && (
         <p className="history-caption">
           The marks on the right edge are others&apos; published scores.

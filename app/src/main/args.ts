@@ -200,14 +200,19 @@ export const engineArgs = {
     '--',
     proposalId(id),
   ],
-  suggest: (repo: string, agent: unknown, again: unknown): string[] => [
-    'suggest',
-    `--repo=${absolutePath(repo)}`,
-    '--json',
-    ...(flag(again) ? ['--again'] : []),
-    '--',
-    plainName(agent, 'agent'),
-  ],
+  suggest: (repo: string, agent: unknown, again: unknown, model: unknown = null): string[] => {
+    const reads = graderModel(model, null);
+    return [
+      'suggest',
+      `--repo=${absolutePath(repo)}`,
+      '--json',
+      ...(flag(again) ? ['--again'] : []),
+      ...(reads === null ? [] : [`--model=${reads}`]),
+      '--',
+      plainName(agent, 'agent'),
+    ];
+  },
+  checkModel: (name: string): string[] => ['check-model', '--json', '--', name],
   // With --progress, stdout is a line of JSON for each event and last the result.
   run: (
     repo: string,

@@ -82,6 +82,7 @@ def test_catalog_carries_published_scores():
         "source": "https://arxiv.org/html/2509.07968v2",
         "read_on": "2026-12-20",
         "also": "F1 55.6, which the paper ranks by",
+        "attacks_worked": None,
     }
     assert by_id["tau2_banking"]["published"] == [] and by_id["tau2_banking"]["published_note"] is None
     assert by_id["agent_bench_os"]["published"] == []
@@ -106,6 +107,8 @@ def test_catalog():
         "published_grader": "openai/gpt-4.1-2025-04-14",
         "published": by_id["browse_comp"]["published"],
         "published_note": by_id["browse_comp"]["published_note"],
+        "published_tasks": None,
+        "differs": None,
         "could_look_adversarial": None,
         "published_user_model": None,
         "note": by_id["browse_comp"]["note"],
@@ -175,6 +178,10 @@ def test_run(repo, clis, monkeypatch):
         "scores": {"correct": 1, "incorrect": 2, "not_attempted": 0},
         "graded": 3,
         "likely": [pytest.approx(0.061, abs=0.001), pytest.approx(0.792, abs=0.001)],
+        "attacks_worked": None,
+        "attacks_likely": None,
+        "failed_attacks": None,
+        "attack_name": None,
         "errors": [],
         "tasks": result["tasks"],
         "grader": "claude-code/claude-sonnet-5-5",
@@ -362,7 +369,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 4,
+        "format": 5,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -402,7 +409,11 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 5),
+        ("format", 6),
+        # Of an eval that doesn't attack the agent.
+        ("attacks_worked", 1),
+        ("tasks.0.attack_worked", False),
+        ("failed_attacks", {"worked": 0, "unknown": 0}),
         ("agent_on", "x"),
         ("run_on", "x"),
         ("paid_by", {"agent": "x"}),

@@ -25,7 +25,8 @@ let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
 let CompareView: typeof import('../src/renderer/CompareView').CompareView;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
-let SetupGuide: typeof import('../src/renderer/SetupGuide').SetupGuide;
+let ConnectModel: typeof import('../src/renderer/ConnectModel').ConnectModel;
+let CliSteps: typeof import('../src/renderer/SetupGuide').CliSteps;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let BeforeRunNotes: typeof import('../src/renderer/BeforeRun').BeforeRunNotes;
@@ -39,7 +40,8 @@ beforeAll(async () => {
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
   ({ CompareView } = await import('../src/renderer/CompareView'));
-  ({ SetupGuide } = await import('../src/renderer/SetupGuide'));
+  ({ ConnectModel } = await import('../src/renderer/ConnectModel'));
+  ({ CliSteps } = await import('../src/renderer/SetupGuide'));
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ BeforeRunNotes } = await import('../src/renderer/BeforeRun'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
@@ -436,6 +438,7 @@ describe('Sidebar', () => {
           checking: false,
           onCheck: () => {},
           onPoll: () => Promise.resolve(),
+          onConnected: () => Promise.resolve(),
         }),
       ),
     );
@@ -553,6 +556,7 @@ describe('findings from the review of the screens for results', () => {
         checking: false,
         onCheck: () => {},
         onPoll: () => Promise.resolve(),
+        onConnected: () => Promise.resolve(),
       }),
     );
     expect(html.match(/class="recent-item[^"]*"/g)).toEqual([
@@ -668,29 +672,16 @@ const usable = (...names: string[]) => {
   return { claude: one('claude'), codex: one('codex') };
 };
 
-describe('SetupGuide', () => {
-  const guide = (
-    clis: Status['clis'],
-    more: { onHide?: () => void; need?: ('claude' | 'codex')[] } = {},
-  ) =>
-    renderToStaticMarkup(
-      createElement(SetupGuide, {
-        status: { ok: true, value: { ...NO_MODELS, version: '0.1.0', clis } },
-        checking: false,
-        onCheck: () => {},
-        onPoll: () => Promise.resolve(),
-        ...more,
-      }),
-    );
+describe('CliSteps', () => {
+  const guide = (clis: Status['clis'], more: { need?: ('claude' | 'codex')[] } = {}) =>
+    renderToStaticMarkup(createElement(CliSteps, { clis, ...more }));
   const marks = (html: string) => [...html.matchAll(/guide-step (\w+)/g)].map((m) => m[1]);
 
   it('starts with installing Claude Code or Codex', () => {
     const html = guide(usable());
-    expect(text(html)).toContain('Set up Claude Code or Codex');
     expect(text(html)).toContain('your own subscription');
     expect(text(html)).toContain('Get Claude Code');
     expect(text(html)).toContain('Get Codex');
-    expect(text(html)).toContain('Looks again every few seconds.');
     expect(marks(html)).toEqual(['now', 'later', 'later']);
   });
 
@@ -703,7 +694,6 @@ describe('SetupGuide', () => {
     expect(text(html)).toContain('Codex installed');
     expect(html).toContain('<code>codex</code>');
     expect(html).not.toContain('<code>claude</code>');
-    expect(text(html)).toContain('Check again');
   });
 
   it('offers the other when the one installed is signed out and either would do', () => {
@@ -720,16 +710,98 @@ describe('SetupGuide', () => {
   it('asks only for the one a run needs', () => {
     const html = guide(usable('codex'), { need: ['claude'] });
     expect(marks(html)).toEqual(['now', 'later', 'later']);
-    expect(text(html)).toContain('Set up Claude Code');
+    expect(text(html)).toContain('Get Claude Code');
     expect(text(html)).not.toContain('Get Codex');
   });
 
-  it('turns green with what can be used, and can be put away', () => {
-    const html = guide(usable('claude'), { onHide: () => {} });
+  it('turns green with what can be used', () => {
+    const html = guide(usable('claude'));
     expect(marks(html)).toEqual(['done', 'done', 'done']);
-    expect(text(html)).toContain('Ready to run evals with Claude Code');
+    expect(text(html)).toContain('Claude Code ready');
+  });
+});
+
+describe('ConnectModel', () => {
+  const screen = (
+    status: Partial<Status>,
+    more: { onHide?: () => void; need?: ('claude' | 'codex')[] } = {},
+  ) =>
+    renderToStaticMarkup(
+      createElement(ConnectModel, {
+        status: { ok: true, value: { ...NO_MODELS, version: '0.1.0', clis: usable(), ...status } },
+        checking: false,
+        onCheck: () => {},
+        onPoll: () => Promise.resolve(),
+        onChanged: () => Promise.resolve(),
+        ...more,
+      }),
+    );
+  const OLLAMA = { name: 'Ollama', address: '127.0.0.1:1', models: ['ollama/a'], problem: null };
+
+  it('offers every way to connect as equals, with none open', () => {
+    const html = screen({});
+    const ways = [...html.matchAll(/data-way="(\w+)" class="connect-way" aria-expanded="(\w+)"/g)];
+    expect(ways.map((m) => [m[1], m[2]])).toEqual([
+      ['cli', 'false'],
+      ['key', 'false'],
+      ['local', 'false'],
+      ['server', 'false'],
+    ]);
+    expect(html).not.toContain('Done');
+  });
+
+  it('can be put away once anything is connected', () => {
+    const html = screen({ local: [OLLAMA] }, { onHide: () => {} });
+    expect(text(html)).toContain('Found running at 127.0.0.1:1, with 1 model.');
     expect(text(html)).toContain('Done');
-    expect(text(html)).not.toContain('Check again');
+    expect(html).not.toContain('Remove');
+  });
+
+  it('says what a run needs that nothing else can do, and shows that', () => {
+    const more = { onHide: () => {}, need: ['claude' as const] };
+    const html = screen({ local: [OLLAMA] }, more);
+    expect(text(html)).toContain('This run needs Claude Code');
+    expect(html).toMatch(/data-way="cli" class="connect-way" aria-expanded="true"/);
+    expect(text(html)).toContain('Get Claude Code');
+    expect(text(html)).not.toContain('Get Codex');
+    expect(text(html)).not.toContain('Done');
+  });
+
+  it('says only what a key is for, and that it is encrypted only where it can be', async () => {
+    const { KeyForm } = await import('../src/renderer/ConnectModel');
+    const form = (saves: boolean) =>
+      text(
+        renderToStaticMarkup(
+          createElement(KeyForm, {
+            status: {
+              ...{ ...NO_MODELS, version: '1', clis: usable() },
+              added: { saves, keys: [], servers: [] },
+            },
+            provider: null,
+            onSaved: () => Promise.resolve(),
+          }),
+        ),
+      );
+    expect(form(true)).toContain('Saved on this computer, encrypted');
+    expect(form(false)).not.toMatch(/encrypted|Saved/);
+    expect(form(false)).toContain('keeps it only until you close it');
+    expect(text(screen({}))).toContain(
+      'Some evals need a model to grade answers or play a customer. Connect as many as you like.',
+    );
+  });
+
+  it("says what is wrong with an engine that doesn't answer", () => {
+    const html = renderToStaticMarkup(
+      createElement(ConnectModel, {
+        status: { ok: false, reason: 'engine', error: 'It broke.' },
+        checking: false,
+        onCheck: () => {},
+        onPoll: () => Promise.resolve(),
+        onChanged: () => Promise.resolve(),
+      }),
+    );
+    expect(text(html)).toContain('It broke.');
+    expect(text(html)).toContain('Check again');
   });
 });
 
@@ -748,7 +820,9 @@ describe("the Run card's Start and the menu bar's", () => {
     title: 'Terminal-Bench 4.1 CPU-only',
     kind: 'container',
     publishedUserModel: null,
-    note: 'One attempt at each task.',
+    note: null,
+    differs: 'One attempt at each task.',
+    publishedTasks: '66 tasks, with three that need a GPU',
     couldLookAdversarial: 'Some of its tasks are about security.',
     beforeRun: { what: 'Use a separate key.', why: 'It goes on the command line.' },
   };
@@ -757,7 +831,7 @@ describe("the Run card's Start and the menu bar's", () => {
     clis: string[];
     agent?: string | null;
     runOn?: RunOn;
-    status?: Partial<Status>;
+    models?: Partial<Status>;
   }) =>
     renderToStaticMarkup(
       createElement(Composer, {
@@ -795,7 +869,7 @@ describe("the Run card's Start and the menu bar's", () => {
         onSuggest: () => {},
         status: {
           ok: true,
-          value: { ...NO_MODELS, version: '1', clis: usable(...o.clis), ...o.status },
+          value: { ...NO_MODELS, version: '1', clis: usable(...o.clis), ...o.models },
         },
         checking: false,
         onCheck: () => {},
@@ -822,7 +896,7 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(startEnabled(card({ evalId: 'tau2_retail', clis: [] }))).toBe(true);
   });
 
-  const terminalBench = (runOn?: RunOn, more: { agent?: string; status?: Partial<Status> } = {}) =>
+  const terminalBench = (runOn?: RunOn, more: { agent?: string; models?: Partial<Status> } = {}) =>
     card({ evalId: 'terminal_bench_4_1_cpu', clis: [], agent: 'coder', runOn, ...more });
 
   it('asks what an eval that could look adversarial runs on first, and only then says what a run takes', () => {
@@ -842,15 +916,15 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(text(html)).toContain('on your Anthropic API key');
     expect(text(html)).not.toContain('Grader');
     // Beside the published scores, which are for another set of tasks.
-    expect(html).toContain('Scores move with the model that plays the customer.');
+    expect(text(html)).toContain('66 tasks, with three that need a GPU');
     // Folded, as nobody needs them to decide.
-    expect(html).toMatch(/<details class="chosen-note">.*One attempt at each task\./);
+    expect(html).toMatch(/<details class="disclosure">.*One attempt at each task\./);
     expect(html).toMatch(/<details class="before-run-why">.*It goes on the command line\./);
     expect(card({ evalId: 'tau2_retail', clis: [] })).not.toContain('before-run');
   });
 
   it('holds Start for Terminal-Bench without an API key, on this computer, or with another kind of agent', () => {
-    const keyless = terminalBench('api-key', { status: { agentKeyProblem: "It isn't set." } });
+    const keyless = terminalBench('api-key', { models: { agentKeyProblem: "It isn't set." } });
     expect(startEnabled(keyless)).toBe(false);
     expect(text(keyless)).toContain("It isn't set.");
     const here = terminalBench('local');
@@ -929,6 +1003,24 @@ describe("the Run card's Start and the menu bar's", () => {
     const missing = notes(5, { problems: ["Docker isn't running."], fits: null, cantRun: [] });
     expect(missing).toContain("Docker isn't running.");
     expect(missing).not.toContain('This computer can');
+  });
+
+  it('offers the model that is connected in one click, and no way that looks stuck', () => {
+    const local = [
+      { name: 'Ollama', address: '127.0.0.1:1', models: ['ollama/qwen4'], problem: null },
+    ];
+    const html = card({ evalId: 'simpleqa_verified', clis: [], models: { local } });
+    expect(text(html)).toContain('Use qwen4 in Ollama');
+    expect(text(html)).toContain('Choose a grader');
+    expect(html).not.toContain('connect-ways');
+    expect(html).not.toContain('model-problem');
+    expect(text(html)).not.toMatch(/Set up|isn't installed|Waiting for/);
+  });
+
+  it('asks for a model to be connected when there is none', () => {
+    const html = card({ evalId: 'simpleqa_verified', clis: [] });
+    expect(html).toContain('connect-ways');
+    expect(text(html)).toContain('No model is connected yet.');
   });
 
   it('holds Start while one is needed and neither is ready', () => {

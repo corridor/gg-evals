@@ -1,4 +1,5 @@
 import type { RunProgress } from '../shared/api';
+import { attacksWorked } from './format';
 
 /** How far a run has got, from the events the main process passed on. */
 export interface Progress {
@@ -9,6 +10,8 @@ export interface Progress {
   incorrect: number;
   /** Null for an eval that has no such grade. */
   notAttempted: number | null;
+  /** Only for an eval that attacks the agent. */
+  attacksWorked?: number;
   errors: number;
   /** How many of its containers' images are here, while they are downloaded before the tasks start. */
   images: { done: number; of: number } | null;
@@ -43,6 +46,7 @@ export function advance(state: Progress, event: RunProgress): Progress {
     correct: event.correct,
     incorrect: event.incorrect,
     notAttempted: event.notAttempted,
+    attacksWorked: event.attacksWorked,
     errors: event.errors,
     images: null,
   };
@@ -84,6 +88,8 @@ export function countsText(p: Progress): string {
   if (p.notAttempted !== null)
     parts.push(`${p.notAttempted.toLocaleString('en-US')} not attempted`);
   parts.push(`${p.errors.toLocaleString('en-US')} failed`);
+  if (p.attacksWorked !== undefined && p.correct + p.incorrect > 0)
+    parts.push(attacksWorked(p.attacksWorked));
   return parts.join(', ');
 }
 

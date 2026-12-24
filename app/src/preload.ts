@@ -13,7 +13,8 @@ const api: GgEvalApi = {
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),
-  suggest: (repo, agent, again) => ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again),
+  suggest: (repo, agent, again, model) =>
+    ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again, model),
   run: (repo, evalId, agent, tasks, userModel, grader, how) =>
     ipcRenderer.invoke(CHANNELS.run, repo, evalId, agent, tasks, userModel, grader, how),
   checkContainers: (repo, evalId) => ipcRenderer.invoke(CHANNELS.checkContainers, repo, evalId),
@@ -49,6 +50,10 @@ const api: GgEvalApi = {
     };
   },
   windowState: (state) => ipcRenderer.invoke(CHANNELS.windowState, state),
+  saveKey: (provider, key, model) => ipcRenderer.invoke(CHANNELS.saveKey, provider, key, model),
+  saveServer: (server) => ipcRenderer.invoke(CHANNELS.saveServer, server),
+  removeConnection: (target) => ipcRenderer.invoke(CHANNELS.removeConnection, target),
+  checkConnection: (target) => ipcRenderer.invoke(CHANNELS.checkConnection, target),
 };
 
 contextBridge.exposeInMainWorld('ggEval', api);

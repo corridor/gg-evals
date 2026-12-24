@@ -221,7 +221,7 @@ class AgentModel(ModelAPI):
             process = await anyio.open_process(
                 self.launch.command,
                 cwd=self.launch.folder,
-                env={**os.environ, **(self.launch.env or {})},
+                env=self.launch.environment(),
                 stderr=errors,
                 # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
                 start_new_session=not WINDOWS,

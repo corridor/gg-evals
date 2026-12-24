@@ -97,9 +97,12 @@ export function poll(check: () => Promise<unknown>, { hidden, onShow }: PollOpti
 
 /**
  * What to say once Claude Code and Codex, one of which could be used earlier in the session, can't be. Null while one
- * can. `recheck` when what to do is look again rather than set one up.
+ * can. `recheck` when what to do is look again rather than set one up. `others`: whether another model is connected.
  */
-export function lostText(status: Outcome<Status>): { say: string; recheck: boolean } | null {
+export function lostText(
+  status: Outcome<Status>,
+  others = false,
+): { say: string; recheck: boolean } | null {
   const kept = "What you've chosen is kept.";
   if (!status.ok)
     return {
@@ -112,5 +115,8 @@ export function lostText(status: Outcome<Status>): { say: string; recheck: boole
     found.length > 0
       ? `You're signed out of ${cliNames(found)}`
       : "Claude Code and Codex aren't on this computer any more";
-  return { say: `${why}, so gg-eval can't suggest evals or grade runs. ${kept}`, recheck: false };
+  const now = others
+    ? 'so choose another model to grade, from those you connected'
+    : "so gg-eval can't suggest evals or grade runs";
+  return { say: `${why}, ${now}. ${kept}`, recheck: false };
 }

@@ -724,7 +724,7 @@ def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, .
         say(f"{emulated['what']} {emulated['why']}")
     if short := short_of_disk(_disk_mb(taken, machine) / 1000, machine.free_bytes / 1e9):
         say(short)
-    say("What Claude Code uses is billed to your ANTHROPIC_API_KEY.")
+    say("What Claude Code uses is billed to your Anthropic API key.")
     say(f"{KEY_CAN_BE_SEEN} {WHY_IT_CAN}")
     say()
     return at_once

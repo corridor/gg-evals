@@ -7,6 +7,8 @@ license = "Apache-2.0"
 authors = [{ name = "Corridor" }]
 requires-python = ">=3.12"
 dependencies = [
+    # MIT. The eval itself, so pinned, with its tasks and checks. It loads slowly, so only AgentDojo's runs import it.
+    "agentdojo==0.1.35",
     "anthropic>=0.80",
     # Apache-2.0. Inspect needs it to call DeepSearchQA's published grader.
     "google-genai>=3.3.0",

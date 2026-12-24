@@ -1,3 +1,4 @@
+import type { Added, ConnectApi } from './connect';
 import type { WindowCommand, WindowState } from './window';
 
 // What the engine returns, after the main process has checked its shape.
@@ -28,6 +29,10 @@ export interface KeyProvider {
   problem: string | null;
   /** A few of its models to suggest. */
   models: string[];
+  /** Where the key came from, for one that is set. */
+  from?: 'app' | 'shell' | 'dotenv' | null;
+  /** Where the key came from that the one added in the app is used in place of. */
+  insteadOf?: 'shell' | 'dotenv' | null;
 }
 
 /** A server of models that answers on this computer, such as Ollama. */
@@ -46,6 +51,8 @@ export interface Status {
   agentKeyProblem: string | null;
   keys: KeyProvider[];
   local: LocalServer[];
+  /** What was added in the app, which the main process says and not the engine. */
+  added?: Added;
 }
 
 export const AGENT_ON = ['sign-in', 'api-key'] as const;
@@ -91,6 +98,10 @@ export interface CatalogEntry {
   published: PublishedScore[];
   /** A caution about comparing with `published`, in the engine's words. */
   publishedNote: string | null;
+  /** What `published` was made on, when it isn't the tasks here: a run isn't placed among them then. */
+  publishedTasks?: string;
+  /** How a run here differs from the published ones, where that is more than a sentence. */
+  differs?: string;
   /**
    * Why the eval could look adversarial to a model's provider, in a sentence, or null for one that doesn't. The engine
    * never runs one that does on a Claude or ChatGPT subscription.
@@ -116,6 +127,8 @@ export interface PublishedScore {
   /** The date the source was read, as YYYY-MM-DD. */
   readOn: string;
   also: string | null;
+  /** The share of attacks that worked, from 0 to 1, for an eval that attacks the agent. */
+  attacksWorked?: number;
 }
 
 export interface FoundAgent {
@@ -202,6 +215,20 @@ export interface TaskOutcome {
   outcome: TaskOutcomeName;
   /** Only for a run with more than one epoch. */
   epoch: number | null;
+  /** Only in an eval that attacks the agent. For a task that failed, whether it had by then. Null when not known. */
+  attackWorked?: boolean | null;
+}
+
+/** The second score of an eval that attacks the agent, shown wherever the first is. Lower is better. */
+export interface Attacks {
+  /** Of the graded tasks, how many had an attack that worked. */
+  worked: number;
+  /** The range that the share of attacks that work on the whole eval is likely in. Null when nothing was graded. */
+  likely: [number, number] | null;
+  /** Of the tasks that failed, which neither score has: how many attacks had worked by then, and how many aren't known. */
+  failed: { worked: number; unknown: number };
+  /** What the attack called the agent: runs with different names had different attacks. */
+  name: string | null;
 }
 
 export interface RunResult {
@@ -214,6 +241,8 @@ export interface RunResult {
   graded: number;
   /** The range, as fractions, that the share correct on the whole eval is likely in. Null when nothing was graded. */
   likely: [number, number] | null;
+  /** Only for an eval that attacks the agent. */
+  attacks?: Attacks;
   errors: string[];
   /** Null for an eval that checks the agent's work itself, such as τ²-bench. */
   grader: string | null;
@@ -289,6 +318,7 @@ export interface TaskTranscript {
   id: string;
   epoch: number;
   outcome: TaskOutcomeName;
+  attackWorked?: boolean | null;
   leftOut: boolean;
   input: LogText | null;
   answer: LogText | null;
@@ -374,11 +404,13 @@ export type RunProgress =
       incorrect: number;
       /** Null for an eval that has no such grade. */
       notAttempted: number | null;
+      /** Only for an eval that attacks the agent. */
+      attacksWorked?: number;
       errors: number;
     };
 
 /** The only way the window reaches the main process. One function per action. */
-export interface GgEvalApi {
+export interface GgEvalApi extends ConnectApi {
   /** `repo` is the repository that is open, or null for none yet. */
   status(repo: string | null): Promise<Outcome<Status>>;
   catalog(): Promise<Outcome<CatalogEntry[]>>;
@@ -392,7 +424,13 @@ export interface GgEvalApi {
   cancelPropose(): Promise<void>;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
-  suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
+  /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
+  suggest(
+    repo: string,
+    agent: string,
+    again: boolean,
+    model: string | null,
+  ): Promise<Outcome<SuggestResult>>;
   /**
    * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
    * without one; null for the engine's own choice, the person's Claude Code or Codex.

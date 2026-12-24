@@ -122,7 +122,11 @@ export function callEngine<T>(
       cwd: options.cwd,
       env: command.env,
       shell: false,
-      stdio: [options.stopOnStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      stdio: [
+        command.input === undefined && !options.stopOnStdin ? 'ignore' : 'pipe',
+        'pipe',
+        'pipe',
+      ],
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
@@ -131,8 +135,12 @@ export function callEngine<T>(
     return { done, cancel: () => undefined, kill: () => undefined };
   }
 
-  // An engine that has just ended can't be asked to stop, which is no error.
+  // An engine that has just ended can't be asked to stop, which is no error. One that ended before it read it all says
+  // why itself.
   child.stdin?.on('error', () => undefined);
+  if (command.input !== undefined) child.stdin?.write(command.input);
+  // Left open for a run that is asked to stop by it.
+  if (!options.stopOnStdin) child.stdin?.end();
   const stdout: Buffer[] = [];
   let stdoutSize = 0;
   let stdoutOverflow = false;

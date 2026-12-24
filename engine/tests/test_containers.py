@@ -329,7 +329,7 @@ def test_says_what_it_will_do_before_it_starts(machine, repo):
     assert "Up to about 1.0 GB of images to download the first time.\nA task can take up to 8 hours." in before
     where = "On Apple silicon" if sys.platform == "darwin" else "On this computer"
     assert f"{where} the tasks' images are emulated, so they run slower. The images are made for linux/amd64" in before
-    assert "billed to your ANTHROPIC_API_KEY" in before
+    assert "billed to your Anthropic API key" in before
     assert "Use a separate, low-limit API key: the agent and others on this computer can read it." in before
     assert "where the agent's commands can read it, and does so on Docker's command line" in before
     assert "GB free" not in before
@@ -998,7 +998,8 @@ def test_trials_map_to_grades_and_errors(machine, repo):
     assert result["agent_tokens"] is None
     assert result["full_run_tokens"] is None
     assert result["eval_tasks"] == TASKS
-    assert result["note"].startswith("One attempt at each task")
+    [e] = [e for e in load_catalog() if e.id == EVAL]
+    assert e.differs and e.differs.startswith("One attempt at each task") and e.published_tasks and e.note is None
     assert "This run's Docker engine was linux/amd64." in result["note"] and "Claude Code 2.1.140." in result["note"]
     assert Path(result["log"]).parent == repo / ".gg-eval" / "harbor"
 
@@ -1041,6 +1042,7 @@ def test_a_result_says_what_other_runs_results_do(machine, repo, order):
         "scores",
         "graded",
         "likely",
+        "attacks_likely",
         "full_run_tokens",
     }
 
@@ -1905,19 +1907,9 @@ app(args=given["args"], prog_name="gg-eval")
 """
 
 
-def _start(machine: Machine, repo: Path, output, *args: str, **options) -> subprocess.Popen:
-    """gg-eval in a process of its own, once its Harbor has started."""
-    machine.write()
-    given = {
-        "uv": containers.UV,
-        "docker": containers.DOCKER,
-        "eval": EVAL,
-        "dataset": dataclasses.asdict(containers.EVALS[EVAL]),
-        "args": ["run", EVAL, "--repo", str(repo), "--agent", "claude", "--run-on", "api-key", "--limit", "1", *args],
-    }
-    process = subprocess.Popen(
-        [sys.executable, "-c", RUN_WITH_FAKES, json.dumps(given)], stdout=output, stderr=output, **options
-    )
+def _start(machine: Machine, repo: Path, output, *args: str, keys: dict | None = None, **options) -> subprocess.Popen:
+    """gg-eval in a process of its own, once its Harbor has started. `keys` are sent as the desktop app sends them."""
+    process = _open(machine, repo, output, *args, keys=keys, **options)
     for _ in range(600):
         if list((repo / ".gg-eval" / "harbor").glob("*/started")):
             return process
@@ -1926,6 +1918,27 @@ def _start(machine: Machine, repo: Path, output, *args: str, **options) -> subpr
         time.sleep(0.05)
     process.kill()
     pytest.fail("Harbor didn't start: " + Path(output.name).read_text())
+
+
+def _open(machine: Machine, repo: Path, output, *args: str, keys: dict | None = None, **options) -> subprocess.Popen:
+    machine.write()
+    given = {
+        "uv": containers.UV,
+        "docker": containers.DOCKER,
+        "eval": EVAL,
+        "dataset": dataclasses.asdict(containers.EVALS[EVAL]),
+        "args": [
+            *([] if keys is None else ["--keys-on-stdin"]),
+            *("run", EVAL, "--repo", str(repo), "--agent", "claude", "--run-on", "api-key", "--limit", "1"),
+            *args,
+        ],
+    }
+    command = [sys.executable, "-c", RUN_WITH_FAKES, json.dumps(given)]
+    process = subprocess.Popen(command, stdout=output, stderr=output, **options)
+    if keys is not None:
+        assert process.stdin
+        os.write(process.stdin.fileno(), json.dumps(keys).encode() + b"\n")
+    return process
 
 
 @pytest.mark.parametrize("how", ["asked", "gone"])
@@ -1949,6 +1962,69 @@ def test_a_run_stops_when_its_standard_input_says_so(machine, repo, how, tmp_pat
     if how == "asked":
         said = (tmp_path / "gg-eval.txt").read_text(encoding="utf-8")
         assert "Stopping. Harbor is ending its tasks" in said and "Stopped before the end." in said
+
+
+ADDED = "sk-ant-added-in-the-app-9876543210"
+
+
+@pytest.mark.parametrize("how", ["asked", "asked in the same breath", "gone"])
+def test_a_key_added_in_the_app_is_the_one_that_harbor_gets_and_the_run_can_still_be_stopped(
+    machine, repo, how, tmp_path
+):
+    machine.harbor |= {"wait": True, "teardown_s": 0.5, "files": {"job.log": f"with {ADDED}"}}
+    keys = {"ANTHROPIC": {"key": ADDED}}
+    with open(tmp_path / "gg-eval.txt", "wb") as output:
+        if how == "asked in the same breath":
+            # The line of keys is read to its end and no further, and the stop is heard by who listens for it.
+            process = _open(machine, repo, output, "--stop-on-stdin", keys=keys, stdin=subprocess.PIPE)
+        else:
+            process = _start(machine, repo, output, "--stop-on-stdin", keys=keys, stdin=subprocess.PIPE)
+        assert process.stdin
+        if how == "gone":
+            process.stdin.close()
+        else:
+            process.stdin.write(b"stop\n")
+            process.stdin.flush()
+        # Before the run itself has begun, it ends as any command does on Ctrl-C.
+        assert process.wait(timeout=60) in ((1, 130) if how == "asked in the same breath" else (1,))
+    assert ADDED not in (tmp_path / "gg-eval.txt").read_text(encoding="utf-8")
+    if how == "asked in the same breath":
+        return
+    given = machine.harbor_was_given
+    # Not the one that is set where gg-eval was started.
+    assert os.environ["ANTHROPIC_API_KEY"] == KEY and given["env"]["ANTHROPIC_API_KEY"] == ADDED
+    assert not any(ADDED in arg for arg in given["args"])
+    assert "ANTHROPIC_API_KEY" not in json.loads(Path(machine.docker["record"] + ".names").read_text(encoding="utf-8"))
+    assert Path(machine.harbor["record"] + ".stopped").read_text() == "stop\n"
+    [log] = (repo / ".gg-eval" / "harbor").glob("*/job.log")
+    assert log.read_text(encoding="utf-8") == "with [ANTHROPIC_API_KEY]"
+
+
+@pytest.mark.parametrize("sent", [{"held": True}, {"key": "sk-ant-oat01-a-plans"}])
+def test_a_key_of_the_apps_that_cannot_be_used_stops_the_run_before_it_costs_anything(machine, repo, sent, tmp_path):
+    with open(tmp_path / "gg-eval.txt", "wb") as output:
+        keys = {"ANTHROPIC": sent}
+        process = _open(machine, repo, output, "--stop-on-stdin", keys=keys, stdin=subprocess.PIPE)
+        assert process.wait(timeout=60) == 1
+    said = (tmp_path / "gg-eval.txt").read_text(encoding="utf-8")
+    why = "can't read the key that was added in the app" if "held" in sent else "a sign-in to a Claude plan"
+    assert "Terminal-Bench 4.1 CPU-only can't run yet:" in said and why in said
+    # Nor is the one in the environment used in its place.
+    assert not Path(machine.harbor["record"]).exists() and not (repo / ".gg-eval" / "harbor").exists()
+    assert not any(asked[0] == "pull" for asked in machine.docker_was_asked)
+
+
+def test_a_key_for_another_service_changes_nothing(machine, repo, tmp_path):
+    machine.harbor["wait"] = True
+    with open(tmp_path / "gg-eval.txt", "wb") as output:
+        keys = {"OPENAI": {"key": "sk-made-up-openai"}, "MY_BOX": {"address": "https://box.example/v1"}}
+        process = _start(machine, repo, output, "--stop-on-stdin", keys=keys, stdin=subprocess.PIPE)
+        assert process.stdin
+        process.stdin.close()
+        assert process.wait(timeout=60) == 1
+    given = machine.harbor_was_given
+    assert given["env"]["ANTHROPIC_API_KEY"] == KEY
+    assert not {name for name in given["names"] if name.startswith(("OPENAI", "MY_BOX", "GG_EVAL_ONLY"))}
 
 
 def test_a_stopped_run_says_so_in_its_json(machine, repo, tmp_path):

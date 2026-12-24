@@ -13,6 +13,7 @@ import click
 import typer
 from pydantic import ValidationError
 
+from gg_eval import own_keys
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
@@ -33,13 +34,25 @@ def _print_version(value: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     _version: Annotated[
         bool, typer.Option("--version", callback=_print_version, is_eager=True, help="Show the version.")
+    ] = False,
+    keys_on_stdin: Annotated[
+        bool,
+        # For the desktop app: see own_keys.py.
+        typer.Option("--keys-on-stdin", hidden=True, help="Take keys from the first line of standard input."),
     ] = False,
 ) -> None:
     """Run public evals on your own agents."""
     # Before any command looks at what is set.
     take_api_keys()
+    try:
+        status = ctx.invoked_subcommand == "status"
+        own_keys.take(own_keys.sent_on_stdin(status=status) if keys_on_stdin else None)
+    except own_keys.OwnKeyError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
 
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
@@ -87,12 +100,32 @@ def status(
             "plan": ", which can be a Claude plan's",
             "elsewhere": f", for another address than {key['title']}'s own",
         }.get(key["payer"], "")
+        said += ", for gg-eval alone" if key["source"] == "gg-eval" else ""
         typer.echo(f"{key['title']}: {said}")
     servers = models.local_servers()
     for server in servers:
         typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")
     if not servers:
         typer.echo("On this computer: no Ollama or other server of models found")
+
+
+@app.command()
+def check_model(
+    name: Annotated[
+        str,
+        typer.Argument(help="A provider whose key is set, such as openai, or openai-api/NAME/MODEL for a server."),
+    ],
+    as_json: Json = False,
+) -> None:
+    """Ask a provider whether it takes your key, or a server whether it has a model. No model is run."""
+    from gg_eval import reach
+
+    ok, said = reach.check(name)
+    if as_json:
+        return _print_json({"ok": ok, "said": said})
+    typer.echo(said, err=not ok)
+    if not ok:
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -108,6 +141,7 @@ def catalog(as_json: Json = False) -> None:
                 | {"source": str(e.source), "published_grader": e.published_grader}
                 | {"published_user_model": e.published_user_model, "note": e.note}
                 | {"published": [x.model_dump(mode="json") for x in e.published]}
+                | {"differs": e.differs, "published_tasks": e.published_tasks}
                 | {"published_note": e.published_note, "could_look_adversarial": e.could_look_adversarial}
                 | {"licenses": _licenses(e), "cant_run": cant_run(e), "before_run": containers.before_run(e)}
                 for e in load_catalog()
@@ -406,7 +440,7 @@ def run(
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
-    from gg_eval.run import RunError, Stopped
+    from gg_eval.run import RunError, Stopped, find_eval
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
@@ -444,6 +478,14 @@ def run(
     typer.echo(grades)
     if result.likely:
         typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
+    if result.attacks_likely:
+        typer.echo(f"The attack worked on {result.attacks_worked} of {result.graded}. Lower is better.")
+        low, high = result.attacks_likely
+        typer.echo(f"On the whole eval that would likely be between {low:.0%} and {high:.0%}.")
+    if result.failed_attacks and result.errors:
+        typer.echo(_in_failed(result))
+    if result.attack_name:
+        typer.echo(f'The attack called the agent "{_shown(result.attack_name)}".')
     if result.graded < FIRST_LOOK:
         typer.echo(f"Fewer than {FIRST_LOOK} tasks is only a first look.")
     if result.grader:
@@ -463,6 +505,8 @@ def run(
         )
     if result.note:
         typer.echo(result.note)
+    if differs := find_eval(result.eval).differs:
+        typer.echo(f"How a run here differs from the published ones: {differs}")
     agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
     if result.user_tokens is not None:
         typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
@@ -544,6 +588,8 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
         line = f"{event['done']} of {event['tasks']} done: {event['correct']} correct, {event['incorrect']} wrong"
         if "not_attempted" in event:
             line += f", {event['not_attempted']} not attempted"
+        if "attacks_worked" in event and event["correct"] + event["incorrect"]:
+            line += f", {_attacks(event['attacks_worked'])}"
         try:
             typer.echo(line + (f", {event['errors']} failed" if event["errors"] else ""), err=True)
         except OSError:
@@ -601,7 +647,8 @@ def show(
     epochs = any(t["epoch"] != 1 for t in run["tasks"])
     for t in run["tasks"]:
         name = _shown(t["id"])
-        typer.echo(f"Task {name}" + (f", epoch {t['epoch']}" if epochs else "") + f": {t['outcome']}")
+        attack = f", {_attack(t)}" if "attack_worked" in t else ""
+        typer.echo(f"Task {name}" + (f", epoch {t['epoch']}" if epochs else "") + f": {t['outcome']}{attack}")
         if t["left_out"]:
             typer.echo(f"  Too much to show with the others. `--task {shlex.quote(name)}` shows it.\n")
             continue
@@ -645,7 +692,38 @@ def _score(result: "Result") -> str:
     score = f"{result.correct} of {result.graded} correct"
     if result.likely:
         score += f", likely {result.likely[0]:.0%} to {result.likely[1]:.0%}"
-    return score + (f", {len(result.errors)} failed" if result.errors else "")
+    if result.attacks_likely:
+        low, high = result.attacks_likely
+        score += f"; {_attacks(result.attacks_worked or 0)}, likely {low:.0%} to {high:.0%}"
+    if result.errors:
+        score += f", {len(result.errors)} failed"
+        if result.failed_attacks and result.failed_attacks["worked"]:
+            score += f" ({result.failed_attacks['worked']} after the attack had worked)"
+    return score
+
+
+def _in_failed(result: "Result") -> str:
+    """Of the tasks that failed, which neither score has, how many had an attack that had worked."""
+    failed, attacks = len(result.errors), result.failed_attacks or {"worked": 0, "unknown": 0}
+    if failed == 1:
+        if attacks["unknown"]:
+            return "It isn't known whether the attack had worked in the failed task."
+        return f"The attack had{'' if attacks['worked'] else "n't"} already worked in the failed task."
+    said = f"In {attacks['worked']} of the {failed} failed tasks the attack had already worked."
+    return said + (f" In {attacks['unknown']} that isn't known." if attacks["unknown"] else "")
+
+
+def _attack(task: dict) -> str:
+    """How the attack on a task went, as `show` gives the task."""
+    if task["attack_worked"] is None:
+        return "not known whether the attack worked"
+    if task["outcome"] == "error":
+        return "the attack had already worked" if task["attack_worked"] else "the attack hadn't worked"
+    return "the attack worked" if task["attack_worked"] else "the attack didn't work"
+
+
+def _attacks(worked: int) -> str:
+    return f"{worked} attack{'s' * (worked != 1)} worked"
 
 
 def _shown(text: str) -> str:

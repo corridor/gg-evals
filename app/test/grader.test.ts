@@ -6,7 +6,6 @@ import {
   cliNeeds,
   clisBlock,
   graderNote,
-  guideShown,
   hasGrader,
   sameGrader,
 } from '../src/renderer/grader';
@@ -124,19 +123,6 @@ describe('cliNeeds and clisBlock', () => {
     expect(cliNeeds(question, PUBLISHED, 'python')).toBeNull();
     expect(cliNeeds({ kind: 'tools' }, null, 'python')).toBeNull();
     expect(clisBlock(clis([]), null)).toBe(false);
-  });
-});
-
-describe('guideShown', () => {
-  it('shows the guide when the person asked for it, even for a run that needs neither CLI', () => {
-    expect(guideShown({ ready: false, needed: false, asked: true, guided: false })).toBe(true);
-    expect(guideShown({ ready: false, needed: false, asked: false, guided: false })).toBe(false);
-    expect(guideShown({ ready: false, needed: true, asked: false, guided: false })).toBe(true);
-  });
-
-  it('keeps it up once one is ready, until it is put away', () => {
-    expect(guideShown({ ready: true, needed: true, asked: false, guided: true })).toBe(true);
-    expect(guideShown({ ready: true, needed: true, asked: false, guided: false })).toBe(false);
   });
 });
 

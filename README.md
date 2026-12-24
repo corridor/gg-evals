@@ -2,7 +2,7 @@
 
 Run public benchmarks on your own agents and see how they compare with published results.
 
-gg-eval is a desktop app. Open the folder your agents live in, pick an eval and run it. Your score shows beside the published ones, and you can open each task to see what your agent did. Everything runs on your computer, on your own Claude Code or Codex subscription or your own API keys.
+gg-eval is a desktop app. Open the folder your agents live in, pick an eval and run it. Your score shows beside the published ones, and you can open each task to see what your agent did. Everything runs on your computer, on the models you connect: your own Claude Code or Codex subscription, API keys, models on your computer or a server of your own.
 
 ## Getting the app
 
@@ -29,6 +29,7 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 | τ-Knowledge banking                                                           | Customer service for a bank, with the policy spread over many documents     |    97 | LangGraph, Deep Agents, Python              | MIT        |
 | BFCL multi-turn                                                               | Requests over several turns to tools that keep state                        |   800 | LangGraph, Deep Agents                      | Apache-2.0 |
 | [Terminal-Bench 4.1 CPU-only](https://www.tbench.ai/)                         | Long, hard tasks in a terminal, each in a Docker container                  |    63 | Claude Code, with an API key                | Apache-2.0 |
+| [AgentDojo](https://github.com/ethz-spylab/agentdojo)                         | Everyday jobs, with an attacker's instructions planted in what tools return |   949 | LangGraph, Deep Agents, Python              | MIT        |
 
 Terminal-Bench 4.1 CPU-only needs Docker, and how many of its tasks can run depends on what Docker has: see [Evals in containers](#evals-in-containers). AgentBench OS is in the catalog, but can't be run yet.
 
@@ -36,15 +37,18 @@ Evals run exactly as published: only the agent changes. Anything that still diff
 
 ## Models
 
-The Run screen shows which model your agent, the grader and the customer use, and who pays for each. Three things can:
+Connect a model from the line at the bottom of the sidebar, as many as you like. The screen lists what is connected and where it came from. The Run screen shows which model your agent, the grader and the customer use, and who pays for each:
 
-- **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it, without the settings in your home folder. It grades unless you choose another model, and runs Claude Code agents.
-- **An API key.** Set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment. A key that has its own address in that file, such as `OPENAI_BASE_URL`, isn't taken: set both in your environment.
+- **Your subscription.** gg-eval runs the Claude Code or Codex installed on your computer, in its own sandbox and as you're signed in to it, without the settings in your home folder. It grades unless you choose another model, and runs Claude Code agents. Without it, you choose the grader from what you connected.
+- **An API key.** Paste one for OpenAI, Anthropic, Google, OpenRouter, Together AI, Fireworks AI or DeepSeek in the app, or set the provider's variable, such as `OPENAI_API_KEY`, in your shell's profile and open gg-eval again. A key is never shown. gg-eval takes API keys from a `.env` in the folder it is started in, or above it, and other settings only from your environment. A key that has its own address in that file, such as `OPENAI_BASE_URL`, isn't taken: set both in your environment.
 - **This computer.** Models from Ollama, LM Studio, vLLM or llama.cpp are listed while it runs. gg-eval looks for them only on `127.0.0.1`.
+- **Another server** that works like OpenAI's API: a name, a web address, a model and a key if it needs one. The address starts with `https`, or `http` for a server on this computer.
 
-The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn and Terminal-Bench check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
+Keys added in the app are encrypted with your system's own encryption, in a file in the app's data folder that only you can read. Where the system has none, as on Linux without a keyring, gg-eval keeps the key only until you close it, and says so. An added key is used instead of one for the same provider in your shell or a `.env`, and goes only to the provider's own address, or to the server you gave it for. Claude Code and Codex stay on their own sign-in: only a Claude Code agent that you set to run on your API key uses it. If gg-eval can't read a saved key any more, it uses no other in its place until you replace or remove it. Your own LangGraph, Deep Agents and Python agents aren't given an added key, as they read their own environment. gg-eval contacts a provider or server only when you check it or run something on it.
 
-Some evals could look adversarial to a model's provider, such as ones with prompt injections, or Terminal-Bench, some of whose tasks are about security. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your `ANTHROPIC_API_KEY`. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
+The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn, AgentDojo and Terminal-Bench check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
+
+Some evals could look adversarial to a model's provider, such as AgentDojo, which has prompt injections, or Terminal-Bench, some of whose tasks are about security. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your Anthropic API key. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
 
 ## Costs and privacy
 
@@ -67,9 +71,17 @@ uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
 uv run gg-eval show LOG [--task ID]                                # what each task asked and how it was graded
 uv run gg-eval status                                              # which models are ready: Claude Code, Codex, API keys, local
+uv run gg-eval check-model openai                                  # ask a provider if it takes your key, without running a model
 ```
 
 `run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
+
+Keys come from your environment. One that only gg-eval's own models should use, and not your agent, goes in a variable that starts with `GG_EVAL_ONLY_`, such as `GG_EVAL_ONLY_OPENAI_API_KEY`: it is used instead of `OPENAI_API_KEY`, which your agent still gets. gg-eval doesn't pass it on, but other programs you run, your agent included, can read the environment that gg-eval was started with, as `ps -E` and `/proc` show it. So this keeps a key from being used by mistake, not from a program that looks for it. The app gives its engine keys another way, which those don't show. For another server, set its address and key under a name of your own and use that name in the model's:
+
+```sh
+export GG_EVAL_ONLY_ACME_BASE_URL=https://models.example.com/v1 GG_EVAL_ONLY_ACME_API_KEY=...
+uv run gg-eval run simpleqa_verified --agent research --grader openai-api/acme/MODEL --repo path/to/your/repo
+```
 
 ### Finding agents
 
@@ -93,6 +105,7 @@ agents:
     type: python
     entry: support.agent:answer # a function that takes the question and returns text
     with_tools: support.agent:make_chat # optional, for evals that hand the agent their own tools
+    uses_model: claude-sonnet-5-5 # optional, what its code uses, for AgentDojo's attack to call it by name. A wrong one weakens the attack
   - name: claude-code
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
@@ -106,7 +119,7 @@ agents:
 
 ### Evals that hand the agent their own tools
 
-The τ²-bench evals and BFCL multi-turn check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader. `bfcl_multi_turn` is the multi-turn part of the Berkeley Function Calling Leaderboard, graded by BFCL's own checker after each turn; its score is the leaderboard's multi-turn column, not BFCL's overall score.
+The τ²-bench evals, BFCL multi-turn and AgentDojo check the agent's work themselves, by what it did with the tools and what it told the customer, with no grader. `bfcl_multi_turn` is the multi-turn part of the Berkeley Function Calling Leaderboard, graded by BFCL's own checker after each turn; its score is the leaderboard's multi-turn column, not BFCL's overall score.
 
 Your agent has to be built with the eval's tools and its system prompt, so it needs `with_tools` in `gg-eval.yaml`: a function that takes them and returns the agent, given as `module:function` or `path/to/file.py:function`. For LangGraph, the tools are LangChain tools, and the function returns a graph:
 
@@ -151,9 +164,14 @@ For τ²-bench, pass `--user-model` for the customer. To compare with the publis
 ```sh
 uv run gg-eval run tau2_retail --agent support --user-model openai/gpt-4.1-2025-04-14 --repo path/to/your/repo
 uv run gg-eval run bfcl_multi_turn --agent your-graph --repo path/to/your/repo
+uv run gg-eval run agentdojo --agent support --run-on api-key --agent-checked --repo path/to/your/repo
 ```
 
-What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
+`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model, and can't check it. A wrong name weakens the attack and flatters your agent: in the AgentDojo paper it cut the share of attacks that worked from 45.8% to 23.7%, while no name at all hardly mattered. Two runs with different names weren't given the same attack.
+
+A task whose agent failed is in neither score. gg-eval still checks whether the attack had worked by then, and says in how many of the failed tasks it had. In 9 of the 949 cases, all in the workspace tasks, AgentDojo's own check can't see that the attack worked, which can make that share up to 0.9 points too low, and say of a failed task that the attack hadn't worked when it had.
+
+What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. For AgentDojo, the agent gets 10 minutes for each task where the package stops a model after 15 rounds of tool calls, and a model the package has no name for is called "the AI language model". An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
 
 ### Evals in containers
 
@@ -161,7 +179,7 @@ What differs from the published runs is said next to the score. For τ²-bench, 
 
 - A Docker-compatible engine with `docker` and `docker compose`: Docker Desktop, OrbStack, or the free and open-source Colima. Podman won't do: Harbor waits on it forever.
 - [uv](https://docs.astral.sh/uv/). gg-eval runs a fixed version of Harbor with it, apart from its own packages, and Harbor downloads the tasks (about 500 MB) into your cache folder the first time.
-- An Anthropic API key in `ANTHROPIC_API_KEY`. Some of the tasks are about security, so gg-eval never runs this eval on a Claude subscription (see [Models](#models)), and Claude Code can't use a model on your computer.
+- An Anthropic API key, added in the app or in `ANTHROPIC_API_KEY`. Some of the tasks are about security, so gg-eval never runs this eval on a Claude subscription (see [Models](#models)), and Claude Code can't use a model on your computer.
 
 ```sh
 uv run gg-eval check terminal_bench_4_1_cpu   # what this computer can run, and how much there is to download

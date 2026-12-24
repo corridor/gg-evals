@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from 'react';
-import { CLIS, type CliStatus, type Outcome, type Status } from '../shared/api';
+import type { Outcome, Status } from '../shared/api';
 import type { Section } from './App';
-import { cliNames, foundClis, readyFrom, usableClis } from './cli-setup';
-import { folderName, percent, scoreText, share, shortDate } from './format';
+import { ConnectDialog } from './ConnectModel';
+import { connectedText, readyNames } from './connect';
+import { failedToo, folderName, percentText, scoreText, share, shortDate } from './format';
 import { noScoreText } from './history';
 import {
   AgentsIcon,
@@ -14,11 +15,10 @@ import {
   OverviewIcon,
   RunIcon,
 } from './icons';
+import { connectedAny } from './models';
 import { Picker } from './Picker';
-import { Popover } from './Popover';
 import { at, band } from './published';
 import { isShown, type RecentRun, type ShownRun } from './recent';
-import { SetupGuide } from './SetupGuide';
 import { ThemeSwitch } from './ThemeSwitch';
 
 const SECTIONS: { id: Section; label: string; icon: () => ReactNode }[] = [
@@ -49,6 +49,7 @@ interface Props {
   checking: boolean;
   onCheck: () => void;
   onPoll: () => Promise<void>;
+  onConnected: () => Promise<void>;
 }
 
 export function Sidebar(props: Props) {
@@ -111,6 +112,7 @@ export function Sidebar(props: Props) {
                       {r.run && r.run.repo !== props.repo
                         ? ` in ${folderName(r.run.repo)}`
                         : `, ${shortDate(new Date(r.when).toISOString())}`}
+                      {r.result && failedToo(r.result) && `, ${failedToo(r.result) ?? ''}`}
                     </span>
                     <RecentRange run={r} />
                   </button>
@@ -149,7 +151,7 @@ export function Sidebar(props: Props) {
 
       <div className="sidebar-foot">
         <RepoPicker {...props} />
-        {props.status && <CliState {...props} status={props.status} />}
+        {props.status && <Connected {...props} status={props.status} />}
       </div>
     </aside>
   );
@@ -176,7 +178,7 @@ function RecentScore({ run }: { run: RecentRun }) {
     </span>
   ) : (
     <span className="recent-score" title={run.result ? scoreText(run.result) : undefined}>
-      {percent(scored)}
+      {run.result && percentText(run.result, false)}
     </span>
   );
 }
@@ -231,64 +233,47 @@ function RepoPicker({ repo, recent, onPick, onChoose }: Props) {
   );
 }
 
-function cliText(status: Outcome<Status>): string {
-  if (!status.ok)
-    return status.reason === 'uv-missing' ? 'uv is not installed' : "The engine didn't answer";
-  const usable = usableClis(status.value.clis);
-  if (usable.length > 0) return `${cliNames(usable)} ready`;
-  const found = foundClis(status.value.clis);
-  return found.length > 0 ? `Sign in to ${cliNames(found, 'or')}` : 'Set up Claude Code or Codex';
-}
-
-/** Whether Claude Code and Codex can be used, in a line; how to set one up opens from it. */
-function CliState({
+/** What is ready to use, in a line, whatever kind it is. It opens the screen that connects a model. */
+function Connected({
   status,
   checking,
   onCheck,
   onPoll,
+  onConnected,
 }: Props & {
   status: Outcome<Status>;
 }) {
   const [open, setOpen] = useState(false);
-  const on = readyFrom(status) === true;
+  const on = status.ok && connectedAny(status.value);
   return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      className="cli-state"
-      trigger={({ ref, ...rest }) => (
-        <button {...rest} ref={ref} type="button" className="foot-button" aria-haspopup="dialog">
-          <span className={`dot ${on ? 'dot-on' : 'dot-off'}`} aria-hidden="true" />
-          <span className="picker-label" role="status">
-            {checking ? 'Checking Claude Code and Codex…' : cliText(status)}
-          </span>
-          <ChevronIcon />
-        </button>
+    <>
+      <button
+        type="button"
+        className="foot-button"
+        aria-haspopup="dialog"
+        title={on ? `Ready: ${readyNames(status.value).join(', ')}` : undefined}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        <span className={`dot ${on ? 'dot-on' : 'dot-off'}`} aria-hidden="true" />
+        <span className="picker-label" role="status">
+          {checking ? 'Looking for models…' : connectedText(status)}
+        </span>
+        <ChevronIcon />
+      </button>
+      {open && (
+        <ConnectDialog
+          status={status}
+          checking={checking}
+          onCheck={onCheck}
+          onPoll={onPoll}
+          onChanged={onConnected}
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
       )}
-    >
-      {on && status.ok ? (
-        <div className="guide">
-          {CLIS.map((c) => (
-            <p key={c}>
-              <strong>{cliNames([c])}</strong> {cliLine(status.value.clis[c])}
-            </p>
-          ))}
-          <div className="guide-actions">
-            <button type="button" className="pill" disabled={checking} onClick={onCheck}>
-              {checking ? 'Checking…' : 'Check again'}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <SetupGuide status={status} checking={checking} onCheck={onCheck} onPoll={onPoll} />
-      )}
-      {status.ok && <p className="engine-version">Engine {status.value.version}</p>}
-    </Popover>
+    </>
   );
-}
-
-function cliLine(cli: CliStatus): string {
-  if (!cli.found) return "isn't installed.";
-  if (cli.signedIn === null) return 'is installed.';
-  return cli.signedIn ? 'is installed and signed in.' : "is installed, but isn't signed in.";
 }

@@ -48,9 +48,12 @@ export function readProgress(
   )
     return null;
   if (notAttempted !== null && !isCount(notAttempted)) return null;
+  const attacksWorked = doc.attacks_worked ?? null;
+  if (attacksWorked !== null && !(isCount(attacksWorked) && attacksWorked <= done)) return null;
   if (done < 1 || done > tasks || correct + incorrect + (notAttempted ?? 0) + errors > done)
     return null;
-  return { event: 'task', done, tasks, correct, incorrect, notAttempted, errors };
+  const attacks = attacksWorked === null ? {} : { attacksWorked };
+  return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
 }
 
 /**
