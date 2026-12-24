@@ -197,14 +197,26 @@ def api_key_problem() -> str | None:
     """Why Claude Code can't run an agent on the user's own Anthropic API key, or None if it can."""
     if problem := own_keys.held_problem("ANTHROPIC"):
         return problem
-    if not os.environ.get(API_KEY, "").strip():
-        return with_reason(f"{API_KEY} isn't set.")
-    if PLAN_TOKEN in os.environ[API_KEY]:
+    key = own_keys.agent_key("ANTHROPIC")
+    if key is None:
+        kept = own_keys.is_given("ANTHROPIC")
+        why = f" {own_keys.ONLY}{API_KEY} is, but that is for gg-eval's own models alone and not for your agent."
+        return with_reason(f"{API_KEY} isn't set.{why if kept else ''}")
+    if PLAN_TOKEN in key.value:
         return f"{API_KEY} holds a sign-in to a Claude plan, not an API key."
     # A key goes with the address it is for, and Claude Code is only given the key.
-    if urlsplit(os.environ.get("ANTHROPIC_BASE_URL", "") or ANTHROPIC).netloc != urlsplit(ANTHROPIC).netloc:
+    if urlsplit(key.address or ANTHROPIC).netloc != urlsplit(ANTHROPIC).netloc:
         return f"ANTHROPIC_BASE_URL is set to another address, so {API_KEY} may not be a key for Anthropic's own."
     return None
+
+
+KEY_FROM = {"app": "the one added in the app", "environment": "from your shell", "dotenv": "from a .env file"}
+
+
+def agent_key_source() -> str | None:
+    """Where the key came from that an agent would run on, or None when it can't run on one."""
+    key = own_keys.agent_key("ANTHROPIC")
+    return key.source if key and api_key_problem() is None else None
 
 
 def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: bool = False) -> None:
@@ -674,8 +686,8 @@ def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
         names = (names | {API_KEY}) - {TOKEN}
     # The user's own, without what gg-eval has for its own models, but for a key that the agent was set to run on.
     env = {name: value for name, value in own_keys.for_agents().items() if name in names}
-    if api_key and API_KEY in os.environ:
-        env[API_KEY] = os.environ[API_KEY]
+    if api_key and (key := own_keys.agent_key("ANTHROPIC")):
+        env[API_KEY] = key.value
     return env | {"PATH": os.pathsep.join(_folders())}
 
 

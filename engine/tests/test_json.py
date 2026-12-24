@@ -57,6 +57,7 @@ def test_status(clis):
         },
         # In test_models.py.
         "agent_key_problem": status["agent_key_problem"],
+        "agent_key_source": status["agent_key_source"],
         "keys": status["keys"],
         "local": [],
     }

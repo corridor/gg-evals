@@ -31,6 +31,7 @@ ADDED = "sk-added-in-the-app-0123456789"
 SHELL = "sk-from-the-shell-0123456789"
 FILE = "sk-from-the-dotenv-0123456789"
 KEY_OF_ACME = "sk-of-acme-0123456789"
+RESERVED = "sk-for-gg-eval-alone-0123456789"
 PLAN = "sk-ant-oat01-made-up-0123456789"
 AGENTS = """agents:
   - {name: claude, type: claude-code, model: claude-test}
@@ -345,13 +346,91 @@ def test_one_never_pays_for_what_is_on_a_sign_in(repo, clis, monkeypatch, grader
 def test_a_sign_in_never_pays_for_what_is_on_one(repo, clis, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", PLAN)
     monkeypatch.setenv("ANTHROPIC_API_KEY", SHELL)
-    give(monkeypatch, ANTHROPIC_API_KEY=ADDED)
-    ran = run(repo, "claude", "--agent-on", "api-key", "--grader", "mockllm/model")
+    ran = run_from_the_app(monkeypatch, repo, {own_keys.KEY: ADDED})
     assert ran.exit_code == 0, ran.output
     assert json.loads(ran.stdout)["paid_by"]["agent"] == "api_key"
     [spec] = clis.runs
     assert spec["env"]["ANTHROPIC_API_KEY"] == ADDED
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in spec["env"] and SHELL not in str(spec["env"])
+
+
+def run_from_the_app(monkeypatch, repo, sent: dict[str, str]):
+    monkeypatch.setattr(own_keys, "sent_on_stdin", lambda *, status: {"ANTHROPIC": sent})
+    return ask("--keys-on-stdin", *_on_a_key(repo))
+
+
+def _start_with(monkeypatch, own: dict[str, str], kept: dict[str, str]) -> None:
+    """What a command finds set as it starts. One before it in the same process has changed that."""
+    own_keys.take()
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in own.items():
+        monkeypatch.setenv(name, value)
+    give(monkeypatch, **kept)
+
+
+def _on_a_key(repo) -> list[str]:
+    said = ["run", "simpleqa_verified", "--repo", str(repo), "--agent", "claude", "--json"]
+    return [*said, "--agent-on", "api-key", "--grader", "mockllm/model"]
+
+
+@pytest.mark.parametrize("reserved", [False, True])
+@pytest.mark.parametrize(
+    ("app", "shell", "dotenv", "used", "source", "said"),
+    [
+        (True, True, True, ADDED, "app", "the one added in the app"),
+        (False, True, True, SHELL, "environment", "from your shell"),
+        (False, False, True, FILE, "dotenv", "from a .env file"),
+    ],
+)
+def test_an_agent_on_a_key_gets_the_apps_or_the_users_own_and_never_a_reserved_one(
+    repo, clis, monkeypatch, reserved, app, shell, dotenv, used, source, said
+):
+    if dotenv:
+        Path(".env").write_text(f"ANTHROPIC_API_KEY={FILE}\n")
+    own = {"ANTHROPIC_API_KEY": SHELL} if shell else {}
+    kept = {"ANTHROPIC_API_KEY": RESERVED} if reserved else {}
+    _start_with(monkeypatch, own, kept)
+    ran = run_from_the_app(monkeypatch, repo, {own_keys.KEY: ADDED}) if app else ask(*_on_a_key(repo))
+    assert ran.exit_code == 0, ran.output
+    [spec] = clis.runs
+    assert spec["env"]["ANTHROPIC_API_KEY"] == used and RESERVED not in str(spec["env"])
+    assert f"claude runs on your Anthropic API key, {said}." in ran.stderr
+    assert not any(key in ran.output for key in (ADDED, SHELL, FILE, RESERVED))
+    if not app:
+        _start_with(monkeypatch, own, kept)
+        found = status()
+        assert (found["agent_key_problem"], found["agent_key_source"]) == (None, source)
+        _start_with(monkeypatch, own, kept)
+        assert f"with --agent-on api-key: your Anthropic API key, {said}\n" in ask("status").output
+
+
+@pytest.mark.parametrize(
+    ("own", "why"),
+    [
+        ({}, "GG_EVAL_ONLY_ANTHROPIC_API_KEY is, but that is for gg-eval's own models alone and not for your agent."),
+        ({"ANTHROPIC_API_KEY": PLAN}, "holds a sign-in to a Claude plan"),
+        ({"ANTHROPIC_API_KEY": SHELL, "ANTHROPIC_BASE_URL": "https://gateway.example.com"}, "set to another address"),
+    ],
+)
+def test_the_key_that_an_agent_would_run_on_is_the_one_that_is_judged(repo, clis, monkeypatch, own, why):
+    """And not the reserved one, which has nothing wrong with it."""
+    kept = {"ANTHROPIC_API_KEY": RESERVED}
+    _start_with(monkeypatch, own, kept)
+    ran = ask(*_on_a_key(repo))
+    assert ran.exit_code == 1 and why in ran.output and "The agent can't run on your API key" in ran.output
+    _start_with(monkeypatch, own, kept)
+    found = status()
+    assert why in found["agent_key_problem"] and found["agent_key_source"] is None
+    _start_with(monkeypatch, own, kept)
+    assert why in ask("status").output and clis.runs == []
+
+
+def test_what_is_wrong_with_the_reserved_key_doesnt_stop_an_agent_on_its_own(repo, clis, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SHELL)
+    give(monkeypatch, ANTHROPIC_API_KEY=PLAN)
+    assert ask(*_on_a_key(repo)).exit_code == 0
+    assert clis.runs[0]["env"]["ANTHROPIC_API_KEY"] == SHELL
 
 
 def test_one_doesnt_become_the_grader_by_itself(repo, clis, monkeypatch):

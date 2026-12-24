@@ -10,7 +10,8 @@ import re
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from gg_eval import dotenv_keys
@@ -68,6 +69,8 @@ class OwnKeyError(Exception):
 
 given: set[str] = set()
 """The services that a key or an address was given for, to gg-eval alone, by how their variables start."""
+added: set[str] = set()
+"""Those of them that the app sent, which an agent can be set to run on."""
 held: set[str] = set()
 """Those whose key the app has but can't read."""
 _before: dict[str, str | None] = {}
@@ -80,6 +83,7 @@ def take(sent: dict[str, dict[str, str]] | None = None) -> None:
     for name, value in _before.items():
         _put(name, value)
     given.clear()
+    added.clear()
     held.clear()
     _before.clear()
     said = {name.removeprefix(ONLY): os.environ.pop(name).strip() for name in [*os.environ] if name.startswith(ONLY)}
@@ -110,6 +114,7 @@ def take(sent: dict[str, dict[str, str]] | None = None) -> None:
         for ending, value in values.items():
             _set(service + ending, value)
     given.update(services)
+    added.update(service for service in sent or {} if service in services)
     for service, values in services.items():
         # With no address, the provider's own.
         if any(os.environ.get(service + ending) != values.get(ending) for ending in (KEY, URL)):
@@ -247,6 +252,29 @@ def for_agents() -> dict[str, str]:
     """The environment of the user's own agent: what gg-eval has, without what was given to gg-eval alone."""
     env = {name: value for name, value in os.environ.items() if name not in _before}
     return env | {name: value for name, value in _before.items() if value is not None}
+
+
+@dataclass(frozen=True)
+class AgentKey:
+    """A key that the user's agent runs on."""
+
+    value: str = field(repr=False)
+    source: Literal["app", "environment", "dotenv"]
+    address: str
+    """What is set beside it as its service's address, if anything is."""
+
+
+def agent_key(service: str) -> AgentKey | None:
+    """The key for an agent that the user set to run on one, or None if there is none: the one added in the app, or else
+    the user's own. Never one from a GG_EVAL_ONLY_ variable, which says that it isn't for the agent."""
+    if service in held:
+        return None
+    env = os.environ if service in added else for_agents()
+    value = env.get(service + KEY, "").strip()
+    if not value:
+        return None
+    source = "app" if service in added else "dotenv" if service + KEY in dotenv_keys.taken else "environment"
+    return AgentKey(value, source, env.get(service + URL, ""))
 
 
 def set_aside() -> dict[str, str]:
