@@ -237,7 +237,7 @@ def test_the_command_and_environment_given_to_harbor(machine, repo, monkeypatch)
     assert value("--agent") == "harbor_agent:ClaudeCodeWithRepoFiles"
     assert value("--model") == "anthropic/claude-sonnet-5-5"
     assert (value("--n-attempts"), value("--max-retries"), value("--n-concurrent")) == ("1", "0", "4")
-    assert value("--env") == "docker" and "--delete" in run
+    assert value("--env") == "harbor_agent:DockerWithPrivateGrading" and "--delete" in run
     kwargs = [run[i + 1] for i, arg in enumerate(run) if arg == "--agent-kwarg"]
     assert kwargs == ['config={"disableAllHooks": true}', "disallowed_tools=WebSearch,WebFetch"]
     assert Path(value("--path")).name == "terminal-bench" and Path(value("--path"), "task-00", "task.toml").is_file()
@@ -913,6 +913,19 @@ def test_a_refusal_that_claude_code_says_in_a_line_of_its_own_is_graded(machine,
     ]
     result = run_json(machine, repo, "--agent", "claude", "--limit", "2")
     assert [task["outcome"] for task in result["tasks"]] == ["incorrect", "error"]
+
+
+@pytest.mark.parametrize("kind", ["RewardFileNotFoundError", "RewardFileEmptyError"])
+def test_a_grader_that_could_not_run_is_said_to_be_the_tasks_own(machine, repo, kind):
+    ended = trial(None, kind, "No reward file found at /a/b/reward.txt or /a/b/reward.json")
+    said = f"\n\x1b[1mWorker isolation failed\x1b[0m with {KEY}\nTraceback\n"
+    ended["files"]["verifier/test-stdout.txt"] = said
+    machine.harbor["trials"] = [ended, trial(None, kind, "No reward file found at /a/b/reward.txt")]
+    first, second = run_json(machine, repo, "--agent", "claude", "--limit", "2")["errors"]
+    why = "The task's own grader couldn't run, so there is no grade."
+    assert f"{why} It said: " in first and "Worker isolation failed" in first
+    assert KEY not in first and "\x1b" not in first and "Traceback" not in first
+    assert second.endswith(why)
 
 
 def test_a_subagents_error_does_not_end_the_try(machine, repo):
@@ -2008,6 +2021,32 @@ class ClaudeCode:
         self.calls.append(("run", instruction))
 """
 
+# What of Harbor's Docker the environment for gg-eval's runs changes.
+STUB_DOCKER_ENVIRONMENT = """
+from types import SimpleNamespace
+
+class Capabilities(SimpleNamespace):
+    def model_copy(self, update):
+        return Capabilities(**{**vars(self), **update})
+
+class DockerEnvironment:
+    def __init__(self, name, mounts=None, **options):
+        self.name, self.mounts, self.options = name, mounts, options
+        # Harbor asks as it makes one.
+        self.asked = self.capabilities.mounted
+
+    @property
+    def capabilities(self):
+        return Capabilities(mounted=True, disable_internet=True)
+"""
+
+STUB_PATHS = """
+from pathlib import PurePosixPath
+
+class EnvironmentPaths:
+    agent_dir = PurePosixPath("/logs/agent")
+"""
+
 STUB_APP = """
 import asyncio, os, sys
 from pathlib import Path
@@ -2044,11 +2083,14 @@ def app(args, prog_name):
 @pytest.fixture
 def stub_harbor(tmp_path):
     root = tmp_path / "stub"
-    for package in ("harbor", "harbor/agents", "harbor/agents/installed", "harbor/cli"):
+    inside = ("agents", "agents/installed", "cli", "environments", "environments/docker", "models", "models/trial")
+    for package in ("harbor", *(f"harbor/{name}" for name in inside)):
         (root / package).mkdir(parents=True)
         (root / package / "__init__.py").write_text("", encoding="utf-8")
     (root / "harbor/agents/installed/claude_code.py").write_text(STUB_CLAUDE_CODE, encoding="utf-8")
     (root / "harbor/cli/main.py").write_text(STUB_APP, encoding="utf-8")
+    (root / "harbor/environments/docker/docker.py").write_text(STUB_DOCKER_ENVIRONMENT, encoding="utf-8")
+    (root / "harbor/models/trial/paths.py").write_text(STUB_PATHS, encoding="utf-8")
     return root
 
 
@@ -2063,6 +2105,23 @@ def harbor_agent(stub_harbor, monkeypatch):
     yield module
     for name in set(sys.modules) - before:
         del sys.modules[name]
+
+
+def _folders_of(*names: str) -> list[dict[str, str]]:
+    return [{"type": "bind", "source": f"/here/{name}", "target": f"/logs/{name}"} for name in names]
+
+
+def test_only_the_container_of_a_tasks_tests_has_no_folder_of_this_computers(harbor_agent):
+    """Docker Desktop for Mac lets anyone in a container read such a folder, and tests that keep theirs private then
+    don't run. The agent's is where what Claude Code prints is kept, even when Harbor is killed."""
+    folders = _folders_of("verifier", "agent", "artifacts")
+    agents = harbor_agent.DockerWithPrivateGrading("a", mounts=folders, network_policy="none")
+    assert agents.mounts == folders and agents.capabilities.mounted and agents.asked
+    tests = harbor_agent.DockerWithPrivateGrading("t", mounts=_folders_of("verifier"), network_policy="none")
+    assert not tests.mounts and not tests.capabilities.mounted and not tests.asked
+    # Harbor's own in all else.
+    for made in (agents, tests):
+        assert made.capabilities.disable_internet and made.options == {"network_policy": "none"}
 
 
 class Container:
@@ -2397,6 +2456,9 @@ from harbor.trial.errors import AgentTimeoutError
 
 import harbor.cli.jobs
 from harbor.agents.factory import AgentFactory
+from harbor.environments.factory import EnvironmentFactory
+from harbor.models.task.config import EnvironmentConfig, NetworkPolicy
+from harbor.models.trial.paths import TrialPaths
 
 # gg-eval's own arguments, as Harbor's command line reads them, with the job itself left out.
 configs = []
@@ -2426,13 +2488,40 @@ class Container:
 
 
 asyncio.run(built.run("Do it.", Container(), AgentContext()))
+
+
+# The containers of a task and of its tests, as Harbor makes them from these arguments. None is started, and Docker
+# isn't asked whether it can keep one off the internet.
+DockerEnvironment._egress_control_kernel_support = classmethod(lambda cls: True)
+
+
+def container(network, *folders):
+    made = EnvironmentFactory.create_environment_from_config(
+        config.environment,
+        environment_dir=Path(sys.argv[5]) / "environment",
+        environment_name="task-00",
+        session_id="task-00__x",
+        trial_paths=TrialPaths(Path(sys.argv[2])),
+        task_env_config=EnvironmentConfig(docker_image="made-up"),
+        mounts=[{"type": "bind", "source": "/x", "target": f"/logs/{name}"} for name in folders],
+        network_policy=NetworkPolicy(network_mode=network),
+    )
+    can = made.capabilities
+    return [type(made).__name__, can.mounted, len(made._mounts), can.disable_internet, can.docker_compose]
+
+
+containers = [
+    container(network, *folders)
+    for network in ("public", "no-network")
+    for folders in (["verifier", "agent", "artifacts"], ["verifier"])
+]
 [started] = [said for said in Container.ran if "claude --verbose" in said["command"]]
 print(json.dumps({
     "config": {
         "n_attempts": config.n_attempts,
         "max_retries": config.retry.max_retries,
         "n_concurrent": config.n_concurrent_trials,
-        "environment": config.environment.type.value,
+        "environment": config.environment.import_path,
         "delete": config.environment.delete,
         "tasks": config.datasets[0].task_names,
         "jobs_dir": str(config.jobs_dir),
@@ -2456,6 +2545,7 @@ print(json.dumps({
     ),
     "error_patterns": [[known.pattern, known.exception.__name__] for known in ClaudeCode.ERROR_PATTERNS],
     "exec_as_agent": list(inspect.signature(ClaudeCode.exec_as_agent).parameters)[:3],
+    "containers": containers,
     "no_network": [
         name
         for name in (
@@ -2516,6 +2606,13 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
     assert found["sessions"] == "/logs/agent/sessions" and found["sessions_is_posix"]
     assert found["run"] == ["self", "instruction", "environment", "context"]
     assert found["exec_as_root"] == ["self", "environment", "command"]
+    name = "DockerWithPrivateGrading"
+    assert found["containers"] == [
+        [name, True, 3, False, True],
+        [name, False, 0, False, True],
+        [name, True, 3, True, True],
+        [name, False, 0, True, True],
+    ]
     assert found["no_network"] == []
     assert found["exec_as_agent"] == ["self", "environment", "command"]
     assert found["agent_exits"] == sorted(containers.AGENT_EXITS)
@@ -2528,7 +2625,7 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
         "n_attempts": 1,
         "max_retries": 0,
         "n_concurrent": containers.CONCURRENT,
-        "environment": "docker",
+        "environment": "harbor_agent:DockerWithPrivateGrading",
         "delete": True,
         "tasks": ["task-00"],
         "jobs_dir": str(job.parent),

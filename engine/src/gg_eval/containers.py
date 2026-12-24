@@ -42,6 +42,7 @@ LAUNCHER = Path(__file__).with_name("harbor_agent.py")
 BESIDE_LAUNCHER = [Path(__file__).with_name(name) for name in ("hide_key.py", "stop_on_stdin.py")]
 NO_NETWORK = Path(__file__).with_name("harbor_no_network.py")
 AGENT = "harbor_agent:ClaudeCodeWithRepoFiles"
+ENVIRONMENT = "harbor_agent:DockerWithPrivateGrading"
 CLAUDE_SETTINGS = {"disableAllHooks": True}
 ABOUT = "gg-eval.json"
 """What gg-eval writes of a run in its job folder."""
@@ -776,7 +777,8 @@ def harbor_args(
     tasks: Path, names: list[str], model: str, web: bool, job: Path, at_once: int = CONCURRENT
 ) -> list[str]:
     """`harbor run`'s arguments."""
-    args = ["run", "--path", str(tasks), "--agent", AGENT, "--model", model, "--env", "docker", "--delete"]
+    args = ["run", "--path", str(tasks), "--agent", AGENT, "--model", model]
+    args += ["--env", ENVIRONMENT, "--delete"]
     # One attempt at each task, and none again after an error, as for every eval gg-eval runs.
     args += ["--n-attempts", "1", "--max-retries", "0", "--n-concurrent", str(at_once)]
     args += ["--jobs-dir", str(job.parent), "--job-name", job.name]
@@ -1142,6 +1144,9 @@ class Trial:
         if self.result is None:
             return "Harbor's result.json can't be read."
         info = self.result.get("exception_info")
+        if isinstance(info, dict) and info.get("exception_type") in NO_GRADE:
+            said = _shown(_first_line(self))
+            return "The task's own grader couldn't run, so there is no grade." + (f" It said: {said}" if said else "")
         if isinstance(info, dict) and info.get("exception_type") not in (TIMED_OUT, *AGENT_EXITS):
             return _failure(info)
         if self.ending.fault:
@@ -1357,6 +1362,16 @@ def tests_output(trial: Trial) -> str | None:
         return None
 
 
+def _first_line(trial: Trial) -> str:
+    """The first line that the task's tests printed."""
+    try:
+        with _opened(trial, "verifier", "test-stdout.txt") as f:
+            lines = f.read(MOST_OUTPUT_BYTES).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return next((line for line in lines if line.strip()), "")
+
+
 def instruction(e: Eval, task: str) -> str | None:
     """What a task asked, from the tasks that were downloaded to run it, which may be gone since."""
     try:
@@ -1417,6 +1432,8 @@ def _count(value: Any) -> int | None:
 
 
 TIMED_OUT = "AgentTimeoutError"
+# What Harbor calls it when a task's tests ended without writing a grade.
+NO_GRADE = ("RewardFileNotFoundError", "RewardFileEmptyError")
 # What Harbor calls a try whose Claude Code ended with an error. It picks one by words it finds anywhere in what Claude
 # Code printed, the output of the agent's own commands too, so gg-eval goes by how Claude Code says it ended instead.
 AGENT_EXITS = (

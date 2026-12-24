@@ -182,7 +182,7 @@ Each task can take up to 8 hours, and four run at once, or fewer if Docker hasn'
 
 Claude Code gets your repository's `CLAUDE.md` and `.claude` agents, commands, rules and skills as its user-level memory, and not its settings, hooks or MCP servers. Hooks in a skill don't run either. With `web: false`, it can't use web search or fetch, though the tasks' containers can reach the internet.
 
-What differs from the leaderboard is said next to the score. A task that ran out of time is graded on what the agent left, as published. So is one where Claude Code itself failed or gave up. One that ended because of the API, your account or the container, or in which the model never answered, counts as failed and not as a wrong answer. gg-eval tells them apart by what Claude Code says of how it ended.
+What differs from the leaderboard is said next to the score. A task that ran out of time is graded on what the agent left, as published. So is one where Claude Code itself failed or gave up. One that ended because of the API, your account or the container, whose own grader couldn't run, or in which the model never answered, counts as failed and not as a wrong answer. gg-eval tells them apart by what Claude Code says of how it ended.
 
 Ctrl-C, or Cancel in the app, stops a run once its containers are removed, which can take a few minutes. gg-eval removes what Harbor leaves behind, however a run ends, and says so if Docker couldn't. Each run is a Harbor job in `.gg-eval/harbor`.
 
