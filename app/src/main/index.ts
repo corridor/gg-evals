@@ -10,12 +10,15 @@ import {
   Menu,
   type MessageBoxOptions,
   nativeTheme,
+  safeStorage,
   screen,
   session,
 } from 'electron';
 import squirrelEvent from 'electron-squirrel-startup';
 import { CHANNELS } from '../shared/channels';
 import { NO_WINDOW, type WindowCommand, type WindowState } from '../shared/window';
+import { usesKeys } from './connect-ipc';
+import { Connections, systemSafe } from './connections';
 import { resolveEngine } from './engine-command';
 import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
 import { dockTemplate, LINKS, type MenuContext, menuTemplate, windowTitle } from './menu';
@@ -325,9 +328,13 @@ void app.whenReady().then(() => {
   }).then((found) => {
     engineEnv = addLoginEnv(process.env, found, process.platform);
   });
-  const engine = () =>
+  const connections = new Connections(
+    path.join(app.getPath('userData'), 'connections.json'),
+    systemSafe(safeStorage, process.platform),
+  );
+  const engine = (command?: string) =>
     resolveEngine({
-      env: engineEnv,
+      env: usesKeys(command) ? { ...engineEnv, ...connections.env() } : engineEnv,
       packaged: app.isPackaged,
       appPath: app.getAppPath(),
       resourcesPath: process.resourcesPath,
@@ -340,6 +347,7 @@ void app.whenReady().then(() => {
     engine,
     ready: loginRead,
     repos: store,
+    connections,
     trusted,
     onWindowState,
     onReposChanged: updateMenus,

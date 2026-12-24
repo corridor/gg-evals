@@ -13,6 +13,7 @@ import click
 import typer
 from pydantic import ValidationError
 
+from gg_eval import own_keys
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
@@ -40,6 +41,11 @@ def main(
     """Run public evals on your own agents."""
     # Before any command looks at what is set.
     take_api_keys()
+    try:
+        own_keys.take()
+    except own_keys.OwnKeyError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
 
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
@@ -87,12 +93,32 @@ def status(
             "plan": ", which can be a Claude plan's",
             "elsewhere": f", for another address than {key['title']}'s own",
         }.get(key["payer"], "")
+        said += ", for gg-eval alone" if key["source"] == "gg-eval" else ""
         typer.echo(f"{key['title']}: {said}")
     servers = models.local_servers()
     for server in servers:
         typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")
     if not servers:
         typer.echo("On this computer: no Ollama or other server of models found")
+
+
+@app.command()
+def check(
+    name: Annotated[
+        str,
+        typer.Argument(help="A provider whose key is set, such as openai, or openai-api/NAME/MODEL for a server."),
+    ],
+    as_json: Json = False,
+) -> None:
+    """Ask a provider whether it takes your key, or a server whether it has a model. No model is run."""
+    from gg_eval import reach
+
+    ok, said = reach.check(name)
+    if as_json:
+        return _print_json({"ok": ok, "said": said})
+    typer.echo(said, err=not ok)
+    if not ok:
+        raise typer.Exit(1)
 
 
 @app.command()

@@ -1,10 +1,13 @@
 import asyncio
 import sys
+import time
 from pathlib import Path
 
+import psutil
 import pytest
 from pydantic import ValidationError
 
+from gg_eval import agents
 from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent, redact
 
 
@@ -29,6 +32,27 @@ def test_python_agent_may_print_and_have_modules_named_like_ours(tmp_path):
     code = "import catalog\ndef answer(q):\n    print('thinking')\n    return catalog.PREFIX + q\n"
     write(tmp_path, {"cli.py": code, "catalog.py": "PREFIX = 'you said '\n"})
     assert ask(tmp_path, "cli:answer") == "you said héllo"
+
+
+def test_one_that_takes_too_long_is_ended(tmp_path, monkeypatch):
+    code = """import os, pathlib, time
+def answer(q):
+    pathlib.Path("pid").write_text(str(os.getpid()))
+    print("x" * 1_000_000)
+    time.sleep(60)
+"""
+    write(tmp_path, {"bot.py": code})
+    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 5)
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):
+        ask(tmp_path, "bot:answer")
+    assert time.monotonic() - began < 30
+    assert not psutil.pid_exists(int((tmp_path / "pid").read_text()))
+
+
+def test_more_than_a_pipe_holds_goes_both_ways(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    print('x' * 1_000_000)\n    return q\n"})
+    assert ask(tmp_path, "bot:answer", "é" * 1_000_000) == "é" * 1_000_000
 
 
 def test_async_python_agent(tmp_path):

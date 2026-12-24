@@ -12,8 +12,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
+from urllib.request import getproxies
 
-from gg_eval import claude_codex
+from gg_eval import claude_codex, own_keys
 from gg_eval.dotenv_keys import EVERY_ADDRESS, with_reason
 
 Payer = Literal["plan", "api_key", "local", "elsewhere"]
@@ -25,12 +26,16 @@ OLLAMA_PORT = 11434
 # Where programs that serve models as OpenAI does listen unless told otherwise. Another can be named by its port.
 OTHER_SERVERS = {1234: "LM Studio", 8000: "vLLM", 8080: "llama.cpp"}
 LOOK_TIMEOUT_S = 0.5
+REACH_TIMEOUT_S = 10
 MOST_BYTES = 1_000_000
 MOST_MODELS = 100
 # As the app takes a model's name too.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,149}")
 LOCAL_SERVER = re.compile(r"openai-api/local-(\d{1,5})/(.+)")
 """How a model of a server on this computer is named: openai-api/local-PORT/MODEL, for Inspect's openai-api."""
+SERVICES = ("openai-api", "openai-api-completions")
+"""Inspect's providers for any server that works like OpenAI's API, named as openai-api/NAME/MODEL. NAME_BASE_URL and
+NAME_API_KEY say where it is and what it takes."""
 # Inspect's providers that load a model here, or in llama-cpp-python's case ask a server here, and the variable that has
 # each ask another server.
 RUNS_HERE = {
@@ -167,6 +172,8 @@ def keys() -> list[dict]:
             "payer": payer(f"{p.name}/any") if p.used else None,
             "problem": None if p.used else with_reason(f"{p.variable} isn't set.", *p.others),
             "models": list(p.models),
+            "source": own_keys.source(p.used) if p.used else None,
+            "instead_of": own_keys.instead_of(p.variable.removesuffix("_API_KEY")),
         }
         for p in KEY_PROVIDERS
         if p.used or p.name in ALWAYS_SHOWN
@@ -197,7 +204,7 @@ def local_servers() -> list[dict]:
 
 def _ollama_elsewhere() -> str | None:
     url = os.environ.get("OLLAMA_BASE_URL", "")
-    if not url or _is_here(url):
+    if not url or is_here(url):
         return None
     return "OLLAMA_BASE_URL is set to another server, so gg-eval would use the Ollama there."
 
@@ -206,7 +213,7 @@ def _ollama_port() -> int:
     """Where the Ollama of this computer listens, which OLLAMA_BASE_URL may say."""
     url = os.environ.get("OLLAMA_BASE_URL", "")
     try:
-        return (urlsplit(url).port if _is_here(url) else None) or OLLAMA_PORT
+        return (urlsplit(url).port if is_here(url) else None) or OLLAMA_PORT
     except ValueError:
         return OLLAMA_PORT
 
@@ -272,7 +279,7 @@ def _host(url: str) -> str:
     return urlsplit(url if "//" in url else f"//{url}").hostname or ""
 
 
-def _is_here(url: str) -> bool:
+def is_here(url: str) -> bool:
     try:
         host = _host(url)
     except ValueError:
@@ -297,10 +304,10 @@ def payer(name: str) -> Payer:
         return "local"
     if provider in RUNS_HERE:
         there = _address_for(provider)
-        return "local" if there is None or _is_here(there[1]) else "elsewhere"
-    if provider in ("openai-api", "openai-api-completions"):
+        return "local" if there is None or is_here(there[1]) else "elsewhere"
+    if provider in SERVICES:
         there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
-        return "local" if there and _is_here(there[1]) else "api_key"
+        return "local" if there and is_here(there[1]) else "api_key"
     return "elsewhere" if other_address(provider, model) else "api_key"
 
 
@@ -318,7 +325,7 @@ def _on_a_plans_token(provider: str, model: str) -> bool:
     if cloud:
         keys = cloud.keys
     else:
-        of_a_service = provider in ("openai-api", "openai-api-completions")
+        of_a_service = provider in SERVICES
         named = _variable(model.partition("/")[0] if of_a_service else provider)
         keys = (f"{named}_API_KEY", *OTHER_KEYS.get(provider, ()))
     return any(claude_codex.PLAN_TOKEN in os.environ.get(name, "") for name in keys)
@@ -361,7 +368,7 @@ def other_address(provider: str, model: str) -> str | None:
     an address of their own there, so for those it is one on this computer."""
     if cloud := cloud_of(provider, model):
         there = _address(*cloud.addresses)
-        return there[0] if there and _is_here(there[1]) else None
+        return there[0] if there and is_here(there[1]) else None
     if provider not in OWN_ADDRESS:
         return None
     names = ("XAI_BASE_URL", "GROK_BASE_URL") if provider == "grok" else (f"{_variable(provider)}_BASE_URL",)
@@ -378,6 +385,7 @@ def other_address(provider: str, model: str) -> str | None:
 def prepare(name: str) -> None:
     """Makes a model on this computer ready to be used by its name, or says in plain words why it can't be."""
     provider, _, model = name.partition("/")
+    _keep_keys_out_of_errors()
     if server := LOCAL_SERVER.fullmatch(name):
         port = int(server[1])
         if not 0 < port < 65536:
@@ -386,7 +394,7 @@ def prepare(name: str) -> None:
         if there is None:
             raise ModelError(f"Nothing that serves models as OpenAI does answers at {HERE}:{port}.")
         if server[2] not in there:
-            raise ModelError(f"The server at {HERE}:{port} doesn't have {server[2]}. It has: {_some(there)}.")
+            raise ModelError(f"The server at {HERE}:{port} doesn't have {server[2]}. It has: {some(there)}.")
         # Inspect reads these by the name of the service. Only this one's, and it needs some key.
         os.environ[f"LOCAL_{port}_BASE_URL"] = f"http://{HERE}:{port}/v1"
         os.environ[f"LOCAL_{port}_API_KEY"] = "none"
@@ -395,17 +403,57 @@ def prepare(name: str) -> None:
         if there is None:
             raise ModelError(f"Ollama isn't running at {HERE}:{port}. Start it, then try again.")
         if model not in there and f"{model}:latest" not in there:
-            raise ModelError(f"Ollama doesn't have {model}. `ollama pull {model}` gets it. It has: {_some([*there])}.")
+            raise ModelError(f"Ollama doesn't have {model}. `ollama pull {model}` gets it. It has: {some([*there])}.")
         # The one that was just asked, as `localhost` can be another.
         os.environ["OLLAMA_BASE_URL"] = f"http://{HERE}:{port}/v1"
+    elif provider in SERVICES:
+        there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
+        # Inspect would try again without end. Through a proxy, only the question itself can tell.
+        if there and (is_here(there[1]) or not getproxies()) and not _listens(there[1]):
+            raise ModelError(f"Nothing answers at {there[1]}. Check the address and that the server is running.")
+        if not there or not is_here(there[1]):
+            return
     else:
         return
     # A proxy that is set for everything else would be sent what is meant for this computer.
     for variable in ("NO_PROXY", "no_proxy"):
         kept = os.environ.get(variable) or os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
         if kept != "*":
-            os.environ[variable] = ",".join(filter(None, [kept, HERE, "localhost"]))
+            os.environ[variable] = ",".join(filter(None, [kept, HERE, "localhost", "::1"]))
 
 
-def _some(names: list[str]) -> str:
+def _listens(url: str) -> bool:
+    try:
+        said = urlsplit(url)
+        port = said.port or (443 if said.scheme == "https" else 80)
+        with socket.create_connection((said.hostname or HERE, port), timeout=REACH_TIMEOUT_S):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _keep_keys_out_of_errors() -> None:
+    """Has what a server says when it refuses a question reach Inspect, and so the run's log, without the key that it
+    was asked with, which some repeat. For every provider that is asked as OpenAI is."""
+    from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
+
+    made = OpenAICompatibleAPI._create_http_client
+    if made.__name__ == "without_keys":
+        return
+
+    def without_keys(self: OpenAICompatibleAPI):
+        client = made(self)
+
+        async def clean(response) -> None:
+            key = (self.api_key or "").encode()
+            if response.status_code >= 400 and len(key) >= claude_codex.SHORTEST_TOKEN:
+                response._content = (await response.aread()).replace(key, b"[API key]")
+
+        client.event_hooks = {**client.event_hooks, "response": [*client.event_hooks["response"], clean]}
+        return client
+
+    setattr(OpenAICompatibleAPI, "_create_http_client", without_keys)  # noqa: B010
+
+
+def some(names: list[str]) -> str:
     return ", ".join(names[:5]) + (" and more" if len(names) > 5 else "") if names else "none"

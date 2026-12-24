@@ -7,23 +7,29 @@ import re
 import shutil
 import sys
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
+import anyio
 import yaml
+from anyio.abc import ByteReceiveStream, ByteSendStream
 from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
-from inspect_ai.util import subprocess
+from inspect_ai.util import concurrency
+from inspect_ai.util._subprocess import default_max_subprocesses, gracefully_terminate_cancelled_subprocess
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from gg_eval import claude_codex
+from gg_eval import claude_codex, own_keys
 from gg_eval.claude_codex import Answer
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
+# How long an agent that was stopped has to be gone.
+END_WAIT_S = 5
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
@@ -168,7 +174,10 @@ class Launch:
     command: list[str]
     folder: Path
     env: dict[str, str] | None
-    """Variables to add to gg-eval's own."""
+    """Variables to add to the user's own."""
+
+    def environment(self) -> dict[str, str]:
+        return own_keys.for_agents() | (self.env or {})
 
 
 def _launch(
@@ -206,17 +215,19 @@ def _leads_inside(path: Path, repo: Path) -> bool:
 def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     """Text that an agent wrote, such as its error, with the values of secrets in its environment taken out.
 
-    Its environment is gg-eval's own and the variables given to it. A secret is a variable whose name says it is one,
-    or the password in an address. This catches the usual cases, not every way a secret can be written.
+    Its environment is the user's own and the variables given to it. What only gg-eval has goes too. A secret is a
+    variable whose name says it is one, or the password in an address. This catches the usual cases, not every way a
+    secret can be written.
     """
     secrets = {
         # A key can have a line end after it, which isn't there where it is repeated.
-        name: value.strip()
-        for name, value in {**os.environ, **(env or {})}.items()
+        (name, value.strip())
+        for names in (os.environ, own_keys.set_aside(), env or {})
+        for name, value in names.items()
         if SECRET_NAME.search(name.upper()) and len(value.strip()) >= SHORTEST_SECRET
     }
     # The longest first, in case one holds another.
-    for name, value in sorted(secrets.items(), key=lambda pair: -len(pair[1])):
+    for name, value in sorted(secrets, key=lambda pair: (-len(pair[1]), pair)):
         text = text.replace(value, f"[{name}]")
     return re.sub(r"\S+", _without_password, text)
 
@@ -237,16 +248,52 @@ def _without_password(word: re.Match) -> str:
 
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
-        result = await subprocess(
-            launch.command, input=json.dumps(question), cwd=launch.folder, env=launch.env, timeout=TASK_TIMEOUT_S
-        )
-        if not result.success:
-            printed = result.stderr.strip()[-MOST_REDACTED_CHARS:]
-            raise AgentError(f"{agent.name} failed:\n{redact(printed, launch.env)[-MOST_ERROR_CHARS:]}")
-        answer = json.loads(result.stdout)
+        async with concurrency("agents", default_max_subprocesses()):
+            with anyio.fail_after(TASK_TIMEOUT_S):
+                code, said, printed = await _run(launch, json.dumps(question))
+        if code != 0:
+            printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
+            raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
+        answer = json.loads(said)
         return Answer(answer["text"], reported_usage(answer["usage"]))
 
     return ask
+
+
+async def _run(launch: Launch, question: str) -> tuple[int, str, str]:
+    """How the agent ended, and what it wrote to stdout and stderr.
+
+    Not by Inspect's `subprocess`, which adds all of gg-eval's environment to what it is given, own_keys.py's included.
+    """
+    process = await anyio.open_process(launch.command, cwd=launch.folder, env=launch.environment())
+    assert process.stdin and process.stdout and process.stderr
+    said, printed = bytearray(), bytearray()
+    try:
+        async with anyio.create_task_group() as talk:
+            talk.start_soon(_read, process.stdout, said)
+            talk.start_soon(_read, process.stderr, printed)
+            talk.start_soon(_give, process.stdin, question.encode())
+        code = await process.wait()
+        return code, said.decode(errors="replace"), printed.decode(errors="replace")
+    except anyio.get_cancelled_exc_class():
+        await gracefully_terminate_cancelled_subprocess(process)
+        raise
+    finally:
+        with anyio.CancelScope(shield=True), anyio.move_on_after(END_WAIT_S):
+            await process.aclose()
+
+
+async def _read(stream: ByteReceiveStream, kept: bytearray) -> None:
+    async for chunk in stream:
+        kept += chunk
+
+
+async def _give(stream: ByteSendStream, text: bytes) -> None:
+    # The agent may end without reading it.
+    with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
+        await stream.send(text)
+    with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
+        await stream.aclose()
 
 
 def _forget_own_environment() -> None:

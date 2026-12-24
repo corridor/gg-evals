@@ -54,7 +54,7 @@ describe('modelRow', () => {
     const codex = status({ clis: { claude: { ...IN, signedIn: false }, codex: IN } });
     expect(modelRow('grader', '', codex).pays).toBe('your ChatGPT plan');
     const none = modelRow('grader', '', status({ clis: { claude: ABSENT, codex: ABSENT } }));
-    expect(none.problem).toMatch(/Neither can be used/);
+    expect(none.problem).toBe('No model is connected yet.');
     expect(modelRow('grader', '', null)).toEqual({
       name: 'Claude Code or Codex',
       pays: null,

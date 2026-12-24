@@ -1,6 +1,8 @@
 # gg-eval desktop app
 
-An Electron window over the command line in `../engine`. It runs `gg-eval` commands with `--json` and shows what they return. It doesn't talk to a model or to the network itself.
+An Electron window over the command line in `../engine`. It runs `gg-eval` commands with `--json` and shows what they return. It doesn't talk to a model or to the network itself: the engine does, also when you check a key.
+
+Keys and servers added in the app are in `connections.json` in its data folder, with the keys encrypted by Electron's `safeStorage`. The engine gets them as `GG_EVAL_ONLY_...` variables, and only for the commands that use a model. The window sends a key once and is only told whether one is set.
 
 ## Run it in development
 

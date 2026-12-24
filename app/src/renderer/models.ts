@@ -11,6 +11,7 @@ import {
   type RunOn,
   type Status,
 } from '../shared/api';
+import type { OtherServer } from '../shared/connect';
 import { CLI_NAMES, cliNames, usableClis } from './cli-setup';
 
 /** The parts of a run that a model can be chosen for here. */
@@ -64,7 +65,8 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
   const key = cloud ? undefined : status.keys.find((k) => k.provider === provider);
   if (key?.payer === 'plan') return `${key.variable} can be a Claude plan's.`;
   if (key?.payer === 'elsewhere') return `It's asked at another address than ${key.title}'s own.`;
-  const here = isLocalName(name) || RUNS_HERE.includes(provider);
+  const here =
+    isLocalName(name) || RUNS_HERE.includes(provider) || addedServer(name, status)?.here === true;
   // As in programs that offer a subscription as a server of models. The engine knows if Inspect loads one itself.
   if (
     (isLocalName(name) || provider.startsWith('openai-api')) &&
@@ -83,7 +85,7 @@ const PLAN_MODEL =
 const SIGN_IN_BARRED = "Its own sign-in can be a subscription's, which this eval never runs on.";
 
 /** Who pays for the person's own Claude Code or Codex, as it is signed in. */
-function cliPays(cli: CliName, status: Status): string {
+export function cliPays(cli: CliName, status: Status): string {
   const { billing } = status.clis[cli];
   if (billing === 'api_key') return `the API key that ${CLI_NAMES[cli]} is signed in with`;
   return billing === 'plan' ? PLANS[cli] : `${PLANS[cli]}, if that is how it is signed in`;
@@ -98,7 +100,27 @@ function cliProblem(cli: CliName, status: Status): string | null {
 const modelOf = (name: string): string => name.slice(name.indexOf('/') + 1);
 
 /** The model without its provider, or the server it is on. */
-const shortName = (name: string): string => modelOf(name).replace(/^local-\d+\//, '');
+const shortName = (name: string): string =>
+  name.startsWith('openai-api/')
+    ? modelOf(name).replace(/^(local-\d+|my-[a-z0-9-]+)\//, '')
+    : modelOf(name);
+
+/** The server added in the app that a model is on. */
+const addedServer = (name: string, status: Status): OtherServer | undefined =>
+  status.added?.servers.find((s) => name.startsWith(`openai-api/${s.id}/`));
+
+/** Its address, short enough for a line. */
+export const hostOf = (address: string): string => new URL(address).host;
+
+const serverPays = (server: OtherServer): string =>
+  server.here ? `${server.name}, on this computer` : `${server.name}, at ${hostOf(server.address)}`;
+
+/** Whether there is any model to use, of whatever kind. */
+export const connectedAny = (status: Status): boolean =>
+  usableClis(status.clis).length > 0 ||
+  status.keys.some((k) => k.set) ||
+  status.local.some((s) => s.problem === null && s.models.length > 0) ||
+  (status.added?.servers.some((s) => s.problem === null) ?? false);
 
 const serverOf = (name: string, status: Status) =>
   status.local.find((s) => s.models.some((m) => m === name || m === `${name}:latest`));
@@ -112,7 +134,7 @@ const keyProblem = (key: KeyProvider): string | null =>
   key.set ? null : (key.problem ?? `${key.variable} isn't set.`);
 
 /** Who pays with a provider's key, or with what is set in its place. */
-function keyPays(key: KeyProvider): string {
+export function keyPays(key: KeyProvider): string {
   if (key.payer === 'plan') return `${CAN_BE_A_PLAN} (${key.variable})`;
   if (key.payer === 'elsewhere') return `a server other than ${key.title}'s own`;
   return `your ${key.title} API key`;
@@ -125,6 +147,8 @@ function named(name: string, status: Status | null): ModelRow {
   const cli = cliOf(name);
   if (cli !== null) return { ...row, pays: cliPays(cli, status), problem: cliProblem(cli, status) };
   if (isLocalName(name)) return { ...row, ...local(name, status) };
+  const server = addedServer(name, status);
+  if (server) return { ...row, pays: serverPays(server), problem: server.problem };
   const [prefix = '', service = '', deeper] = name.split('/');
   if (deeper !== undefined && CLOUDS.includes(service))
     return { ...row, pays: `your account with ${service}` };
@@ -189,11 +213,13 @@ export function modelRow(
   if (role === 'grader' && model === '') {
     const picked = defaultGrader(status);
     if (picked !== null) return named(picked, status);
+    if (status === null) return { ...EMPTY, name: 'Claude Code or Codex' };
     return {
       ...EMPTY,
-      name: 'Claude Code or Codex',
-      pays: status === null ? null : 'your own plan',
-      problem: status === null ? null : 'Neither can be used yet. Set one up, or choose a model.',
+      name: 'No grader yet',
+      problem: connectedAny(status)
+        ? 'Claude Code or Codex grades unless you choose, and neither is set up here. Choose one.'
+        : 'No model is connected yet.',
     };
   }
   const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
@@ -292,7 +318,18 @@ export function modelGroups(
 
   const models = status.keys.flatMap((k) =>
     k.set
-      ? k.models.filter((m) => m !== published).map((m) => choice(m, `on ${keyPays(k)}`, null))
+      ? k.models.length === 0
+        ? // Whose models gg-eval doesn't know. Picking it starts the name to type.
+          [
+            {
+              value: `${k.provider}/`,
+              name: k.title,
+              about: `on ${keyPays(k)}. Name one of its models.`,
+              problem: null,
+              recommended: false,
+            },
+          ]
+        : k.models.filter((m) => m !== published).map((m) => choice(m, `on ${keyPays(k)}`, null))
       : // One row for a provider without a key, as any of its models would say the same.
         published?.startsWith(`${k.provider}/`)
         ? []
@@ -319,17 +356,50 @@ export function modelGroups(
   const here = status.local.flatMap((s) =>
     s.models.map((m) => choice(m, `in ${s.name}, at ${s.address}`, s.problem)),
   );
+  const servers = (onThis: boolean) =>
+    (status.added?.servers ?? [])
+      .filter((s) => s.here === onThis)
+      .map((s) => choice(s.model, `on ${serverPays(s)}`, s.problem));
   const groups: ModelGroup[] = [
     { title: 'Your subscription', choices: byPlan.map(cli), empty: null },
     { title: 'API key', choices: [...byKey.map(cli), ...models], empty: null },
+    { title: 'Other servers', choices: servers(false), empty: null },
     {
       title: 'This computer',
-      choices: here,
+      choices: [...here, ...servers(true)],
       empty: 'No Ollama, LM Studio, vLLM or llama.cpp with a model was found running.',
     },
   ];
   return groups.filter((g) => g.choices.length > 0 || g.empty !== null);
 }
+
+/** Whether a choice is a provider alone, whose model has to be typed. */
+export const needsName = (value: string): boolean => value.endsWith('/');
+
+/**
+ * What to offer in one click where a role has no model that can be used: the published one if it can be, or else the
+ * first that is connected. Null when there is none. It is only ever used once the person picks it.
+ */
+export const firstChoice = (
+  role: Role,
+  published: string | null,
+  status: Status,
+  on: RunOn | null = null,
+): ModelChoice | null =>
+  modelGroups(role, published, status, on)
+    .flatMap((g) => g.choices)
+    .find(
+      (c) =>
+        c.problem === null &&
+        !needsName(c.value) &&
+        // The published one is listed even where the app can't tell if there is a key for it.
+        (!c.recommended ||
+          status.keys.some((k) => k.set && c.value.startsWith(`${k.provider}/`)) ||
+          connectedName(c.value, status)),
+    ) ?? null;
+
+const connectedName = (name: string, status: Status): boolean =>
+  serverOf(name, status) !== undefined || addedServer(name, status) !== undefined;
 
 /** Who paid for a part of a finished run, in words that follow its model's name. */
 export function paidWords(payer: Payer | null, model: string | null): string | null {

@@ -16,14 +16,16 @@ interface Props {
   agent: string | null;
   suggestions: Outcome<SuggestResult> | null;
   asking: boolean;
-  canSuggest: boolean;
+  /** Who reads the agent to suggest evals, as "your Claude Code or Codex", or null while nothing that can is connected. */
+  reader: string | null;
   onSuggest: (again: boolean) => void;
   onPick: (evalId: string) => void;
 }
 
 /** Finds the eval to run: a search over the ones that can run, or the ones suggested for the agent. */
 export function EvalSearch(props: Props) {
-  const { entries, agent, suggestions, asking, canSuggest, onSuggest, onPick } = props;
+  const { entries, agent, suggestions, asking, reader, onSuggest, onPick } = props;
+  const canSuggest = reader !== null;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   // Suggestions show until the person searches or asks for every eval.
@@ -49,7 +51,7 @@ export function EvalSearch(props: Props) {
   };
 
   let body: ReactNode;
-  if (thinking) body = <Thinking agent={agent ?? ''} />;
+  if (thinking) body = <Thinking agent={agent ?? ''} reader={reader} />;
   else if (entries === null) body = <Skeleton rows={4} />;
   else {
     body = (
@@ -127,7 +129,7 @@ export function EvalSearch(props: Props) {
           aria-label="Search evals"
           placeholder={
             agent
-              ? `Search evals, or let Claude or Codex suggest some for ${agent}`
+              ? `Search evals, or have some suggested for ${agent}`
               : 'Search evals by name or by what they test'
           }
           autoComplete="off"
@@ -175,7 +177,8 @@ export function EvalSearch(props: Props) {
       <div className="suggest-strip">
         {agent === null ? (
           <span>
-            Once you choose an agent, your Claude Code or Codex can suggest evals that fit it.
+            Once you choose an agent, {reader ?? 'a model you connect'} can suggest evals that fit
+            it.
           </span>
         ) : suggested === null || asking ? (
           <>
@@ -193,8 +196,9 @@ export function EvalSearch(props: Props) {
               {asking ? 'Suggesting…' : 'Suggest evals'}
             </button>
             <span>
-              Shows up to 8 of this agent&apos;s files, such as its code and README, to your Claude
-              Code or Codex.
+              {reader
+                ? `Shows up to 8 of this agent's files, such as its code and README, to ${reader}.`
+                : 'A model you connect can suggest evals that fit this agent.'}
             </span>
           </>
         ) : (
@@ -271,11 +275,14 @@ function Profile({ result }: { result: SuggestResult }) {
   );
 }
 
-function Thinking({ agent }: { agent: string }) {
+function Thinking({ agent, reader }: { agent: string; reader: string | null }) {
+  const who = reader ?? 'the model';
   return (
     <>
       <p className="thinking" aria-hidden="true">
-        <span className="thinking-text">Your Claude Code or Codex is reading {agent}</span>
+        <span className="thinking-text">
+          {who.charAt(0).toUpperCase() + who.slice(1)} is reading {agent}
+        </span>
       </p>
       <Skeleton rows={3} />
     </>

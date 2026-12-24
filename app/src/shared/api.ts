@@ -1,3 +1,4 @@
+import type { Added, ConnectApi } from './connect';
 import type { WindowCommand, WindowState } from './window';
 
 // What the engine returns, after the main process has checked its shape.
@@ -28,6 +29,10 @@ export interface KeyProvider {
   problem: string | null;
   /** A few of its models to suggest. */
   models: string[];
+  /** Where the key came from, for one that is set. */
+  from?: 'app' | 'shell' | 'dotenv' | null;
+  /** Where the key came from that the one added in the app is used in place of. */
+  insteadOf?: 'shell' | 'dotenv' | null;
 }
 
 /** A server of models that answers on this computer, such as Ollama. */
@@ -46,6 +51,8 @@ export interface Status {
   agentKeyProblem: string | null;
   keys: KeyProvider[];
   local: LocalServer[];
+  /** What was added in the app, which the main process says and not the engine. */
+  added?: Added;
 }
 
 export const AGENT_ON = ['sign-in', 'api-key'] as const;
@@ -338,7 +345,7 @@ export type RunProgress =
     };
 
 /** The only way the window reaches the main process. One function per action. */
-export interface GgEvalApi {
+export interface GgEvalApi extends ConnectApi {
   /** `repo` is the repository that is open, or null for none yet. */
   status(repo: string | null): Promise<Outcome<Status>>;
   catalog(): Promise<Outcome<CatalogEntry[]>>;
@@ -352,7 +359,13 @@ export interface GgEvalApi {
   cancelPropose(): Promise<void>;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
-  suggest(repo: string, agent: string, again: boolean): Promise<Outcome<SuggestResult>>;
+  /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
+  suggest(
+    repo: string,
+    agent: string,
+    again: boolean,
+    model: string | null,
+  ): Promise<Outcome<SuggestResult>>;
   /**
    * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
    * without one; null for the engine's own choice, the person's Claude Code or Codex.

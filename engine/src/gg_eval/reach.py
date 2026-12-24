@@ -1,0 +1,90 @@
+"""Asks a provider or a server, when the user says so, whether it takes the key and has the model. No model is run."""
+
+import json
+import os
+import re
+
+import httpx2
+
+from gg_eval import models, own_keys
+
+TIMEOUT_S = 15
+HOW = {
+    "anthropic": ("/v1/models", "x-api-key"),
+    "google": ("/v1beta/models", "x-goog-api-key"),
+    # Which lists its models to anyone.
+    "openrouter": ("/key", "authorization"),
+}
+"""What each is asked for, below its address, and where the key goes, for those that aren't as OpenAI is."""
+
+
+def check(name: str) -> tuple[bool, str]:
+    """Whether it can be used, and what to tell the user: never the key, or what the server said of it."""
+    provider, _, rest = name.partition("/")
+    if provider in models.SERVICES and rest:
+        service, _, model = rest.partition("/")
+        variable = service.upper().replace("-", "_")
+        url = os.environ.get(f"{variable}_BASE_URL", "")
+        if not url:
+            return False, f"{variable}_BASE_URL isn't set."
+        if problem := own_keys.address_problem(url):
+            return False, f"{variable}_BASE_URL {problem}"
+        return _ask(url, "/models", {"authorization": f"Bearer {_key(f'{variable}_API_KEY')}"}, "The server", model)
+    known = next((p for p in models.KEY_PROVIDERS if p.name == name), None)
+    if known is None:
+        return False, f"gg-eval can't check {name}. It can check: {', '.join(p.name for p in models.KEY_PROVIDERS)}."
+    if known.used is None:
+        return False, f"{known.variable} isn't set."
+    if models.payer(f"{name}/any") != "api_key":
+        return False, f"What is set beside {known.variable} changes who is asked, so gg-eval doesn't check it."
+    path, header = HOW.get(name, ("/models", "authorization"))
+    key = _key(known.used)
+    headers = {header: f"Bearer {key}" if header == "authorization" else key}
+    if name == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
+    return _ask(own_keys.OWN_API[known.variable.removesuffix("_API_KEY")], path, headers, known.title)
+
+
+def _key(variable: str) -> str:
+    return os.environ.get(variable, "").strip() or own_keys.NO_KEY
+
+
+def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = "") -> tuple[bool, str]:
+    keyless = headers.get("authorization") == f"Bearer {own_keys.NO_KEY}"
+    try:
+        # Nowhere that it redirects to, as the key would go along, and to this computer through no proxy.
+        with httpx2.Client(follow_redirects=False, timeout=TIMEOUT_S, trust_env=not models.is_here(url)) as client:
+            with client.stream("GET", url.rstrip("/") + path, headers=headers) as response:
+                status, data = response.status_code, b""
+                for chunk in response.iter_bytes():
+                    data += chunk
+                    if len(data) > models.MOST_BYTES * 10:
+                        break
+    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError):
+        return False, f"{who} didn't answer at {url}."
+    if status in (401, 403):
+        return False, f"{who} {'needs a key' if keyless else "didn't take the key"}."
+    if 300 <= status < 400:
+        return False, f"{who} sends gg-eval on to another address, so gg-eval stopped there. Use that address instead."
+    if status == 200 and not model:
+        return True, f"{who} takes the key."
+    if status != 200 and not (model and status in (404, 405)):
+        return False, f"{who} answered with error {status}."
+    names = _names(data)
+    if names is None:
+        return True, f"{who} answers, but has no list of its models, so gg-eval can't tell if it has {model}."
+    if model not in names:
+        return False, f"{who} answers, but {model} isn't among its models. It has: {models.some(names)}."
+    return True, f"{who} answers, and has {model}."
+
+
+def _names(data: bytes) -> list[str] | None:
+    try:
+        said = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    found = said.get("data") if isinstance(said, dict) else None
+    if not isinstance(found, list):
+        return None
+    ids = [m.get("id") for m in found if isinstance(m, dict)]
+    return [name for name in ids if isinstance(name, str) and re.fullmatch(models.MODEL_NAME, name)]

@@ -14,6 +14,7 @@ import {
   agentChoices,
   agentRow,
   defaultGrader,
+  firstChoice,
   type ModelRow,
   modelGroups,
   modelRow,
@@ -47,6 +48,8 @@ export interface ModelsProps {
   onAgentOn: (on: AgentOn) => void;
   onGrader: (model: string) => void;
   onCustomer: (model: string) => void;
+  /** Opens the screen that connects a model. */
+  onConnect: () => void;
 }
 
 export function modelRows(
@@ -82,6 +85,25 @@ export function ModelsSection(props: ModelsProps) {
   const rows = modelRows(props);
   // What each can be depends on the choice, so that comes first.
   const shown = adversarial === null || runOn !== null;
+  const connect = { say: 'Connect a model', onPick: props.onConnect };
+  /** What gets a role a model in one click: one that is connected, or else connecting one. */
+  const offer = (
+    role: 'grader' | 'customer',
+    published: string | null,
+    pick: (m: string) => void,
+  ) => {
+    const row = rows[role];
+    if (!status || (!row?.problem && !row?.note)) return null;
+    const first = row.problem ? firstChoice(role, published, status, runOn) : null;
+    if (!first) return connect;
+    return {
+      say: `Use ${first.name}`,
+      about: first.about,
+      onPick: () => {
+        pick(first.value);
+      },
+    };
+  };
   const note = rows.grader && graderNote(props.grader || null, entry.publishedGrader);
   return (
     <section className="models" aria-label="Models">
@@ -91,6 +113,17 @@ export function ModelsSection(props: ModelsProps) {
         <Row
           label="Agent"
           row={rows.agent}
+          offer={
+            status && rows.agent.problem && runOn !== 'local'
+              ? {
+                  ...connect,
+                  say:
+                    props.agentOn === 'api-key' && status.clis.claude.found
+                      ? 'Add a key'
+                      : 'Set up Claude Code',
+                }
+              : null
+          }
           note={
             props.agent?.type === 'claude-code' ? null : runOn === null ? (
               'The account or key it uses there pays.'
@@ -129,7 +162,12 @@ export function ModelsSection(props: ModelsProps) {
         </Row>
       )}
       {shown && rows.grader && (
-        <Row label="Grader" row={rows.grader} note={note}>
+        <Row
+          label="Grader"
+          row={rows.grader}
+          note={note}
+          offer={offer('grader', entry.publishedGrader, props.onGrader)}
+        >
           {status && (
             <ModelPicker
               name="grader"
@@ -142,7 +180,11 @@ export function ModelsSection(props: ModelsProps) {
         </Row>
       )}
       {shown && rows.customer && (
-        <Row label="Customer" row={rows.customer}>
+        <Row
+          label="Customer"
+          row={rows.customer}
+          offer={offer('customer', entry.publishedUserModel, props.onCustomer)}
+        >
           {status && (
             <ModelPicker
               name="customer"
@@ -200,11 +242,14 @@ function Row({
   label,
   row,
   note = null,
+  offer = null,
   children,
 }: {
   label: string;
   row: ModelRow;
   note?: ReactNode;
+  /** What to do about a problem, in one click. */
+  offer?: { say: string; about?: string; onPick: () => void } | null;
   children: ReactNode;
 }) {
   return (
@@ -215,9 +260,20 @@ function Row({
           <strong>{row.name}</strong>
           {row.pays && <span className="model-pays"> on {row.pays}</span>}
         </p>
-        {row.problem && <p className="model-problem">{row.problem}</p>}
+        {row.problem && (
+          // Nothing is wrong when there is another model to use.
+          <p className={offer?.about ? 'model-note' : 'model-problem'}>{row.problem}</p>
+        )}
         {row.note && <p className="model-note">{row.note}</p>}
         {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
+        {offer && (
+          <p className="model-offer">
+            <button type="button" className="text-button" onClick={offer.onPick}>
+              {offer.say}
+            </button>
+            {offer.about && <span className="model-pays">{offer.about}</span>}
+          </p>
+        )}
       </div>
       {children}
     </div>

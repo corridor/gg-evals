@@ -12,12 +12,16 @@ import {
 } from 'electron';
 import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
+import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
+import { registerConnect } from './connect-ipc';
+import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import {
   parseCatalog,
+  parseCheck,
   parseFind,
   parsePropose,
   parseResults,
@@ -39,10 +43,13 @@ import {
 } from './share';
 
 export interface IpcContext {
-  engine: () => EngineCommand;
+  /** The engine, given what the command it is started for needs. */
+  engine: (command?: string) => EngineCommand;
   /** Settles once the environment the engine is given is complete. A call that passes it waits first. */
   ready?: Promise<unknown>;
   repos: RepoStore;
+  /** The keys and servers added in the app. */
+  connections: Connections;
   /** Whether a message came from the app's own page in its own window. */
   trusted: (event: IpcMainInvokeEvent) => boolean;
   /** Hears what the window reports for the menus, once checked. */
@@ -165,7 +172,7 @@ function start<T>(
   if (!setupDone && timeoutMs !== undefined) timeoutMs = Math.max(timeoutMs, SETUP);
   let c: EngineCall<T>;
   try {
-    c = callEngine(ctx.engine(), argv, {
+    c = callEngine(ctx.engine(argv[0]), argv, {
       cwd: os.homedir(),
       parse: options.parse,
       reader: options.reader,
@@ -282,13 +289,29 @@ export function registerIpc(ctx: IpcContext): void {
       : Promise.resolve(refuse('invalid', 'Choose the repository folder again.'));
   };
 
-  const status = (repo: string | null) =>
-    call(ctx, () => engineArgs.status(repo), {
+  const status = async (repo: string | null) => {
+    const said = await call(ctx, () => engineArgs.status(repo), {
       parse: parseStatus,
       timeoutMs: SHORT,
       slot: sameQuestion,
     });
+    return said.ok ? { ...said, value: withAdded(said.value, ctx.connections.added()) } : said;
+  };
   handle(CHANNELS.status, (repo = null) => (repo === null ? status(null) : inRepo(repo, status)));
+  registerConnect({
+    handle,
+    connections: ctx.connections,
+    // A status still being asked for is from before.
+    changed: () => {
+      for (const slot of slots.keys()) if (slot.startsWith('[["status"')) slots.delete(slot);
+    },
+    check: (name) =>
+      call(ctx, () => engineArgs.check(name()), {
+        parse: parseCheck,
+        timeoutMs: SHORT,
+        slot: sameQuestion,
+      }),
+  });
   handle(CHANNELS.catalog, () =>
     call(ctx, engineArgs.catalog, { parse: parseCatalog, timeoutMs: SHORT, slot: sameQuestion }),
   );
@@ -342,9 +365,9 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
   );
 
-  handle(CHANNELS.suggest, (repo, agent, again) =>
+  handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
     inRepo(repo, (r) =>
-      call(ctx, () => engineArgs.suggest(r, agent, again), {
+      call(ctx, () => engineArgs.suggest(r, agent, again, model), {
         parse: parseSuggest,
         timeoutMs: SUGGEST,
         leaves: r,

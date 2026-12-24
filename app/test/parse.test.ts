@@ -220,6 +220,8 @@ describe('parseStatus', () => {
           problem: 'Why.',
           models: ['openai/gpt-6.2-sol'],
           value: 'made-up-key',
+          source: 'dotenv',
+          instead_of: null,
         },
       ],
       local: [
@@ -237,6 +239,8 @@ describe('parseStatus', () => {
         payer: 'elsewhere',
         problem: 'Why.',
         models: ['openai/gpt-6.2-sol'],
+        from: 'dotenv',
+        insteadOf: null,
       },
     ]);
     expect(status.local[0]?.models).toEqual(['ollama/qwen4:8b']);

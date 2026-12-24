@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useId, useRef } from 'react';
-import { CLIS, type CliName, type Outcome, type Status } from '../shared/api';
+import { type ReactNode, useEffect, useRef } from 'react';
+import { CLIS, type CliName, type Status } from '../shared/api';
 import {
   cliNames,
   foundClis,
@@ -10,64 +10,32 @@ import {
   usableClis,
 } from './cli-setup';
 import { CheckIcon } from './icons';
-import { Failure, LinkButton } from './ui';
+import { LinkButton } from './ui';
 
 const INSTALL_URLS: Record<CliName, string> = {
   claude: 'https://code.claude.com/docs/en/setup',
   codex: 'https://developers.openai.com/codex/cli',
 };
 
-interface Props {
-  status: Outcome<Status>;
-  checking: boolean;
-  onCheck: () => void;
-  /** A quiet look at the status, for while the guide waits; it settles once the look is done. */
-  onPoll: () => Promise<void>;
-  /** Puts the guide away once everything is set up. */
-  onHide?: () => void;
-  /** The CLIs the chosen run needs in particular, where either won't do. */
-  need?: CliName[];
-}
-
 /**
- * Setting up Claude Code or Codex step by step, each step ticking itself off as the engine's status shows it done, or
- * what to do about an engine that doesn't answer. While a step is left, it looks again every few seconds.
+ * Setting up Claude Code or Codex step by step, each step ticking itself off as the engine's status shows it done.
+ * `need`: the CLIs to set up in particular, where either won't do.
  */
-export function SetupGuide({ status, checking, onCheck, onPoll, onHide, need = [] }: Props) {
-  const ready = status.ok && setUp(status.value.clis, need);
-  usePolling(!ready, onPoll);
-  const title = useId();
-  const again = (
-    <button type="button" className="pill" disabled={checking} onClick={onCheck}>
-      {checking ? 'Checking…' : 'Check again'}
-    </button>
-  );
-  if (!status.ok) {
-    return (
-      <div className="guide">
-        <Failure outcome={status} />
-        {again}
-      </div>
-    );
-  }
-  const { clis } = status.value;
+export function CliSteps({ clis, need = [] }: { clis: Status['clis']; need?: CliName[] }) {
+  const ready = setUp(clis, need);
   const steps = setupSteps(clis, need);
-  // What the run needs, or either.
+  // What is needed, or either.
   const wanted = need.length > 0 ? need : [...CLIS];
-  const names = cliNames(wanted, need.length > 0 ? 'and' : 'or');
   const found = foundClis(clis).filter((c) => wanted.includes(c));
   const missing = wanted.filter((c) => !found.includes(c));
   const signedOut = found.filter((c) => clis[c].signedIn === false);
   const usable = usableClis(clis).filter((c) => wanted.includes(c));
   const known = usable.every((c) => clis[c].signedIn);
   return (
-    <section className="guide" aria-labelledby={title}>
-      <h2 id={title} className="guide-title">
-        Set up {names}
-      </h2>
-      <p className="guide-why">
-        gg-eval runs the Claude Code or Codex you&apos;re signed in to, on your computer, so grading
-        and suggestions use your own subscription.
+    <>
+      <p className="connect-note">
+        gg-eval runs the Claude Code or Codex you&apos;re signed in to, on your computer, so what it
+        does is on your own subscription.
       </p>
       <ol className="guide-steps">
         <Step
@@ -121,30 +89,11 @@ export function SetupGuide({ status, checking, onCheck, onPoll, onHide, need = [
             'Open it once in a terminal and sign in there.'
           )}
         </Step>
-        <Step
-          n={3}
-          state={steps.ready}
-          title={ready ? `Ready to run evals with ${cliNames(usable)}` : 'Ready to run evals'}
-          live
-        >
+        <Step n={3} state={steps.ready} title={ready ? `${cliNames(usable)} ready` : 'Ready'} live>
           This turns green on its own.
         </Step>
       </ol>
-      <div className="guide-actions">
-        {ready ? (
-          onHide && (
-            <button type="button" className="pill" onClick={onHide}>
-              Done
-            </button>
-          )
-        ) : (
-          <>
-            {again}
-            <span className="muted guide-poll">Looks again every few seconds.</span>
-          </>
-        )}
-      </div>
-    </section>
+    </>
   );
 }
 
@@ -184,7 +133,7 @@ function Step({
 }
 
 /** While `active`, a quiet look every few seconds, backing off, paused while the window is hidden. */
-function usePolling(active: boolean, look: () => Promise<void>) {
+export function usePolling(active: boolean, look: () => Promise<void>) {
   const latest = useRef(look);
   latest.current = look;
   useEffect(() => {

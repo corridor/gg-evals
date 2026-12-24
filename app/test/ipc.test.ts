@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Connections } from '../src/main/connections';
 import type { RepoStore } from '../src/main/repos';
 import { readLoginEnv } from '../src/main/shell-env';
 import type { Outcome } from '../src/shared/api';
@@ -76,6 +77,11 @@ beforeAll(() => {
       allowed: (r: unknown) => (r === repo ? repo : null),
       list: () => [repo],
     } as unknown as RepoStore,
+    connections: new Connections(path.join(os.tmpdir(), 'gg-eval-none', 'connections.json'), {
+      available: () => false,
+      encrypt: (text) => Buffer.from(text),
+      decrypt: (data) => data.toString(),
+    }),
     trusted: () => true,
     onWindowState: (state) => states.push(state),
   });
