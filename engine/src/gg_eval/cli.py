@@ -81,6 +81,7 @@ def status(
                 "version": version("gg-eval"),
                 "clis": looks,
                 "agent_key_problem": claude_codex.api_key_problem(),
+                "agent_key_source": claude_codex.agent_key_source(),
                 "keys": models.keys(),
                 "local": models.local_servers(),
             }
@@ -102,6 +103,9 @@ def status(
         }.get(key["payer"], "")
         said += ", for gg-eval alone" if key["source"] == "gg-eval" else ""
         typer.echo(f"{key['title']}: {said}")
+    source = claude_codex.agent_key_source()
+    said = f"your Anthropic API key, {claude_codex.KEY_FROM[source]}" if source else claude_codex.api_key_problem()
+    typer.echo(f"A Claude Code agent with --agent-on api-key: {said}")
     servers = models.local_servers()
     for server in servers:
         typer.echo(f"{server['name']} at {server['address']}: {server['problem'] or ', '.join(server['models'])}")

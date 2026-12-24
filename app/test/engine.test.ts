@@ -67,6 +67,7 @@ describe('callEngine', () => {
           codex: { found: true, version: 'codex-cli 0.179.0', signedIn: true, billing: 'plan' },
         },
         agentKeyProblem: expect.stringContaining("ANTHROPIC_API_KEY isn't set"),
+        agentKeyFrom: null,
         keys: ['openai', 'anthropic', 'google'].map((provider) =>
           expect.objectContaining({ provider, set: false }),
         ),

@@ -49,6 +49,8 @@ export interface Status {
   clis: Record<CliName, CliStatus>;
   /** Why a Claude Code agent can't run on the person's Anthropic API key, or null when it can. */
   agentKeyProblem: string | null;
+  /** Where the key came from that such an agent runs on. */
+  agentKeyFrom?: 'app' | 'shell' | 'dotenv' | null;
   keys: KeyProvider[];
   local: LocalServer[];
   /** What was added in the app, which the main process says and not the engine. */

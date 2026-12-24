@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import re
+import sys
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
@@ -551,6 +552,9 @@ def run(
         else:
             ask = agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
+    if agent_on == "api-key" and (source := claude_codex.agent_key_source()):
+        said = f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}."
+        print(said, file=sys.stderr, flush=True)
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)

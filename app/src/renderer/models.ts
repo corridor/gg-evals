@@ -242,6 +242,8 @@ export const agentOnOr = (chosen: AgentOn | undefined, on: RunOn | null): AgentO
 const CLAUDE_CODE_NOT_HERE = "Claude Code can't use a model on this computer. Choose API key.";
 
 /** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
+const KEY_FROM = { app: 'added in this app', shell: 'from your shell', dotenv: 'from a .env file' };
+
 export function agentRow(
   agent: { type: string; model: string | null },
   on: AgentOn | null,
@@ -265,7 +267,7 @@ export function agentRow(
   return {
     ...EMPTY,
     name,
-    pays: 'your Anthropic API key',
+    pays: `your Anthropic API key${status.agentKeyFrom ? `, ${KEY_FROM[status.agentKeyFrom]}` : ''}`,
     problem:
       kept ?? (found || inContainer ? status.agentKeyProblem : "Claude Code isn't installed."),
   };
@@ -286,7 +288,7 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
       ...choice,
       value: 'api-key',
       name: 'Your Anthropic API key',
-      about: 'on ANTHROPIC_API_KEY, billed for each token',
+      about: `${status.agentKeyFrom ? `${KEY_FROM[status.agentKeyFrom]}, ` : ''}billed for each token`,
       problem: runOn === 'local' ? CLAUDE_CODE_NOT_HERE : status.agentKeyProblem,
     },
     {
