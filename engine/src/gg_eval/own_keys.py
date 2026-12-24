@@ -219,6 +219,9 @@ def without_openais(service: str) -> Generator[None]:
 
 
 def _set(name: str, value: str | None) -> None:
+    environ: Any = os.environ
+    # As the system has it: Windows takes no_proxy and NO_PROXY for one.
+    name = environ.decodekey(environ.encodekey(name))
     _before.setdefault(name, os.environ.get(name))
     _put(name, value)
 

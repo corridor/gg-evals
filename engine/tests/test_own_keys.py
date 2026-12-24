@@ -3,7 +3,6 @@ what the user's agent gets, and that no key is written or shown anywhere."""
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -12,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import anyio
 import psutil
@@ -719,6 +719,18 @@ def test_the_agents_no_proxy_stays_as_it_was(repo, clis, monkeypatch, box, befor
         assert "127.0.0.1" in os.environ["NO_PROXY"] and "::1" in os.environ["no_proxy"]
 
 
+@pytest.mark.parametrize("before", [None, "corp.example.com"])
+def test_so_it_does_where_names_differ_in_more_than_capitals(monkeypatch, box, before):
+    """As on Windows, which has all names in capitals."""
+    made: Any = getattr(os, "_Environ")({}, str.upper, str, str, str)  # noqa: B009
+    made._data.update({"NO_PROXY": before} if before else {})
+    monkeypatch.setattr(os, "environ", made)
+    own_keys.take({"MY_BOX": {own_keys.URL: box.url}})
+    models.prepare("openai-api/my-box/llama")
+    assert "::1" in made["no_proxy"]
+    assert own_keys.for_agents() == ({"NO_PROXY": before} if before else {})
+
+
 def test_for_a_model_found_here_it_is_as_before(monkeypatch, box):
     """As gg-eval has had it, doubled names and all."""
     for name in NO_PROXY:
@@ -771,9 +783,8 @@ def test_the_app_sends_keys_on_standard_input(tmp_path):
 
 def test_so_it_does_through_uv(box):
     """As in the app, and on every system that CI has."""
-    uv = os.environ.get("UV") or shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv isn't here")
+    # Which uv sets for what it runs, as it does these tests.
+    uv = os.environ["UV"]
     sent = {"MY_BOX": {"address": box.url, "key": ADDED}}
     project = str(Path(__file__).parents[1])
     command = [uv, "run", "--no-sync", "--project", project, "gg-eval", "--keys-on-stdin", "check-model"]
