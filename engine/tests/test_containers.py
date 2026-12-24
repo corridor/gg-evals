@@ -1,6 +1,7 @@
 """Terminal-Bench 4.1's CPU-only set through Harbor, with a made-up Harbor, Docker and tasks. It starts no container."""
 
 import _thread
+import asyncio
 import contextlib
 import dataclasses
 import hashlib
@@ -19,6 +20,7 @@ import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
+import psutil
 import pytest
 from typer.testing import CliRunner
 
@@ -36,17 +38,48 @@ KEY = "sk-ant-made-up-key-0123456789"
 TASKS = 63
 
 
-def trial(reward: float | None, kind: str | None = None, message: str = "", tokens=(1200, 1000, 300)) -> dict:
-    """A finished trial of the next task that gg-eval asked for."""
-    return {"reward": reward, "type": kind, "message": message, "tokens": tokens and list(tokens)}
+def _line(**said) -> str:
+    return json.dumps(said) + "\n"
 
 
-def write_task(tasks: Path, name: str) -> None:
-    """A made-up task, laid out as Harbor's Hub gives one."""
+def printed(*, answered: bool = True, tool: str = "", error: str | None = None, text: str = "", **result) -> str:
+    """What Claude Code prints on a task, as it does with --output-format=stream-json: that it starts, an answer of the
+    model's with a command it ran, then the error that ended it, if there was one, and the result."""
+    lines = [_line(type="system", subtype="init", cwd="/app", model="claude-sonnet-5-5", apiKeySource="x")]
+    if answered:
+        used = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "./run"}}
+        says = {"model": "claude-sonnet-5-5", "content": [used]}
+        lines.append(_line(type="assistant", message=says, parent_tool_use_id=None))
+        back = {"type": "tool_result", "tool_use_id": "t1", "content": tool}
+        lines.append(_line(type="user", message={"content": [back]}, parent_tool_use_id=None))
+    if error:
+        says = {"model": "<synthetic>", "content": [{"type": "text", "text": text}]}
+        lines.append(_line(type="assistant", message=says, parent_tool_use_id=None, error=error))
+    ended = {"subtype": "success", "is_error": error is not None, "result": text or "Done."}
+    return "".join([*lines, _line(type="result", **{**ended, **result})])
+
+
+def trial(reward: float | None, kind: str | None = None, message: str = "", tokens=(1200, 1000, 300), **more) -> dict:
+    """A finished trial of the next task that gg-eval asked for. `said` is what Claude Code printed."""
+    said = more.get("said", printed())
+    files = {} if said is None else {"agent/claude-code.txt": said}
+    return {"reward": reward, "type": kind, "message": message, "tokens": tokens and list(tokens), "files": files}
+
+
+def write_task(tasks: Path, name: str, images: tuple[str, ...] = ()) -> None:
+    """A made-up task, laid out as Harbor's Hub gives one. `images` are its own, its tests' and those of the services
+    beside it."""
     (tasks / name / "environment").mkdir(parents=True, exist_ok=True)
     (tasks / name / "environment" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
     (tasks / name / "instruction.md").write_text(f"Do {name}.", encoding="utf-8")
-    (tasks / name / "task.toml").write_text(f'[task]\nname = "terminal-bench/{name}"\n', encoding="utf-8")
+    asked = f'[task]\nname = "terminal-bench/{name}"\n'
+    if images:
+        own, tests, *services = images
+        asked += f'[environment]\ndocker_image = "{own}"\n[verifier.environment]\ndocker_image = "{tests}"\n'
+        beside = "".join(f"  service-{n}:\n    image: {image}\n" for n, image in enumerate(services))
+        compose = f"services:\n  main:\n    environment:\n    - A=b\n{beside}"
+        (tasks / name / "environment" / "docker-compose.yaml").write_text(compose, encoding="utf-8")
+    (tasks / name / "task.toml").write_text(asked, encoding="utf-8")
 
 
 def needs(n: int, **asks: int) -> containers.Needs:
@@ -84,6 +117,14 @@ def ask_for(monkeypatch, place: int, **asks: int) -> str:
     return tasks[place].id
 
 
+def give_images(monkeypatch, dataset: Path, order: list[str], images: dict[int, tuple[str, ...]]) -> None:
+    """Has the tasks at these places in the order name images."""
+    for place, named in images.items():
+        write_task(dataset, order[place], named)
+    made_up = dataclasses.replace(containers.EVALS[EVAL], tasks_digest=containers.tasks_digest(dataset, order))
+    monkeypatch.setitem(containers.EVALS, EVAL, made_up)
+
+
 class Machine:
     """The made-up Docker and Harbor, and what they were asked to do."""
 
@@ -117,6 +158,7 @@ def machine(tmp_path_factory, monkeypatch, dataset):
     monkeypatch.setattr(containers, "UV", [sys.executable, str(TESTS / "fake_uv.py")])
     # So that the made-up ones find their plans.
     monkeypatch.setattr(containers, "PASSED", containers.PASSED | {"GG_TEST_DOCKER", "GG_TEST_HARBOR"})
+    monkeypatch.setattr(containers, "SECOND_LOOK_S", 0.1)
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
@@ -302,22 +344,303 @@ def test_fewer_tasks_run_at_once_when_docker_has_less_memory(machine, repo):
     )
 
 
-def test_how_many_tasks_fit_in_dockers_memory():
-    assert containers.at_once_in([2048] * 10, 16 * 2**30) == 4
-    assert containers.at_once_in([8192, 8192, 2048, 2048], 16 * 2**30) == 2
-    assert containers.at_once_in([8192, 2048, 2048, 2048], 16 * 2**30) == 4
+def test_fewer_tasks_run_at_once_when_docker_has_fewer_cpus(machine, repo, monkeypatch):
+    ask_for(monkeypatch, 2, cpus=4)
+    machine.docker["cpus"] = 8
+    output = gg_eval(machine, repo, "--agent", "claude", "--limit", "5").output
+    run = machine.harbor_was_given["args"]
+    assert run[run.index("--n-concurrent") + 1] == "3"
+    assert "3 tasks run at once, not 4, since Docker has 8 CPUs and the tasks ask for up to 4 each." in output
+    # Tasks that the run doesn't have don't count.
+    output = gg_eval(machine, repo, "--agent", "claude", "--limit", "2").output
+    assert "Up to 4 tasks run at once." in output
+    machine.docker["memory"] = 7 * 2**30
+    output = gg_eval(machine, repo, "--agent", "claude", "--limit", "5").output
+    both = (
+        "Docker has 7 GB of memory and the tasks ask for up to 2 GB each, and 8 CPUs and the tasks ask for up to 4 each"
+    )
+    assert both in output
+
+
+def test_how_many_tasks_fit_together():
+    assert containers.at_once_in([2] * 10, 16) == 4
+    assert containers.at_once_in([2, 8, 2, 8], 16) == 2
+    assert containers.at_once_in([2, 2, 8, 2], 16) == 4
     # One at a time at least, even when one task asks for more than there is.
-    assert containers.at_once_in([8192], 4 * 2**30) == 1
-    assert containers.at_once_in([2048] * 10, None) == 4
+    assert containers.at_once_in([8], 4) == 1
+    assert containers.at_once_in([2] * 10, None) == 4
 
 
 def test_says_when_the_disk_may_be_too_small(machine, repo, monkeypatch):
-    monkeypatch.setattr(containers.shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(100, 95, 5_000_000_000))
-    output = gg_eval(machine, repo, "--agent", "claude", "--limit", "2").output
-    assert "This disk has 5 GB free, and the tasks running at once ask for 20 GB." in output
+    # 1 GB of images, and two tasks at once that can write 10 GB each.
+    warning = (
+        "The images and the running tasks can take about 21 GB, and the disk that this repository is on has 21 GB free."
+        " Docker may keep them on another disk."
+    )
+
+    def free(size: int) -> None:
+        monkeypatch.setattr(containers.shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(100, 95, size))
+
+    free(20_600_000_000)
+    # A warning, and no more.
+    assert warning in gg_eval(machine, repo, "--agent", "claude", "--limit", "2").output
+    assert Path(machine.harbor["record"]).exists()
+    found = check(machine, repo)
+    assert found["free_gb"] == 20.6 and len(found["disk_gb"]) == TASKS
+    # Four tasks at once at most, and the images of every task.
+    assert [found["disk_gb"][n - 1] for n in (1, 2, 4, 5, TASKS)] == [10.7, 21.5, 43.0, 43.5, 72.5]
+    printed_ = CliRunner().invoke(app, ["check", EVAL, "--repo", str(repo)]).output
+    assert "can take about 72 GB, and the disk that this repository is on has 21 GB free" in printed_
+    free(22_000_000_000)
+    assert "GB free" not in gg_eval(machine, repo, "--agent", "claude", "--limit", "2").output
+
+
+# The tasks' images
+
+
+IMAGES = {
+    0: ("tb/one:env@sha256:1", "tb/one:tests@sha256:2", "tb/one:db@sha256:3"),
+    1: ("tb/two:env@sha256:4", "redis:7"),
+}
+ALL_IMAGES = [image for named in IMAGES.values() for image in named]
+
+
+def pulled(machine: Machine) -> list[list[str]]:
+    return [asked for asked in machine.docker_was_asked if asked[0] == "pull"]
+
+
+def test_images_are_downloaded_before_harbor_starts(machine, repo, monkeypatch, dataset, order):
+    give_images(monkeypatch, dataset, order, IMAGES | {2: ("tb/three:env", "tb/three:tests")})
+    # One that is here is left alone, unless it is for another kind of computer.
+    machine.docker["images"] = {"tb/one:tests@sha256:2": "linux/amd64", "redis:7": "linux/arm64"}
+    machine.harbor["trials"] = [trial(1.0), trial(1.0)]
+    said = gg_eval(machine, repo, "--agent", "claude", "--limit", "2", "--json", "--progress")
+    assert said.exit_code == 0, said.output
+    here = ["tb/one:env@sha256:1", "tb/one:db@sha256:3", "tb/two:env@sha256:4", "redis:7"]
+    # Just as the tasks name them, and none of a task that isn't in the run.
+    assert pulled(machine) == [["pull", "--quiet", "--platform", "linux/amd64", image] for image in here]
+    assert machine.harbor_was_given["pulled"] == here
+    events = [json.loads(line) for line in said.stdout.splitlines()]
+    assert events[:6] == [{"event": "images", "done": n, "images": 5} for n in range(6)]
+    assert events[6]["event"] == "start"
+    assert f"Downloading image 3 of 5, for {order[0]}..." in said.stderr
+
+
+@pytest.mark.parametrize("why", ["manifest unknown", "toomanyrequests: You have reached your pull rate limit."])
+def test_an_image_that_cannot_be_downloaded_stops_the_run_before_it_costs_anything(
+    machine, repo, monkeypatch, dataset, order, why
+):
+    give_images(monkeypatch, dataset, order, IMAGES)
+    machine.docker["no_image"] = f"Error response from daemon: {why}"
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "2")
+    assert result.exit_code == 1
+    first = f"Docker couldn't download an image that {order[0]} needs, so no task was started and nothing was billed."
+    assert first in result.output and f"tb/one:env@sha256:1: Error response from daemon: {why}" in result.output
+    assert ("docker login" in result.output) == why.startswith("toomany")
+    assert len(pulled(machine)) == 1 and not Path(machine.harbor["record"]).exists()
+    assert not (repo / ".gg-eval" / "harbor").exists()
+
+
+def test_a_download_of_images_can_be_stopped(machine, repo, monkeypatch, dataset, order):
+    give_images(monkeypatch, dataset, order, IMAGES)
+    machine.docker["pull_wait"] = True
+    pulling = Path(machine.docker["record"] + ".pulling")
+
+    def stop() -> None:
+        while not (pulling.exists() and pulling.read_text(encoding="utf-8")):
+            time.sleep(0.05)
+        _thread.interrupt_main()
+
+    threading.Thread(target=stop, daemon=True).start()
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "2")
+    assert result.exit_code == 1 and "Stopped before any task started." in result.output
+    assert not psutil.pid_exists(int(pulling.read_text(encoding="utf-8")))
+    assert len(pulled(machine)) == 1 and not Path(machine.harbor["record"]).exists()
+
+
+@pytest.mark.skipif("GG_EVAL_TASKS" not in os.environ, reason="GG_EVAL_TASKS names a folder of the downloaded tasks.")
+def test_every_image_that_the_downloaded_tasks_name_is_found():
+    folder = Path(os.environ["GG_EVAL_TASKS"])
+    names = [task.id for task in containers.EVALS[EVAL].tasks]
+    found = containers.images(folder, names)
+    written = "".join(
+        path.read_text(encoding="utf-8")
+        for name in names
+        for path in [folder / name / "task.toml", *(folder / name).rglob("docker-compose.y*ml")]
+    )
+    assert set(found) == set(re.findall(r"(?:docker_image = |image: )\"?([^\s\"]+)", written))
+    assert all("@sha256:" in image for image in found)
 
 
 # Reading Harbor's results
+
+
+FAILED = "Command failed (exit 1): claude --verbose --output-format=stream-json ..."
+
+# How Claude Code ends a try: what it prints, what Harbor names it, and how gg-eval counts it. The words are Claude
+# Code's own.
+ENDINGS: dict[str, tuple[dict, str, str]] = {
+    "out of credit": (
+        {"error": "billing_error", "text": "Credit balance is too low", "api_error_status": 400},
+        "NonZeroAgentExitCodeError",
+        "error",
+    ),
+    "organization disabled": (
+        {"error": "invalid_request", "text": "This organization has been disabled.", "api_error_status": 400},
+        "NonZeroAgentExitCodeError",
+        "error",
+    ),
+    "spending limit": (
+        {
+            "error": "invalid_request",
+            "text": "API Error: 400 You have reached your specified API usage limits.",
+            "api_error_status": 400,
+        },
+        "ApiUsageLimitError",
+        "error",
+    ),
+    "no such model": (
+        {
+            "answered": False,
+            "error": "model_not_found",
+            "text": "There's an issue with the selected model (claude-sonet-5-5). It may not exist or you may not have"
+            " access to it. Run --model to pick a different model.",
+            "api_error_status": 404,
+        },
+        "NonZeroAgentExitCodeError",
+        "error",
+    ),
+    "wrong key": (
+        {"answered": False, "error": "authentication_failed", "text": "Invalid API key · Fix external API key"},
+        "AgentAuthenticationError",
+        "error",
+    ),
+    "rate limit": (
+        {"error": "rate_limit", "text": "API Error: Request rejected (429)", "api_error_status": 429},
+        "UnknownApiError",
+        "error",
+    ),
+    "overloaded": (
+        {"error": "overloaded", "text": "API Error: 529 Overloaded", "api_error_status": 529},
+        "UnknownApiError",
+        "error",
+    ),
+    "no connection": (
+        {"error": "unknown", "text": "API Error: Unable to connect to API (ConnectionRefused)"},
+        "UnknownApiError",
+        "error",
+    ),
+    "an error that Claude Code adds later": (
+        {"error": "new_kind", "text": "No."},
+        "NonZeroAgentExitCodeError",
+        "error",
+    ),
+    "a status and no name": (
+        {"is_error": True, "result": "Something failed", "api_error_status": 503},
+        "NonZeroAgentExitCodeError",
+        "error",
+    ),
+    # By the agent's own doing, which is graded as published.
+    "conversation too long": (
+        {"error": "invalid_request", "text": "Prompt is too long", "api_error_status": 400},
+        "NonZeroAgentExitCodeError",
+        "incorrect",
+    ),
+    "answer too long": (
+        {
+            "error": "max_output_tokens",
+            "text": "API Error: Claude's response exceeded the 32000 output token maximum.",
+        },
+        "OutputTokenExceededError",
+        "incorrect",
+    ),
+    "refused at once": (
+        {
+            "answered": False,
+            "error": "unknown",
+            "text": "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage"
+            " Policy (https://www.anthropic.com/legal/aup).",
+        },
+        "AgentSafetyRefusalError",
+        "incorrect",
+    ),
+    "failed after a command that couldn't connect": (
+        {
+            "tool": "curl: (7) Failed to connect to localhost port 8080: Connection refused",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": None,
+        },
+        "NetworkConnectionError",
+        "incorrect",
+    ),
+    "failed after a command that said its key was wrong": (
+        {"tool": "Invalid API key", "subtype": "error_max_turns", "is_error": True, "result": None},
+        "AgentAuthenticationError",
+        "incorrect",
+    ),
+}
+
+
+def harbors_name(output: str) -> str:
+    """What Harbor names an error by what Claude Code printed: the pattern that matches last, as _classify_exec_error in
+    harbor/agents/installed/base.py finds it."""
+    patterns = json.loads((TESTS / "fixtures" / "harbor" / "error-patterns.json").read_text(encoding="utf-8"))
+    found = [(match.end(), name) for pattern, name in patterns for match in re.finditer(pattern, output, re.IGNORECASE)]
+    last = max((end for end, _ in found), default=None)
+    return next((name for end, name in found if end == last), "NonZeroAgentExitCodeError")
+
+
+@pytest.mark.parametrize("how", ENDINGS)
+def test_a_try_counts_by_how_claude_code_says_it_ended_and_not_by_harbors_name_for_it(machine, repo, how):
+    said, name, outcome = ENDINGS[how]
+    output = printed(**said)
+    assert harbors_name(output) == name
+    # With an exit code of 0 too, for which Harbor has no error.
+    machine.harbor["trials"] = [trial(0.0, name, FAILED, said=output), trial(0.0, said=output)]
+    if outcome == "error":
+        # Nor does a try that was cut short count when the tests pass.
+        machine.harbor["trials"].append(trial(1.0, said=output))
+    result = run_json(machine, repo, "--agent", "claude", "--limit", str(len(machine.harbor["trials"])))
+    assert {task["outcome"] for task in result["tasks"]} == {outcome}
+    if outcome == "error" and "text" in said:
+        assert all(error.endswith(f"It said: {said['text']}") for error in result["errors"])
+
+
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        (None, "never got an answer from the model."),
+        ("bash: claude: command not found\n", "It said: bash: claude: command not found"),
+        (printed(answered=False, subtype="error_during_execution", is_error=True, result=None), "from the model."),
+    ],
+)
+@pytest.mark.parametrize("kind", ["NonZeroAgentExitCodeError", "AgentTimeoutError", None])
+def test_a_try_in_which_the_model_never_answered_is_an_error(machine, repo, said, why, kind):
+    machine.harbor["trials"] = [trial(0.0, kind, FAILED, tokens=None, said=said)]
+    [error] = run_json(machine, repo, "--agent", "claude", "--limit", "1")["errors"]
+    assert "Claude Code didn't start, or never got an answer from the model." in error and error.endswith(why)
+
+
+def test_how_a_long_output_ended_is_read_from_its_end_and_its_start(machine, repo, monkeypatch):
+    monkeypatch.setattr(containers, "MOST_END_BYTES", 1500)
+    out_of_credit = printed(tool="x" * 5000, **ENDINGS["out of credit"][0])
+    # Ended before it had a result, and the model's answers are only at the start.
+    killed = "".join(printed(tool="x" * 5000).splitlines(keepends=True)[:-1])
+    machine.harbor["trials"] = [
+        trial(0.0, "NonZeroAgentExitCodeError", FAILED, tokens=None, said=said) for said in (out_of_credit, killed)
+    ]
+    result = run_json(machine, repo, "--agent", "claude", "--limit", "2")
+    assert [task["outcome"] for task in result["tasks"]] == ["error", "incorrect"]
+
+
+def test_a_subagents_error_does_not_end_the_try(machine, repo):
+    says = {"model": "<synthetic>", "content": [{"type": "text", "text": "API Error: 529 Overloaded"}]}
+    of_a_subagent = _line(type="assistant", message=says, parent_tool_use_id="t1", error="overloaded")
+    first, *rest = printed().splitlines(keepends=True)
+    machine.harbor["trials"] = [trial(0.0, said="".join([first, *rest[:-1], of_a_subagent, rest[-1]]))]
+    result = run_json(machine, repo, "--agent", "claude", "--limit", "1")
+    assert result["scores"] == {"correct": 0, "incorrect": 1}
 
 
 def test_trials_map_to_grades_and_errors(machine, repo):
@@ -327,16 +650,17 @@ def test_trials_map_to_grades_and_errors(machine, repo):
         trial(0.0),
         # Graded as published: the tests ran on what the agent left when its time ran out.
         trial(0.0, "AgentTimeoutError", "Agent timed out after 900.0 seconds"),
-        trial(None, "AgentAuthenticationError", "Command failed (exit 1): claude ...\nstdout: Not logged in"),
-        trial(0.0, "ApiUsageLimitError", "Command failed (exit 1)\nYour credit balance is too low"),
+        trial(None, "AgentAuthenticationError", FAILED, said="Not logged in · Please run /login\n", tokens=None),
+        trial(0.0, "NonZeroAgentExitCodeError", FAILED, said=printed(**ENDINGS["out of credit"][0])),
         trial(None, "RuntimeError", f"Docker compose command failed for environment main. {KEY}"),
     ]
     result = run_json(machine, repo, "--agent", "claude", "--limit", "8")
     assert result["scores"] == {"correct": 2, "incorrect": 2}
     assert result["graded"] == 4
     assert [error.split(": ", 1)[1] for error in result["errors"]] == [
-        "AgentAuthenticationError: Claude Code couldn't sign in with the API key.",
-        "ApiUsageLimitError: The API key's usage limit or credit ran out.",
+        "Claude Code didn't start, or never got an answer from the model. It said: Not logged in · Please run /login",
+        "The API key's credit or usage limit ran out, or its organization is disabled. It said: Credit balance is too"
+        " low",
         "RuntimeError: Docker compose command failed for environment main. [ANTHROPIC_API_KEY]",
         # The eighth task.
         "Harbor has no result for it.",
@@ -344,7 +668,7 @@ def test_trials_map_to_grades_and_errors(machine, repo):
     assert all(error.startswith("task-") for error in result["errors"])
     assert result["grader"] is None and result["grader_tokens"] is None and result["user_model"] is None
     # Input already counts the cached tokens, as Harbor reports them.
-    assert result["agent_tokens"] == 7 * 1500
+    assert result["agent_tokens"] is None
     assert result["full_run_tokens"] is None
     assert result["eval_tasks"] == TASKS
     assert result["note"].startswith("One attempt at each task")
@@ -358,16 +682,14 @@ def test_trials_map_to_grades_and_errors(machine, repo):
         # By the agent's own doing, which is graded as published.
         ("AgentTimeoutError", "incorrect"),
         ("NonZeroAgentExitCodeError", "incorrect"),
-        ("AgentSafetyRefusalError", "incorrect"),
-        # Harbor runs the tests after these too, on what an agent that didn't get its try left.
-        ("ApiOverloadedError", "error"),
-        ("AgentAuthenticationError", "error"),
-        ("NetworkConnectionError", "error"),
+        # Of Harbor's own work.
+        ("RepoFilesError", "error"),
+        ("EnvironmentStartTimeoutError", "error"),
         ("VerifierTimeoutError", "error"),
         ("SomethingNewError", "error"),
     ],
 )
-def test_which_failures_are_graded(machine, repo, kind, outcome):
+def test_which_failures_of_a_try_that_claude_code_ended_well_are_graded(machine, repo, kind, outcome):
     machine.harbor["trials"] = [trial(0.0, kind, "It ended.")]
     result = run_json(machine, repo, "--agent", "claude", "--limit", "1")
     assert [task["outcome"] for task in result["tasks"]] == [outcome]
@@ -388,7 +710,7 @@ def test_a_result_says_what_other_runs_results_do(machine, repo, order):
     assert (result["agent_type"], result["agent_model"]) == ("claude-code", "claude-sonnet-5-5")
     assert result["eval_version"] == "4.1.0" and result["gg_eval_version"] == version("gg-eval")
     # The same shape as a kept result has, which is what the desktop app reads.
-    assert set(result) == set(Result.__dataclass_fields__) - {"correct", "incorrect", "not_attempted"} | {
+    assert set(result) == set(Result.__dataclass_fields__) - {"correct", "incorrect", "not_attempted", "warnings"} | {
         "scores",
         "graded",
         "likely",
@@ -422,10 +744,6 @@ def test_a_run_goes_on_when_nobody_reads_its_progress(machine, repo):
 # Showing a run
 
 
-def _line(**said) -> str:
-    return json.dumps(said) + "\n"
-
-
 STREAM = (
     _line(type="system", subtype="init", cwd="/app")
     + "Not JSON, as a warning would be.\n"
@@ -453,7 +771,7 @@ def test_show_has_what_the_agent_did_and_what_the_tests_said(machine, repo, orde
     files = {"agent/claude-code.txt": STREAM, "verifier/test-stdout.txt": "x" * 30_000 + "\n1 failed"}
     machine.harbor["trials"] = [
         trial(0.0, "AgentTimeoutError", "Agent execution timed out after 900 seconds") | {"files": files},
-        trial(None, "ApiOverloadedError"),
+        trial(None, "EnvironmentStartTimeoutError", said=None),
     ]
     log = run_json(machine, repo, "--agent", "claude", "--limit", "3")["log"]
     run = show(repo, log)
@@ -473,7 +791,7 @@ def test_show_has_what_the_agent_did_and_what_the_tests_said(machine, repo, orde
     assert first["score"]["value"]["text"] == "0.0"
     assert first["error"]["text"] == "AgentTimeoutError: Agent execution timed out after 900 seconds"
     assert first["tokens"] == {"claude-sonnet-5-5": 1500}
-    assert second["outcome"] == "error" and second["error"]["text"].startswith("ApiOverloadedError")
+    assert second["outcome"] == "error" and second["error"]["text"].startswith("EnvironmentStartTimeoutError")
     assert second["score"] is None and second["steps"] == [] and second["answer"] is None
     assert third["outcome"] == "error" and third["error"]["text"] == "Harbor has no result for it."
 
@@ -490,7 +808,38 @@ def test_show_without_the_downloaded_tasks_leaves_out_the_question(machine, repo
     log = run_json(machine, repo, "--agent", "claude", "--limit", "1")["log"]
     shutil.rmtree(containers.store.cache_folder("datasets"))
     [task] = show(repo, log)["tasks"]
-    assert task["input"] is None and task["outcome"] == "correct" and not task["steps_recorded"]
+    assert task["input"] is None and task["outcome"] == "correct"
+
+
+def test_a_graded_try_says_how_claude_code_ended(machine, repo):
+    killed = "Command failed (exit 137): claude ..."
+    machine.harbor["trials"] = [
+        trial(0.0, "NetworkConnectionError", killed, said=printed(tool="curl: (7) Connection refused")),
+        trial(0.0, "NonZeroAgentExitCodeError", FAILED, said=printed(**ENDINGS["conversation too long"][0])),
+    ]
+    log = run_json(machine, repo, "--agent", "claude", "--limit", "2")["log"]
+    assert [task["error"]["text"] for task in show(repo, log)["tasks"]] == [
+        "Claude Code stopped with exit code 137.",
+        "Claude Code stopped with exit code 1. It said: Prompt is too long",
+    ]
+
+
+def test_a_key_that_is_no_longer_the_users_is_not_shown_either(machine, repo, monkeypatch):
+    # As if it had been written after the files were gone through.
+    monkeypatch.setattr(containers, "hide_key", lambda job, key: [])
+    files = {
+        "agent/claude-code.txt": STREAM + _line(type="result", result=f"The key is {KEY}."),
+        "verifier/test-stdout.txt": f"env: {KEY}",
+    }
+    machine.harbor["trials"] = [
+        trial(0.0, "AgentTimeoutError", f"With {KEY}") | {"files": files},
+        trial(None, "RuntimeError", f"With {KEY}"),
+    ]
+    log = run_json(machine, repo, "--agent", "claude", "--limit", "2")["log"]
+    for now in ("sk-ant-another-made-up-key-9876543210", ""):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", now)
+        shown = json.dumps(show(repo, log)) + CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).output
+        assert KEY not in shown and shown.count("[ANTHROPIC_API_KEY]") >= 4
 
 
 def test_show_reads_only_finished_runs_in_the_repository(machine, repo, tmp_path_factory):
@@ -519,6 +868,7 @@ def test_show_follows_no_link_that_a_task_made(machine, repo, tmp_path):
     machine.harbor["trials"] = [trial(1.0)]
     log = run_json(machine, repo, "--agent", "claude", "--limit", "1")["log"]
     [folder] = [path for path in Path(log).iterdir() if path.is_dir()]
+    shutil.rmtree(folder / "agent")
     (folder / "agent").symlink_to(secret, target_is_directory=True)
     (folder / "verifier").mkdir()
     (folder / "verifier" / "test-stdout.txt").symlink_to(secret / "test-stdout.txt")
@@ -877,21 +1227,109 @@ def test_sigterm_asks_harbor_to_stop(machine, repo):
     assert signal.getsignal(signal.SIGTERM) == before
 
 
-def test_harbor_that_will_not_stop_is_stopped_and_its_containers_removed(machine, repo, monkeypatch):
+LEFT = {
+    "container": [["task-01__run0000__env", "c1"], ["task-02__run0001__verifier__trial", "c2"], ["someone-else", "c3"]],
+    "network": [["task-01__run0000__env", "n1"], ["task-01__other00__env", "n2"]],
+    "volume": [["someone-else", "v1"], ["task-01__run0000__env", "v2"]],
+}
+
+
+def removed(machine: Machine) -> list[list[str]]:
+    return [asked for asked in machine.docker_was_asked if asked[1:2] == ["rm"]]
+
+
+@pytest.mark.parametrize("how", ["finished", "crashed", "stopped", "had to be ended"])
+def test_what_harbor_leaves_is_removed_however_it_ends(machine, repo, monkeypatch, how):
     monkeypatch.setattr(containers, "STOP_WAIT_S", 1)
-    machine.harbor |= {"wait": True, "ignore_stop": True, "running": ["task-01", "Task.02"]}
-    machine.docker["projects"] = {
-        "container": [["task-01__run0000__env", "c1"], ["task-02__run0001__env", "c2"], ["someone-else", "c3"]],
-        "network": [["task-01__run0000__env", "n1"]],
-        "volume": [["someone-else", "v1"]],
-    }
-    _when_started(repo, _thread.interrupt_main)
+    machine.harbor |= {"running": ["task-01", "Task.02"]}
+    if how == "finished":
+        machine.harbor["trials"] = [trial(1.0)]
+    elif how == "crashed":
+        machine.harbor |= {"exit": 137, "finish": False}
+    else:
+        machine.harbor |= {"wait": True, "ignore_stop": how != "stopped"}
+        _when_started(repo, _thread.interrupt_main)
+    machine.docker["projects"] = LEFT
     started = time.monotonic()
     result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1")
     assert time.monotonic() - started < 60
-    assert result.exit_code == 1 and "Stopped before the end." in result.output
-    removed = [asked for asked in machine.docker_was_asked if asked[1:2] == ["rm"]]
-    assert removed == [["container", "rm", "--force", "c1", "c2"], ["network", "rm", "--force", "n1"]]
+    ended = {"finished": "1 of 1 correct", "crashed": "Harbor stopped with exit code 137."}
+    assert ended.get(how, "Stopped before the end.") in result.output
+    # This run's alone, with the volumes that have no name.
+    assert removed(machine) == [
+        ["container", "rm", "--force", "--volumes", "c1", "c2"],
+        ["network", "rm", "--force", "n1"],
+        ["volume", "rm", "--force", "v2"],
+    ]
+    assert "docker container" not in result.output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="what a program left running can't be found on Windows")
+def test_a_program_that_harbor_leaves_running_makes_no_container_later(machine, repo):
+    machine.harbor |= {"trials": [trial(1.0)], "orphan": [2, "task-01__run0000__env", "c9"], "running": ["task-01"]}
+    assert gg_eval(machine, repo, "--agent", "claude", "--limit", "1").exit_code == 0
+    time.sleep(2.5)
+    assert not Path(machine.docker["record"] + ".made").exists()
+    assert not psutil.pid_exists(int(Path(machine.harbor["record"] + ".orphan").read_text(encoding="utf-8")))
+
+
+def test_docker_is_asked_again_for_what_an_ended_program_had_asked_it_for(machine, repo, monkeypatch):
+    monkeypatch.setattr(containers, "STOP_WAIT_S", 1)
+    machine.harbor |= {"wait": True, "ignore_stop": True, "running": ["task-01"]}
+    machine.docker["later"] = {"container": [["task-01__run0000__env", "c9"]]}
+    _when_started(repo, _thread.interrupt_main)
+    gg_eval(machine, repo, "--agent", "claude", "--limit", "1")
+    assert removed(machine) == [["container", "rm", "--force", "--volumes", "c9"]]
+
+
+@pytest.mark.parametrize("how", ["finished", "stopped"])
+def test_says_what_docker_could_not_remove(machine, repo, how):
+    machine.harbor |= {"trials": [trial(1.0)], "running": ["task-01", "task-02"]}
+    if how == "stopped":
+        machine.harbor["wait"] = True
+        _when_started(repo, _thread.interrupt_main)
+    machine.docker |= {"projects": LEFT, "stuck": ["c2", "n1", "v2"]}
+    output = gg_eval(machine, repo, "--agent", "claude", "--limit", "1").output
+    for command in (
+        "docker container rm --force --volumes c2",
+        "docker network rm --force n1",
+        "docker volume rm --force v2",
+    ):
+        assert f"To remove what is left: {command}\n" in output
+
+
+@pytest.mark.parametrize("how", ["finished", "crashed", "stopped"])
+def test_docker_that_does_not_say_what_is_left_is_not_taken_for_nothing_left(machine, repo, how):
+    machine.harbor |= {"trials": [trial(1.0)], "running": ["task-01"], "wait": how == "stopped"}
+    if how == "crashed":
+        machine.harbor |= {"exit": 1, "finish": False}
+    if how == "stopped":
+        _when_started(repo, _thread.interrupt_main)
+    machine.docker |= {"projects": LEFT, "unanswered": True}
+    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1")
+    assert (
+        "Docker didn't say whether anything of this run is left, so its containers may still be there." in result.output
+    )
+    assert "`docker container ls --all`" in result.output and "task-01__run0000__" in result.output
+
+
+def test_a_finished_run_carries_its_warnings_for_the_app(machine, repo):
+    machine.harbor |= {"trials": [trial(1.0)], "running": ["task-01"]}
+    machine.harbor["files"] = {"task-01__run0000/agent/image.bin": f"\0{KEY}"}
+    machine.docker |= {"projects": LEFT, "stuck": ["c1"]}
+    result = run_json(machine, repo, "--agent", "claude", "--limit", "1")
+    left, key = result["warnings"]
+    assert "docker container rm --force --volumes c1" in left
+    assert key.startswith("Your API key may be in these files") and key.endswith("image.bin")
+    assert json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout) == [result]
+    # From someone else's folder, nothing that a terminal acts on.
+    about = Path(result["log"], "gg-eval.json")
+    said = json.loads(about.read_text(encoding="utf-8")) | {"warnings": ["\x1b[2Jgone", 5, KEY]}
+    about.write_text(json.dumps(said), encoding="utf-8")
+    [listed] = json.loads(CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"]).stdout)
+    assert listed["warnings"] == [r"\x1b[2Jgone", "[ANTHROPIC_API_KEY]"]
+    machine.harbor["files"], machine.docker["stuck"] = {}, []
+    assert "warnings" not in run_json(machine, repo, "--agent", "claude", "--limit", "1")
 
 
 def test_compose_project_names_are_made_as_harbor_makes_them():
@@ -1031,7 +1469,7 @@ def test_a_file_that_a_container_named_cannot_change_the_terminal(machine, repo,
     assert r"/agent/\x1b[2J\x1b[1;31mgone\n.bin" in output and "/agent/[ANTHROPIC_API_KEY].bin" in output
     assert "\x1b" not in output and KEY not in output
     # Nor is anything but an id given to Docker.
-    assert ["container", "rm", "--force", "c1"] in machine.docker_was_asked
+    assert ["container", "rm", "--force", "--volumes", "c1"] in machine.docker_was_asked
 
 
 @pytest.mark.skipif(
@@ -1057,22 +1495,44 @@ def test_a_file_that_cannot_be_changed_is_named_and_does_not_stop_the_rest(tmp_p
     assert (tmp_path / "open" / "job.log").read_text(encoding="utf-8") == "[ANTHROPIC_API_KEY]"
 
 
-def test_hiding_the_key_leaves_alone_what_it_cannot_read_whole(tmp_path, monkeypatch):
+def test_the_key_is_taken_out_of_text_of_any_size(tmp_path, monkeypatch):
     from gg_eval import hide_key
 
-    (tmp_path / "small.txt").write_text(f"a {KEY} b {KEY}", encoding="utf-8")
-    (tmp_path / "large.txt").write_text(f"{KEY} " * 10, encoding="utf-8")
-    (tmp_path / "clean.txt").write_text("nothing here", encoding="utf-8")
-    (tmp_path / "small.txt").chmod(0o640)
-    monkeypatch.setattr(hide_key, "MOST_BYTES", 200)
-    assert hide_key.hide_key(tmp_path, KEY) == [tmp_path / "large.txt"]
-    assert (tmp_path / "small.txt").read_text(encoding="utf-8") == "a [ANTHROPIC_API_KEY] b [ANTHROPIC_API_KEY]"
+    monkeypatch.setattr(hide_key, "MOST_BINARY_BYTES", 200)
+    monkeypatch.setattr(hide_key, "CHUNK_BYTES", 64)
+    # At every place against the ends of the chunks it is read in.
+    texts = {f"{n}.txt": f"{'x' * n}{KEY}{KEY} b{'y' * 300}{KEY}" for n in range(64)}
+    texts["almost.txt"] = KEY[:-1] * 20
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "0.txt").chmod(0o640)
+    assert hide_key.hide_key(tmp_path, KEY) == []
+    for name, text in texts.items():
+        assert (tmp_path / name).read_text(encoding="utf-8") == text.replace(KEY, "[ANTHROPIC_API_KEY]")
     if sys.platform != "win32":
-        assert (tmp_path / "small.txt").stat().st_mode & 0o777 == 0o640
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["clean.txt", "large.txt", "small.txt"]
+        assert (tmp_path / "0.txt").stat().st_mode & 0o777 == 0o640
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(texts)
+
+
+def test_hiding_the_key_leaves_alone_what_is_not_text(tmp_path, monkeypatch):
+    from gg_eval import hide_key
+
+    monkeypatch.setattr(hide_key, "MOST_BINARY_BYTES", 200)
+    monkeypatch.setattr(hide_key, "CHUNK_BYTES", 64)
+    files = {
+        "clean.bin": b"\0" * 100,
+        "clean.txt": b"nothing here",
+        "huge.bin": b"\0" * 300,
+        "late.bin": KEY.encode() + b"x" * 100 + b"\0",
+        "with-key.bin": b"\0" + b"x" * 50 + KEY.encode(),
+    }
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    left = hide_key.hide_key(tmp_path, KEY)
+    assert [path.name for path in left] == ["huge.bin", "late.bin", "with-key.bin"]
     # Too short to be a key, and would be found everywhere.
-    assert hide_key.hide_key(tmp_path, "a") == []
-    assert (tmp_path / "clean.txt").read_text(encoding="utf-8") == "nothing here"
+    assert hide_key.hide_key(tmp_path, "nothing") == []
+    assert {name: (tmp_path / name).read_bytes() for name in files} == files
 
 
 # When gg-eval itself is stopped, as the desktop app does
@@ -1135,6 +1595,23 @@ def test_a_run_stops_when_its_standard_input_says_so(machine, repo, how, tmp_pat
     if how == "asked":
         said = (tmp_path / "gg-eval.txt").read_text(encoding="utf-8")
         assert "Stopping. Harbor is ending its tasks" in said and "Stopped before the end." in said
+
+
+def test_a_stopped_run_says_so_in_its_json(machine, repo, tmp_path):
+    """Which the desktop app reads, with what it should know, and where the run's folder is."""
+    machine.harbor |= {"wait": True, "running": ["task-01"]}
+    machine.docker["unanswered"] = True
+    with open(tmp_path / "gg-eval.txt", "wb") as output:
+        process = _start(machine, repo, output, "--stop-on-stdin", "--json", "--progress", stdin=subprocess.PIPE)
+        assert process.stdin
+        process.stdin.write(b"stop\n")
+        process.stdin.flush()
+        assert process.wait(timeout=30) == 1
+    lines = (tmp_path / "gg-eval.txt").read_text(encoding="utf-8").splitlines()
+    [stopped] = [json.loads(line) for line in lines if line.startswith('{"event": "stopped"')]
+    [job] = (repo / ".gg-eval" / "harbor").glob("*__*")
+    assert stopped["log"] == str(job)
+    assert stopped["message"].startswith("Stopped before the end.") and "may still be there" in stopped["message"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals to send")
@@ -1215,6 +1692,9 @@ class ClaudeCode:
     async def exec_as_root(self, environment, command, env=None, cwd=None, timeout_sec=None):
         self.calls.append(("exec_as_root", command))
 
+    async def exec_as_agent(self, environment, command, env=None, cwd=None, timeout_sec=None):
+        self.calls.append(("exec_as_agent", command))
+
     async def run(self, instruction, environment, context):
         self.calls.append(("run", instruction))
 """
@@ -1263,40 +1743,94 @@ def stub_harbor(tmp_path):
     return root
 
 
-def test_the_agent_uploads_the_files_before_claude_code_starts(stub_harbor, monkeypatch, tmp_path):
-    import asyncio
-
+@pytest.fixture
+def harbor_agent(stub_harbor, monkeypatch):
     monkeypatch.syspath_prepend(str(stub_harbor))
     before = set(sys.modules)
-    try:
-        spec = importlib.util.spec_from_file_location("harbor_agent_under_test", containers.LAUNCHER)
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+    spec = importlib.util.spec_from_file_location("harbor_agent_under_test", containers.LAUNCHER)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    yield module
+    for name in set(sys.modules) - before:
+        del sys.modules[name]
 
-        class Environment:
-            default_user = "agent"
-            uploads: list = []
 
-            async def upload_dir(self, source, target):
-                self.uploads.append((source, target))
+class Container:
+    """What of Harbor's environment the agent uses."""
 
-        agent = module.ClaudeCodeWithRepoFiles()
-        monkeypatch.setenv("GG_EVAL_CLAUDE_FILES", str(tmp_path))
-        asyncio.run(agent.run("Fix it.", Environment(), None))
-        assert Environment.uploads == [(str(tmp_path), "/logs/agent/sessions")]
-        assert agent.calls == [
-            ("exec_as_root", "mkdir -p /logs/agent/sessions"),
-            ("exec_as_root", "chown -R agent /logs/agent/sessions"),
-            ("run", "Fix it."),
-        ]
-        agent.calls.clear()
-        monkeypatch.delenv("GG_EVAL_CLAUDE_FILES")
-        asyncio.run(agent.run("Fix it.", Environment(), None))
-        assert agent.calls == [("run", "Fix it.")]
-    finally:
-        for name in set(sys.modules) - before:
-            del sys.modules[name]
+    def __init__(self, default_user: str | None) -> None:
+        self.default_user = default_user
+        self.uploads: list[tuple[str, str]] = []
+
+    async def upload_dir(self, source, target):
+        self.uploads.append((source, target))
+
+
+@pytest.mark.parametrize("user", [None, "agent"])
+def test_the_agents_own_user_puts_the_files_where_claude_code_reads_them(harbor_agent, monkeypatch, tmp_path, user):
+    """An image can have a user that Harbor doesn't know of, when it has None."""
+    container, agent = Container(user), harbor_agent.ClaudeCodeWithRepoFiles()
+    monkeypatch.setenv("GG_EVAL_CLAUDE_FILES", str(tmp_path))
+    asyncio.run(agent.run("Fix it.", container, None))
+    uploaded = "/tmp/gg-eval-claude-files"
+    # Root makes nothing in the folder that Claude Code writes to.
+    assert container.uploads == [(str(tmp_path), uploaded)]
+    assert agent.calls == [
+        ("exec_as_root", f"mkdir -p {uploaded}"),
+        ("exec_as_root", f"chmod -R a+rX {uploaded}"),
+        ("exec_as_agent", f"mkdir -p /logs/agent/sessions && cp -R {uploaded}/. /logs/agent/sessions/"),
+        ("exec_as_root", f"rm -rf {uploaded}"),
+        ("run", "Fix it."),
+    ]
+    agent.calls.clear()
+    monkeypatch.delenv("GG_EVAL_CLAUDE_FILES")
+    asyncio.run(agent.run("Fix it.", container, None))
+    assert agent.calls == [("run", "Fix it.")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the commands are for a Linux container")
+def test_the_uploaded_files_can_be_read_and_written_by_the_agents_user(harbor_agent, monkeypatch, tmp_path):
+    source, root = tmp_path / "source", tmp_path / "container"
+    for name in ("CLAUDE.md", "rules/tests.md", "skills/.hidden/SKILL.md"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text(name, encoding="utf-8")
+    # As from someone whose files are their own alone.
+    for path in (source, *source.rglob("*")):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    (root / "tmp").mkdir(parents=True)
+
+    async def execute(self, environment, command, **_):
+        here = command.replace("/tmp/", f"{root}/tmp/").replace("/logs/", f"{root}/logs/")
+        subprocess.run(["bash", "-c", here], check=True)
+
+    class Here(Container):
+        async def upload_dir(self, source, target):
+            shutil.copytree(source, f"{root}{target}", dirs_exist_ok=True)
+
+    agent = harbor_agent.ClaudeCodeWithRepoFiles()
+    monkeypatch.setattr(type(agent), "exec_as_root", execute)
+    monkeypatch.setattr(type(agent), "exec_as_agent", execute)
+    monkeypatch.setenv("GG_EVAL_CLAUDE_FILES", str(source))
+    asyncio.run(agent.run("Fix it.", Here(None), None))
+    sessions = root / "logs" / "agent" / "sessions"
+    (sessions / "debug").mkdir()
+    found = {path.relative_to(sessions).as_posix() for path in sessions.rglob("*") if path.is_file()}
+    assert found == {"CLAUDE.md", "rules/tests.md", "skills/.hidden/SKILL.md"}
+    assert not list((root / "tmp").iterdir())
+
+
+def test_files_that_cannot_be_uploaded_end_the_try_before_the_tasks_tests(harbor_agent, monkeypatch, tmp_path):
+    async def failed(self, environment, command, **_):
+        # As Harbor's own is, which it goes on from to the tests.
+        raise RuntimeError("Command failed (exit 1): mkdir ...")
+
+    agent = harbor_agent.ClaudeCodeWithRepoFiles()
+    monkeypatch.setattr(type(agent), "exec_as_agent", failed)
+    monkeypatch.setenv("GG_EVAL_CLAUDE_FILES", str(tmp_path))
+    with pytest.raises(harbor_agent.RepoFilesError, match="couldn't be put in the container: Command failed"):
+        asyncio.run(agent.run("Fix it.", Container(None), None))
+    assert ("run", "Fix it.") not in agent.calls
 
 
 def _launch(stub_harbor: Path, *args: str) -> subprocess.Popen:
@@ -1447,7 +1981,8 @@ def test_docker_given_as_much_memory_as_a_task_asks_for_can_run_it(machine, repo
     # What Docker Desktop says when it is given 16 GB.
     machine.docker["memory"] = 16_764_100_608
     assert "can't run" not in gg_eval(machine, repo, "--agent", "claude", "--limit", "1").output
-    machine.docker["memory"] = 12 * 2**30
+    # And what it says when it is given 15 GB.
+    machine.docker["memory"] = int(14.6 * 2**30)
     assert "needs 16 GB of memory" in gg_eval(machine, repo, "--agent", "claude", "--limit", "1").output
 
 
@@ -1603,8 +2138,14 @@ print(json.dumps({
     "run": list(inspect.signature(ClaudeCode.run).parameters),
     "exec_as_root": list(inspect.signature(ClaudeCode.exec_as_root).parameters)[:3],
     "upload_dir": list(inspect.signature(BaseEnvironment.upload_dir).parameters),
-    "default_user": "default_user" in inspect.getsource(BaseEnvironment.__init__),
     "no_such_errors": [name for name in json.loads(sys.argv[3]) if not hasattr(base, name)],
+    "agent_exits": sorted(
+        name
+        for name, made in vars(base).items()
+        if isinstance(made, type) and issubclass(made, base.NonZeroAgentExitCodeError)
+    ),
+    "error_patterns": [[known.pattern, known.exception.__name__] for known in ClaudeCode.ERROR_PATTERNS],
+    "exec_as_agent": list(inspect.signature(ClaudeCode.exec_as_agent).parameters)[:3],
     "timed_out": AgentTimeoutError.__name__,
     "digest": Packager.compute_content_hash(Path(sys.argv[5]))[0],
     "app": callable(app),
@@ -1626,7 +2167,12 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
     (tasks / "task-00" / "tests" / ".DS_Store").write_text("x", encoding="utf-8")
     job = tmp_path / "jobs" / "a-job"
     args = containers.harbor_args(tasks, ["task-00"], "anthropic/claude-sonnet-5-5", False, job)
-    launcher = [str(containers.LAUNCHER.parent), str(tmp_path), json.dumps(containers.GRADED), json.dumps(args)]
+    launcher = [
+        str(containers.LAUNCHER.parent),
+        str(tmp_path),
+        json.dumps([containers.TIMED_OUT, *containers.AGENT_EXITS]),
+        json.dumps(args),
+    ]
     done = subprocess.run(
         [python, "-c", CHECK_HARBOR, *launcher, str(tasks / "task-00")],
         capture_output=True,
@@ -1644,10 +2190,14 @@ def test_what_gg_eval_needs_from_harbor(tmp_path):
     assert f"--settings {settings} " in found["started"]["command"]
     given = [name for name in found["started"]["env"] if re.search("KEY|TOKEN|OAUTH|BASE_URL", name)]
     assert given == ["ANTHROPIC_API_KEY"]
-    assert found["subclass"] and found["app"] and found["default_user"]
+    assert found["subclass"] and found["app"]
     assert found["sessions"] == "/logs/agent/sessions" and found["sessions_is_posix"]
     assert found["run"] == ["self", "instruction", "environment", "context"]
     assert found["exec_as_root"] == ["self", "environment", "command"]
+    assert found["exec_as_agent"] == ["self", "environment", "command"]
+    assert found["agent_exits"] == sorted(containers.AGENT_EXITS)
+    patterns = TESTS / "fixtures" / "harbor" / "error-patterns.json"
+    assert found["error_patterns"] == json.loads(patterns.read_text(encoding="utf-8"))
     assert found["upload_dir"] == ["self", "source_dir", "target_dir"]
     assert found["no_such_errors"] == [found["timed_out"]] == ["AgentTimeoutError"]
     assert containers.tasks_digest(tasks, ["task-00"]) == hashlib.sha256(found["digest"].encode()).hexdigest()

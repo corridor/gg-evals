@@ -998,6 +998,10 @@ button.blank:active {
   font-variant-numeric: tabular-nums;
 }
 
+.run-warning {
+  overflow-wrap: anywhere;
+}
+
 .run-card > .message {
   margin: 0 28px 24px;
 }

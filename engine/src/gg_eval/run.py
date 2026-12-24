@@ -48,6 +48,15 @@ class RunError(Exception):
     pass
 
 
+class Stopped(RunError):
+    """The user stopped the run."""
+
+    def __init__(self, message: str, log: str | None = None) -> None:
+        super().__init__(message)
+        self.log = log
+        """Where what finished is, if the run got as far as having such a place."""
+
+
 @dataclass(frozen=True)
 class Runner:
     """How gg-eval runs one eval and reads its grades."""
@@ -313,6 +322,9 @@ class Result:
     agent_on: AgentOn | None = None
     """What a Claude Code agent ran on. None for another agent, which chooses its model in its own code."""
     paid_by: PaidBy = field(default_factory=PaidBy)
+    warnings: list[str] = field(default_factory=list)
+    """What the user should know or do now, such as remove a container that is still there. Only for evals in
+    containers."""
 
     @property
     def graded(self) -> int:
@@ -375,6 +387,7 @@ class Result:
             "run_on": self.run_on,
             "agent_on": self.agent_on,
             "paid_by": dict(self.paid_by),
+            **({"warnings": self.warnings} if self.warnings else {}),
         }
 
 
@@ -415,7 +428,8 @@ def run(
     """With no grader named, the user's own Claude Code or Codex does the grading.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
-    `run --json --progress` prints them.
+    `run --json --progress` prints them. For an eval in containers, an `images` event comes before them for each image
+    that is downloaded.
     """
     from gg_eval import containers
 

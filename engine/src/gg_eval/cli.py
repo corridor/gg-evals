@@ -406,7 +406,7 @@ def run(
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
-    from gg_eval.run import RunError
+    from gg_eval.run import RunError, Stopped
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
@@ -428,6 +428,10 @@ def run(
                 progress=tell,
             )
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
+        if isinstance(err, Stopped) and tell and as_json:
+            # The desktop app can't tell this from all that Harbor said on standard error.
+            with suppress(OSError):
+                tell({"event": "stopped", "message": str(err), "log": err.log})
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
@@ -470,6 +474,8 @@ def run(
         whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
         typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
     typer.echo(f"Log: {result.log}")
+    for warning in result.warnings:
+        typer.echo(warning, err=True)
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
         raise typer.Exit(1)
@@ -511,6 +517,8 @@ def check(
     if fits:
         which = f"All {fits}" if fits == found["tasks"] else f"The first {fits}"
         typer.echo(f"{which} have up to about {found['download_gb'][fits - 1]} GB of images to download.")
+        if short := containers.short_of_disk(found["disk_gb"][fits - 1], found["free_gb"]):
+            typer.echo(short)
     typer.echo(f"A task can take up to {found['hours']} hours.")
     if emulated := found["emulated"]:
         typer.echo(f"{emulated['what']} {emulated['why']}")

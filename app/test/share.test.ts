@@ -65,6 +65,7 @@ const result: RunResult = {
   agentOn: null,
   runOn: null,
   paidBy: { agent: null, grader: null, customer: null },
+  warnings: [`Your API key may be in these files: ${repo}/.gg-eval/x`],
 };
 
 const entry: CatalogEntry = {

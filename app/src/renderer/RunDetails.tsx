@@ -6,8 +6,7 @@ import { ChevronIcon } from './icons';
 import { paidWords } from './models';
 import { bestFirst, countWithin } from './published';
 import { RunTasks } from './RunTasks';
-import { folderButton } from './transcript';
-import { api, CopyButton, formatCount, Message } from './ui';
+import { formatCount, LogPlace, Message } from './ui';
 
 const failedTasks = (errors: string[]): string =>
   `${formatCount(errors.length)} ${errors.length === 1 ? 'task' : 'tasks'} failed`;
@@ -31,6 +30,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   if (!hero) {
     return (
       <>
+        <Warnings warnings={result.warnings} />
         <Facts result={result} />
         {note && <p>{note}</p>}
         {errors.length > 0 && <Failures errors={errors} />}
@@ -39,6 +39,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   }
   return (
     <div className="result-body">
+      <Warnings warnings={result.warnings} />
       <Likely result={result} entry={entry} ran={ran} />
       <Field
         published={bestFirst(entry?.published ?? [])}
@@ -71,6 +72,19 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
         />
       )}
     </div>
+  );
+}
+
+function Warnings({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null;
+  return (
+    <Message tone="warning">
+      {warnings.map((w) => (
+        <p key={w} className="run-warning">
+          {w}
+        </p>
+      ))}
+    </Message>
   );
 }
 
@@ -197,14 +211,8 @@ function Facts({ result: r }: { result: RunResult }) {
           </>
         )}
         <dt>Log</dt>
-        <dd className="log">
-          <code className="path">{r.log}</code>
-          <span className="log-actions">
-            <CopyButton text={r.log} />
-            <button type="button" className="pill" onClick={() => void api.showLog(r.log)}>
-              {folderButton(navigator.userAgent)}
-            </button>
-          </span>
+        <dd>
+          <LogPlace path={r.log} />
         </dd>
       </dl>
     </div>

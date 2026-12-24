@@ -1,15 +1,18 @@
-"""Writes the result.json of one trial and of a job, from Harbor's own models, for the tests' made-up Harbor to copy.
+"""Writes the result.json of one trial and of a job, from Harbor's own models, for the tests' made-up Harbor to copy,
+and the patterns that Harbor names an agent's error by.
 
 Run it again after changing the Harbor version in containers.py, in an environment that has that version:
 
     uv run --with harbor==VERSION python tests/fixtures/harbor/make_harbor_fixtures.py tests/fixtures/harbor
 """
 
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from harbor.agents.installed.claude_code import ClaudeCode
 from harbor.models.agent.context import AgentContext
 from harbor.models.job.result import JobResult, JobStats
 from harbor.models.task.id import LocalTaskId
@@ -62,3 +65,5 @@ result = TrialResult(
 (out / "trial-result.json").write_text(result.model_dump_json(indent=4))
 job = JobResult(id=UUID(int=2), started_at=when, updated_at=when, finished_at=when, n_total_trials=1, stats=JobStats())
 (out / "job-result.json").write_text(job.model_dump_json(indent=4, exclude={"trial_results"}))
+patterns = [[known.pattern, known.exception.__name__] for known in ClaudeCode.ERROR_PATTERNS]
+(out / "error-patterns.json").write_text(json.dumps(patterns, indent=4) + "\n")

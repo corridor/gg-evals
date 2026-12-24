@@ -18,6 +18,7 @@ const at = (done: number, counts: Partial<Progress> = {}): Progress => ({
   incorrect: 0,
   notAttempted: null,
   errors: 0,
+  images: null,
   ...counts,
 });
 

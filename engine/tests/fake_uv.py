@@ -15,11 +15,14 @@ The JSON file that GG_TEST_HARBOR names says what to do:
     wait: whether to wait for `stop` on standard input, or its end, as a long run would; after either it writes
         record.stopped, waits teardown_s, and writes record.torn-down
     ignore_stop: whether to go on waiting after it
+    orphan: [seconds, compose project, id] of a container that a program it leaves running makes after that long, as
+        `docker compose up` does. That program's process id is at record.orphan
 """
 
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -40,6 +43,8 @@ if "harbor" in args:
     sys.exit()
 
 staged = os.environ.get("GG_EVAL_CLAUDE_FILES")
+docker = json.loads(Path(os.environ["GG_TEST_DOCKER"]).read_text(encoding="utf-8"))["record"]
+asked = [json.loads(line) for line in Path(docker).read_text(encoding="utf-8").splitlines()]
 record = {
     "args": args,
     "cwd": os.getcwd(),
@@ -56,6 +61,7 @@ record = {
         )
     },
     "names": sorted(os.environ),
+    "pulled": [command[-1] for command in asked if command[0] == "pull"],
     "launcher": Path(args[args.index("python") + 1]).read_text(encoding="utf-8"),
     "beside_launcher": sorted(path.name for path in Path(args[args.index("python") + 1]).parent.iterdir()),
     "staged": {
@@ -85,6 +91,15 @@ finished["finished_at"] = None
 
 for n, task in enumerate(plan.get("running", [])):
     (job / f"{task}__run{n:04d}").mkdir()
+
+if plan.get("orphan"):
+    seconds, *made = plan["orphan"]
+    code = "import sys, time; time.sleep(float(sys.argv[1])); open(sys.argv[2], 'w').write(sys.argv[3])"
+    # Out of Harbor's process group, as the Docker command's plugins are.
+    own = None if sys.platform == "win32" else 0
+    command = [sys.executable, "-c", code, str(seconds), docker + ".made", " ".join(made)]
+    left = subprocess.Popen(command, process_group=own)
+    Path(plan["record"] + ".orphan").write_text(str(left.pid), encoding="utf-8")
 
 included = [args[i + 1] for i, arg in enumerate(args) if arg == "--include-task-name"]
 for n, trial in enumerate(plan.get("trials", [])):

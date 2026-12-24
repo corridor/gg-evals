@@ -15,6 +15,11 @@
 // FAKE_ENGINE_RETRY=1: with run --progress, the first task fails, then is run again and gets its grade
 // FAKE_ENGINE_OLD=1: an engine from before run --progress and published scores
 // FAKE_ENGINE_TEARDOWN_MS: with run --stop-on-stdin, how long it takes to stop once asked (default 0)
+// FAKE_ENGINE_STOPPED: with run --stop-on-stdin, what it says as it ends once asked to stop, with its run's folder
+// FAKE_ENGINE_STOPPED_LATE=1: that reaches the app only after the engine has ended
+// FAKE_ENGINE_IMAGES: how many images a run in containers downloads first (default 0)
+// FAKE_ENGINE_WARNING: something that a run's result warns of
+// FAKE_FREE_GB: for check, what is free on the repository's disk (default 500)
 // FAKE_ENGINE_CLEANED: with run --stop-on-stdin, a file it writes once it has stopped by itself
 // FAKE_DOCKER=off: for check, as if Docker weren't running; FAKE_DOCKER_CPUS: how many CPUs it has (default 16)
 // FAKE_ENGINE_STATE: a file that remembers the agents `add` saved and the runs `run` made
@@ -756,7 +761,20 @@ function stopOnStdin() {
     setTimeout(
       () => {
         if (env.FAKE_ENGINE_CLEANED) fs.writeFileSync(env.FAKE_ENGINE_CLEANED, how);
-        process.exit(1);
+        // Nobody reads what the engine says once its stdin has ended.
+        if (env.FAKE_ENGINE_STOPPED && !process.stdin.readableEnded) {
+          const log = path.join(repo, '.gg-eval', 'harbor', 'stopped');
+          const said = { event: 'stopped', message: env.FAKE_ENGINE_STOPPED, log };
+          if (env.FAKE_ENGINE_STOPPED_LATE === '1') {
+            const later = `setTimeout(() => console.log(process.argv[1]), 300)`;
+            spawn(process.execPath, ['-e', later, JSON.stringify(said)], {
+              detached: true,
+              stdio: ['ignore', 'inherit', 'ignore'],
+            }).unref();
+          } else line(said);
+        }
+        process.exitCode = 1;
+        process.stdout.write('', () => process.exit(1));
       },
       Number(env.FAKE_ENGINE_TEARDOWN_MS ?? 0),
     );
@@ -807,6 +825,11 @@ async function run() {
       process.stdout.write('Downloading the dataset\n[1, 2]\n{"event": "hello"}\n');
       line({ event: 'start', eval: 'browse_comp', agent: 'someone-else', tasks: 3 });
     }
+    const images = inContainer(evalId) ? Number(env.FAKE_ENGINE_IMAGES ?? 0) : 0;
+    for (let done = 0; images > 0 && done <= images; done += 1) {
+      line({ event: 'images', done, images });
+      await sleep(Number(env.FAKE_ENGINE_TASK_MS ?? 0));
+    }
     line({ event: 'start', eval: evalId, agent, tasks });
     const counts = { correct: 0, incorrect: 0, not_attempted: 0, error: 0 };
     let done = 0;
@@ -855,6 +878,7 @@ async function run() {
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
   });
+  if (env.FAKE_ENGINE_WARNING) result_.warnings = [env.FAKE_ENGINE_WARNING];
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
   if (progress) line({ event: 'result', ...result_ });
@@ -1066,6 +1090,8 @@ async function checkContainers() {
         ]
       : [],
     download_gb: Array.from({ length: 63 }, (_, i) => Math.round((i + 1) * 10.35) / 10),
+    disk_gb: Array.from({ length: 63 }, (_, i) => Math.round((i + 1) * 10.35 + 400) / 10),
+    free_gb: Number(env.FAKE_FREE_GB ?? 500),
     hours: 8,
     key_problem: env.FAKE_ANTHROPIC_KEY === '1' ? null : NO_ANTHROPIC_KEY,
     emulated: off

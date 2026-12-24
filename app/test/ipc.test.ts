@@ -548,6 +548,29 @@ describe('a run in containers', () => {
   });
 });
 
+describe('a run in containers that was stopped', () => {
+  it('can have its folder shown too', async () => {
+    env = {
+      FAKE_ANTHROPIC_KEY: '1',
+      FAKE_ENGINE_TASK_MS: '60000',
+      FAKE_ENGINE_STOPPED: 'Stopped.',
+    };
+    expect((await invoke(CHANNELS.catalog)).ok).toBe(true);
+    const w = window();
+    const running = w.run(repo, 'terminal_bench_4_1_cpu', 'claude-code', 3, null, null, ON_A_KEY);
+    while (w.sent.length === 0) await new Promise((r) => setTimeout(r, 50));
+    const folder = path.join(repo, '.gg-eval', 'harbor', 'stopped');
+    fs.mkdirSync(folder, { recursive: true });
+    shown.length = 0;
+    await invoke(CHANNELS.showLog, folder);
+    expect(shown).toEqual([]);
+    await invoke(CHANNELS.cancelRun);
+    expect(await running).toMatchObject({ ok: false, error: 'Stopped.', log: folder });
+    await invoke(CHANNELS.showLog, folder);
+    expect(shown).toEqual([folder]);
+  }, 20_000);
+});
+
 describe('sharing a run', () => {
   async function first() {
     const outcome = await invoke(CHANNELS.results, repo);

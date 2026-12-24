@@ -20,6 +20,15 @@ from harbor.agents.installed.claude_code import ClaudeCode  # ty: ignore[import-
 
 FILES = "GG_EVAL_CLAUDE_FILES"
 """The variable that names the folder of files for Claude Code's config folder, laid out as that folder is."""
+UPLOADED = "/tmp/gg-eval-claude-files"
+"""Where they are in the container before they are copied there."""
+
+
+class RepoFilesError(Exception):
+    """The repository's files couldn't be put in a task's container.
+
+    None of Harbor's own errors, some of which it goes on from to the task's tests, as if the agent had had its try.
+    """
 
 
 class ClaudeCodeWithRepoFiles(ClaudeCode):
@@ -37,11 +46,16 @@ class ClaudeCodeWithRepoFiles(ClaudeCode):
 async def upload_files(agent: ClaudeCode, environment, folder: str) -> None:
     # ClaudeCode.run sets CLAUDE_CONFIG_DIR to this folder.
     target = shlex.quote(agent.remote_session_logs_dir.as_posix())
-    await agent.exec_as_root(environment, command=f"mkdir -p {target}")
-    await environment.upload_dir(folder, agent.remote_session_logs_dir.as_posix())
-    # Copied in as root. Claude Code runs as the task's own user, and writes to this folder too.
-    if environment.default_user is not None:
-        await agent.exec_as_root(environment, command=f"chown -R {shlex.quote(str(environment.default_user))} {target}")
+    # An upload is root's, and an image can have a user of its own, which Harbor doesn't know of. That user makes the
+    # folder and the copies, so that Claude Code, which runs as the same user, can write there.
+    try:
+        await agent.exec_as_root(environment, command=f"mkdir -p {UPLOADED}")
+        await environment.upload_dir(folder, UPLOADED)
+        await agent.exec_as_root(environment, command=f"chmod -R a+rX {UPLOADED}")
+        await agent.exec_as_agent(environment, command=f"mkdir -p {target} && cp -R {UPLOADED}/. {target}/")
+        await agent.exec_as_root(environment, command=f"rm -rf {UPLOADED}")
+    except Exception as err:
+        raise RepoFilesError(f"The repository's Claude Code files couldn't be put in the container: {err}") from err
 
 
 def _job(args: list[str]) -> Path | None:

@@ -559,7 +559,8 @@ export function registerIpc(ctx: IpcContext): void {
       inContainers = slowly;
       try {
         const outcome = await track(c, {});
-        if (outcome.ok) logs.add(outcome.value.log);
+        const ranIn = outcome.ok ? outcome.value.log : outcome.log;
+        if (ranIn !== undefined) logs.add(ranIn);
         return tooOld(outcome) ?? outcome;
       } finally {
         currentRun = null;

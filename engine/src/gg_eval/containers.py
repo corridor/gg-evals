@@ -14,8 +14,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+import tomllib
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,6 +27,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, BinaryIO
 
+import psutil
 import yaml
 
 from gg_eval import claude_codex, store
@@ -32,7 +35,7 @@ from gg_eval.agent_steps import Steps
 from gg_eval.agents import Agent, ClaudeCodeAgent, claude_config_files, redact
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.hide_key import hide_key
-from gg_eval.run import NO_MESSAGE, Outcome, Result, RunError, TaskOutcome, as_type
+from gg_eval.run import NO_MESSAGE, Outcome, Result, RunError, Stopped, TaskOutcome, as_type
 from gg_eval.run_on import AgentOn, PaidBy, RunOn
 
 LAUNCHER = Path(__file__).with_name("harbor_agent.py")
@@ -47,11 +50,14 @@ UV = ["uv"]
 DOCKER = ["docker"]
 
 CONCURRENT = 4
-"""Tasks at once, or fewer, if Docker hasn't the memory that this many ask for."""
+"""Tasks at once, or fewer, if Docker hasn't the memory or the CPUs that this many ask for."""
 # Harbor gives each task's containers compose's 10 seconds to stop, after copying out what the task left. The desktop
 # app waits for that and for what follows, removing what Harbor left: CONTAINER_GRACE_MS in app/src/main/engine.ts.
 STOP_WAIT_S = 180
+CLEAN_UP_S = 120
 CHECK_TIMEOUT_S = 30
+SECOND_LOOK_S = 5
+"""How long Docker has to finish what it was asked for by a program that has been ended since."""
 
 # Read from a job folder, which someone else could have written.
 MOST_RESULT_BYTES = 5_000_000
@@ -62,8 +68,12 @@ MOST_NAME_CHARS = 200
 MOST_STREAM_BYTES = 500_000_000
 """Of what Claude Code printed on one task, which can go on for hours."""
 MOST_LINE_BYTES = 20_000_000
+MOST_END_BYTES = 1_000_000
+"""Of the start and the end of the same, to tell how it ended."""
 MOST_OUTPUT_BYTES = 200_000
 """Of the end of what a task's tests printed."""
+MOST_WARNINGS = 20
+MOST_WARNING_CHARS = 5_000
 
 NO_RESULT = "Harbor has no result for it."
 
@@ -259,10 +269,16 @@ def run(
     # Before the tasks are downloaded.
     if problem := cant_run_here(e, count, machine):
         raise RunError(problem)
-    tasks = dataset(e, machine)
     taken = source.tasks[:count]
     picked = [task.id for task in taken]
-    at_once = _say_what_will_happen(e, agent, taken, machine)
+    tell = _teller(progress)
+    try:
+        with _stop_signals_as_interrupts():
+            tasks = dataset(e, machine)
+            at_once = _say_what_will_happen(e, agent, taken, machine)
+            pull_images(images(tasks, picked), source, machine, tell)
+    except KeyboardInterrupt:
+        raise Stopped("Stopped before any task started.") from None
 
     job = store.folder(repo, "harbor") / f"{datetime.now():%Y-%m-%d__%H-%M-%S}__{e.id}__{uuid.uuid4().hex[:6]}"
     job.mkdir()
@@ -279,9 +295,9 @@ def run(
         "paid_by": PaidBy(agent="api_key"),
     }
     (job / ABOUT).write_text(json.dumps(about), encoding="utf-8")
-    watch = _Watch(job, picked, progress) if progress else None
-    if watch:
-        watch.tell({"event": "start", "eval": e.id, "agent": agent.name, "tasks": len(picked)})
+    watch = _Watch(job, picked, tell) if progress else None
+    tell({"event": "start", "eval": e.id, "agent": agent.name, "tasks": len(picked)})
+    warnings: list[str] = []
     with tempfile.TemporaryDirectory(prefix="gg-eval-harbor-") as temporary:
         # In a folder of their own, since Harbor's interpreter imports from the folder that the launcher is in.
         launcher = Path(temporary, "launcher", LAUNCHER.name)
@@ -297,17 +313,30 @@ def run(
         argv = [*machine.uv, *source.tool, "python", str(launcher), *args]
         try:
             env = harbor_environment(source, staged if own else None, machine.path)
-            code = _run_harbor(argv, env, job, machine, watch)
+            code = _run_harbor(argv, env, job, machine, watch, warnings)
         finally:
-            _hide_key(job)
+            warnings += _hide_key(job)
+    if code is None:
+        raise Stopped("\n".join([f"Stopped before the end. What finished is in {job}.", *warnings]), str(job))
     if code != 0:
-        raise RunError(
-            f"Harbor stopped with exit code {code}. What it said is above, and its log is {job / 'job.log'}."
-        )
+        said = f"Harbor stopped with exit code {code}. What it said is above, and its log is {job / 'job.log'}."
+        raise RunError("\n".join([said, *warnings]))
+    if warnings:
+        (job / ABOUT).write_text(json.dumps(about | {"warnings": warnings}), encoding="utf-8")
     result = read_job(job, e)
     if result is None:
-        raise RunError(f"Harbor finished without the job's result in {job}.")
+        raise RunError("\n".join([f"Harbor finished without the job's result in {job}.", *warnings]))
     return result
+
+
+def _teller(progress: Callable[[dict[str, Any]], None] | None) -> Callable[[dict[str, Any]], None]:
+    def tell(event: dict[str, Any]) -> None:
+        # Whoever was reading may have gone, which mustn't leave Harbor running with nobody waiting for it.
+        with suppress(OSError, ValueError):
+            if progress:
+                progress(event)
+
+    return tell
 
 
 def preflight(e: Eval, repo: Path) -> Machine:
@@ -351,10 +380,11 @@ def check(e: Eval, repo: Path) -> dict[str, Any]:
     source = EVALS[e.id]
     problems, machine = look_at_machine(repo)
     too_much = _too_much(source, machine) if machine else {}
-    download, so_far = [], 0
-    for task in source.tasks:
+    download, disk, so_far = [], [], 0
+    for n, task in enumerate(source.tasks, 1):
         so_far += task.download_mb
         download.append(round(so_far / 1000, 1))
+        disk.append(round(_disk_mb(source.tasks[:n], machine) / 1000, 1))
     return {
         "eval": e.id,
         "problems": problems,
@@ -370,6 +400,9 @@ def check(e: Eval, repo: Path) -> dict[str, Any]:
         ],
         # For a run of 1 task, of 2, and so on.
         "download_gb": download,
+        # The same, with what the tasks that run at once write.
+        "disk_gb": disk,
+        "free_gb": round(shutil.disk_usage(repo).free / 1e9, 1),
         "hours": source.hours,
         "emulated": _emulated(source, machine) if machine else None,
     }
@@ -391,15 +424,16 @@ def safe_path(programs: list[str]) -> str:
     return os.pathsep.join(dict.fromkeys([*first, *claude_codex.program_folders()]))
 
 
-def _quiet(command: list[str], path: str) -> str | None:
+def _quiet(command: list[str], path: str, timeout: float = CHECK_TIMEOUT_S) -> str | None:
     """A command's output, or None if it failed."""
     try:
         done = subprocess.run(
             command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
-            timeout=CHECK_TIMEOUT_S,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
             check=False,
             env=passed_environment(path),
         )
@@ -452,6 +486,77 @@ def _download(e: Eval, source: Dataset, folder: Path, machine: Machine) -> None:
         shutil.rmtree(partial, ignore_errors=True)
 
 
+def images(tasks: Path, names: list[str]) -> dict[str, str]:
+    """Every image that the named tasks and their tests run, just as the tasks name it, each with the first task that
+    does."""
+    found: dict[str, str] = {}
+    for name in names:
+        asked = tomllib.loads((tasks / name / "task.toml").read_text(encoding="utf-8"))
+        tests = _dict(_dict(asked.get("verifier")).get("environment"))
+        named = [_dict(asked.get("environment")).get("docker_image"), tests.get("docker_image")]
+        # The other services that some tasks run beside their own container.
+        compose = tasks / name / "environment" / "docker-compose.yaml"
+        if compose.is_file():
+            services = _dict(_dict(yaml.safe_load(compose.read_text(encoding="utf-8"))).get("services"))
+            named += [_dict(service).get("image") for service in services.values()]
+        for image in named:
+            if isinstance(image, str):
+                found.setdefault(image, name)
+    return found
+
+
+def pull_images(
+    wanted: dict[str, str], source: Dataset, machine: Machine, tell: Callable[[dict[str, Any]], None]
+) -> None:
+    """Downloads the images that aren't here yet, before any model is called.
+
+    Harbor would do it while it starts a task, where a slow download runs into the task's time to start, and for a
+    task's tests only once the agent is done.
+    """
+    for n, (image, task) in enumerate(wanted.items(), 1):
+        tell({"event": "images", "done": n - 1, "images": len(wanted)})
+        platform = _quiet(
+            [*machine.docker, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image], machine.path
+        )
+        # Docker Hub counts every pull against a limit, even of an image that is here.
+        if platform and platform.strip() == source.platform:
+            continue
+        print(f"Downloading image {n} of {len(wanted)}, for {task}...", file=sys.stderr, flush=True)
+        problem = _pull(image, source, machine)
+        if problem is not None:
+            lines = [
+                f"Docker couldn't download an image that {task} needs, so no task was started and nothing was billed.",
+                f"{image}: {problem}",
+                "The images that were downloaded are kept, and the next run goes on from there.",
+            ]
+            if re.search("toomanyrequests|rate limit", problem, re.IGNORECASE):
+                lines.append("Docker Hub allows more downloads after `docker login`, or again in a few hours.")
+            raise RunError("\n".join(lines))
+    if wanted:
+        tell({"event": "images", "done": len(wanted), "images": len(wanted)})
+
+
+def _pull(image: str, source: Dataset, machine: Machine) -> str | None:
+    """Downloads an image, and returns what Docker said if it couldn't."""
+    command = [*machine.docker, "pull", "--quiet", "--platform", source.platform, image]
+    env = passed_environment(machine.path)
+    with tempfile.TemporaryFile() as output:
+        try:
+            # In gg-eval's own process group, so that it ends with it even when gg-eval has no time to end it.
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output, env=env)
+        except OSError as err:
+            return f"{err.strerror or err}"
+        try:
+            code = _wait(process, None)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        output.seek(0)
+        said = output.read(MOST_OUTPUT_BYTES).decode("utf-8", errors="replace")
+    return None if code == 0 else _shown(said) or f"exit code {code}"
+
+
 # What a task is made of, and what is left out of it, as harbor/publisher/packager.py has them.
 TASK_FILES = ("task.toml", "instruction.md", "README.md")
 TASK_FOLDERS = ("environment", "tests", "solution", "steps")
@@ -496,8 +601,8 @@ def cant_run_here(e: Eval, count: int, machine: Machine) -> str | None:
     return "\n".join(said)
 
 
-# Docker says it has a little less memory than it was given, as its own system keeps some of it.
-KEPT_BACK = 1.1
+# Docker says it has a little less memory than it was given, as its own system keeps some of it: 15.6 GB of 16.
+KEPT_BACK = 1.05
 
 
 def _too_much(source: Dataset, machine: Machine) -> dict[str, str]:
@@ -543,38 +648,61 @@ def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, .
     download = sum(task.download_mb for task in taken) / 1000
     say(f"Up to about {download:.1f} GB of images to download the first time.")
     say(f"A task can take up to {source.hours} hours.")
-    memory = sorted((task.memory_mb for task in taken), reverse=True)
-    at_once = at_once_in(memory, machine.memory_bytes)
-    if at_once == CONCURRENT or not machine.memory_bytes:
-        say(f"Up to {at_once} tasks run at once.")
+    at_once, why = how_many_at_once(taken, machine)
+    if why:
+        say(f"{at_once} task{'s run' if at_once != 1 else ' runs'} at once, not {CONCURRENT}, since Docker has {why}.")
     else:
-        say(
-            f"{at_once} task{'s run' if at_once != 1 else ' runs'} at once, not {CONCURRENT}, since Docker has"
-            f" {machine.memory_bytes / 2**30:.0f} GB of memory and the tasks ask for up to"
-            f" {memory[0] / 1024:.0f} GB each."
-        )
+        say(f"Up to {at_once} tasks run at once.")
     if emulated := _emulated(source, machine):
         say(f"{emulated['what']} {emulated['why']}")
-    disk = sum(sorted((task.storage_mb for task in taken), reverse=True)[:at_once])
-    if machine.free_bytes < disk * 1_000_000:
-        say(
-            f"This disk has {machine.free_bytes / 1e9:.0f} GB free, and the tasks running at once ask for"
-            f" {disk / 1000:.0f} GB."
-        )
+    if short := short_of_disk(_disk_mb(taken, machine) / 1000, machine.free_bytes / 1e9):
+        say(short)
     say("What Claude Code uses is billed to your ANTHROPIC_API_KEY.")
     say(f"{KEY_CAN_BE_SEEN} {WHY_IT_CAN}")
     say()
     return at_once
 
 
-def at_once_in(memory_mb: list[int], memory_bytes: int | None) -> int:
-    """How many tasks run at once: CONCURRENT, or fewer, so that the ones that ask for the most fit in Docker's memory
-    together. memory_mb is what each task asks for, the most first."""
+def how_many_at_once(taken: Sequence[Needs], machine: Machine | None) -> tuple[int, str]:
+    """How many tasks run at once, and what Docker has too little of for CONCURRENT of them, or nothing."""
+    if machine is None:
+        return CONCURRENT, ""
+    memory = at_once_in([task.memory_mb * 2**20 for task in taken], machine.memory_bytes)
+    cpus = at_once_in([task.cpus for task in taken], machine.cpus)
+    at_once = min(memory, cpus)
+    why = []
+    if memory == at_once < CONCURRENT:
+        most = max(task.memory_mb for task in taken) / 1024
+        why.append(f"{(machine.memory_bytes or 0) / 2**30:.0f} GB of memory and the tasks ask for up to {most:.0f} GB")
+    if cpus == at_once < CONCURRENT:
+        why.append(f"{machine.cpus} CPUs and the tasks ask for up to {max(task.cpus for task in taken)}")
+    return at_once, ", and ".join(f"{reason} each" for reason in why)
+
+
+def at_once_in(asked: list[int], has: int | None) -> int:
+    """CONCURRENT, or fewer, so that the tasks that ask for the most fit together in what Docker has."""
     at_once = CONCURRENT
-    if memory_bytes:
-        while at_once > 1 and sum(memory_mb[:at_once]) * 2**20 > memory_bytes:
+    if has:
+        most = sorted(asked, reverse=True)
+        while at_once > 1 and sum(most[:at_once]) > has:
             at_once -= 1
     return at_once
+
+
+def _disk_mb(taken: Sequence[Needs], machine: Machine | None) -> int:
+    """What the tasks' images come to, and what the ones that run at once can write."""
+    at_once, _ = how_many_at_once(taken, machine)
+    return sum(task.download_mb for task in taken) + sum(sorted((t.storage_mb for t in taken), reverse=True)[:at_once])
+
+
+def short_of_disk(needs_gb: float, free_gb: float) -> str | None:
+    """No more than a warning: the disk that Docker writes to can be another than the repository's."""
+    if free_gb >= needs_gb:
+        return None
+    return (
+        f"The images and the running tasks can take about {needs_gb:.0f} GB, and the disk that this repository is on"
+        f" has {free_gb:.0f} GB free. Docker may keep them on another disk."
+    )
 
 
 def harbor_args(
@@ -626,7 +754,10 @@ def harbor_environment(source: Dataset, staged: Path | None, path: str) -> dict[
     return env
 
 
-def _run_harbor(argv: list[str], env: dict[str, str], job: Path, machine: Machine, watch: "_Watch | None") -> int:
+def _run_harbor(
+    argv: list[str], env: dict[str, str], job: Path, machine: Machine, watch: "_Watch | None", warnings: list[str]
+) -> int | None:
+    """Harbor's exit code, or None if it was stopped. Adds to `warnings` what it may have left behind."""
     # In a process group of its own, so that a Ctrl-C, or the desktop app stopping gg-eval's group, reaches gg-eval
     # alone, which then asks Harbor to stop once. Harbor's own output goes to standard error, as --json needs.
     try:
@@ -641,7 +772,13 @@ def _run_harbor(argv: list[str], env: dict[str, str], job: Path, machine: Machin
         with _stop_signals_as_interrupts():
             return _wait(process, None, watch)
     except KeyboardInterrupt:
-        pass
+        _ask_to_stop(process)
+        return None
+    finally:
+        warnings += _clean_up(process, job, machine)
+
+
+def _ask_to_stop(process: subprocess.Popen) -> None:
     print(
         "\nStopping. Harbor is ending its tasks and removing their containers, which can take a few minutes.",
         file=sys.stderr,
@@ -651,14 +788,24 @@ def _run_harbor(argv: list[str], env: dict[str, str], job: Path, machine: Machin
         assert process.stdin is not None
         process.stdin.write(b"stop\n")
         process.stdin.close()
+    with suppress(KeyboardInterrupt, subprocess.TimeoutExpired), _stop_signals_as_interrupts():
+        _wait(process, STOP_WAIT_S)
+
+
+def _clean_up(process: subprocess.Popen, job: Path, machine: Machine) -> list[str]:
+    """Ends what is left of Harbor, then removes what is left of its containers, and returns what to tell the user of
+    any that may still be there."""
+    until = time.monotonic() + CLEAN_UP_S
     try:
         with _stop_signals_as_interrupts():
-            _wait(process, STOP_WAIT_S)
-    except (KeyboardInterrupt, subprocess.TimeoutExpired):
-        _kill(process)
-        if left := remove_leftovers(job, machine.docker, machine.path):
-            raise RunError(f"Stopped, but these containers may still be there: {', '.join(left)}.") from None
-    raise RunError(f"Stopped before the end. What finished is in {job}.")
+            ended = _end_what_is_left(process)
+            left = remove_leftovers(job, machine.docker, machine.path, until)
+            if ended:
+                time.sleep(SECOND_LOOK_S)
+                left = remove_leftovers(job, machine.docker, machine.path, until)
+            return left
+    except KeyboardInterrupt:
+        return [_not_known(job)]
 
 
 def _wait(process: subprocess.Popen, most_s: float | None, watch: "_Watch | None" = None) -> int:
@@ -684,7 +831,7 @@ class _Watch:
     """A run whose caller is told as each of its tasks ends, which Harbor says only by writing the task's result."""
 
     def __init__(self, job: Path, picked: list[str], tell: Callable[[dict[str, Any]], None]) -> None:
-        self.job, self.picked, self._tell = job, picked, tell
+        self.job, self.picked, self.tell = job, picked, tell
         self.ended: dict[str, Trial] = {}
 
     def look(self) -> None:
@@ -708,11 +855,6 @@ class _Watch:
                 }
             )
 
-    def tell(self, event: dict[str, Any]) -> None:
-        # Whoever was reading may have gone, which mustn't leave Harbor running with nobody waiting for it.
-        with suppress(OSError, ValueError):
-            self._tell(event)
-
 
 @contextmanager
 def _stop_signals_as_interrupts() -> Generator[None]:
@@ -733,6 +875,39 @@ def _stop_signals_as_interrupts() -> Generator[None]:
         signal.signal(signal.SIGTERM, before)
 
 
+def _end_what_is_left(process: subprocess.Popen) -> bool:
+    """Ends Harbor, if it is still running, and what it started and left running, such as a `docker compose up` that
+    goes on making containers. Returns whether there may have been any."""
+    stopped = process.returncode is None
+    if stopped:
+        _kill(process)
+    if sys.platform == "win32":
+        # There, what a program that has ended had started can't be told from anything else.
+        return True
+    found = False
+    for _ in range(50):
+        left = _in_session(process.pid)
+        # Another program only gets Harbor's process id, and a session of that id, once nothing is left of Harbor's.
+        if not left or (process.returncode is not None and process.pid in left):
+            break
+        found = True
+        for pid in left:
+            with suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(0.02)
+    return stopped or found
+
+
+def _in_session(session: int) -> list[int]:
+    """What runs in a session, which the Docker command's plugins stay in, though not in its process group."""
+    found = []
+    for pid in psutil.pids():
+        with suppress(OSError):
+            if sys.platform != "win32" and os.getsid(pid) == session:
+                found.append(pid)
+    return found
+
+
 def _kill(process: subprocess.Popen) -> None:
     if sys.platform != "win32":
         with suppress(OSError):
@@ -746,41 +921,89 @@ def _kill(process: subprocess.Popen) -> None:
         process.wait(timeout=10)
 
 
-def remove_leftovers(job: Path, docker: list[str], path: str) -> list[str]:
-    """Removes what Harbor started for a job's tasks and left behind, and returns the containers it couldn't remove.
+# What Docker has of a Compose project: how it is listed, what it goes by, and how it is removed.
+LEFT_BY_COMPOSE = {
+    "container": (["ls", "--all"], "ID", ["rm", "--force", "--volumes"]),
+    "network": (["ls"], "ID", ["rm", "--force"]),
+    "volume": (["ls"], "Name", ["rm", "--force"]),
+}
 
-    Harbor names each task's Compose project after its trial's folder.
+
+def remove_leftovers(job: Path, docker: list[str], path: str, until: float) -> list[str]:
+    """Removes what Harbor started for a job's tasks and left behind, and returns what to tell the user of anything that
+    may still be there.
+
+    Harbor names each task's Compose project after its trial's folder, which no other run's has the name of.
     """
-    prefixes = tuple(_project(f"{trial.name}__") for trial in _folders(job))
-    left = []
-    for listing, name in ((["container", "ls", "--all"], "ID"), (["network", "ls"], "ID"), (["volume", "ls"], "Name")):
-        listed = _quiet(
-            [*docker, *listing, "--format", f'{{{{.Label "com.docker.compose.project"}}}} {{{{.{name}}}}}'], path
-        )
-        lines = (line.partition(" ") for line in (listed or "").splitlines())
-        ids = [found for project, _, found in lines if prefixes and project.startswith(prefixes) and _is_name(found)]
-        if ids and _quiet([*docker, listing[0], "rm", "--force", *ids], path) is None and listing[0] == "container":
-            left += ids
-    return left
+    try:
+        prefixes = _projects(job)
+    except OSError:
+        return [_not_known(job)]
+    if not prefixes:
+        return []
+
+    def ask(*args: str) -> str | None:
+        left = until - time.monotonic()
+        return _quiet([*docker, *args], path, min(left, CHECK_TIMEOUT_S)) if left > 0 else None
+
+    def there(kind: str) -> list[str] | None:
+        listing, name, _ = LEFT_BY_COMPOSE[kind]
+        listed = ask(kind, *listing, "--format", f'{{{{.Label "com.docker.compose.project"}}}} {{{{.{name}}}}}')
+        if listed is None:
+            return None
+        lines = (line.partition(" ") for line in listed.splitlines())
+        return [found for project, _, found in lines if project.startswith(prefixes) and _is_name(found)]
+
+    said = []
+    for kind, (_, _, remove) in LEFT_BY_COMPOSE.items():
+        found = there(kind)
+        if found and ask(kind, *remove, *found) is None:
+            # Some of them may be gone all the same.
+            found = there(kind)
+        elif found:
+            found = []
+        if found is None:
+            return [*said, _not_known(job)]
+        if found:
+            command = " ".join(["docker", kind, *remove, *found])
+            said.append(f"Docker couldn't remove every {kind} of this run. To remove what is left: {command}")
+    return said
 
 
-def _hide_key(job: Path) -> None:
+def _projects(job: Path) -> tuple[str, ...]:
+    """How the Compose projects of a job's tasks start."""
+    return tuple(_project(f"{trial.name}__") for trial in _folders(job))
+
+
+def _not_known(job: Path) -> str:
+    said = "Docker didn't say whether anything of this run is left, so its containers may still be there."
+    said += " To check, run `docker container ls --all`, `docker network ls` and `docker volume ls`"
+    try:
+        projects = _projects(job)
+    except OSError:
+        projects = ()
+    if not projects:
+        return f"{said}."
+    more = f", and so on for its {len(projects)} tasks" if len(projects) > 3 else ""
+    return f"{said}, and look for names that start with {', '.join(projects[:3])}{more}."
+
+
+def _hide_key(job: Path) -> list[str]:
     """Takes the key out of the job's files, as Harbor's own clean-up doesn't for all of them, or at all when it is
-    stopped before the end."""
+    stopped before the end. Returns what to tell the user of any that it may still be in."""
     left = hide_key(job, os.environ.get("ANTHROPIC_API_KEY", ""))
-    if left:
-        shown = ", ".join(_visible(path) for path in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
-        print(
-            "Your API key may be in these files, which gg-eval didn't change, as they aren't text or are too big:"
-            f" {shown}",
-            file=sys.stderr,
-            flush=True,
-        )
+    if not left:
+        return []
+    shown = ", ".join(_visible(path) for path in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+    return [
+        "Your API key may be in these files, which gg-eval didn't change, as they aren't text or couldn't be read and"
+        f" written: {shown}"
+    ]
 
 
-def _visible(path: Path) -> str:
-    """A path from a job folder, whole, with what a terminal would act on or can't show written as its code: a task's
-    container can name its files anything."""
+def _visible(path: Path | str) -> str:
+    """A path from a job folder, or a text with one, whole, with what a terminal would act on or can't show written as
+    its code: a task's container can name its files anything."""
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in _without_key(str(path)))
 
 
@@ -826,13 +1049,32 @@ class Trial:
     """Harbor's result.json, or None if it can't be read."""
 
     @cached_property
+    def problem(self) -> str | None:
+        """Why the agent didn't get its try at the task, or None if it did. The tests can have run all the same, on what
+        was there."""
+        if self.result is None:
+            return "Harbor's result.json can't be read."
+        info = self.result.get("exception_info")
+        if isinstance(info, dict) and info.get("exception_type") not in (TIMED_OUT, *AGENT_EXITS):
+            return _failure(info)
+        if self.ending.fault:
+            reason = FAULTS.get(self.ending.fault, "The API didn't answer Claude Code.")
+        elif not self.ending.replied:
+            reason = "Claude Code didn't start, or never got an answer from the model."
+        else:
+            return None
+        return f"{reason} It said: {_shown(self.ending.said)}" if self.ending.said else reason
+
+    @cached_property
+    def ending(self) -> "Ending":
+        return _ending(self)
+
+    @cached_property
     def reward(self) -> float | None:
         """What the task's tests gave, or None where the agent didn't get its try at the task."""
-        result = self.result or {}
-        rewards = _dict(_dict(result.get("verifier_result")).get("rewards"))
+        rewards = _dict(_dict((self.result or {}).get("verifier_result")).get("rewards"))
         reward = rewards.get("reward")
-        ended = _dict(result.get("exception_info")).get("exception_type")
-        if isinstance(reward, bool) or not isinstance(reward, int | float) or ended not in (None, *GRADED):
+        if isinstance(reward, bool) or not isinstance(reward, int | float) or self.problem:
             return None
         return reward
 
@@ -851,10 +1093,14 @@ class Trial:
     @property
     def ended(self) -> str | None:
         """What went wrong, which a task that was graded can have too, such as its time running out."""
-        if self.result is None:
-            return "Harbor's result.json can't be read."
-        info = self.result.get("exception_info")
-        return _failure(info) if isinstance(info, dict) else None
+        info = (self.result or {}).get("exception_info")
+        if self.problem or not isinstance(info, dict):
+            return self.problem
+        if info.get("exception_type") == TIMED_OUT:
+            return _failure(info)
+        code = re.match(r"Command failed \(exit (\d+)\)", str(info.get("exception_message") or ""))
+        ended = f"Claude Code stopped with {f'exit code {code[1]}' if code else 'an error'}."
+        return f"{ended} It said: {_shown(self.ending.said)}" if self.ending.said else ended
 
     @property
     def tokens(self) -> int | None:
@@ -943,6 +1189,7 @@ def read_job(job: Path, e: Eval | None = None) -> Result | None:
     if versions:
         note += f" Claude Code {', '.join(sorted(versions))}."
     outcomes = [task["outcome"] for task in tasks]
+    warnings = about.get("warnings")
     return Result(
         eval=e.id,
         agent=_shown(about["agent"]),
@@ -966,6 +1213,11 @@ def read_job(job: Path, e: Eval | None = None) -> Result | None:
         run_on=as_type(RunOn, about.get("run_on")),
         agent_on=as_type(AgentOn, about.get("agent_on")),
         paid_by=as_type(PaidBy, about.get("paid_by")) or PaidBy(),
+        warnings=[
+            _visible(said)[:MOST_WARNING_CHARS]
+            for said in (warnings if isinstance(warnings, list) else [])[:MOST_WARNINGS]
+            if isinstance(said, str)
+        ],
     )
 
 
@@ -1034,10 +1286,15 @@ def _opened(trial: Trial, folder: str, name: str) -> BinaryIO:
     return store.open_file(trial.folder / folder / name)
 
 
+ANTHROPIC_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+
+
 def _without_key(text: str) -> str:
     """Without the API key, which is taken out of a job's files, but not if that is cut short."""
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    return text.replace(key, "[ANTHROPIC_API_KEY]") if key else text
+    text = text.replace(key, "[ANTHROPIC_API_KEY]") if key else text
+    # The key may be another one since the run.
+    return ANTHROPIC_KEY.sub("[ANTHROPIC_API_KEY]", text)
 
 
 def _json(file: Path) -> Any:
@@ -1064,36 +1321,148 @@ def _tokens(context: Any) -> int | None:
     if not isinstance(context, dict):
         return None
     # Harbor's input count already includes the cached tokens.
-    counts = [context.get("n_input_tokens"), context.get("n_output_tokens")]
-    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
-        return None
-    return sum(counts)
+    given, made = _count(context.get("n_input_tokens")), _count(context.get("n_output_tokens"))
+    return None if given is None or made is None else given + made
 
 
-# How a try ends that is graded all the same: by the agent's own doing. Any other way, such as an API that was down, the
-# tests ran on what an agent that didn't get its try left.
-GRADED = (
-    "AgentTimeoutError",
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+TIMED_OUT = "AgentTimeoutError"
+# What Harbor calls a try whose Claude Code ended with an error. It picks one by words it finds anywhere in what Claude
+# Code printed, the output of the agent's own commands too, so gg-eval goes by how Claude Code says it ended instead.
+AGENT_EXITS = (
     "NonZeroAgentExitCodeError",
-    "ContextWindowExceededError",
+    "ApiError",
+    "ApiRateLimitError",
+    "ApiUsageLimitError",
+    "ApiInternalServerError",
+    "ApiOverloadedError",
+    "ApiConnectionClosedError",
+    "ApiResponseStalledError",
     "OutputTokenExceededError",
+    "ContextWindowExceededError",
+    "UnknownApiError",
+    "ApiProviderResourceNotFoundError",
     "AgentSafetyRefusalError",
+    "AgentAuthenticationError",
+    "ModelNotFoundError",
+    "NetworkConnectionError",
 )
 
-# Harbor's message for these starts with the command that failed, which says less than this.
-SAID = {
-    "AgentAuthenticationError": "Claude Code couldn't sign in with the API key.",
-    "ApiUsageLimitError": "The API key's usage limit or credit ran out.",
-    "ApiRateLimitError": "The API's rate limit was reached.",
-    "ApiOverloadedError": "The API was overloaded.",
-    "ModelNotFoundError": "The API doesn't have the agent's model.",
+# Claude Code's own names for why a request to the API failed: `error` in a message it writes in the model's place. One
+# that isn't here is a fault too.
+FAULTS = {
+    "authentication_failed": "Claude Code couldn't sign in with the API key.",
+    "oauth_org_not_allowed": "Claude Code couldn't sign in with the API key.",
+    "account_on_hold": "The API key's account is on hold.",
+    "verification_required": "The API key's account has to be verified.",
+    "billing_error": "The API key's credit or usage limit ran out, or its organization is disabled.",
+    "rate_limit": "The API's rate limit was reached.",
+    "overloaded": "The API was overloaded.",
+    "server_error": "The API failed.",
+    "model_not_found": "The API doesn't have the agent's model, or not for this key.",
 }
+BY_STATUS = {
+    400: "invalid_request",
+    401: "authentication_failed",
+    402: "billing_error",
+    403: "authentication_failed",
+    404: "model_not_found",
+    413: "invalid_request",
+    429: "rate_limit",
+    529: "overloaded",
+}
+# These come of what the agent sent, such as a conversation that got too long, and are graded, but the API also turns
+# down an account that way.
+AGENTS_OWN = ("invalid_request", "max_output_tokens")
+OF_THE_ACCOUNT = re.compile(r"credit balance|API usage limits|organization has been disabled", re.IGNORECASE)
+# What the API says to the agent's own request, whatever name Claude Code gives it.
+OF_THE_REQUEST = re.compile(
+    r"prompt is too long|output token maximum|Usage Policy|/legal/aup|safety measures|safeguards|content filtering",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Ending:
+    """How Claude Code's try at a task ended, by what it printed."""
+
+    replied: bool
+    """Whether the model ever answered it."""
+    fault: str | None
+    """Claude Code's name for what ended it, if that was the API, the account or the network."""
+    said: str
+    """Claude Code's own words for what went wrong, or the last ones it printed that aren't JSON."""
+
+
+def _ending(trial: Trial) -> Ending:
+    result: dict[str, Any] = {}
+    last: dict[str, Any] = {}
+    plain = ""
+    replied = (_count(_dict((trial.result or {}).get("agent_result")).get("n_output_tokens")) or 0) > 0
+    for line in _printed(trial):
+        if isinstance(line, str):
+            plain = plain or line
+        elif line.get("type") == "result":
+            result = result or line
+        elif line.get("type") == "assistant":
+            # A message with an error, or of no model, is Claude Code's own.
+            replied = replied or not (line.get("error") or _dict(line.get("message")).get("model") == "<synthetic>")
+            # A subagent's can fail without ending the try.
+            if not last and line.get("parent_tool_use_id") is None:
+                last = line
+        if last and replied:
+            break
+    failed = last.get("error") or result.get("is_error") is True
+    error = last.get("error") if isinstance(last.get("error"), str) else None
+    if failed and not error:
+        status = result.get("api_error_status")
+        if isinstance(status, int):
+            error = BY_STATUS.get(status, "server_error" if status >= 500 else "unknown")
+        elif result.get("terminal_reason") == "api_error":
+            error = "unknown"
+    said = (_words(last, result) if failed else "") or ("" if replied else plain)
+    if error in (*AGENTS_OWN, "unknown") and OF_THE_REQUEST.search(said):
+        return Ending(True, None, said)
+    if error in AGENTS_OWN:
+        error = "billing_error" if OF_THE_ACCOUNT.search(said) else None
+    return Ending(replied, error, said)
+
+
+def _words(last: dict[str, Any], result: dict[str, Any]) -> str:
+    content = _dict(last.get("message")).get("content") if last.get("error") else None
+    texts = [_dict(block).get("text") for block in content] if isinstance(content, list) else []
+    errors = result.get("errors")
+    texts += [result.get("result"), *(errors if isinstance(errors, list) else [])]
+    return next((text.strip() for text in texts if isinstance(text, str) and text.strip()), "")
+
+
+def _printed(trial: Trial) -> Generator[dict[str, Any] | str]:
+    """The lines that Claude Code printed on a task, the last one first: those of JSON, and others as text. Of a long
+    output only the end, and then the start, where the model's first answer is."""
+    try:
+        with _opened(trial, "agent", "claude-code.txt") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - MOST_END_BYTES))
+            lines = f.read(MOST_END_BYTES).splitlines()
+            if size > MOST_END_BYTES:
+                f.seek(0)
+                lines = f.read(MOST_END_BYTES).splitlines()[:-1] + lines[1:]
+    except OSError:
+        return
+    for line in reversed(lines):
+        try:
+            said = json.loads(line)
+        except (ValueError, RecursionError):
+            said = line.decode("utf-8", errors="replace").strip()
+        if said and isinstance(said, dict | str):
+            yield said
 
 
 def _failure(info: dict[str, Any]) -> str:
     kind = _shown(str(info.get("exception_type") or "Error"))
-    if kind in SAID:
-        return f"{kind}: {SAID[kind]}"
     message = str(info.get("exception_message") or "").strip()
     line = (message.splitlines() or [""])[0]
     return f"{kind}: {_shown(line) if line else NO_MESSAGE}"

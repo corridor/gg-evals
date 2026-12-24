@@ -77,6 +77,7 @@ const tau2: RunResult = {
   agentOn: null,
   runOn: null,
   paidBy: { agent: null, grader: null, customer: null },
+  warnings: [],
   log: '/repo/.gg-eval/logs/x.eval',
 };
 
@@ -250,8 +251,28 @@ describe('RunCard', () => {
     run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
     const shown = text(card(run, null));
     expect(shown).toContain('3 of 8 done when it stopped');
-    expect(shown).not.toMatch(/likely|Cancel/);
+    expect(shown).not.toMatch(/likely|Cancel|Copy/);
     expect(shown).toContain('Run again');
+  });
+
+  it('shows what is left of a stopped run in containers, and its folder', () => {
+    const run = going(task(2, 1));
+    const error = 'Stopped before the end. Its containers may still be there.';
+    run.outcome = { ok: false, reason: 'cancelled', error, log: '/repo/.gg-eval/harbor/a-job' };
+    const shown = text(card(run, null));
+    expect(shown).toContain(`${error} /repo/.gg-eval/harbor/a-job Copy Show in`);
+  });
+
+  it('says how many images are here while they are downloaded', () => {
+    const html = card(going({ event: 'images', done: 3, images: 14 }), null);
+    expect(text(html)).toContain('before anything is billed: 3 of 14 are here');
+    expect(text(card(going(), null))).toContain('Loading the eval');
+  });
+
+  it("shows a finished run's warnings before its score's details", () => {
+    const shown = text(card(null, { ...tau2, warnings: ['Remove the container c1.'] }));
+    expect(shown.indexOf('Remove the container c1.')).toBeGreaterThan(-1);
+    expect(shown.indexOf('Remove the container c1.')).toBeLessThan(shown.indexOf('Details'));
   });
 });
 
@@ -854,6 +875,8 @@ describe("the Run card's Start and the menu bar's", () => {
               fits: 34,
               cantRun: [{ task: 'big', place: 35, why: 'needs 16 CPUs, and Docker has 10' }],
               downloadGb: Array.from({ length: 63 }, (_, i) => i + 0.5),
+              diskGb: Array.from({ length: 63 }, (_, i) => i + 40.5),
+              freeGb: 50,
               hours: 8,
               emulated: { what: 'It is slower here.', why: 'The images are emulated.' },
               ...found,
@@ -874,6 +897,15 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(shown).not.toContain('Check again');
     expect(notes(34, {})).toContain('Up to about 34 GB');
     expect(notes(5, null)).toContain('Checking what this computer can run');
+  });
+
+  it('warns of a disk that may be too small for a run of the chosen size, and lets it start', () => {
+    const shown = notes(20, {});
+    expect(shown).toContain(
+      'The images and the running tasks can take about 60 GB, and the disk that this repository is on has 50 GB free. Docker may keep them on another disk.',
+    );
+    expect(shown).not.toContain('Check again');
+    expect(notes(5, {})).not.toContain('GB free');
   });
 
   it("says before Start that this computer can't run a task of the chosen size, and what it can", () => {

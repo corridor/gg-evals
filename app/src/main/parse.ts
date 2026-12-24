@@ -237,6 +237,8 @@ export function parseCheck(doc: unknown): ContainerCheck {
       };
     })(o.cant_run, 'cant_run'),
     downloadGb: list(gigabytes)(o.download_gb, 'download_gb'),
+    diskGb: list(gigabytes)(o.disk_gb, 'disk_gb'),
+    freeGb: gigabytes(o.free_gb, 'free_gb'),
     hours: count(o.hours, 'hours'),
     emulated: optional(notice)(o.emulated, 'emulated'),
   };
@@ -406,6 +408,7 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
     runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
     paidBy: paidBy(o.paid_by, f('paid_by')),
+    warnings: textsOrNone(o.warnings, f('warnings')),
   };
 }
 

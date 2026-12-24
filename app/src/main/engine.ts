@@ -21,6 +21,8 @@ export interface StdoutReader {
   answer(): string;
   /** Whether a line was dropped for its length. */
   tooLong: boolean;
+  /** What the engine said of a run it was asked to stop, and where what finished is, or null if it didn't say. */
+  stopped: { message: string; log: string | null } | null;
 }
 
 export interface CallOptions<T> {
@@ -54,12 +56,16 @@ const GRACE_MS = 5000;
 
 /**
  * For a run in containers, which are removed before the engine ends. The engine gives Harbor three minutes for that,
- * then removes what is left itself, which can take about as long again: STOP_WAIT_S in containers.py.
+ * then removes what is left itself, for up to two: STOP_WAIT_S and CLEAN_UP_S in containers.py.
  */
 export const CONTAINER_GRACE_MS = 7 * 60_000;
 
 const MAX_STDOUT = 64 * 1024 * 1024;
 const MAX_STDERR = 256 * 1024;
+
+const CONTAINERS_LEFT =
+  'Stopped, but the engine took too long to remove the containers, which may still be there. ' +
+  '`docker container ls --all` lists them.';
 
 export const UV_MISSING =
   `gg-eval runs its engine with uv, which wasn't found on this computer. ` +
@@ -149,6 +155,7 @@ export function callEngine<T>(
 
   let cancelled = false;
   let timedOut = false;
+  let killed = false;
   let killTimer: NodeJS.Timeout | undefined;
   let drainTimer: NodeJS.Timeout | undefined;
   let timeoutTimer: NodeJS.Timeout | undefined;
@@ -161,7 +168,11 @@ export function callEngine<T>(
       const advice = options.ifTooLong ? ` ${options.ifTooLong}` : '';
       finish({ ok: false, reason: 'engine', error: error + advice });
     } else {
-      finish({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+      reader?.end();
+      const said = reader?.stopped;
+      const error = said?.message ?? (killed && options.stopOnStdin ? CONTAINERS_LEFT : 'Stopped.');
+      const log = said?.log ? { log: said.log } : {};
+      finish({ ok: false, reason: 'cancelled', error, ...log });
     }
   };
   const answer = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -187,7 +198,8 @@ export function callEngine<T>(
     if (cancelled) {
       // It may also ignore SIGTERM: the rest of the group goes with the engine.
       signalGroup(child, 'SIGKILL');
-      stopped();
+      // What it said last may still be on its way.
+      drainTimer = setTimeout(stopped, options.drainMs ?? 2000);
       return;
     }
     drainTimer = setTimeout(() => {
@@ -211,9 +223,11 @@ export function callEngine<T>(
       stopped();
       return;
     }
-    if (options.stopOnStdin) child.stdin?.end('stop\n');
+    // Left open: its end would tell the engine that nobody reads what it says any longer.
+    if (options.stopOnStdin) child.stdin?.write('stop\n');
     else signalGroup(child, 'SIGTERM');
     killTimer = setTimeout(() => {
+      killed = true;
       signalGroup(child, 'SIGKILL');
     }, options.graceMs ?? GRACE_MS);
   };

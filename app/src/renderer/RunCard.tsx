@@ -81,7 +81,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           live={live}
         />
         {live && run.progress.tasks === null ? (
-          <p className="tally muted">Loading the eval&apos;s tasks, which can take a minute</p>
+          <p className="tally muted">
+            {run.progress.images
+              ? `Downloading the tasks' images, before anything is billed: ${formatCount(run.progress.images.done)} of ${formatCount(run.progress.images.of)} are here`
+              : "Loading the eval's tasks, which can take a minute"}
+          </p>
         ) : (
           <Tally
             counts={counts}

@@ -48,6 +48,7 @@ export function BeforeRunNotes({
   const found = check?.ok ? check.value : null;
   const [first, ...others] = found?.cantRun.filter((t) => t.place <= count) ?? [];
   const download = found?.downloadGb[count - 1];
+  const disk = found?.diskGb[count - 1] ?? 0;
   const reasons = [found?.emulated, entry.beforeRun].filter((n): n is Notice => n != null);
   // The engine says these again if the person starts the run all the same, before anything is downloaded or billed.
   const wrong = first !== undefined || (found?.problems.length ?? 0) > 0 || check?.ok === false;
@@ -81,6 +82,11 @@ export function BeforeRunNotes({
             {download !== undefined
               ? `Up to about ${gigabytes(download)} to download the first time, and up to ${String(found.hours)} hours for each task.`
               : `Each task can take up to ${String(found.hours)} hours.`}
+          </li>
+        )}
+        {found && disk > found.freeGb && (
+          <li>
+            {`The images and the running tasks can take about ${gigabytes(disk)}, and the disk that this repository is on has ${gigabytes(found.freeGb)} free. Docker may keep them on another disk.`}
           </li>
         )}
         {reasons.map((n) => (

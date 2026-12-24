@@ -243,6 +243,8 @@ export interface RunResult {
   runOn: RunOn | null;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
+  /** What the person should know or do, such as remove a container that is still there, in the engine's words. */
+  warnings: string[];
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -333,6 +335,10 @@ export interface ContainerCheck {
   cantRun: { task: string; place: number; why: string }[];
   /** Gigabytes to download, at most, for a run of 1 task, of 2, and so on. */
   downloadGb: number[];
+  /** The same, with what the tasks that run at once can write. */
+  diskGb: number[];
+  /** What the disk that the repository is on has free, which may not be the one Docker uses. */
+  freeGb: number;
   /** How long one task can take. */
   hours: number;
   /** That the tasks run slower here, or null when they don't. */
@@ -343,12 +349,20 @@ export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 
 
 export type Outcome<T> =
   | { ok: true; value: T; warning?: string }
-  | { ok: false; reason: FailureReason; error: string };
+  | {
+      ok: false;
+      reason: FailureReason;
+      error: string;
+      /** Where a run that was stopped has what finished. */
+      log?: string;
+    };
 
 export type TaskCount = number | 'all';
 
 /** How a run is going, from `run --progress`, after the main process has checked it. */
 export type RunProgress =
+  /** Before the start of a run in containers: how many of their images are here. */
+  | { event: 'images'; done: number; images: number }
   | { event: 'start'; tasks: number }
   | {
       event: 'task';

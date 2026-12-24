@@ -5,13 +5,19 @@ no_compose: whether `docker compose version` fails
 platform: what `docker version` says the engine runs, such as linux/arm64
 memory: the bytes of memory that `docker info` says it has
 cpus: how many CPUs it says it has
-projects: {kind: [[compose project, id]]} for what `docker container|network|volume ls` lists
-record: where to add each command, one to a line, and, at record.names, the names in the last one's environment
+projects: {kind: [[compose project, id]]} for what `docker container|network|volume ls` lists until it is removed
+later: the same, listed from the second time on that the kind is; stuck: ids that can't be removed
+unanswered: whether `ls` fails, as with an engine that hangs
+images: {image: platform} of those that are here already
+no_image: what `docker pull` says of an image it can't download; pull_wait: whether a pull goes on until it is ended
+record: where to add each command, one to a line, and, at record.names, the names in the last one's environment. A
+    container that something else made is in record.made, and a pull writes its process id to record.pulling
 """
 
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 plan = json.loads(Path(os.environ["GG_TEST_DOCKER"]).read_text(encoding="utf-8"))
@@ -29,5 +35,29 @@ if args[:2] == ["compose", "version"]:
 if args[0] == "version":
     print(plan.get("platform", "linux/amd64"))
 elif args[1] == "ls":
-    for project, found in plan.get("projects", {}).get(args[0], []):
-        print(project, found)
+    if plan.get("unanswered"):
+        sys.exit(1)
+    before = [json.loads(line) for line in Path(plan["record"]).read_text(encoding="utf-8").splitlines()][:-1]
+    removed = {found for asked in before if asked[1] == "rm" for found in asked} - set(plan.get("stuck", []))
+    listed = plan.get("projects", {}).get(args[0], [])
+    if any(asked[:2] == args[:2] for asked in before):
+        listed = listed + plan.get("later", {}).get(args[0], [])
+    made = Path(plan["record"] + ".made")
+    if args[0] == "container" and made.exists():
+        listed = listed + [made.read_text(encoding="utf-8").split()]
+    for project, found in listed:
+        if found not in removed:
+            print(project, found)
+elif args[1] == "rm":
+    sys.exit(1 if set(args) & set(plan.get("stuck", [])) else 0)
+elif args[:2] == ["image", "inspect"]:
+    if args[-1] not in plan.get("images", {}):
+        sys.exit(1)
+    print(plan["images"][args[-1]])
+elif args[0] == "pull":
+    Path(plan["record"] + ".pulling").write_text(str(os.getpid()), encoding="utf-8")
+    while plan.get("pull_wait"):
+        time.sleep(0.1)
+    if plan.get("no_image"):
+        print(plan["no_image"], file=sys.stderr)
+        sys.exit(1)

@@ -454,6 +454,18 @@ describe('callEngine', () => {
     expect(fs.readFileSync(cleaned, 'utf8')).toBe('asked');
   }, 20_000);
 
+  it('gives what the engine says last of a run that was stopped, and where its folder is', async () => {
+    const said = 'Stopped before the end. Its containers may still be there.';
+    const { c, heard } = container(
+      { FAKE_ENGINE_STOPPED: said, FAKE_ENGINE_TEARDOWN_MS: '300', FAKE_ENGINE_STOPPED_LATE: '1' },
+      60_000,
+    );
+    await until(() => heard.length > 0);
+    c.cancel();
+    const log = path.join('/repo', '.gg-eval', 'harbor', 'stopped');
+    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: said, log });
+  }, 20_000);
+
   it('kills a run in containers that takes longer than it is given', async () => {
     const cleaned = path.join(dir, 'cleaned');
     const { c, heard } = container(
@@ -462,7 +474,10 @@ describe('callEngine', () => {
     );
     await until(() => heard.length > 0);
     c.cancel();
-    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+    expect(await c.done).toMatchObject({
+      reason: 'cancelled',
+      error: expect.stringContaining('containers, which may still be there') as string,
+    });
     expect(fs.existsSync(cleaned)).toBe(false);
   }, 20_000);
 
@@ -477,8 +492,8 @@ describe('callEngine', () => {
     const source = fs.readFileSync(file, 'utf8');
     const seconds = (name: string) =>
       Number(new RegExp(`^${name} = (\\d+)$`, 'm').exec(source)?.[1]);
-    // Waiting for Harbor, killing it, and up to six calls to Docker to remove what it left.
-    const most = seconds('STOP_WAIT_S') + 10 + 6 * seconds('CHECK_TIMEOUT_S');
+    // Waiting for Harbor, and then for Docker to remove what it left.
+    const most = seconds('STOP_WAIT_S') + seconds('CLEAN_UP_S');
     expect(CONTAINER_GRACE_MS).toBeGreaterThan(most * 1000);
   });
 

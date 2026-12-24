@@ -345,16 +345,21 @@ describe('parseCatalog', () => {
       fits: 34,
       cant_run: [{ task: 't', place: 35, why: 'needs 16 CPUs' }],
       download_gb: [0.2, 0.9],
+      disk_gb: [10.2, 20.9],
+      free_gb: 12.5,
       hours: 8,
       emulated: null,
     };
     expect(parseCheck(check)).toMatchObject({ fits: 34, downloadGb: [0.2, 0.9], emulated: null });
+    expect(parseCheck(check)).toMatchObject({ diskGb: [10.2, 20.9], freeGb: 12.5 });
     expect(parseCheck({ ...check, fits: null }).fits).toBeNull();
     for (const wrong of [
       { fits: 1.5 },
       { hours: null },
       { download_gb: [-1] },
       { download_gb: ['1'] },
+      { disk_gb: null },
+      { free_gb: '12' },
       { cant_run: [{ task: 't', why: 'x' }] },
       { problems: [1] },
       { emulated: 'slower' },
@@ -588,5 +593,7 @@ describe("what a run's log recorded", () => {
     expect(() => parseRun({ ...run, run_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, agent_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, paid_by: { agent: 'x' } })).toThrow(ShapeError);
+    expect(parseRun({ ...run, warnings: ['Mind it.'] }).warnings).toEqual(['Mind it.']);
+    expect(parseRun(run).warnings).toEqual([]);
   });
 });

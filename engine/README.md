@@ -8,4 +8,12 @@ The Python engine behind gg-eval, and its command line. See the [project README]
 
 `tasks` is `null` when the tasks aren't known, for a result kept before gg-eval kept them (format 1). An empty list is a run with no tasks.
 
+## A run in containers in its JSON
+
+A result can have `warnings`, a list of what the user should know or do, such as remove a container that is still there. It is left out when there are none.
+
+`run --json --progress` first prints `{"event": "images", "done": 3, "images": 14}` as the tasks' images are downloaded. A run that is stopped ends with `{"event": "stopped", "message": "...", "log": "..."}` in the place of a result, where `log` is the run's folder, or `null` when no task had started.
+
+## The ids of tasks
+
 Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question and of DeepSearchQA's question, τ²-bench's task ids and Terminal-Bench's task names. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.
