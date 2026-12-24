@@ -156,7 +156,16 @@ export class Connections {
     return entry.kept;
   }
 
-  saveServer(input: unknown): Kept {
+  /**
+   * The address that the person has to agree to before this is saved: set when it isn't on this computer and is new
+   * to the server, and null when there is nothing to ask. Throws as saveServer would for what can't be saved at all.
+   */
+  addressToConfirm(input: unknown): string | null {
+    const { address, before } = this.checkServer(input);
+    return isHere(address) || before?.address === address ? null : address;
+  }
+
+  private checkServer(input: unknown) {
     if (typeof input !== 'object' || input === null || Array.isArray(input))
       throw new InvalidArgument('That is not a server.');
     const o = input as Partial<Record<keyof ServerInput, unknown>>;
@@ -174,11 +183,16 @@ export class Connections {
       );
     if (!before && this.servers.length >= MAX_SERVERS)
       throw new InvalidArgument('That is as many servers as gg-eval keeps. Remove one first.');
+    // A key is for the address that it was given for. Another path can be someone else's, as at a shared gateway.
+    if (typed === null && before?.hasKey && before.address !== address)
+      throw new InvalidArgument('The address changed, so paste the key again.');
+    return { name, address, model, typed, before, id };
+  }
+
+  saveServer(input: unknown): Kept {
+    const { name, address, model, typed, before, id } = this.checkServer(input);
     let key = typed;
     if (key === null && before?.hasKey) {
-      // A key is for the address that it was given for. Another path can be someone else's, as at a shared gateway.
-      if (before.address !== address)
-        throw new InvalidArgument('The address changed, so paste the key again.');
       key = this.keyOf(before);
       if (key === null) throw new InvalidArgument(UNREADABLE);
     }

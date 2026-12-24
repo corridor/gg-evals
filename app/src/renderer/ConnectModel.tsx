@@ -288,7 +288,8 @@ function useSaving(save: () => Promise<Outcome<Kept>>, then: (kept: Kept) => Pro
     void save().then((outcome) => {
       setSaving(false);
       if (outcome.ok) void then(outcome.value);
-      else setProblem(outcome.error);
+      // Saying no to a question isn't a problem with the form.
+      else if (outcome.reason !== 'cancelled') setProblem(outcome.error);
     });
   };
   // These fields can be inside the Run card's form, which Enter would start.
