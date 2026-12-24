@@ -270,10 +270,10 @@ describe('a server that is not on this computer', () => {
     expect(await invoke(CHANNELS.saveServer, REMOTE)).toEqual({ ok: true, value: 'saved' });
     expect(asked.windows).toEqual([{ window: true }]);
     const [question] = asked.options;
-    expect(question?.message).toBe('Send your questions to models.example.com?');
+    expect(question?.message).toBe('Send data to models.example.com?');
     expect(question?.detail).toBe(
-      'gg-eval will send your questions to models.example.com, and files from your agent when it suggests evals. ' +
-        'Only use a server you trust with them.',
+      "When you choose this server for a run, it gets the eval's questions and your agent's answers. " +
+        "When it suggests evals, it gets up to 8 of your agent's files. Only add a server you trust with them.",
     );
     expect(question).toMatchObject({
       buttons: ['Use This Server', 'Cancel'],
@@ -319,9 +319,9 @@ describe('a server that is not on this computer', () => {
     asked.answer = YES;
     expect(await invoke(CHANNELS.saveServer, moved)).toMatchObject({ ok: true });
     expect(asked.options.map((o) => o.message)).toEqual([
-      'Send your questions to models.example.com?',
-      'Send your questions to other.example.com?',
-      'Send your questions to other.example.com?',
+      'Send data to models.example.com?',
+      'Send data to other.example.com?',
+      'Send data to other.example.com?',
     ]);
     const local = { ...SERVER, name: 'Box' };
     await invoke(CHANNELS.saveServer, local);
@@ -361,7 +361,7 @@ describe('a server that is not on this computer', () => {
     for (const [address, host] of hosts) {
       asked.options.length = 0;
       await invoke(CHANNELS.saveServer, { ...REMOTE, address });
-      expect(asked.options[0]?.message).toBe(`Send your questions to ${host}?`);
+      expect(asked.options[0]?.message).toBe(`Send data to ${host}?`);
     }
     // User info is turned away before anything is asked, whatever is put between it and the host.
     asked.options.length = 0;
@@ -375,7 +375,7 @@ describe('a server that is not on this computer', () => {
       ...REMOTE,
       address: `https://${'a'.repeat(40)}.${'b'.repeat(60)}.example.com/v1`,
     });
-    expect(asked.options[0]?.message).toMatch(/^Send your questions to a{30}…b+\.example\.com\?$/);
+    expect(asked.options[0]?.message).toMatch(/^Send data to a{30}…b+\.example\.com\?$/);
     // What the person is shown is what is saved.
     asked.answer = YES;
     await invoke(CHANNELS.saveServer, {

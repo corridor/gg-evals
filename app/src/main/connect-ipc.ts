@@ -42,17 +42,18 @@ export function shownHost(address: string): string {
 }
 
 /**
- * Asks the person, in the window, whether to send what they ask a model, and files, to a server that isn't on this
- * computer. Cancel is what Enter and Escape choose.
+ * Asks the person, in the window, whether to send data to a server that isn't on this computer: a run's questions and
+ * the agent's answers (the server may be the grader), and files when it suggests evals. Cancel is what Enter and Escape
+ * choose.
  */
 async function sendThere(address: string): Promise<boolean> {
   const host = shownHost(address);
   const options: MessageBoxOptions = {
     type: 'warning',
-    message: `Send your questions to ${host}?`,
+    message: `Send data to ${host}?`,
     detail:
-      `gg-eval will send your questions to ${host}, and files from your agent when it suggests evals. ` +
-      'Only use a server you trust with them.',
+      "When you choose this server for a run, it gets the eval's questions and your agent's answers. " +
+      "When it suggests evals, it gets up to 8 of your agent's files. Only add a server you trust with them.",
     buttons: ['Use This Server', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
