@@ -3,6 +3,7 @@ what the user's agent gets, and that no key is written or shown anywhere."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import inspect_ai
 import psutil
 import pytest
 from inspect_ai import Task
@@ -608,6 +610,16 @@ def test_no_answer_of_any_kind_of_agent_is_kept_with_a_models_key_in_it(repo, cl
     assert "0123456789" not in kept
     for name in ("OPENAI_API_KEY", "XAI_API_KEY", "MY_BOX_API_KEY"):
         assert f"[{name}]" in kept
+
+
+def test_every_key_that_inspect_reads_for_a_model_is_known_as_one():
+    providers = Path(inspect_ai.__file__).parent / "model" / "_providers"
+    said = "\n".join(path.read_text(encoding="utf-8") for path in providers.rglob("*.py"))
+    names = set(re.findall(r"""["']([A-Z][A-Z0-9_]*_(?:API_KEY|TOKEN)(?:_BEDROCK)?)["']""", said))
+    # What Inspect puts in place of a key, and not a variable.
+    names.discard("OAUTH_PLACEHOLDER_API_KEY")
+    assert {"HF_TOKEN", "CLOUDFLARE_API_TOKEN", "OPENAI_API_KEY"} <= names
+    assert {name for name in names if not own_keys.is_models_key(name)} == set()
 
 
 @pytest.mark.parametrize("kind", ["claude", "a function", "a function with tools"])
