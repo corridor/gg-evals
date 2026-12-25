@@ -146,6 +146,7 @@ export function parseStatus(doc: unknown): Status {
       codex: cliStatus(clis.codex, 'clis.codex'),
     },
     agentKeyProblem: optionalText(o.agent_key_problem, 'agent_key_problem'),
+    agentKeyFrom: o.agent_key_source === 'app' ? 'app' : cameFrom(o.agent_key_source),
     keys: list(keyProvider, true)(o.keys, 'keys'),
     local: list(localServer, true)(o.local, 'local'),
   };

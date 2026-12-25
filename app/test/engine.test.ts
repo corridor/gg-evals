@@ -67,6 +67,7 @@ describe('callEngine', () => {
           codex: { found: true, version: 'codex-cli 0.179.0', signedIn: true, billing: 'plan' },
         },
         agentKeyProblem: expect.stringContaining("ANTHROPIC_API_KEY isn't set"),
+        agentKeyFrom: null,
         keys: ['openai', 'anthropic', 'google'].map((provider) =>
           expect.objectContaining({ provider, set: false }),
         ),
@@ -471,6 +472,20 @@ describe('interpret', () => {
       ok: false,
       reason: 'engine',
       error: 'The engine was stopped (SIGKILL).',
+    });
+  });
+
+  it('says that the engine was killed, and not what it said before that', () => {
+    const said = 'Downloading the tasks...\n';
+    for (const signal of ['SIGKILL', 'SIGTERM'] as const)
+      expect(interpret(null, signal, '', said, parse)).toEqual({
+        ok: false,
+        reason: 'engine',
+        error: `The engine was stopped (${signal}).`,
+      });
+    // A crash can say why.
+    expect(interpret(null, 'SIGABRT', '', 'Out of memory', parse)).toMatchObject({
+      error: 'Out of memory',
     });
   });
 

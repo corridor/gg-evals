@@ -8,9 +8,10 @@ import json
 import os
 import re
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from gg_eval import dotenv_keys
@@ -23,6 +24,13 @@ SET = "set"
 """What stands for a key where only whether there is one is told, as for `status`."""
 HELD = "held"
 """In place of a key and an address, for a service whose key the app can't read: nothing else is used for it then."""
+SHORTEST_SECRET = 8
+"""A shorter one is no key, and could be in any text."""
+SHORTEST_IN_AN_ANSWER = 16
+"""Longer there, as a server that needs no key is often given a word for one, such as lm-studio, and an answer with that
+word taken out would be graded as another."""
+SIGN_INS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK")
+"""What a model's service is paid with besides a variable that ends with _API_KEY."""
 SEND_TIMEOUT_S = 10
 MOST_SENT_BYTES = 1_000_000
 OWN_API = {
@@ -68,10 +76,15 @@ class OwnKeyError(Exception):
 
 given: set[str] = set()
 """The services that a key or an address was given for, to gg-eval alone, by how their variables start."""
+added: set[str] = set()
+"""Those of them that the app sent, which an agent can be set to run on."""
 held: set[str] = set()
 """Those whose key the app has but can't read."""
 _before: dict[str, str | None] = {}
 """What was set where those are now, and beside them, or None for nothing."""
+_reserved: dict[str, str] = {}
+"""The keys in GG_EVAL_ONLY_ variables, by those names, to take out of texts and for nothing else. One that isn't used,
+as the app has another for its service, is nowhere else."""
 
 
 def take(sent: dict[str, dict[str, str]] | None = None) -> None:
@@ -80,9 +93,12 @@ def take(sent: dict[str, dict[str, str]] | None = None) -> None:
     for name, value in _before.items():
         _put(name, value)
     given.clear()
+    added.clear()
     held.clear()
     _before.clear()
+    _reserved.clear()
     said = {name.removeprefix(ONLY): os.environ.pop(name).strip() for name in [*os.environ] if name.startswith(ONLY)}
+    _reserved.update({ONLY + name: value for name, value in said.items() if name.endswith(KEY)})
     said = {name: value for name, value in said.items() if value}
     services: dict[str, dict[str, str]] = {}
     for name, value in said.items():
@@ -110,6 +126,7 @@ def take(sent: dict[str, dict[str, str]] | None = None) -> None:
         for ending, value in values.items():
             _set(service + ending, value)
     given.update(services)
+    added.update(service for service in sent or {} if service in services)
     for service, values in services.items():
         # With no address, the provider's own.
         if any(os.environ.get(service + ending) != values.get(ending) for ending in (KEY, URL)):
@@ -249,9 +266,81 @@ def for_agents() -> dict[str, str]:
     return env | {name: value for name, value in _before.items() if value is not None}
 
 
+@dataclass(frozen=True)
+class AgentKey:
+    """A key that the user's agent runs on."""
+
+    value: str = field(repr=False)
+    source: Literal["app", "environment", "dotenv"]
+    address: str
+    """What is set beside it as its service's address, if anything is."""
+
+
+def agent_key(service: str) -> AgentKey | None:
+    """The key for an agent that the user set to run on one, or None if there is none: the one added in the app, or else
+    the user's own. Never one from a GG_EVAL_ONLY_ variable, which says that it isn't for the agent."""
+    if service in held:
+        return None
+    env = os.environ if service in added else for_agents()
+    value = env.get(service + KEY, "").strip()
+    if not value:
+        return None
+    source = "app" if service in added else "dotenv" if service + KEY in dotenv_keys.taken else "environment"
+    return AgentKey(value, source, env.get(service + URL, ""))
+
+
 def set_aside() -> dict[str, str]:
     """What the agent has and gg-eval doesn't use."""
     return {name: value for name, value in _before.items() if value is not None}
+
+
+def is_models_key(name: str) -> bool:
+    """Whether a variable holds the key of a service that gg-eval knows to have models: Inspect's providers, a server
+    that has its address set beside the key, and what was given to gg-eval alone."""
+    service = name.removesuffix(KEY)
+    if service == name:
+        return name in SIGN_INS
+    known = service in PROVIDERS or service in given or service in held or ONLY + name in _reserved
+    return known or bool(os.environ.get(service + URL) or _before.get(service + URL))
+
+
+def secrets(
+    is_one: Callable[[str], object], *more: Mapping[str, str], shortest: int = SHORTEST_SECRET
+) -> list[tuple[str, str]]:
+    """The variables whose names `is_one` says are secrets, each with its value: as it is, as JSON has it, and as JSON
+    has a text with JSON in it. The longest first, in case one holds another.
+
+    A variable can have several values, as an agent can get another than gg-eval uses. All are there: what gg-eval uses,
+    what it set aside for it, what it was given and doesn't use, and what is in `more`, such as the environment that the
+    agent was started with. A GG_EVAL_ONLY_ variable is a secret when the one that it stands in for is."""
+    found = set()
+    for env in (os.environ, set_aside(), _reserved, *more):
+        for name in env:
+            if not is_one(name.removeprefix(ONLY)):
+                continue
+            # A key can have a line end after it, which isn't there where it is repeated.
+            value = env[name].strip()
+            if len(value) >= shortest:
+                once = json.dumps(value)[1:-1]
+                found |= {(name, value), (name, once), (name, json.dumps(once)[1:-1])}
+    # One that is used too goes by the name that the user gave it.
+    return sorted(found, key=lambda pair: (-len(pair[1]), not pair[0].startswith(ONLY), pair))
+
+
+def without_secrets(
+    text: str, is_one: Callable[[str], object], *more: Mapping[str, str], shortest: int = SHORTEST_SECRET
+) -> str:
+    """A text with the name of each in the place of its value."""
+    for name, value in secrets(is_one, *more, shortest=shortest):
+        text = text.replace(value, f"[{name}]")
+    return text
+
+
+def without_models_keys(text: str, env: Mapping[str, str] | None) -> str:
+    """What an agent answered or did, as it is kept and graded, without the keys of models' services. `env` is what the
+    agent was started with besides the user's own environment. No other secret goes: the names that `redact` goes by are
+    also those of ordinary things, such as PWD, whose values an answer can have in it."""
+    return without_secrets(text, is_models_key, env or {}, shortest=SHORTEST_IN_AN_ANSWER)
 
 
 def source(variable: str) -> str:

@@ -200,6 +200,7 @@ describe('parseStatus', () => {
         codex: { found: false, version: null, signedIn: null, billing: null },
       },
       agentKeyProblem: null,
+      agentKeyFrom: null,
       keys: [],
       local: [],
     });
@@ -230,6 +231,11 @@ describe('parseStatus', () => {
     });
     expect(status.clis.claude.billing).toBe('api_key');
     expect(status.agentKeyProblem).toBe("ANTHROPIC_API_KEY isn't set.");
+    const from = (agent_key_source: unknown) =>
+      parseStatus({ version: '1', clis: { claude, codex }, agent_key_source }).agentKeyFrom;
+    expect(['app', 'environment', 'dotenv', null].map(from)).toEqual([
+      ...['app', 'shell', 'dotenv', null],
+    ]);
     expect(status.keys).toEqual([
       {
         provider: 'openai',

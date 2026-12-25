@@ -170,6 +170,17 @@ describe('agentRow', () => {
       problem: "ANTHROPIC_API_KEY isn't set.",
       note: null,
     });
+    // Which of them, as the engine says.
+    const from = (agentKeyFrom: Status['agentKeyFrom']) => {
+      const s = status({ agentKeyProblem: null, agentKeyFrom });
+      return [on(s).pays, agentChoices(s)[1]?.about];
+    };
+    expect(from('app')).toEqual([
+      'your Anthropic API key, added in this app',
+      'added in this app, billed for each token',
+    ]);
+    expect(from('shell')[0]).toBe('your Anthropic API key, from your shell');
+    expect(from('dotenv')[0]).toBe('your Anthropic API key, from a .env file');
     // Which needs no sign-in, but does need Claude Code.
     const signedOut = { claude: { ...IN, signedIn: false }, codex: ABSENT };
     expect(on(status({ agentKeyProblem: null, clis: signedOut })).problem).toBeNull();

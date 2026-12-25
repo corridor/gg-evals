@@ -470,11 +470,12 @@ def run(
     run_on: RunOn | None = None,
     agent_checked: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
-    `run --json --progress` prints them.
+    `run --json --progress` prints them. `say` is given what a person should know before the run starts.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
@@ -525,6 +526,8 @@ def run(
         else:
             ask = agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
+    if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
+        say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)

@@ -1131,6 +1131,11 @@ async function answer() {
         clis: clis(),
         agent_key_problem:
           env.FAKE_ANTHROPIC_KEY === '1' || given('ANTHROPIC_API_KEY') ? null : NO_ANTHROPIC_KEY,
+        agent_key_source: given('ANTHROPIC_API_KEY')
+          ? 'app'
+          : env.FAKE_ANTHROPIC_KEY === '1'
+            ? 'environment'
+            : null,
         keys: keys(),
         local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
       });

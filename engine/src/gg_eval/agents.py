@@ -36,7 +36,6 @@ SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
 USER_OF_ADDRESS = re.compile(r"://[^\s/:@]*:")
 # The most of an agent's error text that is redacted, from its end. The rest is never shown.
 MOST_REDACTED_CHARS = 200_000
-SHORTEST_SECRET = 8
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
 # The parts of a Claude Code setup that shape its answers. Settings are left out because they can hold hooks, which
@@ -222,16 +221,7 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     variable whose name says it is one, or the password in an address. This catches the usual cases, not every way a
     secret can be written.
     """
-    secrets = {
-        # A key can have a line end after it, which isn't there where it is repeated.
-        (name, value.strip())
-        for names in (os.environ, own_keys.set_aside(), env or {})
-        for name, value in names.items()
-        if SECRET_NAME.search(name.upper()) and len(value.strip()) >= SHORTEST_SECRET
-    }
-    # The longest first, in case one holds another.
-    for name, value in sorted(secrets, key=lambda pair: (-len(pair[1]), pair)):
-        text = text.replace(value, f"[{name}]")
+    text = own_keys.without_secrets(text, lambda name: SECRET_NAME.search(name.upper()), env or {})
     return re.sub(r"\S+", _without_password, text)
 
 
@@ -257,7 +247,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
         if code != 0:
             printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
             raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
-        answer = json.loads(said)
+        answer = json.loads(own_keys.without_models_keys(said, launch.env))
         return Answer(answer["text"], reported_usage(answer["usage"]))
 
     return ask
