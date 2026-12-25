@@ -39,6 +39,7 @@ from inspect_ai.solver import TaskState
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
+from gg_eval import own_keys
 from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
@@ -79,7 +80,8 @@ class _Runner:
         await self.process.stdin.send(json.dumps(message).encode() + b"\n")
 
     async def receive(self) -> dict:
-        return json.loads(await self.lines.receive_until(b"\n", MOST_LINE_BYTES))
+        line = await self.lines.receive_until(b"\n", MOST_LINE_BYTES)
+        return json.loads(own_keys.without_models_keys(line.decode(), self.env))
 
     def printed(self) -> str:
         self.errors.seek(max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES))

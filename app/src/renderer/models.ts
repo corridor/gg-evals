@@ -241,9 +241,9 @@ export const agentOnOr = (chosen: AgentOn | undefined, on: RunOn | null): AgentO
 
 const CLAUDE_CODE_NOT_HERE = "Claude Code can't use a model on this computer. Choose API key.";
 
-/** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
 const KEY_FROM = { app: 'added in this app', shell: 'from your shell', dotenv: 'from a .env file' };
 
+/** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
 export function agentRow(
   agent: { type: string; model: string | null },
   on: AgentOn | null,
