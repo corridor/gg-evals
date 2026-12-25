@@ -446,6 +446,8 @@ def test_images_are_downloaded_before_harbor_starts(machine, repo, monkeypatch, 
     machine.harbor["trials"] = [trial(1.0), trial(1.0)]
     said = gg_eval(machine, repo, "--agent", "claude", "--limit", "2", "--json", "--progress")
     assert said.exit_code == 0, said.output
+    # The desktop app, which has all this otherwise, takes what is there for the reason that a run failed.
+    assert "Downloading" not in said.stderr and "tasks" not in said.stderr
     here = ["tb/one:env@sha256:1", "tb/one:db@sha256:3", "tb/two:env@sha256:4", "redis:7"]
     # Just as the tasks name them, and none of a task that isn't in the run.
     assert pulled(machine) == [["pull", "--quiet", "--platform", "linux/amd64", image] for image in here]
@@ -453,7 +455,16 @@ def test_images_are_downloaded_before_harbor_starts(machine, repo, monkeypatch, 
     events = [json.loads(line) for line in said.stdout.splitlines()]
     assert events[:6] == [{"event": "images", "done": n, "images": 5} for n in range(6)]
     assert events[6]["event"] == "start"
-    assert f"Downloading image 3 of 5, for {order[0]}..." in said.stderr
+
+
+def test_a_failed_run_gives_the_app_the_reason_alone(machine, repo, monkeypatch, dataset, order):
+    give_images(monkeypatch, dataset, order, IMAGES)
+    machine.docker["no_image"] = "Error response from daemon: manifest unknown"
+    for args, first in (["--progress"], "Docker couldn't"), ([], "Terminal-Bench"):
+        said = gg_eval(machine, repo, "--agent", "claude", "--limit", "2", "--json", *args)
+        assert said.exit_code == 1 and said.stderr.startswith(first)
+    told = [f"Downloading image 1 of 4, for {order[0]}...", "2 of 63 tasks", "billed to your Anthropic API key, from"]
+    assert all(line in said.stderr for line in told)
 
 
 @pytest.mark.parametrize("why", ["manifest unknown", "toomanyrequests: You have reached your pull rate limit."])
@@ -1199,7 +1210,7 @@ def test_a_graded_try_says_how_claude_code_ended(machine, repo):
 
 def test_a_key_that_is_no_longer_the_users_is_not_shown_either(machine, repo, monkeypatch):
     # As if it had been written after the files were gone through.
-    monkeypatch.setattr(containers, "hide_key", lambda job, key: [])
+    monkeypatch.setattr(containers, "hide_key", lambda *_: [])
     files = {
         "claude-code.txt": STREAM + _line(type="result", result=f"The key is {KEY}."),
         "verifier/test-stdout.txt": f"env: {KEY}",
@@ -1821,25 +1832,36 @@ def test_the_key_is_taken_out_of_harbors_files_after_it_is_stopped(machine, repo
     assert KEY not in result.output
 
 
-def test_an_agent_gets_its_own_key_and_every_other_is_taken_out_too(machine, repo, monkeypatch):
-    """The one for gg-eval's own models is what gg-eval has, and isn't the agent's."""
-    for_gg_eval = 'sk-"for\\gg-eval"-9876543210'
+@pytest.mark.parametrize("app_has_one", [False, True])
+def test_an_agent_gets_its_own_key_and_every_other_is_taken_out_too(machine, repo, monkeypatch, app_has_one):
+    """One for gg-eval's own models isn't the agent's, and with one added in the app it is used for nothing at all."""
+    for_gg_eval, openais, added = 'sk-"for\\gg-eval"-9876543210', "sk-of-openai-9876543210", "sk-added-9876543210"
     monkeypatch.setenv("GG_EVAL_ONLY_ANTHROPIC_API_KEY", for_gg_eval)
-    texts = "\n".join([KEY, for_gg_eval, json.dumps(for_gg_eval), json.dumps(json.dumps(for_gg_eval))])
+    monkeypatch.setenv("OPENAI_API_KEY", openais)
+    sent = []
+    if app_has_one:
+        monkeypatch.setattr(own_keys, "sent_on_stdin", lambda *, status: {"ANTHROPIC": {own_keys.KEY: added}})
+        sent = ["--keys-on-stdin"]
+    texts = " ".join([KEY, added if app_has_one else "", openais, for_gg_eval, json.dumps(json.dumps(for_gg_eval))])
     ended = trial(None, "RuntimeError", f"{KEY} {for_gg_eval}")
     ended["files"] |= {"agent/said.txt": texts}
     machine.harbor |= {"trials": [ended], "files": {"job.log": texts}}
-    result = gg_eval(machine, repo, "--agent", "claude", "--limit", "1", "--json")
-    assert machine.harbor_was_given["env"]["ANTHROPIC_API_KEY"] == KEY
-    assert os.environ["ANTHROPIC_API_KEY"] == for_gg_eval
-    assert "billed to your Anthropic API key, from your shell." in result.stderr
+    machine.write()
+    args = ["run", EVAL, "--repo", str(repo), "--run-on", "api-key", "--agent", "claude", "--limit", "1", "--json"]
+    result = CliRunner().invoke(app, [*sent, *args])
+    assert machine.harbor_was_given["env"]["ANTHROPIC_API_KEY"] == (added if app_has_one else KEY)
+    assert for_gg_eval not in str(machine.harbor_was_given)
+    assert os.environ["ANTHROPIC_API_KEY"] == (added if app_has_one else for_gg_eval)
+    source = "the one added in the app" if app_has_one else "from your shell"
+    assert f"billed to your Anthropic API key, {source}." in result.stderr
     job = Path(json.loads(result.stdout)["log"])
     kept = [path.read_text(encoding="utf-8") for path in job.rglob("*") if path.is_file()]
-    for text in (result.output, *kept):
+    # And in what is shown, when they are still in a file.
+    for text in (result.output, *kept, containers._visible(texts)):
         assert "0123456789" not in text and "9876543210" not in text
-    assert (job / "job.log").read_text(encoding="utf-8").count("[ANTHROPIC_API_KEY]") == 4
-    # And of what is shown, when they are still in a file.
-    assert containers._visible(texts.replace("\n", " ")).count("[ANTHROPIC_API_KEY]") == 4
+    for text in ((job / "job.log").read_text(encoding="utf-8"), containers._visible(texts)):
+        assert text.count("[GG_EVAL_ONLY_ANTHROPIC_API_KEY]") == 2 and "[OPENAI_API_KEY]" in text
+        assert text.count("[ANTHROPIC_API_KEY]") == (2 if app_has_one else 1)
 
 
 def test_a_key_for_gg_evals_own_models_alone_runs_no_agent(machine, repo, monkeypatch):
@@ -1861,7 +1883,7 @@ def test_a_finished_run_is_not_lost_to_a_stop_while_the_key_is_taken_out(machine
     hidden = []
     real = containers.hide_key
 
-    def hide_key(job: Path, key: str) -> list[Path]:
+    def hide_key(job: Path, key: str, name: str) -> list[Path]:
         if how == "Ctrl-C":
             _thread.interrupt_main()
         else:
@@ -1869,7 +1891,7 @@ def test_a_finished_run_is_not_lost_to_a_stop_while_the_key_is_taken_out(machine
         # Where Python acts on it.
         time.sleep(0.01)
         hidden.append(job)
-        return real(job, key)
+        return real(job, key, name)
 
     monkeypatch.setattr(containers, "hide_key", hide_key)
     machine.harbor |= {"trials": [trial(1.0)], "files": {"job.log": KEY}}
@@ -2806,7 +2828,7 @@ def _downloaded(machine: Machine) -> tuple:
 
 def test_the_tasks_are_downloaded_once_by_harbor_at_their_digest(machine, monkeypatch):
     e, here = _downloaded(machine)
-    tasks = containers.dataset(e, here)
+    tasks = containers.dataset(e, here, print)
     assert tasks.name == "terminal-bench" and len(list(tasks.iterdir())) == TASKS + 3
     given = json.loads(Path(machine.harbor["record"] + ".download").read_text(encoding="utf-8"))
     at = given["args"].index("harbor")
@@ -2816,13 +2838,13 @@ def test_the_tasks_are_downloaded_once_by_harbor_at_their_digest(machine, monkey
     # Nothing that only a run needs.
     assert "ANTHROPIC_API_KEY" not in given["names"] and "HARBOR_TELEMETRY" in given["names"]
     monkeypatch.setattr(containers, "_download", lambda *args: pytest.fail("downloaded again"))
-    assert containers.dataset(e, here) == tasks
+    assert containers.dataset(e, here, print) == tasks
 
 
 @pytest.mark.parametrize("change", ["a file's text", "a file more", "a task less"])
 def test_tasks_that_are_not_as_published_are_refused(machine, change):
     e, here = _downloaded(machine)
-    tasks = containers.dataset(e, here)
+    tasks = containers.dataset(e, here, print)
     # What a system or an editor leaves behind is no change.
     (tasks / "task-03" / "environment" / ".DS_Store").write_text("x", encoding="utf-8")
     (tasks / "task-03" / "environment" / "__pycache__").mkdir()
@@ -2830,7 +2852,7 @@ def test_tasks_that_are_not_as_published_are_refused(machine, change):
     # Nor is a task that isn't one of the eval's, which is never run.
     shutil.rmtree(tasks / "gpu-1")
     write_task(tasks, "task-99")
-    assert containers.dataset(e, here) == tasks
+    assert containers.dataset(e, here, print) == tasks
     if change == "a file's text":
         (tasks / "task-03" / "task.toml").write_text("[agent]\ntimeout_sec = 99999.0\n", encoding="utf-8")
     elif change == "a file more":
@@ -2838,7 +2860,7 @@ def test_tasks_that_are_not_as_published_are_refused(machine, change):
     else:
         shutil.rmtree(tasks / "task-03")
     with pytest.raises(containers.RunError, match="doesn't have Terminal-Bench 4.1 CPU-only as it was published"):
-        containers.dataset(e, here)
+        containers.dataset(e, here, print)
 
 
 def test_a_digest_is_made_as_harbor_makes_it(tmp_path):

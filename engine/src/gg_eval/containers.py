@@ -225,6 +225,10 @@ EVALS = {
 }
 
 
+Say = Callable[[str], None]
+"""What is given each line that a person should read before a run starts."""
+
+
 @dataclass(frozen=True)
 class Machine:
     platform: str
@@ -260,6 +264,7 @@ def run(
     run_on: RunOn | None = None,
     agent_on: AgentOn | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
+    say: Say | None = None,
 ) -> Result:
     """`agent_on` is what run_on.check_choice() gave. Only the user's API key goes into a container, never what Claude
     Code is signed in with."""
@@ -279,14 +284,15 @@ def run(
     taken = source.tasks[:count]
     picked = [task.id for task in taken]
     tell = _teller(progress)
+    say = say or (lambda _: None)
     try:
         with _stop_signals_as_interrupts():
-            tasks = dataset(e, machine)
+            tasks = dataset(e, machine, say)
             _check_grading(tasks, picked)
-            at_once = _say_what_will_happen(e, agent, taken, machine)
-            pull_images(images(tasks, picked), source, machine, tell)
+            at_once = _say_what_will_happen(e, agent, taken, machine, say)
+            pull_images(images(tasks, picked), source, machine, tell, say)
             if kept_off := without_network(tasks, picked):
-                _prepare_no_network(kept_off, source, machine)
+                _prepare_no_network(kept_off, source, machine, say)
     except KeyboardInterrupt:
         raise Stopped("Stopped before any task started.") from None
 
@@ -469,12 +475,12 @@ def dataset_folder(e: Eval) -> Path:
     return store.cache_folder("datasets") / f"{e.id}-{source.digest[:12]}" / source.name.rpartition("/")[2]
 
 
-def dataset(e: Eval, machine: Machine) -> Path:
+def dataset(e: Eval, machine: Machine, say: Say) -> Path:
     """The folder of the eval's tasks, downloaded by Harbor into the user's cache on first use, and as published."""
     source = EVALS[e.id]
     tasks = dataset_folder(e)
     if not tasks.parent.exists():
-        _download(e, source, tasks.parent, machine)
+        _download(e, source, tasks.parent, machine, say)
     if not tasks.is_dir() or tasks_digest(tasks, [task.id for task in source.tasks]) != source.tasks_digest:
         raise RunError(
             f"{tasks.parent} doesn't have {e.title} as it was published. Delete it, and gg-eval downloads it again."
@@ -482,8 +488,8 @@ def dataset(e: Eval, machine: Machine) -> Path:
     return tasks
 
 
-def _download(e: Eval, source: Dataset, folder: Path, machine: Machine) -> None:
-    print(f"Downloading {e.title}'s tasks from Harbor's Hub...", file=sys.stderr, flush=True)
+def _download(e: Eval, source: Dataset, folder: Path, machine: Machine, say: Say) -> None:
+    say(f"Downloading {e.title}'s tasks from Harbor's Hub...")
     folder.parent.mkdir(parents=True, exist_ok=True)
     partial = Path(tempfile.mkdtemp(prefix=f"{folder.name}-", dir=folder.parent))
     named = f"{source.name}@sha256:{source.digest}"
@@ -527,7 +533,7 @@ def images(tasks: Path, names: list[str]) -> dict[str, str]:
 
 
 def pull_images(
-    wanted: dict[str, str], source: Dataset, machine: Machine, tell: Callable[[dict[str, Any]], None]
+    wanted: dict[str, str], source: Dataset, machine: Machine, tell: Callable[[dict[str, Any]], None], say: Say
 ) -> None:
     """Downloads the images that aren't here yet, before any model is called.
 
@@ -542,7 +548,7 @@ def pull_images(
         # Docker Hub counts every pull against a limit, even of an image that is here.
         if platform and platform.strip() == source.platform:
             continue
-        print(f"Downloading image {n} of {len(wanted)}, for {task}...", file=sys.stderr, flush=True)
+        say(f"Downloading image {n} of {len(wanted)}, for {task}...")
         problem = _pull(image, source, machine)
         if problem is not None:
             lines = [
@@ -580,9 +586,9 @@ def without_network(tasks: Path, names: list[str]) -> list[str]:
     return found
 
 
-def _prepare_no_network(names: list[str], source: Dataset, machine: Machine) -> None:
+def _prepare_no_network(names: list[str], source: Dataset, machine: Machine, say: Say) -> None:
     """Has Harbor make what it needs for these tasks, and check that Docker can do it, before any model is called."""
-    print("Preparing to keep tests that ask for it off the internet...", file=sys.stderr, flush=True)
+    say("Preparing to keep tests that ask for it off the internet...")
     # Not from the folder that the script is in, whose other files Harbor could import in the place of its own.
     argv = [*machine.uv, *source.tool, "python", "-P", str(NO_NETWORK)]
     env = _harbors_own(machine.path) | {"DOCKER_DEFAULT_PLATFORM": source.platform}
@@ -702,12 +708,8 @@ def _emulated(source: Dataset, machine: Machine) -> dict[str, str] | None:
     }
 
 
-def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, ...], machine: Machine) -> int:
+def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, ...], machine: Machine, say: Say) -> int:
     """Says what is about to happen, and returns how many tasks run at once."""
-
-    def say(line: str = "") -> None:
-        print(line, file=sys.stderr, flush=True)
-
     source = EVALS[e.id]
     say(f"{e.title}: {len(taken)} of {e.tasks} tasks, on {agent.name} ({agent.model}).")
     download = sum(task.download_mb for task in taken) / 1000
@@ -727,8 +729,7 @@ def _say_what_will_happen(e: Eval, agent: ClaudeCodeAgent, taken: tuple[Needs, .
     source = claude_codex.agent_key_source()
     said = f", {claude_codex.KEY_FROM[source]}" if source else ""
     say(f"What Claude Code uses is billed to your Anthropic API key{said}.")
-    say(f"{KEY_CAN_BE_SEEN} {WHY_IT_CAN}")
-    say()
+    say(f"{KEY_CAN_BE_SEEN} {WHY_IT_CAN}\n")
     return at_once
 
 
@@ -1095,8 +1096,8 @@ def _not_known(job: Path) -> str:
 def _hide_key(job: Path) -> list[str]:
     """Takes the key out of the job's files, as Harbor's own clean-up doesn't for all of them, or at all when it is
     stopped before the end. Returns what to tell the user of any that it may still be in."""
-    keys = dict.fromkeys(value for _, value in own_keys.secrets(claude_codex.SIGNS_IN.__contains__))
-    left = list(dict.fromkeys(path for key in keys for path in hide_key(job, key)))
+    keys = own_keys.models_keys().items()
+    left = list(dict.fromkeys(path for key, name in keys for path in hide_key(job, key, name)))
     if not left:
         return []
     shown = ", ".join(_visible(path) for path in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
@@ -1419,7 +1420,7 @@ ANTHROPIC_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
 
 def _without_key(text: str) -> str:
     """Without the API key, which is taken out of a job's files, but not if that is cut short."""
-    text = own_keys.without_secrets(text, claude_codex.SIGNS_IN.__contains__)
+    text = own_keys.without_models_keys(text)
     # The key may be another one since the run.
     return ANTHROPIC_KEY.sub("[ANTHROPIC_API_KEY]", text)
 

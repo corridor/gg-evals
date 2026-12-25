@@ -573,6 +573,20 @@ describe('interpret', () => {
     });
   });
 
+  it('says that the engine was killed, and not what it said before that', () => {
+    const said = 'Downloading the tasks...\n';
+    for (const signal of ['SIGKILL', 'SIGTERM'] as const)
+      expect(interpret(null, signal, '', said, parse)).toEqual({
+        ok: false,
+        reason: 'engine',
+        error: `The engine was stopped (${signal}).`,
+      });
+    // A crash can say why.
+    expect(interpret(null, 'SIGABRT', '', 'Out of memory', parse)).toMatchObject({
+      error: 'Out of memory',
+    });
+  });
+
   it('ignores stderr when the engine succeeds', () => {
     expect(interpret(0, null, '{"a":1}', 'Installed 52 packages', parse)).toEqual({
       ok: true,

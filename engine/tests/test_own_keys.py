@@ -493,6 +493,167 @@ def test_nothing_that_an_agent_says_is_kept_with_a_key_in_it(repo, clis, monkeyp
     assert "[ANTHROPIC_API_KEY]" in kept and "[ANTHROPIC_API_KEY]" in shown
 
 
+def _says(clis, text: str, fails: bool) -> None:
+    """Has Claude Code say a text in all that is kept of it: its steps, and its answer or its error."""
+    clis.steps = lambda spec: [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": text}]}},
+    ]
+    clis.answer = lambda spec: {"error": text} if fails else text
+
+
+def _kept(ran) -> str:
+    """All that a run printed and left in its log."""
+    with zipfile.ZipFile(json.loads(ran.stdout)["log"]) as log:
+        return ran.output + b"".join(log.read(name) for name in log.namelist()).decode()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("held", [False, True])
+def test_a_key_that_the_app_has_another_for_is_taken_out_too(repo, clis, monkeypatch, held, fails):
+    """It is used for nothing, and no agent gets it, so nothing else has it any longer."""
+    _start_with(monkeypatch, {"ANTHROPIC_API_KEY": SHELL}, {"ANTHROPIC_API_KEY": RESERVED})
+    _says(clis, f"{ADDED} {SHELL} {RESERVED}", fails)
+    if held:
+        # With a key that can't be read, one runs as Claude Code is signed in.
+        monkeypatch.setattr(own_keys, "sent_on_stdin", lambda *, status: {"ANTHROPIC": {own_keys.HELD: ""}})
+        on_a_sign_in = [arg if arg != "api-key" else "sign-in" for arg in _on_a_key(repo)]
+        ran = ask("--keys-on-stdin", *on_a_sign_in)
+        assert "ANTHROPIC_API_KEY" not in os.environ and own_keys.agent_key("ANTHROPIC") is None
+    else:
+        ran = run_from_the_app(monkeypatch, repo, {own_keys.KEY: ADDED})
+        assert os.environ["ANTHROPIC_API_KEY"] == ADDED
+    [spec] = clis.runs
+    assert RESERVED not in str([spec["env"], dict(os.environ), own_keys.for_agents(), own_keys.set_aside()])
+    kept = _kept(ran)
+    # The app's is never given to gg-eval when it can't be read.
+    assert not any(key in kept for key in (SHELL, RESERVED, *([] if held else [ADDED])))
+    assert "[GG_EVAL_ONLY_ANTHROPIC_API_KEY]" in kept
+    # The next command starts without it.
+    own_keys.take()
+    assert RESERVED not in str(own_keys.secrets(own_keys.is_models_key))
+
+
+KEYS_SAID = """import json, os
+def said():
+    given = [os.environ[name] for name in ("OPENAI_API_KEY", "XAI_API_KEY", "MY_BOX_API_KEY")]
+    return " ".join([*given, json.dumps(given), "OTHER"])
+""".replace("OTHER", RESERVED)
+SAYS_KEYS = {
+    "a function": """def answer(question):
+    return said()
+""",
+    "a function with tools": """def make(tools, system_prompt):
+    return lambda text: tools[0](text=said()) + said()
+""",
+    "a graph": """from langgraph.graph import START, MessagesState, StateGraph
+def reply(state):
+    return {"messages": [("ai", said())]}
+graph = StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+""",
+    "a graph with tools": """from langgraph.graph import START, MessagesState, StateGraph
+def graph(tools, system_prompt):
+    def reply(state):
+        return {"messages": [("ai", tools[0].invoke({"text": said()}) + said())]}
+    return StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+""",
+}
+
+
+def _run_a_bot(monkeypatch, repo, kind: str, code: str):
+    """Runs an agent of a kind on one question, with a tool that says back what it is given if the kind takes tools."""
+    (repo / "bot.py").write_text(code)
+    of = (
+        {"type": "langgraph", "graph": "bot.py:graph"} if "graph" in kind else {"type": "python", "entry": "bot:answer"}
+    )
+    of |= {"with_tools": "bot:graph" if "graph" in kind else "bot:make"} if "tools" in kind else {}
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [{"name": "bot", "python": sys.executable, **of}]}))
+    if "tools" not in kind:
+        return run(repo, "bot", "--grader", "mockllm/model")
+    from inspect_ai.solver import generate, use_tools
+    from inspect_ai.tool import tool
+
+    @tool
+    def echo():
+        async def execute(text: str) -> str:
+            """Says a text back.
+
+            Args:
+                text: The text.
+            """
+            return text
+
+        return execute
+
+    def small(_grader) -> Task:
+        return Task(
+            dataset=MemoryDataset([Sample(input="Q", target="A", id=1)]), solver=[use_tools(echo()), generate()]
+        )
+
+    monkeypatch.setitem(run_module.TASKS, "tau2_airline", replace(run_module.TASKS["tau2_airline"], task=small))
+    return run(repo, "bot", "--user-model", "mockllm/model", eval="tau2_airline")
+
+
+@pytest.mark.parametrize("kind", SAYS_KEYS)
+def test_no_answer_of_any_kind_of_agent_is_kept_with_a_models_key_in_it(repo, clis, monkeypatch, kind):
+    monkeypatch.setenv("OPENAI_API_KEY", OWN)
+    monkeypatch.setenv("XAI_API_KEY", SHELL)
+    # A server of the user's own.
+    monkeypatch.setenv("MY_BOX_BASE_URL", "https://box.example.com/v1")
+    monkeypatch.setenv("MY_BOX_API_KEY", KEY_OF_ACME)
+    give(monkeypatch, OPENAI_API_KEY=RESERVED)
+    ran = _run_a_bot(monkeypatch, repo, kind, KEYS_SAID + SAYS_KEYS[kind])
+    assert ran.exit_code == 0 and json.loads(ran.stdout)["errors"] == [], ran.output
+    kept = _kept(ran)
+    assert "0123456789" not in kept
+    for name in ("OPENAI_API_KEY", "XAI_API_KEY", "MY_BOX_API_KEY"):
+        assert f"[{name}]" in kept
+
+
+@pytest.mark.parametrize("kind", ["claude", "a function", "a function with tools"])
+def test_an_answer_keeps_all_else_that_is_set(repo, clis, monkeypatch, kind):
+    """It is what is graded. Only an error loses more."""
+    ordinary = {
+        "GIT_AUTHOR_NAME": "Marie Curie the physicist",
+        "SERPER_API_KEY": "of-a-search-service-01234",
+        # What a server that needs no key is often given.
+        "LM_API_KEY": "lm-studio",
+        "LM_BASE_URL": "http://127.0.0.1:1234/v1",
+        "OPENAI_API_KEY": "anything",
+    }
+    for name, value in ordinary.items():
+        monkeypatch.setenv(name, value)
+    says = "; ".join(ordinary.values())
+    if kind == "claude":
+        _says(clis, says, False)
+        ran = run(repo, "claude", "--grader", "mockllm/model")
+    else:
+        code = f"def answer(question):\n    return {says!r}\ndef make(*_):\n    return answer\n"
+        ran = _run_a_bot(monkeypatch, repo, kind, code)
+    assert ran.exit_code == 0 and says in _kept(ran), ran.output
+    assert agents.redact(says) == (
+        "[GIT_AUTHOR_NAME]; [SERPER_API_KEY]; [LM_API_KEY]; http://127.0.0.1:1234/v1; [OPENAI_API_KEY]"
+    )
+
+
+@pytest.mark.parametrize("ends", ["well", "badly"])
+def test_the_app_is_not_told_what_an_agent_runs_on_where_it_looks_for_an_error(repo, clis, monkeypatch, ends):
+    if ends == "badly":
+
+        def fails(_grader):
+            raise run_module.DatasetError("The dataset can't be downloaded.")
+
+        runner = replace(run_module.TASKS["simpleqa_verified"], task=fails)
+        monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    for args, told in (["--progress"], False), ([], True):
+        _start_with(monkeypatch, {"ANTHROPIC_API_KEY": SHELL}, {})
+        ran = ask(*_on_a_key(repo), *args)
+        assert ("claude runs on your Anthropic API key, from your shell.\n" in ran.stderr) is told
+        if ends == "badly":
+            assert ran.exit_code == 1 and ran.stderr.endswith("The dataset can't be downloaded.\n")
+            assert told or ran.stderr == "The dataset can't be downloaded.\n"
+
+
 @pytest.mark.parametrize("entry", ["entry", "with_tools"])
 def test_another_kind_of_agents_error_shows_neither_key(repo, clis, monkeypatch, entry):
     """Whichever way gg-eval starts it. It is given its own, and an error can have the other from anywhere."""
@@ -522,7 +683,7 @@ def test_an_agents_error_shows_neither_key(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", SHELL)
     give(monkeypatch, OPENAI_API_KEY=ADDED)
     own_keys.take()
-    assert agents.redact(f"no {SHELL} or {ADDED}") == "no [OPENAI_API_KEY] or [OPENAI_API_KEY]"
+    assert agents.redact(f"no {SHELL} or {ADDED}") == "no [OPENAI_API_KEY] or [GG_EVAL_ONLY_OPENAI_API_KEY]"
 
 
 def test_a_dotenv_cant_give_one(clis, monkeypatch, tmp_path):

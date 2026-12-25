@@ -247,7 +247,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
         if code != 0:
             printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
             raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
-        answer = json.loads(said)
+        answer = json.loads(own_keys.without_models_keys(said, launch.env))
         return Answer(answer["text"], reported_usage(answer["usage"]))
 
     return ask

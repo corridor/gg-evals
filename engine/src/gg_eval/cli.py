@@ -464,6 +464,8 @@ def run(
                 run_on=run_on,
                 agent_checked=agent_checked,
                 progress=tell,
+                # The app, which asks for both, has this from `status`, and takes all of standard error for what failed.
+                say=None if as_json and progress else lambda line: typer.echo(line, err=True),
             )
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
         if isinstance(err, Stopped) and tell and as_json:

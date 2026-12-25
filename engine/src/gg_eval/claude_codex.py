@@ -38,7 +38,6 @@ setattr(inspect_dotenv, "find_dotenv", lambda *_, **__: "")  # noqa: B010
 
 TOKEN, API_KEY = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"
 """What Claude Code can sign in with from its environment: a plan's token, or a key."""
-SIGNS_IN = (TOKEN, API_KEY, "ANTHROPIC_AUTH_TOKEN")
 PLAN_TOKEN = "sk-ant-oat"
 """How a token for a Claude plan starts, where an API key starts with sk-ant-api."""
 ANTHROPIC = "https://api.anthropic.com"
@@ -400,7 +399,7 @@ async def ask(
 
     def hear(raw: bytes) -> None:
         nonlocal message
-        line = _decode(_without_token(raw, env))
+        line = _decode(_without_keys(raw, env))
         # Each piece of a message as it is written. The whole message comes after, in a line of its own.
         if line.get("type") == "stream_event":
             return
@@ -552,11 +551,10 @@ def _failure_message(line: dict) -> str | None:
     return said.strip() or None if isinstance(said, str) else None
 
 
-def _without_token(raw: bytes, env: dict[str, str]) -> bytes:
-    """A line of a CLI's output without what it signs in with, which would be kept with the answer and the steps. `env`
-    is what it was started with, and gg-eval can have another key or token for its own models."""
+def _without_keys(raw: bytes, env: dict[str, str]) -> bytes:
+    """A line of a CLI's output without the keys in it, which would be kept with the answer and the steps."""
     text = raw.decode("utf-8", errors="surrogateescape")
-    return own_keys.without_secrets(text, SIGNS_IN.__contains__, env).encode("utf-8", errors="surrogateescape")
+    return own_keys.without_models_keys(text, env).encode("utf-8", errors="surrogateescape")
 
 
 def _redacted(text: str) -> str:

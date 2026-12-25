@@ -279,7 +279,8 @@ export function interpret<T>(
   stderr: string,
   parse?: (doc: unknown) => T,
 ): Outcome<T> {
-  const message = stderr.trim();
+  // Neither lets it say why it ended, so what it said before is about something else.
+  const message = signal === 'SIGKILL' || signal === 'SIGTERM' ? '' : stderr.trim();
   const stopped =
     code === null
       ? `The engine was stopped (${signal ?? 'unknown signal'}).`
