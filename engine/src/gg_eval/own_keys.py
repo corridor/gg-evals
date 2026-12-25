@@ -29,7 +29,10 @@ SHORTEST_SECRET = 8
 SHORTEST_IN_AN_ANSWER = 16
 """Longer there, as a server that needs no key is often given a word for one, such as lm-studio, and an answer with that
 word taken out would be graded as another."""
-SIGN_INS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK")
+SIGN_INS = (
+    *("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLOUDFLARE_API_TOKEN", "HF_TOKEN", "OPENAI_ADMIN_KEY"),
+    *("AWS_BEARER_TOKEN_BEDROCK", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"),
+)
 """What a model's service is paid with besides a variable that ends with _API_KEY."""
 SEND_TIMEOUT_S = 10
 MOST_SENT_BYTES = 1_000_000
