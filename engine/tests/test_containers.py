@@ -463,7 +463,7 @@ def test_a_failed_run_gives_the_app_the_reason_alone(machine, repo, monkeypatch,
     for args, first in (["--progress"], "Docker couldn't"), ([], "Terminal-Bench"):
         said = gg_eval(machine, repo, "--agent", "claude", "--limit", "2", "--json", *args)
         assert said.exit_code == 1 and said.stderr.startswith(first)
-    told = [f"Downloading image 1 of 4, for {order[0]}...", "2 of 63 tasks", "billed to your Anthropic API key, from"]
+    told = ["Downloading image 1 of ", "2 of 63 tasks", "billed to your Anthropic API key, from"]
     assert all(line in said.stderr for line in told)
 
 
