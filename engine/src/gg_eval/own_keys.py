@@ -339,7 +339,15 @@ def without_secrets(
     return text
 
 
-def without_models_keys(text: str, env: Mapping[str, str] | None) -> str:
+def models_keys() -> dict[str, str]:
+    """The keys of models' services that gg-eval has in any way, each with the name to put in its place."""
+    names: dict[str, str] = {}
+    for name, value in secrets(is_models_key, shortest=SHORTEST_IN_AN_ANSWER):
+        names.setdefault(value, name)
+    return names
+
+
+def without_models_keys(text: str, env: Mapping[str, str] | None = None) -> str:
     """What an agent answered or did, as it is kept and graded, without the keys of models' services. `env` is what the
     agent was started with besides the user's own environment. No other secret goes: the names that `redact` goes by are
     also those of ordinary things, such as PWD, whose values an answer can have in it."""

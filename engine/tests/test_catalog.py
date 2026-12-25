@@ -153,7 +153,7 @@ def test_published_scores_sit_under_evals_that_exist():
         "tau2_telecom",
         "agentdojo",
         "bfcl_multi_turn",
-        "terminal_bench_2_1",
+        "terminal_bench_4_1_cpu",
     }
 
 

@@ -136,6 +136,7 @@ def check_model(
 def catalog(as_json: Json = False) -> None:
     """List the evals, how an agent plugs into each, and their licenses."""
     if as_json:
+        from gg_eval import containers
         from gg_eval.suggest import cant_run
 
         return _print_json(
@@ -146,14 +147,14 @@ def catalog(as_json: Json = False) -> None:
                 | {"published": [x.model_dump(mode="json") for x in e.published]}
                 | {"differs": e.differs, "published_tasks": e.published_tasks}
                 | {"published_note": e.published_note, "could_look_adversarial": e.could_look_adversarial}
-                | {"licenses": _licenses(e), "cant_run": cant_run(e)}
+                | {"licenses": _licenses(e), "cant_run": cant_run(e), "before_run": containers.before_run(e)}
                 for e in load_catalog()
             ]
         )
     for e in load_catalog():
         plugs_in = e.kind + (f", needs {', '.join(e.needs)}" if e.needs else "")
         off = ", not on a subscription" if e.could_look_adversarial else ""
-        typer.echo(f"{e.id:<20}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(_licenses(e))}{off}")
+        typer.echo(f"{e.id:<24}{e.tasks:>6} tasks  {plugs_in:<30}{e.blocked or ' and '.join(_licenses(e))}{off}")
 
 
 def _licenses(e: Eval) -> list[str]:
@@ -425,16 +426,25 @@ def run(
         ),
     ] = False,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
+    stop_on_stdin: Annotated[
+        bool,
+        # For the desktop app, which on Windows has no signal to send.
+        typer.Option("--stop-on-stdin", hidden=True, help="Stop as on Ctrl-C when standard input says `stop` or ends."),
+    ] = False,
     as_json: Json = False,
 ) -> None:
     """Run an eval on one of your agents."""
     if full and limit:
         raise typer.BadParameter("--full runs every task, so it can't be used with --limit")
+    if stop_on_stdin:
+        from gg_eval.stop_on_stdin import stop_on_stdin as listen
+
+        listen()
 
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
-    from gg_eval.run import RunError, find_eval
+    from gg_eval.run import RunError, Stopped, find_eval
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
@@ -458,6 +468,10 @@ def run(
                 say=None if as_json and progress else lambda line: typer.echo(line, err=True),
             )
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
+        if isinstance(err, Stopped) and tell and as_json:
+            # The desktop app can't tell this from all that Harbor said on standard error.
+            with suppress(OSError):
+                tell({"event": "stopped", "message": str(err), "log": err.log})
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
@@ -510,9 +524,56 @@ def run(
         whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
         typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
     typer.echo(f"Log: {result.log}")
+    for warning in result.warnings:
+        typer.echo(warning, err=True)
     if result.errors:
         typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
         raise typer.Exit(1)
+
+
+@app.command()
+def check(
+    eval_id: Annotated[str, typer.Argument(metavar="EVAL", help="An eval that runs in containers.")],
+    repo: Repo = Path("."),
+    as_json: Json = False,
+) -> None:
+    """Say whether this computer can run an eval in containers, and what it takes. Nothing is downloaded or billed."""
+    from gg_eval import claude_codex, containers
+    from gg_eval.run import RunError, find_eval
+
+    claude_codex.for_agents_of(repo.resolve())
+
+    try:
+        e = find_eval(eval_id)
+    except RunError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    if e.id not in containers.EVALS:
+        typer.echo(f"{e.title} doesn't run in containers, so there is nothing to check.", err=True)
+        raise typer.Exit(1)
+    found = containers.check(e, repo.resolve())
+    if as_json:
+        return _print_json(found)
+    problems = [*found["problems"], *filter(None, [found["key_problem"]])]
+    for problem in problems:
+        typer.echo(problem)
+    if found["cant_run"]:
+        typer.echo(f"This computer can run up to {found['fits']} of its {found['tasks']} tasks (--limit).")
+        for task in found["cant_run"]:
+            typer.echo(f"  {task['task']} {task['why']}.")
+    elif found["fits"] is not None:
+        typer.echo(f"This computer can run all {found['tasks']} tasks.")
+    fits = found["tasks"] if found["fits"] is None else found["fits"]
+    if fits:
+        which = f"All {fits}" if fits == found["tasks"] else f"The first {fits}"
+        typer.echo(f"{which} have up to about {found['download_gb'][fits - 1]} GB of images to download.")
+        if short := containers.short_of_disk(found["disk_gb"][fits - 1], found["free_gb"]):
+            typer.echo(short)
+    typer.echo(f"A task can take up to {found['hours']} hours.")
+    if fits > 1 and found["at_once"][fits - 1] == 1:
+        typer.echo(containers.one_at_a_time(fits, found["hours"]))
+    if emulated := found["emulated"]:
+        typer.echo(f"{emulated['what']} {emulated['why']}")
 
 
 def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:

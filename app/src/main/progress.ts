@@ -17,8 +17,8 @@ function isObject(v: unknown): v is Fields {
 }
 
 /**
- * A `start` or `task` event of `run --json --progress`, checked, or null for anything else. Counts are whole
- * numbers, none past the tasks done, and the done no more than the tasks. A task can end with no grade and no
+ * An `images`, `start` or `task` event of `run --json --progress`, checked, or null for anything else. Counts are
+ * whole numbers, none past the tasks done, and the done no more than the tasks. A task can end with no grade and no
  * failure, so the counts may add up to less than the done, never more.
  */
 export function readProgress(
@@ -26,6 +26,12 @@ export function readProgress(
   run: { evalId: string; agent: string },
 ): RunProgress | null {
   if (!isObject(doc)) return null;
+  if (doc.event === 'images') {
+    const { done, images } = doc;
+    return isCount(done) && isCount(images) && done <= images
+      ? { event: 'images', done, images }
+      : null;
+  }
   if (doc.event === 'start') {
     if (doc.eval !== run.evalId || doc.agent !== run.agent || !isCount(doc.tasks)) return null;
     return { event: 'start', tasks: doc.tasks };
@@ -52,10 +58,12 @@ export function readProgress(
 
 /**
  * Reads `run --json --progress` as it comes: one JSON object a line. Checked progress goes to `onProgress`; the
- * `result` line is kept as the answer. Anything else, including a line longer than `maxLine`, is dropped.
+ * `result` line is kept as the answer, and what a `stopped` line says. Anything else, including a line longer than
+ * `maxLine`, is dropped.
  */
 export class ProgressReader implements StdoutReader {
   tooLong = false;
+  stopped: StdoutReader['stopped'] = null;
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
   /** Inside a line that is already too long, dropped up to its end. */
@@ -121,6 +129,14 @@ export class ProgressReader implements StdoutReader {
     if (!isObject(doc)) return;
     if (doc.event === 'result') {
       this.result = text;
+      return;
+    }
+    if (doc.event === 'stopped') {
+      if (typeof doc.message === 'string' && doc.message !== '')
+        this.stopped = {
+          message: doc.message,
+          log: typeof doc.log === 'string' ? doc.log : null,
+        };
       return;
     }
     const progress = readProgress(doc, this.run);

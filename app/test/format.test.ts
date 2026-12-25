@@ -57,6 +57,7 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
     agentOn: null,
     runOn: null,
     paidBy: { agent: null, grader: null, customer: null },
+    warnings: [],
     log: '/l',
   };
 }

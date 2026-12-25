@@ -39,7 +39,7 @@ interface FakeWindow extends Emitter {
 }
 
 interface Box {
-  options: { buttons: string[] };
+  options: { buttons: string[]; detail: string };
   answer: (response: number) => void;
 }
 
@@ -50,6 +50,8 @@ const h = vi.hoisted(() => ({
   /** Answers given at once, in order; when empty, a box waits for `answer`. */
   answers: [] as number[],
   running: false,
+  /** Whether the run has containers to remove. */
+  slowly: false,
   /** Whether a stop ends the run within the wait; when false the run outlives it. */
   stops: true,
   quits: 0,
@@ -68,6 +70,7 @@ vi.mock('../src/main/ipc', () => ({
   stopAll: () => undefined,
   openHttps: () => Promise.resolve(),
   runGoing: () => h.running,
+  runStopsSlowly: () => h.running && h.slowly,
   stopRun: () => {
     if (h.stops) h.running = false;
     return Promise.resolve();
@@ -295,6 +298,22 @@ describe('closing or quitting while an eval runs', () => {
     window().close();
     await settle();
     expect(h.boxes).toHaveLength(2);
+  });
+
+  it('says when stopping the run takes minutes', async () => {
+    await boot('darwin');
+    h.running = true;
+    h.answers = [1, 1];
+    window().close();
+    await settle();
+    h.slowly = true;
+    h.app?.quit();
+    await settle();
+    h.slowly = false;
+    expect(h.boxes.map((b) => b.options.detail)).toEqual([
+      'Closing the window stops it.',
+      'Quitting gg-eval stops it. Its containers are removed first, which can take a few minutes.',
+    ]);
   });
 
   it('asks again in a new window after a run was stopped in an earlier one', async () => {

@@ -65,6 +65,7 @@ const result: RunResult = {
   agentOn: null,
   runOn: null,
   paidBy: { agent: null, grader: null, customer: null },
+  warnings: [`Your API key may be in these files: ${repo}/.gg-eval/x`],
 };
 
 const entry: CatalogEntry = {
@@ -101,6 +102,7 @@ const entry: CatalogEntry = {
   ],
   publishedNote: 'Compare with care.',
   couldLookAdversarial: null,
+  beforeRun: null,
 };
 
 const notALink = entry.published[1] ?? entry.published[0] ?? (undefined as never);

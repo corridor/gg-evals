@@ -1,5 +1,7 @@
 """A run's tasks as its log has them: the question, the agent's answer, the grade, and the messages in between.
 
+A container eval's run has a Harbor job's folder in the place of a log, which containers.py reads.
+
 Only the tasks' messages, scores, output, error and token counts are read out of the log, and from each task's store,
 tau2-bench's conversation with the agent and what a Claude Code agent did. Its events and the calls to models, which
 carry each request as it was sent, stay in it, as does the rest of each task's store.
@@ -19,7 +21,7 @@ from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool,
 from inspect_ai.scorer import Score
 from pydantic import TypeAdapter
 
-from gg_eval import agent_steps, store
+from gg_eval import agent_steps, containers, store
 from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
 from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _plain_text, _Tally
@@ -76,6 +78,8 @@ def show(repo: Path, log: str, task: str | None = None, epoch: int | None = None
 
     The log is read a task at a time, so that a run of many large tasks takes about one task's memory.
     """
+    if job := containers.job_folder(repo, log):
+        return _show_job(job, task, epoch)
     file = log_file(repo, log)
     name = _plain_text(file.name, lines=False)
     try:
@@ -273,28 +277,10 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         answer = did["answer"]
     # A Claude Code agent's messages are only the question and its answer. What it did in between is kept apart.
     if did is not None:
-        # A log from before the recording had its limits, or one made to, can hold more than it keeps now.
-        all_steps = [_did(step) for step in did["steps"][: agent_steps.MOST_STEPS] if isinstance(step, dict)]
-        calls_cut = [step.pop("calls_cut") for step in all_steps]
-        cut = len(did["steps"]) > agent_steps.MOST_STEPS or any(calls_cut)
-        not_kept = did.get("cut") is True
+        steps, cut, not_kept = _recorded_steps(did, budget)
     else:
-        all_steps, cut = [_step(message, customer) for message in messages[: MOST_STEPS + 1]], False
+        steps, cut = _that_fit([_step(message, customer) for message in messages[: MOST_STEPS + 1]], budget)
         not_kept = False
-    steps = []
-    for n, step in enumerate(all_steps):
-        if n >= MOST_STEPS:
-            cut = True
-            break
-        size = len(json.dumps(step))
-        if size > budget:
-            cut = True
-            # Some of the first, rather than none of them.
-            if not steps:
-                steps.append(_fitted(step, budget))
-            break
-        budget -= size
-        steps.append(step)
     return {
         "input": _text(question),
         "answer": _text(answer),
@@ -308,6 +294,82 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         # What a Claude Code agent did, as it was recorded, and whether recording it, past its limits, left some out.
         "steps_recorded": did is not None,
         "steps_not_kept": not_kept,
+    }
+
+
+def _recorded_steps(did: dict, budget: int) -> tuple[list[dict], bool, bool]:
+    """What a Claude Code agent did, as far as it fits, whether some isn't shown, and whether some wasn't kept."""
+    # A log from before the recording had its limits, or one made to, can hold more than it keeps now.
+    all_steps = [_did(step) for step in did["steps"][: agent_steps.MOST_STEPS] if isinstance(step, dict)]
+    calls_cut = [step.pop("calls_cut") for step in all_steps]
+    steps, cut = _that_fit(all_steps, budget)
+    return steps, cut or len(did["steps"]) > agent_steps.MOST_STEPS or any(calls_cut), did.get("cut") is True
+
+
+def _that_fit(all_steps: list[dict], budget: int) -> tuple[list[dict], bool]:
+    """The first steps that fit in `budget` characters, and whether that left any out."""
+    steps: list[dict] = []
+    for step in all_steps[:MOST_STEPS]:
+        size = len(json.dumps(step))
+        if size > budget:
+            # Some of the first, rather than none of them.
+            return steps or [_fitted(step, budget)], True
+        budget -= size
+        steps.append(step)
+    return steps, len(all_steps) > MOST_STEPS
+
+
+def _show_job(folder: Path, task: str | None, epoch: int | None) -> dict:
+    """A container eval's run, in the form of any other's."""
+    job = containers.open_job(folder)
+    if job is None:
+        raise ShowError(f"{_plain_text(folder.name, lines=False)} isn't a finished run.")
+    # Each task runs once.
+    wanted = [name for name in job.picked if (task is None or name == task) and epoch in (None, 1)]
+    if task is not None and not wanted:
+        which = f" in epoch {epoch}" if epoch is not None else ""
+        raise ShowError(f"The run has no task {_plain_text(task, lines=False)[:MOST_NAME]}{which}.")
+    left = MOST_CHARS if task is None else MOST_TASK_CHARS
+    model = job.about.get("model")
+    tasks = []
+    for name in wanted:
+        trial = job.trials.get(name)
+        about = {"id": name, "epoch": 1, "outcome": trial.outcome if trial else "error"}
+        if left <= 0:
+            tasks.append({**about, "left_out": True})
+            continue
+        shown = {**about, **_trial(job, name, trial, model, min(left, MOST_TASK_CHARS)), "left_out": False}
+        left -= len(json.dumps(shown))
+        tasks.append(shown)
+    return {"log": str(folder), "eval": job.eval.id, "agent": _name(job.about["agent"]), "tasks": tasks}
+
+
+def _trial(job: containers.Job, name: str, trial: containers.Trial | None, model: object, budget: int) -> dict:
+    did = containers.agent_record(trial) if trial else None
+    steps, cut, not_kept = _recorded_steps(did, budget) if did else ([], False, False)
+    tests = containers.tests_output(trial) if trial else None
+    tokens = trial.tokens if trial else None
+    return {
+        "input": _text(containers.instruction(job.eval, name)),
+        "answer": _text(did["answer"]) if did else None,
+        # The tasks' tests decide, and there is no answer to compare with.
+        "target": None,
+        "score": {
+            "value": _text(str(trial.reward)),
+            "answer": None,
+            # The end of it, where tests say what failed.
+            "explanation": {"text": _plain_text(tests[-MOST_TEXT:]), "cut": len(tests) > MOST_TEXT} if tests else None,
+            "grader_reply": None,
+        }
+        if trial and trial.reward is not None
+        else None,
+        "error": _text(trial.error or trial.ended if trial else containers.NO_RESULT),
+        "tokens": {_name(model): tokens} if isinstance(model, str) and tokens is not None else {},
+        "steps": steps,
+        # The job's folder has all of them.
+        "steps_cut": cut or not_kept,
+        "steps_recorded": did is not None,
+        "steps_not_kept": False,
     }
 
 

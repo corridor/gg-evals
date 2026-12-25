@@ -70,6 +70,13 @@ describe('readProgress', () => {
     expect(readProgress({ ...start, tasks: -1 }, run)).toBeNull();
   });
 
+  it('reads how many images are here, and drops impossible counts', () => {
+    const images = { event: 'images', done: 2, images: 9 };
+    expect(readProgress(images, run)).toEqual(images);
+    expect(readProgress({ ...images, done: 10 }, run)).toBeNull();
+    expect(readProgress({ ...images, images: '9' }, run)).toBeNull();
+  });
+
   it('drops anything that is not a known event', () => {
     for (const doc of [null, [], 'task', 5, {}, { event: 'hello' }, { event: 'result' }]) {
       expect(readProgress(doc, run)).toBeNull();
@@ -123,6 +130,18 @@ describe('ProgressReader', () => {
       { event: 'start', tasks: 5 },
       { event: 'start', tasks: 5 },
     ]);
+  });
+
+  it('keeps what the engine says of a run that was stopped', () => {
+    const { r, heard, push } = reader();
+    push(line(start), line({ event: 'stopped', message: '', log: null }));
+    expect(r.stopped).toBeNull();
+    push(line({ event: 'stopped', message: 'Stopped.', log: 5 }));
+    expect(r.stopped).toEqual({ message: 'Stopped.', log: null });
+    push(JSON.stringify({ event: 'stopped', message: 'Stopped before the end.', log: '/a/job' }));
+    r.end();
+    expect(r.stopped).toEqual({ message: 'Stopped before the end.', log: '/a/job' });
+    expect([heard.length, r.answer()]).toEqual([1, '']);
   });
 
   it('reads a last line with no newline', () => {

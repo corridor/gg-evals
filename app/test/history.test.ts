@@ -58,6 +58,7 @@ function run(correct: number, graded: number, over: Partial<RunResult> = {}): Ru
     agentOn: null,
     runOn: null,
     paidBy: { agent: null, grader: null, customer: null },
+    warnings: [],
     log: `/${String(correct)}-${String(graded)}-${over.when ?? ''}-${over.agent ?? ''}`,
     ...over,
   };

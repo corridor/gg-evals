@@ -12,6 +12,7 @@ export const CHANNELS = {
   accept: 'gg-eval:accept',
   suggest: 'gg-eval:suggest',
   run: 'gg-eval:run',
+  checkContainers: 'gg-eval:check-containers',
   results: 'gg-eval:results',
   showRun: 'gg-eval:show-run',
   sharePreview: 'gg-eval:share-preview',

@@ -61,7 +61,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             {run && live ? (
               <>
                 <Elapsed since={run.startedAt} />
-                <CancelButton />
+                <CancelButton slowly={entry?.kind === 'container'} />
               </>
             ) : (
               <span className="muted">{when(run, result)}</span>
@@ -81,7 +81,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           live={live}
         />
         {live && run.progress.tasks === null ? (
-          <p className="tally muted">Loading the eval&apos;s tasks, which can take a minute</p>
+          <p className="tally muted">
+            {run.progress.images
+              ? `Downloading the tasks' images, before anything is billed: ${formatCount(run.progress.images.done)} of ${formatCount(run.progress.images.of)} are here`
+              : "Loading the eval's tasks, which can take a minute"}
+          </p>
         ) : (
           <Tally
             counts={counts}
@@ -248,19 +252,27 @@ function Elapsed({ since }: { since: number }) {
   return <span className="elapsed">{elapsed(Math.max(0, now - since))}</span>;
 }
 
-function CancelButton() {
+/** `slowly` for a run in containers, which has stopped once they are removed. */
+function CancelButton({ slowly }: { slowly: boolean }) {
   const [stopping, setStopping] = useState(false);
   return (
-    <button
-      type="button"
-      className="pill"
-      disabled={stopping}
-      onClick={() => {
-        setStopping(true);
-        void api.cancelRun();
-      }}
-    >
-      {stopping ? 'Stopping…' : 'Cancel'}
-    </button>
+    <>
+      <button
+        type="button"
+        className="pill"
+        disabled={stopping}
+        onClick={() => {
+          setStopping(true);
+          void api.cancelRun();
+        }}
+      >
+        {stopping ? 'Stopping…' : 'Cancel'}
+      </button>
+      {slowly && (
+        <span className="muted" role="status">
+          {stopping && 'Removing its containers, which can take a few minutes'}
+        </span>
+      )}
+    </>
   );
 }

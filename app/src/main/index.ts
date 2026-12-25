@@ -20,7 +20,7 @@ import { NO_WINDOW, type WindowCommand, type WindowState } from '../shared/windo
 import { withKeys } from './connect-ipc';
 import { Connections, systemSafe } from './connections';
 import { resolveEngine } from './engine-command';
-import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
+import { killAll, openHttps, registerIpc, runGoing, runStopsSlowly, stopAll, stopRun } from './ipc';
 import { dockTemplate, LINKS, type MenuContext, menuTemplate, windowTitle } from './menu';
 import { RepoStore } from './repos';
 import { addLoginEnv, readLoginEnv } from './shell-env';
@@ -188,7 +188,11 @@ async function stopRunFirst(action: 'quit' | 'close'): Promise<boolean> {
     const options: MessageBoxOptions = {
       type: 'warning',
       message: 'An eval is still running.',
-      detail: action === 'quit' ? 'Quitting gg-eval stops it.' : 'Closing the window stops it.',
+      detail:
+        (action === 'quit' ? 'Quitting gg-eval stops it.' : 'Closing the window stops it.') +
+        (runStopsSlowly()
+          ? ' Its containers are removed first, which can take a few minutes.'
+          : ''),
       buttons: [action === 'quit' ? 'Stop and Quit' : 'Stop and Close', 'Keep Running'],
       defaultId: 1,
       cancelId: 1,

@@ -178,6 +178,27 @@ describe('connecting over IPC', () => {
     expect(lines('argv').find((a) => a[1] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
   });
 
+  it('gives a run in containers its key, and can still ask it to stop by the same way', async () => {
+    const cleaned = path.join(dir, 'cleaned');
+    env = { ...env, FAKE_ENGINE_TASK_MS: '60000', FAKE_ENGINE_CLEANED: cleaned };
+    await invoke(CHANNELS.catalog);
+    const how = { agentOn: 'api-key', runOn: 'api-key', agentChecked: false };
+    const run = () =>
+      invoke(CHANNELS.run, repo, 'terminal_bench_4_1_cpu', 'claude-code', 1, null, null, how);
+    // Without a key, it says so itself.
+    expect(await run()).toMatchObject({ error: expect.stringContaining('ANTHROPIC_API_KEY') });
+    await invoke(CHANNELS.saveKey, 'anthropic', KEY, null);
+    const running = run();
+    while (sentTo().run === null) await new Promise((r) => setTimeout(r, 50));
+    expect(sentTo().run).toEqual({ ANTHROPIC: { key: KEY } });
+    expect(lines('argv').at(-1)).toContain('--stop-on-stdin');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(fs.existsSync(cleaned)).toBe(false);
+    await handlers.get(CHANNELS.cancelRun)?.({});
+    expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(fs.readFileSync(cleaned, 'utf8')).toBe('asked');
+  }, 20_000);
+
   it('asks no provider or server but when it is told to check one', async () => {
     await invoke(CHANNELS.saveServer, SERVER);
     await invoke(CHANNELS.status, null);

@@ -11,7 +11,11 @@ import {
 } from '../src/renderer/progress';
 import type { RunProgress } from '../src/shared/api';
 
-const task = (done: number, tasks = 8, more: Partial<RunProgress> = {}): RunProgress => ({
+const task = (
+  done: number,
+  tasks = 8,
+  more: Partial<Extract<RunProgress, { event: 'task' }>> = {},
+): RunProgress => ({
   event: 'task',
   done,
   tasks,
@@ -37,7 +41,7 @@ describe('advance', () => {
         task(1),
         task(2, 8, { correct: 1, incorrect: 1, notAttempted: 0 }),
       ),
-    ).toEqual({ tasks: 8, done: 2, correct: 1, incorrect: 1, notAttempted: 0, errors: 0 });
+    ).toMatchObject({ tasks: 8, done: 2, correct: 1, incorrect: 1, notAttempted: 0, errors: 0 });
   });
 
   it('takes a task that failed and then succeeded, which leaves the done as it was', () => {
@@ -91,6 +95,16 @@ describe('text', () => {
 
   it('says what a screen reader hears at each step', () => {
     expect(progressText(STARTING)).toBe('Starting the run.');
+    const images = played({ event: 'images', done: 2, images: 9 });
+    expect([images.tasks, images.images]).toEqual([null, { done: 2, of: 9 }]);
+    expect(progressText(images)).toBe("Downloading the tasks' images.");
+    // Said once, and not for each image.
+    expect(announcement(images)).not.toBe(announcement(STARTING));
+    expect(announcement(advance(images, { event: 'images', done: 3, images: 9 }))).toBe(
+      announcement(images),
+    );
+    const started = advance(images, { event: 'start', tasks: 8 });
+    expect([started.tasks, started.images]).toEqual([8, null]);
     expect(progressText(played({ event: 'start', tasks: 1 }))).toBe('Running 1 task.');
     expect(progressText(played(task(1200, 1266)))).toBe(
       '1,200 of 1,266 tasks done: 1,200 correct, 0 wrong, 0 failed.',
