@@ -1,5 +1,5 @@
-"""An eval that could look adversarial never runs on a Claude or ChatGPT subscription. AgentDojo, the one in the
-catalog, has no grader and no customer, so made-up ones stand in."""
+"""An eval that could look adversarial never runs on a Claude or ChatGPT subscription. AgentDojo has no grader and no
+customer, so made-up ones stand in. test_containers.py has the same for Terminal-Bench, which runs in containers."""
 
 import json
 import os
@@ -292,7 +292,7 @@ def test_the_catalog_says_which_and_why(repo):
     assert listed["browse_comp"]["could_look_adversarial"] is None
     said = CliRunner().invoke(app, ["catalog"]).output.splitlines()
     marked = [line.split()[0] for line in said if "not on a subscription" in line]
-    assert marked == ["simpleqa_verified", "tau2_retail", "agentdojo"]
+    assert sorted(marked) == ["agentdojo", "simpleqa_verified", "tau2_retail", "terminal_bench_4_1_cpu"]
 
 
 def test_nothing_in_the_real_catalog_is_marked_without_a_reason():

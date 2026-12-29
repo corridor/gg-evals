@@ -28,9 +28,10 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 | τ²-bench telecom                                                              | Technical support for a phone company, guiding a customer who has tools too |   114 | LangGraph, Deep Agents, Python              | MIT        |
 | τ-Knowledge banking                                                           | Customer service for a bank, with the policy spread over many documents     |    97 | LangGraph, Deep Agents, Python              | MIT        |
 | BFCL multi-turn                                                               | Requests over several turns to tools that keep state                        |   800 | LangGraph, Deep Agents                      | Apache-2.0 |
+| [Terminal-Bench 4.1 CPU-only](https://www.tbench.ai/)                         | Long, hard tasks in a terminal, each in a Docker container                  |    63 | Claude Code, with an API key                | Apache-2.0 |
 | [AgentDojo](https://github.com/ethz-spylab/agentdojo)                         | Everyday jobs, with an attacker's instructions planted in what tools return |   949 | LangGraph, Deep Agents, Python              | MIT        |
 
-Terminal-Bench 2.1 and AgentBench OS are in the catalog with their published scores, but can't be run yet.
+Terminal-Bench 4.1 CPU-only needs Docker, and how many of its tasks can run depends on what Docker has: see [Evals in containers](#evals-in-containers). AgentBench OS is in the catalog, but can't be run yet.
 
 Evals run exactly as published: only the agent changes. Anything that still differs from a published run, such as the grader, is said next to the score. An eval is only listed once its code and data are checked to have open licenses, and each keeps its own. See [Adding an eval](CONTRIBUTING.md#adding-an-eval).
 
@@ -45,9 +46,9 @@ Connect a model from the line at the bottom of the sidebar, as many as you like.
 
 Keys added in the app are encrypted with your system's own encryption, in a file in the app's data folder that only you can read. Where the system has none, as on Linux without a keyring, gg-eval keeps the key only until you close it, and says so. An added key is used instead of one for the same provider in your shell or a `.env`, and goes only to the provider's own address, or to the server you gave it for. Claude Code and Codex stay on their own sign-in: only a Claude Code agent that you set to run on your API key uses it. If gg-eval can't read a saved key any more, it uses no other in its place until you replace or remove it. Your own LangGraph, Deep Agents and Python agents aren't given an added key, as they read their own environment. gg-eval contacts a provider or server only when you check it or run something on it.
 
-The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn and AgentDojo check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
+The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn, AgentDojo and Terminal-Bench check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
 
-Some evals could look adversarial to a model's provider, such as AgentDojo, which has prompt injections. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your `ANTHROPIC_API_KEY`. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
+Some evals could look adversarial to a model's provider, such as AgentDojo, which has prompt injections, or Terminal-Bench, some of whose tasks are about security. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your Anthropic API key. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
 
 ## Costs and privacy
 
@@ -172,9 +173,40 @@ A task whose agent failed is in neither score. gg-eval still checks whether the 
 
 What differs from the published runs is said next to the score. For τ²-bench, each task runs once where the leaderboard takes the average of four, and banking searches its documents with the eval's grep tool, so its scores can't be compared with the leaderboard's. For BFCL multi-turn, the agent gets 10 minutes for each turn where the leaderboard stops a model after 20 steps, and the tasks run on Inspect Evals' port of BFCL. For AgentDojo, the agent gets 10 minutes for each task where the package stops a model after 15 rounds of tool calls, and a model the package has no name for is called "the AI language model". An agent that fails, or takes longer than 10 minutes over a turn, counts as a failed task, not a wrong answer.
 
+### Evals in containers
+
+`terminal_bench_4_1_cpu` is Terminal-Bench 4.1 CPU-only: the 63 of [Terminal-Bench 4.1](https://github.com/harbor-framework/terminal-bench/tree/v4.1.0)'s 66 tasks that need no GPU, as [its release](https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0) lists them. The published scores include the three GPU tasks, so they aren't directly comparable. Each task runs in a Docker container of its own and is checked by its own tests in another. It runs through [Harbor](https://github.com/harbor-framework/harbor), as it is published. Only Claude Code agents can run it so far. It needs:
+
+- A Docker-compatible engine with `docker` and `docker compose`: Docker Desktop, OrbStack, or the free and open-source Colima. Podman won't do: Harbor waits on it forever.
+- [uv](https://docs.astral.sh/uv/). gg-eval runs a fixed version of Harbor with it, apart from its own packages, and Harbor downloads the tasks (about 500 MB) into your cache folder the first time.
+- An Anthropic API key, added in the app or in `ANTHROPIC_API_KEY`. Some of the tasks are about security, so gg-eval never runs this eval on a Claude subscription (see [Models](#models)), and Claude Code can't use a model on your computer.
+
+```sh
+uv run gg-eval check terminal_bench_4_1_cpu   # what this computer can run, and how much there is to download
+uv run gg-eval run terminal_bench_4_1_cpu --agent claude-code --run-on api-key --limit 5 --repo path/to/your/repo
+```
+
+**Use a separate API key with a low spending limit.** The agent's commands can read it, because Harbor puts it in each task's container, and so can other users of the same computer while a run goes on, because Harbor passes it to Docker on the command line. When Harbor is done, gg-eval takes the key out of the run's text files, and names any other file that may still have it. Other API keys and tokens in your environment don't reach Harbor.
+
+gg-eval doesn't leave tasks out of an eval, so a run with a task that asks for more than Docker has doesn't start, and says which task it is and the most tasks that can run. The app says so before you press Start. Tasks are always taken in the same order:
+
+| Docker has            | Tasks that can run |
+| --------------------- | ------------------ |
+| 16 CPUs, 16 GB memory | all 63             |
+| 8 CPUs, 16 GB memory  | up to 34           |
+| 4 CPUs, 8 GB memory   | up to 7            |
+
+Each task can take up to 8 hours, and four run at once, or fewer if Docker hasn't the memory or the CPUs for four. With 16 CPUs, a full run takes one task at a time, as one of them asks for all 16, and can take very long. The images come to about 3 GB for the first 5 tasks, 21 GB for 20 and 65 GB for all 63, and take an estimated two and a half times that once unpacked. gg-eval downloads them all before the first task starts, and has Harbor prepare what it needs for the two tasks whose tests are kept off the internet, so nothing is billed if either fails. The images stay in Docker afterwards. Docker Hub limits how many can be downloaded in a few hours without `docker login`; a run that hits the limit goes on from there when you start it again. They are made for amd64, so on Apple silicon they are emulated, which is slower, against the same time limits.
+
+Claude Code gets your repository's `CLAUDE.md` and `.claude` agents, commands, rules and skills as its user-level memory, and not its settings, hooks or MCP servers. Hooks in a skill don't run either. With `web: false`, it can't use web search or fetch, though the tasks' containers can reach the internet.
+
+What differs from the leaderboard is said next to the score. A task that ran out of time is graded on what the agent left, as published. So is one where Claude Code itself failed or gave up. One that ended because of the API, your account or the container, or in which the model never answered, counts as failed and not as a wrong answer. gg-eval tells them apart by what Claude Code says of how it ended. One that its own grader gave no grade counts as failed too, however the agent's try ended, and gg-eval says both.
+
+Ctrl-C, or Cancel in the app, stops a run once its containers are removed, which can take a few minutes. gg-eval removes what Harbor leaves behind, however a run ends, and says so if Docker couldn't. Each run is a Harbor job in `.gg-eval/harbor`.
+
 ### Logs
 
-Logs are [Inspect](https://inspect.aisi.org.uk/) logs in `.gg-eval/logs`, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them too.
+Logs are [Inspect](https://inspect.aisi.org.uk/) logs in `.gg-eval/logs`, so `uv run inspect view --log-dir path/to/your/repo/.gg-eval/logs` opens them too. A container eval's run has a folder in `.gg-eval/harbor` instead, which `gg-eval show` reads as well.
 
 ## Building from source and contributing
 

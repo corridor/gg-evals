@@ -1,0 +1,138 @@
+[
+    [
+        "rate.?limit",
+        "ApiRateLimitError"
+    ],
+    [
+        "too many requests",
+        "ApiRateLimitError"
+    ],
+    [
+        "specified API usage limits",
+        "ApiUsageLimitError"
+    ],
+    [
+        "You've hit your usage limit",
+        "ApiUsageLimitError"
+    ],
+    [
+        "You have an unpaid invoice",
+        "ApiUsageLimitError"
+    ],
+    [
+        "Quota exceeded.",
+        "ApiUsageLimitError"
+    ],
+    [
+        "You have no credits remaining",
+        "ApiUsageLimitError"
+    ],
+    [
+        "Free tier users do not have access|Upgrade to paid credits",
+        "ApiUsageLimitError"
+    ],
+    [
+        "API Error: 500 Internal server error",
+        "ApiInternalServerError"
+    ],
+    [
+        "API Error: Server error mid-response",
+        "ApiInternalServerError"
+    ],
+    [
+        "RetriableError: \\[internal\\] Error",
+        "ApiInternalServerError"
+    ],
+    [
+        "API Error: Overloaded",
+        "ApiOverloadedError"
+    ],
+    [
+        "ServiceUnavailableError",
+        "ApiOverloadedError"
+    ],
+    [
+        "Selected model is at capacity\\. Please try a different model\\.",
+        "ApiOverloadedError"
+    ],
+    [
+        "API Error: (?:Connection closed|Connection lost) mid-response",
+        "ApiConnectionClosedError"
+    ],
+    [
+        "API Error: stream closed before completion",
+        "ApiConnectionClosedError"
+    ],
+    [
+        "API Error: (?:Response stalled mid-stream|Stream idle timeout)",
+        "ApiResponseStalledError"
+    ],
+    [
+        "response exceeded .+ output token maximum",
+        "OutputTokenExceededError"
+    ],
+    [
+        "input token count exceeds the maximum number of tokens|prompt is too long: \\d+ tokens > \\d+ maximum",
+        "ContextWindowExceededError"
+    ],
+    [
+        "Not logged in",
+        "AgentAuthenticationError"
+    ],
+    [
+        "\\binvalid_api_key\\b|Invalid API key\\b|API key is invalid\\b|Incorrect API key provided\\b|unexpected status 401 Unauthorized\\b",
+        "AgentAuthenticationError"
+    ],
+    [
+        "could not read Username for ['\\\"]https://github\\.com",
+        "AgentAuthenticationError"
+    ],
+    [
+        "Cannot use this model",
+        "ModelNotFoundError"
+    ],
+    [
+        "Provider Error We.re having trouble finding the resource you requested",
+        "ApiProviderResourceNotFoundError"
+    ],
+    [
+        "safety measures that flagged|Cyber Verification Program|flagged for possible cybersecurity risk|Trusted Access for Cyber|chatgpt\\.com/cyber|This request was blocked by our safety systems\\.|API Error: [^\\r\\n]{1,80} can.t help with this\\. Start a new session to continue\\.|Output blocked by content filtering policy|violate our Usage Policy|https://www\\.anthropic\\.com/legal/aup|triggered cyber-related safeguards|model_refusal_no_fallback|ContentFilterError|blocked by the provider.s content filter|\"reason\"\\s*:\\s*\"content-filter\"",
+        "AgentSafetyRefusalError"
+    ],
+    [
+        "API Error",
+        "UnknownApiError"
+    ],
+    [
+        "SSL_ERROR_SYSCALL",
+        "NetworkConnectionError"
+    ],
+    [
+        "SSL_connect",
+        "NetworkConnectionError"
+    ],
+    [
+        "Could not resolve host",
+        "NetworkConnectionError"
+    ],
+    [
+        "Connection refused",
+        "NetworkConnectionError"
+    ],
+    [
+        "Connection timed out",
+        "NetworkConnectionError"
+    ],
+    [
+        "Request timed out",
+        "NetworkConnectionError"
+    ],
+    [
+        "No route to host",
+        "NetworkConnectionError"
+    ],
+    [
+        "curl: \\(\\d+\\)",
+        "NetworkConnectionError"
+    ]
+]

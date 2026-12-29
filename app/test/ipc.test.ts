@@ -47,9 +47,19 @@ vi.mock('electron', () => ({
   },
 }));
 
-const { ENGINE_TOO_OLD, FIND, killAll, MAX_ENGINES, registerIpc, runGoing, stopAll, stopRun } =
-  await import('../src/main/ipc');
+const {
+  ENGINE_TOO_OLD,
+  FIND,
+  killAll,
+  MAX_ENGINES,
+  registerIpc,
+  runGoing,
+  runStopsSlowly,
+  stopAll,
+  stopRun,
+} = await import('../src/main/ipc');
 
+const ON_A_KEY = { agentOn: 'api-key', runOn: 'api-key', agentChecked: false };
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
 let repo: string;
@@ -400,6 +410,60 @@ describe('ipc', () => {
     expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
     await stopRun();
   });
+
+  it('gives a run in containers the time to remove them, past what other runs get', async () => {
+    const cleaned = path.join(dir, 'cleaned');
+    env = {
+      FAKE_ENGINE_LOG: log,
+      FAKE_ANTHROPIC_KEY: '1',
+      FAKE_ENGINE_TASK_MS: '60000',
+      FAKE_ENGINE_CLEANED: cleaned,
+      // Longer than the 5 seconds that any other run has.
+      FAKE_ENGINE_TEARDOWN_MS: '6000',
+    };
+    expect((await invoke(CHANNELS.catalog)).ok).toBe(true);
+    const w = window();
+    const running = w.run(repo, 'terminal_bench_4_1_cpu', 'claude-code', 3, null, null, ON_A_KEY);
+    while (w.sent.length === 0) await new Promise((r) => setTimeout(r, 50));
+    expect(starts().at(-1)).toContain('--stop-on-stdin');
+    expect(runStopsSlowly()).toBe(true);
+    // As when the app quits.
+    await stopRun();
+    expect(await running).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(fs.readFileSync(cleaned, 'utf8')).toBe('asked');
+    expect(runStopsSlowly()).toBe(false);
+  }, 30_000);
+
+  it('asks what a run in containers takes, without starting one', async () => {
+    env = { FAKE_ENGINE_LOG: log, FAKE_DOCKER_CPUS: '10' };
+    expect(await invoke(CHANNELS.checkContainers, repo, 'terminal_bench_4_1_cpu')).toMatchObject({
+      ok: true,
+      value: {
+        problems: [],
+        fits: 34,
+        cantRun: [{ task: 'live-database-cutover', place: 35 }],
+        hours: 8,
+      },
+    });
+    expect(starts()).toEqual([
+      ['check', `--repo=${repo}`, '--json', '--', 'terminal_bench_4_1_cpu'],
+    ]);
+    expect(await invoke(CHANNELS.checkContainers, '/elsewhere', 'x')).toMatchObject({
+      reason: 'invalid',
+    });
+    env = { FAKE_DOCKER: 'off' };
+    expect(await invoke(CHANNELS.checkContainers, repo, 'terminal_bench_4_1_cpu')).toMatchObject({
+      ok: true,
+      value: { problems: [expect.stringContaining("Docker isn't running")], fits: null },
+    });
+  });
+
+  it('stops other runs as before', async () => {
+    env = { FAKE_ENGINE_LOG: log };
+    expect((await invoke(CHANNELS.catalog)).ok).toBe(true);
+    expect((await invoke(CHANNELS.run, repo, 'browse_comp', 'research', 1)).ok).toBe(true);
+    expect(starts().at(-1)).not.toContain('--stop-on-stdin');
+  });
 });
 
 describe("a run's log", () => {
@@ -459,6 +523,59 @@ describe("a run's log", () => {
     await invoke(CHANNELS.showLog, first.log);
     expect(shown).toEqual([first.log]);
   });
+});
+
+describe('a run in containers', () => {
+  it('has a folder for its log, which can be shown, opened and shared', async () => {
+    env = { FAKE_ANTHROPIC_KEY: '1' };
+    const ran = await invoke(
+      CHANNELS.run,
+      repo,
+      'terminal_bench_4_1_cpu',
+      'claude-code',
+      2,
+      null,
+      null,
+      ON_A_KEY,
+    );
+    if (!ran.ok) throw new Error(ran.error);
+    const { log: folder } = ran.value as { log: string };
+    expect(folder.startsWith(path.join(repo, '.gg-eval', 'harbor'))).toBe(true);
+    const gone = await invoke(CHANNELS.showRun, repo, folder, null);
+    expect(gone).toMatchObject({ ok: false, reason: 'invalid' });
+    fs.mkdirSync(folder, { recursive: true });
+    shown.length = 0;
+    await invoke(CHANNELS.showLog, folder);
+    expect(shown).toEqual([folder]);
+    // The fake engine has forgotten the run without a file to keep it in, and says so itself.
+    expect(await invoke(CHANNELS.showRun, repo, folder, null)).toMatchObject({
+      ok: false,
+      reason: 'engine',
+    });
+  });
+});
+
+describe('a run in containers that was stopped', () => {
+  it('can have its folder shown too', async () => {
+    env = {
+      FAKE_ANTHROPIC_KEY: '1',
+      FAKE_ENGINE_TASK_MS: '60000',
+      FAKE_ENGINE_STOPPED: 'Stopped.',
+    };
+    expect((await invoke(CHANNELS.catalog)).ok).toBe(true);
+    const w = window();
+    const running = w.run(repo, 'terminal_bench_4_1_cpu', 'claude-code', 3, null, null, ON_A_KEY);
+    while (w.sent.length === 0) await new Promise((r) => setTimeout(r, 50));
+    const folder = path.join(repo, '.gg-eval', 'harbor', 'stopped');
+    fs.mkdirSync(folder, { recursive: true });
+    shown.length = 0;
+    await invoke(CHANNELS.showLog, folder);
+    expect(shown).toEqual([]);
+    await invoke(CHANNELS.cancelRun);
+    expect(await running).toMatchObject({ ok: false, error: 'Stopped.', log: folder });
+    await invoke(CHANNELS.showLog, folder);
+    expect(shown).toEqual([folder]);
+  }, 20_000);
 });
 
 describe('sharing a run', () => {

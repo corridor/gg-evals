@@ -33,6 +33,7 @@ const entry = (id: string, over: Partial<CatalogEntry> = {}): CatalogEntry => ({
   published: [],
   publishedNote: null,
   couldLookAdversarial: null,
+  beforeRun: null,
   ...over,
 });
 

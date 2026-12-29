@@ -159,6 +159,7 @@ describe('tokensText', () => {
     agentOn: null,
     runOn: null,
     paidBy: { agent: null, grader: null, customer: null },
+    warnings: [],
     log: '/l',
     ...more,
   });

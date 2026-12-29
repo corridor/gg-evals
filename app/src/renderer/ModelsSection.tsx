@@ -67,7 +67,7 @@ export function modelRows(
   >,
 ): ModelRows {
   return {
-    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn),
+    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.entry.kind === 'container'),
     grader: hasGrader(o.entry)
       ? modelRow('grader', o.grader, o.status, o.graderChosen, o.runOn)
       : null,

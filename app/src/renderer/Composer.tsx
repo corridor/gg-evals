@@ -14,6 +14,7 @@ import {
 } from '../shared/api';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { BeforeRun } from './BeforeRun';
 import { ConnectModel } from './ConnectModel';
 import { cliNames, readyFrom, setUp } from './cli-setup';
 import { Differs } from './Differs';
@@ -176,6 +177,8 @@ export function Composer(props: ComposerProps) {
   let waiting: string | null = null;
   if (choice.agent === null) waiting = 'Choose an agent first';
   else if (entry === null) waiting = 'Choose an eval';
+  else if (entry.kind === 'container' && agent !== null && agent.type !== 'claude-code')
+    waiting = 'Only Claude Code agents can run this eval';
   else if (adversarial && runOn === null) waiting = 'Choose what it runs on';
   else if (missing.length > 0) waiting = `Waiting for ${cliNames(missing)}`;
   else if (needed && known && !connectedAny(known)) waiting = 'Connect a model';
@@ -386,6 +389,10 @@ export function Composer(props: ComposerProps) {
                   onDraft({ customers: { ...draft.customers, [entry.id]: model } });
                 }}
               />
+            )}
+            {/* After the choice of what it runs on, for an eval that needs one. Nothing runs in containers locally. */}
+            {entry?.beforeRun && props.repo !== null && (!adversarial || runOn === 'api-key') && (
+              <BeforeRun entry={entry} repo={props.repo} tasks={tasks} />
             )}
             <footer className="sheet-foot" ref={foot}>
               <TasksPicker

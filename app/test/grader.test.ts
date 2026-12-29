@@ -71,6 +71,9 @@ describe('whether a run needs Claude Code or Codex', () => {
     expect(hasGrader(question)).toBe(true);
     expect(cliNeeds(tools, null, 'python') !== null).toBe(false);
     expect(cliNeeds(tools, null, null) !== null).toBe(false);
+    // Nor in a container, where Claude Code runs on an API key.
+    expect(hasGrader({ kind: 'container' })).toBe(false);
+    expect(cliNeeds({ kind: 'container' }, null, 'claude-code')).toBeNull();
   });
 });
 

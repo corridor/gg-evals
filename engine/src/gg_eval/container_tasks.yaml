@@ -1,0 +1,72 @@
+# The tasks of each container eval, in the order that a run takes them, with what each asks Docker for and how much its
+# images come to as they are downloaded. Known before the tasks are downloaded, so that what a computer can't run is
+# said first. A test checks it against the downloaded tasks, which GG_EVAL_TASKS names: see test_containers.py.
+
+# The project's own CPU-only list: cpu/dataset.toml in terminal-bench-prebuilt-v4.1.0.tar.gz, at
+# https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0. In the order that shuffling all 66 tasks of
+# 4.1 gives, as for every eval. cpus, memory_mb and storage_mb are the most that the task or its tests ask for, and
+# download_mb is from Docker Hub.
+terminal_bench_4_1_cpu:
+  - {id: interleaved-vigenere, cpus: 4, memory_mb: 4096, storage_mb: 10240, download_mb: 221}
+  - {id: intrastat-meldung, cpus: 2, memory_mb: 8192, storage_mb: 20480, download_mb: 659}
+  - {id: nextjs-performance, cpus: 2, memory_mb: 4096, storage_mb: 15360, download_mb: 1769}
+  - {id: freight-dispatch-shift, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 402}
+  - {id: telecom-entity-resolution, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 295}
+  - {id: freecad-spring-clip, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 2380}
+  - {id: fin-saccr-rwa, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 187}
+  - {id: takens-embedding-lean, cpus: 4, memory_mb: 16384, storage_mb: 51200, download_mb: 7609}
+  - {id: wal-recovery-ordering, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 217}
+  - {id: cargo-flight-dispatch, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 207}
+  - {id: satb-audio-transcription, cpus: 4, memory_mb: 8192, storage_mb: 10240, download_mb: 373}
+  - {id: cad-model, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 269}
+  - {id: hof-topology-interpenetration, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 203}
+  - {id: distributed-dedup, cpus: 8, memory_mb: 16384, storage_mb: 15000, download_mb: 1499}
+  - {id: biped-contact-dynamics, cpus: 4, memory_mb: 8192, storage_mb: 20480, download_mb: 544}
+  - {id: bun-sourcemap-leak, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 387}
+  - {id: legacy-utility-triage, cpus: 2, memory_mb: 8192, storage_mb: 20480, download_mb: 1253}
+  - {id: data-anonymization, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 516}
+  - {id: vpp-loss-divergence, cpus: 2, memory_mb: 8192, storage_mb: 15360, download_mb: 1588}
+  - {id: heat-pump-warranty, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 489}
+  - {id: gsea-proteomics, cpus: 4, memory_mb: 4096, storage_mb: 10240, download_mb: 500}
+  - {id: production-planning, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 233}
+  - {id: embedding-drift-monitor, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 329}
+  - {id: kv-live-surgery, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 399}
+  - {id: protein-autointerp-disulfide, cpus: 4, memory_mb: 8192, storage_mb: 20480, download_mb: 223}
+  - {id: photonic-waveguide-routing, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 302}
+  - {id: medical-claims-processing, cpus: 2, memory_mb: 16384, storage_mb: 20480, download_mb: 1774}
+  - {id: vllm-deepseek-streaming, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 2684}
+  - {id: freecad-impeller, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 2381}
+  - {id: payments-pipeline-fix, cpus: 8, memory_mb: 16384, storage_mb: 10240, download_mb: 370}
+  - {id: risk-scorer-replay, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 292}
+  - {id: sglang-qwen-burst, cpus: 2, memory_mb: 8192, storage_mb: 18000, download_mb: 1344}
+  - {id: shadow-relay, cpus: 8, memory_mb: 4096, storage_mb: 10240, download_mb: 291}
+  - {id: react-lead-form, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 416}
+  - {id: live-database-cutover, cpus: 16, memory_mb: 16384, storage_mb: 40960, download_mb: 1605}
+  - {id: vba-userform-port, cpus: 2, memory_mb: 8192, storage_mb: 20480, download_mb: 668}
+  - {id: mvcc-lsm-compaction, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 408}
+  - {id: rs-archive-clone, cpus: 4, memory_mb: 4096, storage_mb: 10240, download_mb: 316}
+  - {id: glycan-ms2-elucidation, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 250}
+  - {id: session-window-debug, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 263}
+  - {id: mp-checkpoint-consolidation, cpus: 4, memory_mb: 4096, storage_mb: 5120, download_mb: 966}
+  - {id: formal-crypto, cpus: 8, memory_mb: 4096, storage_mb: 10240, download_mb: 4650}
+  - {id: wdm-design, cpus: 8, memory_mb: 16384, storage_mb: 10240, download_mb: 1084}
+  - {id: uefi-bootkit, cpus: 2, memory_mb: 16384, storage_mb: 10240, download_mb: 318}
+  - {id: pretrain-shard-corruption, cpus: 4, memory_mb: 8192, storage_mb: 4096, download_mb: 728}
+  - {id: atrx-vep-crispr, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 1428}
+  - {id: music-harmony, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 246}
+  - {id: sound-change-cascade, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 225}
+  - {id: batched-eval-parity, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 278}
+  - {id: vf2-speedup-networkx, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 717}
+  - {id: coq-block-bound, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 2777}
+  - {id: foodstuff-beta-activity, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 215}
+  - {id: roy-polymorph-cn, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 469}
+  - {id: html-js-filter, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 1181}
+  - {id: ontology-kg-querying, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 240}
+  - {id: lake-temp-glm, cpus: 8, memory_mb: 8192, storage_mb: 20480, download_mb: 958}
+  - {id: ks-solver-cpp, cpus: 4, memory_mb: 8192, storage_mb: 10240, download_mb: 501}
+  - {id: retro-console-soc, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 1153}
+  - {id: layout-config-recreation, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 4300}
+  - {id: ctr-optimization, cpus: 2, memory_mb: 8192, storage_mb: 10240, download_mb: 483}
+  - {id: layout-config-recreation2, cpus: 4, memory_mb: 8192, storage_mb: 10240, download_mb: 1174}
+  - {id: cumulative-layout-shift, cpus: 4, memory_mb: 8192, storage_mb: 20480, download_mb: 2619}
+  - {id: freecad-platform-drawing, cpus: 2, memory_mb: 4096, storage_mb: 10240, download_mb: 2382}

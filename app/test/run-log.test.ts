@@ -51,6 +51,31 @@ describe("a run's log", () => {
       expect(isRunLog(repo, file)).toBe(false);
   });
 
+  it('is a folder in the folder of runs in containers', () => {
+    const jobs = path.join(repo, '.gg-eval', 'harbor');
+    const job = path.join(jobs, '2026-12-22__10-00-00__terminal_bench_4_1_cpu__abc123');
+    fs.mkdirSync(path.join(job, 'a-task'), { recursive: true });
+    fs.writeFileSync(path.join(jobs, 'run.eval'), '');
+    const other = path.join(dir, 'other');
+    fs.mkdirSync(path.join(other, 'job'), { recursive: true });
+    fs.symlinkSync(other, path.join(jobs, 'link'), 'junction');
+    expect(isRunLog(repo, job)).toBe(true);
+    for (const file of [
+      jobs,
+      path.join(job, 'a-task'),
+      path.join(jobs, 'run.eval'),
+      path.join(jobs, 'link'),
+      path.join(jobs, 'link', 'job'),
+      path.join(jobs, 'missing'),
+      logs,
+      other,
+    ])
+      expect(isRunLog(repo, file)).toBe(false);
+    // Nor a folder among the logs.
+    fs.mkdirSync(path.join(logs, 'job'));
+    expect(isRunLog(repo, path.join(logs, 'job'))).toBe(false);
+  });
+
   it('is not in a repository whose folder of logs is a link to somewhere else', () => {
     const other = path.join(dir, 'other');
     fs.mkdirSync(other);

@@ -109,6 +109,14 @@ export interface CatalogEntry {
    * never runs one that does on a Claude or ChatGPT subscription.
    */
   couldLookAdversarial: string | null;
+  /** What the person has to know before they start a run, and why, in the engine's words. */
+  beforeRun: Notice | null;
+}
+
+/** Something to know before a run, in the engine's words: the thing itself in one line, and why it is so. */
+export interface Notice {
+  what: string;
+  why: string;
 }
 
 export interface PublishedScore {
@@ -266,6 +274,8 @@ export interface RunResult {
   runOn: RunOn | null;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
+  /** What the person should know or do, such as remove a container that is still there, in the engine's words. */
+  warnings: string[];
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -347,16 +357,46 @@ export interface TaskKey {
   epoch: number;
 }
 
+/** Whether this computer can run an eval in containers, and what a run takes, from `check`. */
+export interface ContainerCheck {
+  /** What is missing before any run can start, such as Docker not running. The key is `agentKeyProblem`'s to say. */
+  problems: string[];
+  /** The most tasks a run can have before one that this computer can't run, or null when Docker couldn't be asked. */
+  fits: number | null;
+  /** The tasks that ask Docker for more than it has, each with its place in the order that a run takes them. */
+  cantRun: { task: string; place: number; why: string }[];
+  /** Gigabytes to download, at most, for a run of 1 task, of 2, and so on. */
+  downloadGb: number[];
+  /** The same for the disk, an estimate: the images unpacked, and what the tasks that run at once can write. */
+  diskGb: number[];
+  /** How many tasks of such a run run at once. */
+  atOnce: number[];
+  /** What the disk that the repository is on has free, which may not be the one Docker uses. */
+  freeGb: number;
+  /** How long one task can take. */
+  hours: number;
+  /** That the tasks run slower here, or null when they don't. */
+  emulated: Notice | null;
+}
+
 export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 'busy';
 
 export type Outcome<T> =
   | { ok: true; value: T; warning?: string }
-  | { ok: false; reason: FailureReason; error: string };
+  | {
+      ok: false;
+      reason: FailureReason;
+      error: string;
+      /** Where a run that was stopped has what finished. */
+      log?: string;
+    };
 
 export type TaskCount = number | 'all';
 
 /** How a run is going, from `run --progress`, after the main process has checked it. */
 export type RunProgress =
+  /** Before the start of a run in containers: how many of their images are here. */
+  | { event: 'images'; done: number; images: number }
   | { event: 'start'; tasks: number }
   | {
       event: 'task';
@@ -406,6 +446,8 @@ export interface GgEvalApi extends ConnectApi {
     grader: string | null,
     how: RunHow,
   ): Promise<Outcome<RunResult>>;
+  /** Asks what a run of an eval in containers takes here. Nothing is downloaded or billed. */
+  checkContainers(repo: string, evalId: string): Promise<Outcome<ContainerCheck>>;
   /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
   onRunProgress(listener: (progress: RunProgress) => void): () => void;
   /** Past runs in the repository, newest first. */

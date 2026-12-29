@@ -209,6 +209,12 @@ def api_key_problem() -> str | None:
     return None
 
 
+def agent_key_problem() -> str | None:
+    """The same of an agent, in the words that every eval refuses it with."""
+    problem = api_key_problem()
+    return f"The agent can't run on your API key: {problem}" if problem else None
+
+
 KEY_FROM = {"app": "the one added in the app", "environment": "from your shell", "dotenv": "from a .env file"}
 
 
@@ -224,15 +230,15 @@ def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: boo
     With `tools` for an agent under test, and with `api_key` on the user's Anthropic API key and not their sign-in.
     """
     cli = CLIS[key]
-    _check_model(model)
+    check_model_name(model)
     _check_temp_folder(repo)
     if _find(cli) is None:
         raise CliError(_missing(cli.title))
-    if tools and key == "claude" and PLATFORM == "linux" and not all(map(_on_path, SANDBOX_NEEDS)):
+    if tools and key == "claude" and PLATFORM == "linux" and not all(map(find_program, SANDBOX_NEEDS)):
         raise CliError(_no_sandbox())
     if api_key:
-        if problem := api_key_problem():
-            raise CliError(f"The agent can't run on your API key: {problem}")
+        if problem := agent_key_problem():
+            raise CliError(problem)
     elif _look_at_sign_in(key).signed_in is False:
         raise CliError(_signed_out(cli))
 
@@ -268,7 +274,8 @@ def agents_can_run_commands() -> bool:
     return PLATFORM != "win32"
 
 
-def _check_model(model: str) -> None:
+def check_model_name(model: str) -> None:
+    """Fails for a name that isn't only a model's, such as one that starts with another provider's."""
     if not MODEL.fullmatch(model):
         raise CliError(f"{model!r} isn't the name of a model that gg-eval can give to Claude Code or Codex.")
 
@@ -377,7 +384,7 @@ async def ask(
 
     With `keep_steps`, what Claude Code did on the way to the answer is given to that as it comes, in the form
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
-    _check_model(model)
+    check_model_name(model)
     title = CLIS[cli].title
     if copy_of and (cli != "claude" or tools or web):
         raise CliError(f"{title} can't be kept to reading files.")
@@ -682,7 +689,7 @@ def environment(cli: Cli, *, api_key: bool = False) -> dict[str, str]:
     env = {name: value for name, value in own_keys.for_agents().items() if name in names}
     if api_key and (key := own_keys.agent_key("ANTHROPIC")):
         env[API_KEY] = key.value
-    return env | {"PATH": os.pathsep.join(_folders())}
+    return env | {"PATH": os.pathsep.join(program_folders())}
 
 
 _repo: Path | Literal["not said"] | None = "not said"
@@ -714,8 +721,8 @@ def _untrusted() -> list[Path]:
     return [folder for folder in {_repo, *around} if folder and _id_on_disk(folder) not in holds_home]
 
 
-def _folders() -> list[str]:
-    """The folders on PATH that a CLI is looked for in, and gets.
+def program_folders() -> list[str]:
+    """The folders on PATH that a program is looked for in, and gets.
 
     Without those whose place depends on the folder a program runs in, those of the repository or of any Node.js
     project, and gg-eval's own Python environment, which uv puts first: an agent that ran `python` would use that.
@@ -748,13 +755,14 @@ def _id_on_disk(path: Path) -> tuple[int, int] | None:
 
 
 def _find(cli: Cli) -> str | None:
-    return _on_path(cli.command)
+    return find_program(cli.command)
 
 
-def _on_path(command: str) -> str | None:
+def find_program(command: str) -> str | None:
+    """The user's own program of this name, by its full path, and never one that a repository or a project has."""
     # Not shutil.which, which on Windows looks in the current folder first, and that can be someone else's repository.
     untrusted = _untrusted()
-    for folder in _folders():
+    for folder in program_folders():
         for ending in (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",):
             path = os.path.join(folder, command + ending)
             # One that is a link into a repository is the repository's.

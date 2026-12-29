@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { engineArgs } from '../src/main/args';
-import { callEngine, interpret, UV_MISSING } from '../src/main/engine';
+import { CONTAINER_GRACE_MS, callEngine, interpret, UV_MISSING } from '../src/main/engine';
 import type { EngineCommand } from '../src/main/engine-command';
 import { parseCatalog, parseFind, parseResults, parseRun, parseStatus } from '../src/main/parse';
 import { ProgressReader } from '../src/main/progress';
@@ -450,6 +450,104 @@ describe('callEngine', () => {
       await until(() => !alive(enginePid) && !alive(child), 3000);
     },
   );
+
+  // On Windows too, where the two below are the only way that a run is stopped short of killing it.
+  const container = (env: Record<string, string>, graceMs: number) => {
+    const args = engineArgs.run(
+      '/repo',
+      'terminal_bench_4_1_cpu',
+      'claude-code',
+      3,
+      null,
+      null,
+      { agentOn: 'api-key', runOn: 'api-key', agentChecked: false },
+      true,
+    );
+    const heard: RunProgress[] = [];
+    const c = callEngine(
+      engine({ FAKE_ENGINE_TASK_MS: '60000', FAKE_ANTHROPIC_KEY: '1', ...env }),
+      args,
+      {
+        cwd: dir,
+        parse: parseRun,
+        reader: reading(args, heard),
+        stopOnStdin: true,
+        graceMs,
+      },
+    );
+    return { c, heard };
+  };
+
+  it('asks a run in containers to stop by its stdin, and waits while it removes them', async () => {
+    const cleaned = path.join(dir, 'cleaned');
+    const { c, heard } = container(
+      { FAKE_ENGINE_CLEANED: cleaned, FAKE_ENGINE_TEARDOWN_MS: '1000' },
+      60_000,
+    );
+    await until(() => heard.length > 0);
+    const started = Date.now();
+    c.cancel();
+    c.cancel();
+    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: 'Stopped.' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    // It ended by itself, with nothing killed before that.
+    expect(fs.readFileSync(cleaned, 'utf8')).toBe('asked');
+  }, 20_000);
+
+  it('gives what the engine says last of a run that was stopped, and where its folder is', async () => {
+    const said = 'Stopped before the end. Its containers may still be there.';
+    const { c, heard } = container(
+      { FAKE_ENGINE_STOPPED: said, FAKE_ENGINE_TEARDOWN_MS: '300', FAKE_ENGINE_STOPPED_LATE: '1' },
+      60_000,
+    );
+    await until(() => heard.length > 0);
+    c.cancel();
+    const log = path.join('/repo', '.gg-eval', 'harbor', 'stopped');
+    expect(await c.done).toEqual({ ok: false, reason: 'cancelled', error: said, log });
+  }, 20_000);
+
+  it('gives the result of a run that had finished when it was asked to stop', async () => {
+    const { c, heard } = container(
+      { FAKE_ENGINE_FINISHES: '1', FAKE_ENGINE_TASK_MS: '300' },
+      60_000,
+    );
+    await until(() => heard.length > 0);
+    c.cancel();
+    const out = await c.done;
+    expect(out.ok && out.value).toMatchObject({ graded: 3 });
+    expect(out).not.toHaveProperty('warning');
+  }, 20_000);
+
+  it('kills a run in containers that takes longer than it is given', async () => {
+    const cleaned = path.join(dir, 'cleaned');
+    const { c, heard } = container(
+      { FAKE_ENGINE_CLEANED: cleaned, FAKE_ENGINE_TEARDOWN_MS: '60000' },
+      300,
+    );
+    await until(() => heard.length > 0);
+    c.cancel();
+    expect(await c.done).toMatchObject({
+      reason: 'cancelled',
+      error: expect.stringContaining('containers, which may still be there') as string,
+    });
+    expect(fs.existsSync(cleaned)).toBe(false);
+  }, 20_000);
+
+  it('returns the result of a run in containers that was never asked to stop', async () => {
+    const { c } = container({ FAKE_ENGINE_TASK_MS: '0' }, 60_000);
+    const out = await c.done;
+    expect(out.ok && out.value).toMatchObject({ grader: null, graderTokens: null, graded: 3 });
+  });
+
+  it('gives a run in containers longer than the engine takes at most', () => {
+    const file = path.join(import.meta.dirname, '../../engine/src/gg_eval/containers.py');
+    const source = fs.readFileSync(file, 'utf8');
+    const seconds = (name: string) =>
+      Number(new RegExp(`^${name} = (\\d+)$`, 'm').exec(source)?.[1]);
+    // Waiting for Harbor, and then for Docker to remove what it left.
+    const most = seconds('STOP_WAIT_S') + seconds('CLEAN_UP_S');
+    expect(CONTAINER_GRACE_MS).toBeGreaterThan(most * 1000);
+  });
 
   it('does nothing when cancelled after it finished', async () => {
     const c = callEngine(engine(), engineArgs.status(), { cwd: dir, parse: parseStatus });

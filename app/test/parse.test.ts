@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseCatalog,
+  parseCheck,
   parseFind,
   parsePropose,
   parseResults,
@@ -348,6 +349,43 @@ describe('parseCatalog', () => {
     );
   });
 
+  it('refuses a check of the wrong shape', () => {
+    const check = {
+      problems: [],
+      fits: 34,
+      cant_run: [{ task: 't', place: 35, why: 'needs 16 CPUs' }],
+      download_gb: [0.2, 0.9],
+      disk_gb: [10.2, 20.9],
+      at_once: [4, 1],
+      free_gb: 12.5,
+      hours: 8,
+      emulated: null,
+    };
+    expect(parseCheck(check)).toMatchObject({ fits: 34, downloadGb: [0.2, 0.9], emulated: null });
+    expect(parseCheck(check)).toMatchObject({ diskGb: [10.2, 20.9], atOnce: [4, 1], freeGb: 12.5 });
+    expect(parseCheck({ ...check, fits: null }).fits).toBeNull();
+    for (const wrong of [
+      { fits: 1.5 },
+      { hours: null },
+      { download_gb: [-1] },
+      { download_gb: ['1'] },
+      { disk_gb: null },
+      { free_gb: '12' },
+      { at_once: [0.5] },
+      { cant_run: [{ task: 't', why: 'x' }] },
+      { problems: [1] },
+      { emulated: 'slower' },
+    ])
+      expect(() => parseCheck({ ...check, ...wrong })).toThrow();
+  });
+
+  it('reads what to know before a run, which an older engine leaves out', () => {
+    const notice = { what: 'Mind the key.', why: 'It can be seen.' };
+    expect(parseCatalog([{ ...entry, before_run: notice }])[0]?.beforeRun).toEqual(notice);
+    expect(() => parseCatalog([{ ...entry, before_run: 'Mind the key.' }])).toThrow();
+    expect(parseCatalog([entry])[0]?.beforeRun).toBeNull();
+  });
+
   it('refuses a published note past 300 characters, and more than 100 scores', () => {
     expect(() => parseCatalog([{ ...entry, published_note: 'x'.repeat(301) }])).toThrow(
       /published_note/,
@@ -567,5 +605,7 @@ describe("what a run's log recorded", () => {
     expect(() => parseRun({ ...run, run_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, agent_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, paid_by: { agent: 'x' } })).toThrow(ShapeError);
+    expect(parseRun({ ...run, warnings: ['Mind it.'] }).warnings).toEqual(['Mind it.']);
+    expect(parseRun(run).warnings).toEqual([]);
   });
 });

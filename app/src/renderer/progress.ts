@@ -13,6 +13,8 @@ export interface Progress {
   /** Only for an eval that attacks the agent. */
   attacksWorked?: number;
   errors: number;
+  /** How many of its containers' images are here, while they are downloaded before the tasks start. */
+  images: { done: number; of: number } | null;
 }
 
 export const STARTING: Progress = {
@@ -22,6 +24,7 @@ export const STARTING: Progress = {
   incorrect: 0,
   notAttempted: null,
   errors: 0,
+  images: null,
 };
 
 /**
@@ -29,8 +32,12 @@ export const STARTING: Progress = {
  * can go down: a failed task that then succeeds. Only an event with fewer tasks done is out of date.
  */
 export function advance(state: Progress, event: RunProgress): Progress {
+  if (event.event === 'images') {
+    const images = { done: event.done, of: event.images };
+    return state.tasks === null ? { ...state, images } : state;
+  }
   if (event.event === 'start') {
-    return state.done > 0 ? state : { ...state, tasks: event.tasks };
+    return state.done > 0 ? state : { ...state, tasks: event.tasks, images: null };
   }
   if (event.done < state.done) return state;
   return {
@@ -41,6 +48,7 @@ export function advance(state: Progress, event: RunProgress): Progress {
     notAttempted: event.notAttempted,
     attacksWorked: event.attacksWorked,
     errors: event.errors,
+    images: null,
   };
 }
 
@@ -61,10 +69,11 @@ export function milestone(p: Progress): number {
 }
 
 /**
- * Changes when a screen reader should be told again: at each milestone, and after the last task whenever a count
- * does, since a failed task that is run again can still succeed.
+ * Changes when a screen reader should be told again: when images are downloaded, at each milestone, and after the last
+ * task whenever a count does, since a failed task that is run again can still succeed.
  */
 export function announcement(p: Progress): string {
+  if (p.images !== null) return 'images';
   const step = milestone(p);
   return step === 4 ? progressText(p) : String(step);
 }
@@ -86,6 +95,7 @@ export function countsText(p: Progress): string {
 
 /** What a screen reader is told at each milestone. */
 export function progressText(p: Progress): string {
+  if (p.images !== null) return "Downloading the tasks' images.";
   if (p.tasks === null) return 'Starting the run.';
   if (p.done === 0) return `Running ${plural(p.tasks, 'task', 'tasks')}.`;
   return `${p.done.toLocaleString('en-US')} of ${plural(p.tasks, 'task', 'tasks')} done: ${countsText(p)}.`;

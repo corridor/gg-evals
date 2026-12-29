@@ -79,6 +79,19 @@ button.blank.filled[aria-expanded="true"] {
   color: var(--on-mark);
 }
 
+/* An eval's name goes on to a second line where it has to, since how one ends can say which set of tasks it is. */
+.question-line:last-child .blank.filled {
+  height: auto;
+  min-height: 1.2em;
+}
+
+.question-line:last-child .blank.filled .picker-label {
+  line-height: 1.12;
+  text-align: left;
+  text-wrap: balance;
+  white-space: normal;
+}
+
 button.blank:active {
   transform: scale(0.985);
 }
@@ -583,6 +596,44 @@ button.blank:active {
   flex: 1;
 }
 
+/* What to know before a run of the chosen eval. */
+
+.before-run {
+  padding: 12px 28px 14px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.before-run .message {
+  margin-bottom: 12px;
+}
+
+.before-run .pill {
+  margin-top: 10px;
+}
+
+.before-run-notes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.folded-summary {
+  width: fit-content;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.before-run-why {
+  margin-top: 8px;
+}
+
+.folded-text {
+  margin: 6px 0 0;
+  color: var(--ink-3);
+}
+
 /* The chosen eval. */
 
 .chosen {
@@ -941,6 +992,10 @@ button.blank:active {
 .tally-count {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.run-warning {
+  overflow-wrap: anywhere;
 }
 
 .run-card > .message {

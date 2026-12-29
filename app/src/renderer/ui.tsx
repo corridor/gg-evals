@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { type Outcome, UV_INSTALL_URL } from '../shared/api';
 import { BackIcon } from './icons';
+import { folderButton } from './transcript';
 
 export const api = window.ggEval;
 
@@ -26,7 +27,23 @@ export function Failure({ outcome }: { outcome: Extract<Outcome<unknown>, { ok: 
     <Message tone={outcome.reason === 'cancelled' ? 'info' : 'error'}>
       <pre className="plain">{outcome.error}</pre>
       {outcome.reason === 'uv-missing' && <UvLink />}
+      {outcome.log !== undefined && <LogPlace path={outcome.log} />}
     </Message>
+  );
+}
+
+/** Where a run's log is, or the folder of a run in containers. */
+export function LogPlace({ path }: { path: string }) {
+  return (
+    <div className="log">
+      <code className="path">{path}</code>
+      <span className="log-actions">
+        <CopyButton text={path} />
+        <button type="button" className="pill" onClick={() => void api.showLog(path)}>
+          {folderButton(navigator.userAgent)}
+        </button>
+      </span>
+    </div>
   );
 }
 

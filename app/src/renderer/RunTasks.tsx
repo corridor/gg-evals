@@ -22,7 +22,16 @@ import { api, Failure, formatCount } from './ui';
  * Each task of a run, opening to what it asked, what the agent answered and how it was graded, read from the run's
  * log the first time one opens. Everything from the log is model output, so it is shown as plain text only.
  */
-export function RunTasks({ result, repo }: { result: RunResult; repo: string }) {
+export function RunTasks({
+  result,
+  repo,
+  inContainer = false,
+}: {
+  result: RunResult;
+  repo: string;
+  /** Each task ran in a container and was checked by its own tests. */
+  inContainer?: boolean;
+}) {
   const tasks = result.tasks ?? [];
   const log = result.log;
   const [all, setAll] = useState(false);
@@ -85,6 +94,7 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
                   <TaskBody
                     task={t}
                     read={readOf(reads, k)}
+                    inContainer={inContainer}
                     onRetry={() => {
                       again(k);
                     }}
@@ -120,10 +130,12 @@ export function TaskBody({
   task,
   read,
   onRetry,
+  inContainer = false,
 }: {
   task: TaskOutcome;
   read: Loaded<RunTranscript> | null;
   onRetry: () => void;
+  inContainer?: boolean;
 }) {
   if (read === null || read === 'loading')
     return (
@@ -148,12 +160,20 @@ export function TaskBody({
         Reading this task from the log…
       </p>
     );
-  return <Transcript task={t} />;
+  return <Transcript task={t} inContainer={inContainer} />;
 }
 
 /** One task as the log has it. Exported for the tests. */
-export function Transcript({ task: t }: { task: TaskTranscript }) {
+export function Transcript({
+  task: t,
+  inContainer = false,
+}: {
+  task: TaskTranscript;
+  inContainer?: boolean;
+}) {
   const tokens = tokensLine(t.tokens);
+  // What Claude Code did in a container is whole in the run's folder, and only cut here.
+  const recorded = t.stepsRecorded && !inContainer;
   return (
     <div className="task-body">
       <dl className="facts task-facts">
@@ -165,23 +185,31 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
         <dd>
           <Plain text={t.answer} label={`Agent's answer, task ${t.id}`} none="No answer." />
         </dd>
-        <dt>Expected</dt>
-        <dd>
-          <Plain
-            text={t.target}
-            label={`Expected answer, task ${t.id}`}
-            none="The log has no expected answer."
-          />
-        </dd>
+        {!inContainer && (
+          <>
+            <dt>Expected</dt>
+            <dd>
+              <Plain
+                text={t.target}
+                label={`Expected answer, task ${t.id}`}
+                none="The log has no expected answer."
+              />
+            </dd>
+          </>
+        )}
         <dt>Grade</dt>
         <dd>
           <span className={`outcome ${t.outcome}`}>{endText(t)}</span>
         </dd>
         {t.score?.explanation && t.score.explanation.text.trim() !== '' ? (
           <>
-            <dt>Grader&apos;s reason</dt>
+            <dt>{inContainer ? 'What its tests said' : "Grader's reason"}</dt>
             <dd>
-              <Plain text={t.score.explanation} label={`Grader's reason, task ${t.id}`} />
+              <Plain
+                text={t.score.explanation}
+                label={`${inContainer ? 'What its tests said' : "Grader's reason"}, task ${t.id}`}
+                end={inContainer}
+              />
             </dd>
           </>
         ) : (
@@ -228,7 +256,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                   <Plain
                     text={s.text}
                     label={`Step ${String(i + 1)}, ${roleName(s.role)}, task ${t.id}`}
-                    recorded={t.stepsRecorded}
+                    recorded={recorded}
                   />
                 )}
                 {s.toolCalls.map((c, j) => (
@@ -241,7 +269,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                       <Plain
                         text={c.arguments}
                         label={`Step ${String(i + 1)}, arguments of ${c.name}, task ${t.id}`}
-                        recorded={t.stepsRecorded}
+                        recorded={recorded}
                       />
                     )}
                   </div>
@@ -252,7 +280,7 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
                     <Plain
                       text={s.error}
                       label={`Step ${String(i + 1)}, error, task ${t.id}`}
-                      recorded={t.stepsRecorded}
+                      recorded={recorded}
                     />
                   </div>
                 )}
@@ -286,11 +314,14 @@ function Plain({
   label,
   none,
   recorded = false,
+  end = false,
 }: {
   text: LogText | null;
   label: string;
   none?: string;
   recorded?: boolean;
+  /** Whether a text that was cut is the end of the whole. */
+  end?: boolean;
 }) {
   // A text cut short is shown, and said to be, even if what is left of it is blank.
   if (text === null || (text.text.trim() === '' && !text.cut))
@@ -311,7 +342,9 @@ function Plain({
         <p className="muted log-cut">
           {recorded
             ? 'Cut at 20,000 characters when it was kept.'
-            : 'Cut at 20,000 characters. The log has the rest.'}
+            : end
+              ? 'The last 20,000 characters. The log has the rest.'
+              : 'Cut at 20,000 characters. The log has the rest.'}
         </p>
       )}
     </>
