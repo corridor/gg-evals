@@ -120,25 +120,35 @@ function since(moved: 'up' | 'down' | 'noise', now: number, before: number): str
 
 const tasks = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
 
-/**
- * Why a run has no score, in a sentence: its tasks failed, with the first failure, or ended without a grade, each
- * counted. `ran` is how many tasks ended, when the run was watched here.
- */
+/** Why a run has no score, with the first failure: see noScoreCounts. */
 export function noScoreText(r: RunResult, ran = 0): string {
-  const { failed, ungraded } = resultCounts(r, ran);
+  const counts = noScoreCounts(r, ran);
+  if (r.failures?.[0])
+    return `${counts} ${r.failures.length > 1 ? 'The first failure: ' : ''}${r.failures[0].reason}`;
+  // An older engine gives only the errors.
   const first = r.errors.map(firstLine).find((line) => line !== '');
-  const said = first ? ` The first failure said: ${first}` : '';
+  return first ? `${counts} The first failure said: ${first}` : counts;
+}
+
+/**
+ * Why a run has no score, in a sentence: its tasks failed or ended without a grade, each counted. `ran` is how many
+ * tasks ended, when the run was watched here.
+ */
+export function noScoreCounts(r: RunResult, ran = 0): string {
+  const { failed, ungraded } = resultCounts(r, ran);
+  if (r.notRun)
+    return `The first ${tasks(failed)} all failed the same way, so gg-eval didn't start the other ${r.notRun === 1 ? 'one' : formatCount(r.notRun)}, and there is no score.`;
   if (failed === 0 && ungraded === 0) return 'No task was graded, so there is no score.';
   if (ungraded === 0) {
     const all = failed === 1 ? 'The one task failed' : `All ${tasks(failed)} failed`;
-    return `${all}, so there is no score.${said}`;
+    return `${all}, so there is no score.`;
   }
   if (failed === 0) {
     const none =
       ungraded === 1 ? "The one task wasn't graded" : `None of the ${tasks(ungraded)} was graded`;
     return `${none}, so there is no score.`;
   }
-  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded, so there is no score.${said}`;
+  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded, so there is no score.`;
 }
 
 /** A short reason for a list: "all 3 tasks failed", "1 failed, 2 not graded". */

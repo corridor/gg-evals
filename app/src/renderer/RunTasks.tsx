@@ -198,7 +198,20 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           <>
             <dt>Error</dt>
             <dd>
-              <Plain text={t.error} label={`Error, task ${t.id}`} />
+              {t.failure ? (
+                <div className="failure">
+                  <p>
+                    <strong>{t.failure.reason}</strong>
+                  </p>
+                  {t.failure.help && <p>{t.failure.help}</p>}
+                  <details>
+                    <summary>Full error</summary>
+                    <Plain text={t.error} label={`Error, task ${t.id}`} />
+                  </details>
+                </div>
+              ) : (
+                <Plain text={t.error} label={`Error, task ${t.id}`} />
+              )}
             </dd>
           </>
         )}

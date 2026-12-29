@@ -149,13 +149,19 @@ describe('RunDetails', () => {
   });
 });
 
+const NO_KEY = {
+  reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
+  help: 'The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY.',
+};
+const KEYLESS = "Traceback (most recent call last): KeyError: 'OPENAI_API_KEY'";
+
 describe('RunCard', () => {
-  const card = (run: SessionRun | null, result: RunResult | null) =>
+  const card = (run: SessionRun | null, result: RunResult | null, of = entry) =>
     renderToStaticMarkup(
       createElement(RunCard, {
         run,
         result,
-        entry,
+        entry: of,
         openRepo: '/repo',
         onAgain: () => {},
         onMore: () => {},
@@ -231,14 +237,67 @@ describe('RunCard', () => {
       ],
       graded: 0,
       likely: null,
-      errors: ["AgentError('no answer')", "AgentError('no answer')"],
+      errors: [KEYLESS, KEYLESS],
+      failures: [{ ...NO_KEY, tasks: 2, error: KEYLESS }],
+      notRun: 0,
     };
-    const shown = text(card(null, failed));
+    const html = card(null, failed);
+    const shown = text(html);
     expect(shown).toContain('No score all 2 tasks failed');
-    expect(shown).toContain(
-      "All 2 tasks failed, so there is no score. The first failure said: AgentError('no answer')",
-    );
+    expect(shown).toContain('All 2 tasks failed, so there is no score.');
+    expect(shown).toContain(`${NO_KEY.reason} ${NO_KEY.help} Full error Traceback`);
+    expect(shown.split(NO_KEY.reason)).toHaveLength(2);
+    // The whole error is there to open.
+    expect(html).toMatch(/<details><summary>Full error<\/summary><pre class="plain">Traceback/);
     expect(shown).not.toContain('0 of 0');
+    const early = text(card(null, { ...failed, notRun: 6 }));
+    expect(early).toContain(
+      "The first 2 tasks all failed the same way, so gg-eval didn't start the other 6, and there is no score.",
+    );
+  });
+
+  it('says what each different failure was, and how many tasks failed so', () => {
+    const odd = { reason: 'The model is overloaded.', help: null, tasks: 1, error: 'Overloaded' };
+    const failures = [{ ...NO_KEY, tasks: 2, error: KEYLESS }, odd];
+    const errors = [KEYLESS, KEYLESS, 'Overloaded', 'other'];
+    const shown = text(card(null, { ...tau2, errors, failures }));
+    expect(shown).toContain(`${NO_KEY.reason} 2 tasks.`);
+    expect(shown).toContain('The model is overloaded. 1 task.');
+    expect(shown).toContain('1 task failed in other ways.');
+  });
+
+  it('shows what only makes sense beside a score when there is one, and not without', () => {
+    const graded: RunResult = {
+      ...tau2,
+      grader: 'claude-code/claude-sonnet-5-5',
+      publishedGrader: 'openai/gpt-4.1-2025-04-14',
+      note: 'Compare with care.',
+      errors: [KEYLESS],
+    };
+    const only = [
+      "The grader isn't the one",
+      'Published grader',
+      'Published customer',
+      'Claude-Sonnet-4.5',
+      'Compare with care.',
+      'How a run here differs',
+    ];
+    const differing = { ...entry, differs: 'One trial of each task.' };
+    const shows = (result: RunResult) => {
+      const shown = text(card(null, result, differing));
+      return only.filter((said) => shown.includes(said));
+    };
+    expect(shows(graded)).toEqual(only);
+    expect(shows({ ...graded, graded: 0, likely: null })).toEqual([]);
+
+    const more = /Run \d+ tasks/;
+    expect(text(card(null, graded))).toMatch(more);
+    expect(text(card(null, { ...graded, graded: 0, likely: null }))).not.toMatch(more);
+    const run = { ...going(), grader: 'claude-code/claude-sonnet-5-5' };
+    const other = { ...entry, publishedGrader: 'openai/gpt-4.1-2025-04-14' };
+    expect(text(card(run, null, other))).toContain(only[0]);
+    run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
+    expect(text(card(run, null, other))).not.toContain(only[0]);
   });
 
   it('says how far a stopped run got, and gives no score', () => {
@@ -1017,6 +1076,13 @@ describe("a run's tasks", () => {
     expect(html).not.toContain('<b>');
     expect(html).not.toContain('<a ');
     expect(html).toContain('**3**');
+  });
+
+  it('says why a task failed, with the whole error to open', () => {
+    const failed = { ...task, failure: NO_KEY, error: { text: KEYLESS, cut: false } };
+    const html = renderToStaticMarkup(createElement(Transcript, { task: failed }));
+    expect(text(html)).toContain(`Error ${NO_KEY.reason} ${NO_KEY.help} Full error Traceback`);
+    expect(html).toContain('<details><summary>Full error</summary>');
   });
 
   it('keeps the steps in a closed disclosure, with tool calls, results and errors', () => {

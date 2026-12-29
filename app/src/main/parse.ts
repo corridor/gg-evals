@@ -9,6 +9,7 @@ import {
   type KeyProvider,
   type LocalServer,
   type LogText,
+  type MissingKey,
   type OutOfReach,
   PAYERS,
   type Proposal,
@@ -23,10 +24,12 @@ import {
   type Suggestion,
   type SuggestResult,
   TASK_OUTCOMES,
+  type TaskFailure,
   type TaskOutcome,
   type TaskOutcomeName,
   type TaskStep,
   type TaskTranscript,
+  type WhyFailed,
 } from '../shared/api';
 import type { Checked } from '../shared/connect';
 
@@ -239,6 +242,15 @@ function foundAgent(v: unknown, at: string): FoundAgent {
     type: text(o.type, `${at}.type`),
     about: optionalText(o.about, `${at}.about`),
     model: optionalText(o.model, `${at}.model`),
+    ...given('missingKey', optional(missingKey)(o.missing_key, `${at}.missing_key`)),
+  };
+}
+
+function missingKey(v: unknown, at: string): MissingKey {
+  const o = object(v, at);
+  return {
+    provider: text(o.provider, `${at}.provider`),
+    variable: text(o.variable, `${at}.variable`),
   };
 }
 
@@ -394,6 +406,8 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     likely: likely(o.likely, f('likely')),
     ...given('attacks', attacks(o, f)),
     errors: textsOrNone(o.errors, f('errors')),
+    ...given('failures', optional(list(taskFailure))(o.failures, f('failures'))),
+    ...given('notRun', optionalCount(o.not_run, f('not_run'))),
     grader: optionalText(o.grader, f('grader')),
     publishedGrader: optionalText(o.published_grader, f('published_grader')),
     userModel: optionalText(o.user_model, f('user_model')),
@@ -414,6 +428,20 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
     runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
     paidBy: paidBy(o.paid_by, f('paid_by')),
+  };
+}
+
+function whyFailed(v: unknown, at: string): WhyFailed {
+  const o = object(v, at);
+  return { reason: text(o.reason, `${at}.reason`), help: optionalText(o.help, `${at}.help`) };
+}
+
+function taskFailure(v: unknown, at: string): TaskFailure {
+  const o = object(v, at);
+  return {
+    ...whyFailed(v, at),
+    tasks: count(o.tasks, `${at}.tasks`),
+    error: text(o.error, `${at}.error`),
   };
 }
 
@@ -515,6 +543,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
       explanation: optionalLogText(score.explanation, `${at}.score.explanation`),
       graderReply: optionalLogText(score.grader_reply, `${at}.score.grader_reply`),
     },
+    ...given('failure', optional(whyFailed)(o.failure, `${at}.failure`)),
     error: optionalLogText(o.error, `${at}.error`),
     tokens: Object.entries(tokens).map(([who, n]) => ({
       who: name(who, `${at}.tokens`),

@@ -38,10 +38,12 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   const asked = run ? (run.tasks === 'all' ? (entry?.tasks ?? null) : run.tasks) : null;
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);
   const failure = run?.outcome && !run.outcome.ok ? run.outcome : null;
-  const more = result ? moreTasks(total(counts), result.evalTasks) : null;
+  const more = result && result.graded > 0 ? moreTasks(total(counts), result.evalTasks) : null;
   const note = result
-    ? result.grader !== null && graderNote(result.grader, result.publishedGrader)
-    : run && graderNote(run.grader, entry?.publishedGrader ?? null);
+    ? result.graded > 0 &&
+      result.grader !== null &&
+      graderNote(result.grader, result.publishedGrader)
+    : live && graderNote(run.grader, entry?.publishedGrader ?? null);
 
   return (
     <>

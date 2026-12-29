@@ -122,7 +122,7 @@ def test_catalog():
 def test_find(repo):
     found = printed("find", "--repo", str(repo))
     assert found == {
-        "listed": [{"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}],
+        "listed": [{"name": "bot", "type": "python", "about": "Adds numbers.", "model": None, "missing_key": None}],
         "new": [{"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
@@ -183,6 +183,8 @@ def test_run(repo, clis, monkeypatch):
         "failed_attacks": None,
         "attack_name": None,
         "errors": [],
+        "failures": [],
+        "not_run": 0,
         "tasks": result["tasks"],
         "grader": "claude-code/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
@@ -369,8 +371,8 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 5,
-        **run,
+        "format": 6,
+        **{k: v for k, v in run.items() if k != "failures"},
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
     }
@@ -409,7 +411,8 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 6),
+        ("format", 7),
+        ("not_run", -1),
         # Of an eval that doesn't attack the agent.
         ("attacks_worked", 1),
         ("tasks.0.attack_worked", False),
@@ -602,7 +605,7 @@ def test_a_run_that_was_kept_before_tasks_were_is_kept_still(tmp_path, char):
 
     def kept_before(result: run_module.Result) -> int:
         """Its size as gg-eval kept it before: without tasks, and escaped."""
-        said = {k: v for k, v in result.as_json().items() if k != "tasks"}
+        said = {k: v for k, v in result.as_json().items() if k not in ("tasks", "failures", "not_run")}
         return len(json.dumps({"format": 1, **said, "log_size": 17, "log_mtime_ns": 10**19}).encode("utf-8"))
 
     plain = kept_before(failing("x" * 2000))
@@ -741,6 +744,14 @@ def test_a_results_folder_that_cant_be_read_is_as_none(repo, clis, monkeypatch):
         kept.parent.chmod(0o700)
 
 
+def test_an_error_kept_as_python_shows_it_is_read_as_text(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
+    kept_as(kept, "errors", ["AgentError('bot failed:\\nValueError: no\\x1b luck')"])
+    kept_as(kept, "tasks", [*run["tasks"], {"id": "4", "outcome": "error"}])
+    [listed] = printed("results", "--repo", str(repo))
+    assert listed["errors"] == ["bot failed:\nValueError: no? luck"]
+
+
 def test_names_in_a_kept_result_are_plain_text(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     kept_as(kept, "agent", "bot\x1b[2J")
@@ -753,6 +764,7 @@ def test_names_in_a_kept_result_are_plain_text(repo, clis, monkeypatch):
     assert listed == run | {
         "agent": "bot?[2J",
         "errors": ["line one\nline two?"],
+        "failures": [{"reason": "line one", "help": None, "tasks": 1, "error": "line one\nline two?"}],
         "full_run_tokens": None,
         # An id is as the eval has it, so that runs can be matched by it, and it is only printed as JSON.
         "tasks": [*run["tasks"], {"id": "4\x1b[2J", "outcome": "error"}],

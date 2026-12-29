@@ -15,7 +15,7 @@ import signal
 import sys
 import tempfile
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import IO, Any, NoReturn, cast
@@ -41,6 +41,7 @@ from inspect_ai.util import store
 
 from gg_eval import own_keys
 from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
+from gg_eval.failures import end_of
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
@@ -89,7 +90,7 @@ class _Runner:
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
-        return redact(text.strip()[-MOST_REDACTED_CHARS:], self.env)[-MOST_ERROR_CHARS:]
+        return end_of(redact(text.strip()[-MOST_REDACTED_CHARS:], self.env), MOST_ERROR_CHARS)
 
     async def close(self) -> None:
         # The agent's own ending first, such as the exit of a graph's context manager. A child that never reads could
@@ -137,6 +138,8 @@ class AgentModel(ModelAPI):
         super().__init__(model_name)
         self.launch = launch
         self.runners: dict[str, _Runner] = {}
+        self.tell: Callable[[object, str | None], None] = lambda task, error: None
+        """Told of each task's failure, or None for one whose agent has answered. See first_tasks.py."""
 
     async def generate(
         self, input: list[ChatMessage], tools: list[ToolInfo], tool_choice: ToolChoice, config: GenerateConfig
@@ -184,6 +187,8 @@ class AgentModel(ModelAPI):
             self._fail(f"{self.model_name} stopped:\n{runner.printed()}")
         # And the message that this call returns, which the agent sent.
         runner.seen = len(input) + 1
+        if event.get("type") in ("tool_call", "reply"):
+            self.tell(store().get(RUNNER), None)
         match event.get("type"):
             case "tool_call":
                 *turns, calls = store().get(CALLS, [[]])
@@ -240,6 +245,7 @@ class AgentModel(ModelAPI):
 
     def _fail(self, message: str) -> NoReturn:
         error = _Failed(message)
+        self.tell(store().get(RUNNER), message)
         # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
         # that answered wrong. So this ends the task, with the error as its outcome.
         active = sample_active()

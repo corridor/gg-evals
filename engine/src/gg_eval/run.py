@@ -34,6 +34,9 @@ from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
+from gg_eval.failures import grouped as grouped_failures
+from gg_eval.failures import plain
+from gg_eval.first_tasks import AT_ONCE, FirstTasks
 from gg_eval.pinned import DatasetError
 from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
@@ -247,10 +250,10 @@ MOST_LOG_BYTES = 200_000_000
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
-# type and model and the versions, format 4 what the agent ran on and who paid, and format 5 the attacks that worked,
-# which an older result is listed without. An engine from before a format reads the log instead, as it does for any
-# result it can't take.
-RESULT_FORMAT = 5
+# type and model and the versions, format 4 what the agent ran on and who paid, format 5 the attacks that worked, and
+# format 6 the tasks that weren't started, which an older result is listed without. An engine from before a format reads
+# the log instead, as it does for any result it can't take.
+RESULT_FORMAT = 6
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to
@@ -363,6 +366,8 @@ class Result:
     failed_attacks: FailedAttacks | None = None
     attack_name: str | None = None
     """What the attack called the agent. A run where it used another name had another attack."""
+    not_run: int = 0
+    """The tasks that gg-eval didn't start, as the first ones all failed the same way. See first_tasks.py."""
 
     @property
     def graded(self) -> int:
@@ -388,6 +393,11 @@ class Result:
         tokens = (self.grader_tokens or 0) + (self.agent_tokens or 0) + (self.user_tokens or 0)
         return round(tokens / self.graded * self.eval_tasks)
 
+    @property
+    def failures(self) -> list[dict]:
+        """Why tasks failed, in plain words, each different reason once."""
+        return grouped_failures(self.errors, self.agent)
+
     def as_json(self) -> dict:
         """As `run --json` prints it."""
         scores = {"correct": self.correct, "incorrect": self.incorrect}
@@ -405,6 +415,8 @@ class Result:
             "failed_attacks": dict(self.failed_attacks) if self.failed_attacks else None,
             "attack_name": self.attack_name,
             "errors": self.errors,
+            "failures": self.failures,
+            "not_run": self.not_run,
             "tasks": self.tasks,
             "grader": self.grader,
             "published_grader": self.published_grader,
@@ -487,6 +499,7 @@ def run(
     elif agent_on:
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     paid_by = PaidBy()
+    first = FirstTasks(agent.name)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -499,6 +512,7 @@ def run(
             paid_by["customer"] = models.payer(user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = agent_model(agent.name, agent.with_tools_launch(repo))
+        api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
@@ -525,12 +539,15 @@ def run(
             )
         else:
             ask = agent.connect(repo)
-        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
+        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)
+        # Inspect refuses one for a dataset that adds tasks as it goes, which no eval here has.
+        if task.sample_source is None:
+            task = task_with(task, early_stopping=first)
         with _watching(watch):
             [log] = inspect_eval(
                 task_with(task, cleanup=cleanup) if cleanup else task,
@@ -539,7 +556,7 @@ def run(
                 solver=solver_,
                 limit=limit,
                 sample_shuffle=SAMPLE_SEED,
-                max_samples=4,
+                max_samples=AT_ONCE,
                 fail_on_error=False,
                 log_dir=str(store.folder(repo, "logs")),
                 display="none",
@@ -572,7 +589,9 @@ def run(
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
     location = str(Path(log.location))
-    samples = read_eval_log_samples(location, exclude_fields={"store", "attachments"})
+    samples = read_eval_log_samples(
+        location, all_samples_required=not first.stopped, exclude_fields={"store", "attachments"}
+    )
     result = _result(log, samples, e, grader, agent.name, location, user_model)
     _keep(repo, result, Path(location))
     return result
@@ -670,7 +689,8 @@ def _keep(repo: Path, result: Result, log: Path) -> None:
     # It only saves reading the log again, so it doesn't matter if it can't be kept.
     with suppress(OSError, store.StoreError, ValidationError):
         written = log.stat()
-        said = {**result.as_json(), "log_size": written.st_size, "log_mtime_ns": written.st_mtime_ns}
+        said = {k: v for k, v in result.as_json().items() if k != "failures"}
+        said |= {"log_size": written.st_size, "log_mtime_ns": written.st_mtime_ns}
         # Not escaped, which would take up to six bytes for a character that UTF-8 takes two for. A lone surrogate,
         # which UTF-8 can't take, is escaped as JSON escapes it.
         text = json.dumps({"format": RESULT_FORMAT, **said}, ensure_ascii=False)
@@ -711,6 +731,7 @@ class _KeptResult(BaseModel):
     failed_attacks: FailedAttacks | None = None
     attack_name: Name | None = None
     errors: list[Text] = Field(max_length=100_000)
+    not_run: Count = 0
     tasks: list[TaskOutcome] | None = Field(default=None, max_length=1_000_000)
     grader: Name | None
     published_grader: Name | None
@@ -791,7 +812,8 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         correct=scores.correct,
         incorrect=scores.incorrect,
         not_attempted=scores.not_attempted,
-        errors=[_plain_text(error) for error in kept.errors],
+        errors=[_error_text(error) for error in kept.errors],
+        not_run=kept.not_run,
         # Where the log is now, which is not where it was if the repository has moved.
         log=str(log),
         grader=_plain_text(kept.grader, lines=False) if kept.grader else None,
@@ -854,6 +876,10 @@ def _plain_text(text: str, *, lines: bool = True) -> str:
     return "".join(c if c.isprintable() or (lines and c in "\n\t") else "?" for c in text)
 
 
+def _error_text(error: str) -> str:
+    return _plain_text(plain(error))
+
+
 def _read(file: Path) -> EvalLog | None:
     """A log from the folder, or None for one that would take more memory to read than any real one does."""
     from inspect_ai.log import read_eval_log
@@ -893,9 +919,15 @@ def _plain(message: str) -> str:
 
 
 @solver
-def ask_agent(ask: Ask, name: str) -> Solver:
+def ask_agent(ask: Ask, name: str, first: FirstTasks) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        answer = await ask(state.user_prompt.text)
+        task = (state.sample_id, state.epoch)
+        try:
+            answer = await ask(state.user_prompt.text)
+        except Exception as err:
+            first.tell(task, str(err))
+            raise
+        first.tell(task, None)
         state.output = ModelOutput.from_content(model=name, content=answer.text)
         state.output.usage = answer.usage
         state.messages.append(state.output.message)
@@ -939,7 +971,8 @@ def _result(
             agent_tokens = _added(agent_tokens, [s.output.usage])
     if not runner.tools:
         agent_tokens = agent_tokens if agent_answers else None
-    tasks = tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1)
+    picked, epochs = log.eval.dataset.sample_ids or [], log.eval.config.epochs or 1
+    tasks = tally.outcomes(picked, epochs=epochs > 1)
     attacks_worked, failed_attacks = _attacks(tasks) if runner.attack_worked else (None, None)
     return Result(
         eval=e.id,
@@ -963,6 +996,8 @@ def _result(
         attacks_worked=attacks_worked,
         failed_attacks=failed_attacks,
         attack_name=_attack_name(log),
+        # Only a run that had no answer from the agent is stopped.
+        not_run=max(0, len(picked) * epochs - len(tasks)) if len(tally.errors) == len(tasks) > 0 else 0,
         tasks=tasks,
         **_recorded(log),
     )
@@ -1049,7 +1084,7 @@ class _Tally:
     def add(self, s: EvalSample, customer: ModelEvent | None) -> None:
         """Counts a task that has ended. `customer` is the last call to the customer's model, in an eval with one."""
         if s.error is not None:
-            failed = s.error.message or NO_MESSAGE
+            failed = _error_text(s.error.message) or NO_MESSAGE
         else:
             failed = _customer_failed(customer) if self.runner.customer else None
         if failed:

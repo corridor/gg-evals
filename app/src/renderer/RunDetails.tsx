@@ -2,7 +2,7 @@ import { type CatalogEntry, FIRST_LOOK, type Payer, type RunResult } from '../sh
 import { Differs } from './Differs';
 import { Field } from './Field';
 import { dateTime, failedAttacksText, likelyText, tokensText } from './format';
-import { noScoreText } from './history';
+import { noScoreCounts, noScoreText } from './history';
 import { ChevronIcon } from './icons';
 import { paidWords } from './models';
 import { bestFirst, comparable, countWithin } from './published';
@@ -10,8 +10,9 @@ import { RunTasks } from './RunTasks';
 import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message } from './ui';
 
-const failedTasks = (errors: string[]): string =>
-  `${formatCount(errors.length)} ${errors.length === 1 ? 'task' : 'tasks'} failed`;
+const tasksText = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
+
+const failedTasks = (errors: string[]): string => `${tasksText(errors.length)} failed`;
 
 const label = (name: string): string => name.replaceAll('_', ' ');
 
@@ -28,34 +29,40 @@ interface Props {
 }
 
 export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = null }: Props) {
-  const { note, errors } = result;
+  const { errors } = result;
+  // Without a score there is nothing to compare, or to say how to read.
+  const scored = result.graded > 0;
+  const note = scored && result.note;
   if (!hero) {
     return (
       <>
         <Facts result={result} />
         {note && <p>{note}</p>}
-        {errors.length > 0 && <Failures errors={errors} />}
+        {errors.length > 0 && <Failures result={result} />}
       </>
     );
   }
   return (
     <div className="result-body">
       <Likely result={result} entry={entry} ran={ran} />
-      <Field
-        published={bestFirst(entry?.published ?? [])}
-        note={entry?.publishedNote ?? null}
-        result={result}
-        otherTasks={entry?.publishedTasks}
-      />
+      {scored && (
+        <Field
+          published={bestFirst(entry?.published ?? [])}
+          note={entry?.publishedNote ?? null}
+          result={result}
+          otherTasks={entry?.publishedTasks}
+        />
+      )}
       {note && <p className="run-note">{note}</p>}
-      <Differs entry={entry} />
+      {/* For an attack, it also says when what is said of the failed tasks can be wrong. */}
+      {(scored || result.attacks) && <Differs entry={entry} />}
       {errors.length > 0 && (
-        <details className="disclosure" open={result.graded === 0}>
+        <details className="disclosure" open={!scored}>
           <summary className="pill">
             {failedTasks(errors)}
             <ChevronIcon />
           </summary>
-          <Failures errors={errors} />
+          <Failures result={result} />
         </details>
       )}
       <details className="disclosure">
@@ -84,7 +91,7 @@ function Likely({
   if (!r.likely)
     return (
       <div className="likely">
-        <p>{noScoreText(r, ran)}</p>
+        <p>{r.failures?.length ? noScoreCounts(r, ran) : noScoreText(r, ran)}</p>
         {failed && <p>{failed}</p>}
       </div>
     );
@@ -173,18 +180,21 @@ function Facts({ result: r }: { result: RunResult }) {
             </dd>
           </>
         )}
-        {r.grader !== null && r.publishedGrader && r.publishedGrader !== r.grader && (
-          <>
-            <dt>Published grader</dt>
-            <dd>
-              <code>{r.publishedGrader}</code>
-              <span className="muted">
-                {' '}
-                — choose it as the grader on the Run screen to compare with the published results.
-              </span>
-            </dd>
-          </>
-        )}
+        {r.graded > 0 &&
+          r.grader !== null &&
+          r.publishedGrader &&
+          r.publishedGrader !== r.grader && (
+            <>
+              <dt>Published grader</dt>
+              <dd>
+                <code>{r.publishedGrader}</code>
+                <span className="muted">
+                  {' '}
+                  — choose it as the grader on the Run screen to compare with the published results.
+                </span>
+              </dd>
+            </>
+          )}
         {r.userModel !== null && (
           <>
             <dt>Customer model</dt>
@@ -194,7 +204,7 @@ function Facts({ result: r }: { result: RunResult }) {
             </dd>
           </>
         )}
-        {r.publishedUserModel && r.publishedUserModel !== r.userModel && (
+        {r.graded > 0 && r.publishedUserModel && r.publishedUserModel !== r.userModel && (
           <>
             <dt>Published customer</dt>
             <dd>
@@ -246,7 +256,28 @@ function Paid({ by, model }: { by: Payer | null; model: string | null }) {
   return words && <span className="muted"> {words}</span>;
 }
 
-function Failures({ errors }: { errors: string[] }) {
+function Failures({ result: { errors, failures } }: { result: RunResult }) {
+  if (failures?.length) {
+    const others = errors.length - failures.reduce((n, f) => n + f.tasks, 0);
+    return (
+      <Message tone="warning">
+        {failures.map((f) => (
+          <div className="failure" key={`${f.reason} ${f.error}`}>
+            <p>
+              <strong>{f.reason}</strong>
+              {failures.length > 1 && ` ${tasksText(f.tasks)}.`}
+            </p>
+            {f.help && <p>{f.help}</p>}
+            <details>
+              <summary>Full error</summary>
+              <pre className="plain">{f.error}</pre>
+            </details>
+          </div>
+        ))}
+        {others > 0 && <p>{tasksText(others)} failed in other ways.</p>}
+      </Message>
+    );
+  }
   return (
     <Message tone="warning">
       <p>

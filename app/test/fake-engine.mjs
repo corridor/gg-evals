@@ -617,6 +617,8 @@ function result({
         : { worked: Math.min(1, errors.length), unknown: errors.length > 1 ? 1 : 0 },
     attack_name: attackName,
     errors,
+    failures: errors.map((error) => ({ ...reasonFor(error), tasks: 1, error })),
+    not_run: 0,
     grader: itself ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
@@ -660,7 +662,13 @@ function result({
 }
 
 const failed = (agent, n) =>
-  `AgentError('${agent} failed: the model returned no answer for task ${String(n)}')`;
+  `${agent} failed:\nTraceback (most recent call last):\n  File "agent.py", line 12, in answer\nValueError: The model returned no answer for task ${String(n)}`;
+
+/** As the engine's failures.py says it. */
+const reasonFor = (error) => ({
+  reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,
+  help: 'The problem is in your agent, not in gg-eval.',
+});
 
 // Runs from before this session, newest first.
 const history = [
@@ -976,7 +984,8 @@ async function show() {
                   outcome === 'correct' ? text('The answer is the expected year.') : null,
                 grader_reply: outcome === 'correct' ? null : text('B'),
               },
-        error: outcome === 'error' ? text(`${r.agent} failed: the model returned no answer`) : null,
+        failure: outcome === 'error' ? reasonFor(failed(r.agent, i + 1)) : null,
+        error: outcome === 'error' ? text(failed(r.agent, i + 1)) : null,
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
         steps: [
           {
@@ -1170,6 +1179,7 @@ async function answer() {
             ...a,
             about: saidAbout[a.name] ?? null,
             model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
+            missing_key: null,
           })),
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [

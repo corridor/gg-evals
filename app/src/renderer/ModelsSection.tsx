@@ -4,6 +4,7 @@ import {
   type CatalogEntry,
   customerModelProblem,
   graderModelProblem,
+  type MissingKey,
   RUN_ON,
   type RunOn,
   type Status,
@@ -29,7 +30,7 @@ export interface ModelRows {
 
 export interface ModelsProps {
   entry: CatalogEntry;
-  agent: { type: string; model: string | null } | null;
+  agent: { type: string; model: string | null; missingKey?: MissingKey } | null;
   agentOn: AgentOn | null;
   /** Empty for the engine's own choice. */
   grader: string;
@@ -124,9 +125,12 @@ export function ModelsSection(props: ModelsProps) {
                 }
               : null
           }
+          warning={props.agent?.missingKey && missingKeyText(props.agent.missingKey)}
           note={
             props.agent?.type === 'claude-code' ? null : runOn === null ? (
-              'The account or key it uses there pays.'
+              props.agent?.missingKey ? null : (
+                'The account or key it uses there pays.'
+              )
             ) : (
               <label className="model-confirm">
                 <input
@@ -238,16 +242,22 @@ function RunsOn({
   );
 }
 
+export const missingKeyText = ({ provider, variable }: MissingKey): string =>
+  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, every task will fail. A key added in this app isn't given to your agent.`;
+
 function Row({
   label,
   row,
   note = null,
+  warning,
   offer = null,
   children,
 }: {
   label: string;
   row: ModelRow;
   note?: ReactNode;
+  /** What is likely to go wrong, though the run can start. */
+  warning?: string;
   /** What to do about a problem, in one click. */
   offer?: { say: string; about?: string; onPick: () => void } | null;
   children: ReactNode;
@@ -264,6 +274,7 @@ function Row({
           // Nothing is wrong when there is another model to use.
           <p className={offer?.about ? 'model-note' : 'model-problem'}>{row.problem}</p>
         )}
+        {warning && <p className="model-problem">{warning}</p>}
         {row.note && <p className="model-note">{row.note}</p>}
         {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
         {offer && (

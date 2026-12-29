@@ -400,6 +400,7 @@ export function App() {
             hint: a.about ?? a.type,
             type: a.type,
             model: a.model,
+            missingKey: a.missingKey,
           }))}
           catalog={catalog}
           onReloadCatalog={loadCatalog}
