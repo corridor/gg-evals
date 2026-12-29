@@ -12,10 +12,12 @@ interface Props {
   onPick: (value: string) => void;
   /** What is wrong with a name typed in, or null. Without it, only the choices can be picked. */
   check?: (name: string) => string | null;
+  /** Opens the screen that connects a model, for a choice that needs one. */
+  onConnect: () => void;
 }
 
 /** A button that opens the models a part of a run can have, by who pays, with the reason on what can't be used now. */
-export function ModelPicker({ name, groups, selected, onPick, check }: Props) {
+export function ModelPicker({ name, groups, selected, onPick, check, onConnect }: Props) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement | null>(null);
   const pick = (value: string) => {
@@ -45,13 +47,20 @@ export function ModelPicker({ name, groups, selected, onPick, check }: Props) {
         </button>
       )}
     >
-      <ModelChoices {...{ name, groups, selected, check }} onPick={pick} />
+      <ModelChoices
+        {...{ name, groups, selected, check }}
+        onPick={pick}
+        onConnect={() => {
+          setOpen(false);
+          onConnect();
+        }}
+      />
     </Popover>
   );
 }
 
 /** What the picker opens. Exported for the tests. */
-export function ModelChoices({ name, groups, selected, onPick, check }: Props) {
+export function ModelChoices({ name, groups, selected, onPick, check, onConnect }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState('');
   useEffect(() => {
@@ -69,7 +78,7 @@ export function ModelChoices({ name, groups, selected, onPick, check }: Props) {
   return (
     <div ref={list}>
       {groups.map((group) => (
-        <Group key={group.title} {...{ group, selected }} onPick={choose} />
+        <Group key={group.title} {...{ group, selected, onConnect }} onPick={choose} />
       ))}
       {check && <Typed {...{ name, check, onPick }} text={typed} onText={setTyped} />}
     </div>
@@ -86,13 +95,20 @@ function Group({
   group,
   selected,
   onPick,
-}: Pick<Props, 'selected' | 'onPick'> & { group: ModelGroup }) {
+  onConnect,
+}: Pick<Props, 'selected' | 'onPick' | 'onConnect'> & { group: ModelGroup }) {
   const id = useId();
   return (
     <section className="model-group" aria-labelledby={id}>
       <h3 id={id}>{group.title}</h3>
       {group.choices.map((c) => (
-        <Choice key={c.value} choice={c} selected={c.value === selected} onPick={onPick} />
+        <Choice
+          key={c.value}
+          choice={c}
+          selected={c.value === selected}
+          onPick={onPick}
+          onConnect={onConnect}
+        />
       ))}
       {group.choices.length === 0 && <p className="model-none">{group.empty}</p>}
     </section>
@@ -103,12 +119,15 @@ function Choice({
   choice: c,
   selected,
   onPick,
+  onConnect,
 }: {
   choice: ModelChoice;
   selected: boolean;
   onPick: (value: string) => void;
+  onConnect: () => void;
 }) {
-  return (
+  const fix = c.problem === null ? null : c.fix;
+  const row = (
     <button
       type="button"
       className="model-choice"
@@ -125,9 +144,26 @@ function Choice({
           {c.name}
           {c.recommended && <span className="model-tag">recommended</span>}
         </span>
-        <span className="model-choice-about">{c.problem ?? c.about}</span>
+        <span className="model-choice-about">
+          {c.problem ?? c.about}
+          {fix && 'instead' in fix && ` ${fix.instead}`}
+        </span>
       </span>
     </button>
+  );
+  if (!fix || !('setUp' in fix)) return row;
+  return (
+    <div className="model-choice-row">
+      {row}
+      <button
+        type="button"
+        className="text-button"
+        aria-label={`${fix.setUp}, to use ${c.name}`}
+        onClick={onConnect}
+      >
+        {fix.setUp}
+      </button>
+    </div>
   );
 }
 

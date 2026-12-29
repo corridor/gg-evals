@@ -15,15 +15,16 @@ import {
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { ConnectModel } from './ConnectModel';
-import { cliNames, readyFrom, setUp } from './cli-setup';
+import { cliNames, setUp } from './cli-setup';
 import { Differs } from './Differs';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
+import type { FindReason } from './finding';
 import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
-import { agentOnOr, connectedAny, firstChoice, graderOr } from './models';
+import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
@@ -56,7 +57,7 @@ export interface ComposerProps {
   onOpenRepo: (repo: string) => void;
   onChooseRepo: () => void;
   found: Outcome<FindResult> | null;
-  finding: boolean;
+  finding: FindReason | null;
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
@@ -124,12 +125,7 @@ export function Composer(props: ComposerProps) {
       : '';
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
-  // Claude Code or Codex reads an agent to suggest evals, or else the first model that is connected.
-  const reads = readyFrom(status) === false && known ? firstChoice('grader', null, known) : null;
-  const reader =
-    readyFrom(status) !== false
-      ? 'your Claude Code or Codex'
-      : reads && `${reads.name} ${reads.about}`;
+  const reader = readerOf(status);
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
@@ -254,7 +250,7 @@ export function Composer(props: ComposerProps) {
                     props.onAgents();
                   }}
                 >
-                  Find or save agents
+                  Find, save or remove agents
                 </button>
               )}
             />
@@ -348,7 +344,7 @@ export function Composer(props: ComposerProps) {
                 reader={reader}
                 onSuggest={(again) => {
                   if (choice.agent !== null)
-                    props.onSuggest(choice.agent, again, reads?.value ?? null);
+                    props.onSuggest(choice.agent, again, reader?.model ?? null);
                 }}
                 onPick={(evalId) => {
                   picked.current = true;

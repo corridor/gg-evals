@@ -22,17 +22,24 @@ from gg_eval import claude_codex, find_python, store
 from gg_eval.adding import NEW_FILE, what_to_add
 from gg_eval.agents import (
     AGENTS_FILE,
-    LANGGRAPH_FILE,
     Agent,
     AgentError,
     LangGraphAgent,
-    LangGraphFile,
     PythonAgent,
     _leads_inside,
     load_agents,
     nearest_python,
 )
-from gg_eval.find import LONGEST_FILE, _target, _unused_name, addition, check_folder, own_files, save_agents
+from gg_eval.find import (
+    LONGEST_FILE,
+    _entry_of,
+    _leads_to,
+    _unused_name,
+    addition,
+    check_folder,
+    own_files,
+    save_agents,
+)
 from gg_eval.suggest import MODELS, _plain, cache_folder
 
 # What Claude Code is given a copy of: code, and the few files that say what a project is and needs.
@@ -377,31 +384,10 @@ def _python_of(repo: Path, home: Path, python_path: list[str]) -> str | None:
     return Path(os.path.relpath(own, home)).as_posix() if own else None
 
 
-def _entry_of(agent: PythonAgent | LangGraphAgent) -> str:
-    return agent.entry if isinstance(agent, PythonAgent) else agent.graph
-
-
 def _source(agent: Agent) -> str:
     """The module or file in an agent's entry."""
     assert isinstance(agent, PythonAgent | LangGraphAgent)
     return _entry_of(agent).rpartition(":")[0]
-
-
-def _leads_to(repo: Path, agent: Agent) -> tuple[Path, str] | None:
-    """The file and variable that an agent is in, if they are the repository's own."""
-    if not isinstance(agent, PythonAgent | LangGraphAgent):
-        return None
-    home, entry, folders = repo / agent.folder, _entry_of(agent), agent.python_path
-    if ":" not in entry:
-        # A name in langgraph.json, which says where the graph is.
-        try:
-            if not _leads_inside(home / LANGGRAPH_FILE, repo):
-                return None
-            config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
-            entry, folders = config.entry(entry), config.dependencies
-        except (OSError, ValidationError, KeyError):
-            return None
-    return _target(repo, home, entry, folders, True)
 
 
 def _check_there(agent: PythonAgent | LangGraphAgent, leads_to: tuple[Path, str] | None) -> None:

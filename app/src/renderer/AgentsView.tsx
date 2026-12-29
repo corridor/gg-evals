@@ -1,20 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '../shared/api';
 import { AddHelp, MissingAgent } from './AddHelp';
+import { AgentGroups, AgentWhere } from './AgentGroups';
 import { Looking, NoAgents } from './AgentSetup';
+import { agentGroups, inView } from './agent-groups';
 import { kindName } from './evals';
+import { type FindReason, refreshText } from './finding';
 import { failedToo, folderName, percentText, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
 import { at, band, comparable } from './published';
-import { finished, NOT_SAVING, type Saving, started, toSend } from './saving';
-import { BackButton, Failure, Loading, Message } from './ui';
+import { finished, forgotten, NOT_SAVING, type Saving, started, toSend } from './saving';
+import { api, BackButton, Failure, Loading, Message } from './ui';
 
 interface Props {
   repo: string | null;
   found: Outcome<FindResult> | null;
-  finding: boolean;
+  finding: FindReason | null;
   results: RunResult[];
   /** The repository's runs couldn't be read: not the same as none. */
   resultsFailed: Extract<Outcome<never>, { ok: false }> | null;
@@ -24,6 +27,7 @@ interface Props {
   onOpen: (name: string | null) => void;
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
+  onRemove: (name: string) => Promise<Outcome<null> | null>;
   onSuggest: (name: string) => void;
   onRun: (name: string) => void;
   onChoose: () => void;
@@ -35,6 +39,9 @@ export function AgentsView(props: Props) {
   // Kept by name, so saves started one after another each stay saving until their own answer.
   const [saving, setSaving] = useState<Saving>(NOT_SAVING);
   const [addError, setAddError] = useState<Outcome<null> | null>(null);
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  // The agent that its page asks about removing.
+  const [removing, setRemoving] = useState<string | null>(null);
   const listedNames = found?.ok ? found.value.listed.map((a) => a.name) : [];
   const add = async (names: string[]) => {
     const send = toSend(names, saving, listedNames);
@@ -75,6 +82,8 @@ export function AgentsView(props: Props) {
   const isSaved = (a: FoundAgent) =>
     (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
   const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
+  const groups = agentGroups(unsaved, folderName(repo), all);
+  const toSave = inView(groups, toggled);
 
   if (opened) {
     return (
@@ -85,7 +94,23 @@ export function AgentsView(props: Props) {
         pairs={pairs.filter((p) => p.agent === opened.name)}
         adding={adding.includes(opened.name)}
         onSave={() => void add([opened.name])}
+        onAskRemove={() => {
+          setRemoving(opened.name);
+        }}
         addError={addError}
+        removing={removing === opened.name}
+        onKeep={() => {
+          setRemoving(null);
+        }}
+        onRemove={async (name) => {
+          const outcome = await props.onRemove(name);
+          if (outcome?.ok) {
+            setSaving((s) => forgotten(s, name));
+            setRemoving(null);
+            props.onOpen(null);
+          }
+          return outcome;
+        }}
       />
     );
   }
@@ -95,17 +120,23 @@ export function AgentsView(props: Props) {
       <header className="page-head">
         <div>
           <h1 className="title">Agents</h1>
-          <p>
-            {folderName(repo)}
+          <p role="status">
+            {result && finding ? refreshText(finding) : folderName(repo)}
             {result &&
+              !finding &&
               `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${String(unsaved.length)} more found` : ''}`}
           </p>
         </div>
-        <button type="button" className="pill" onClick={props.onFindAgain} disabled={finding}>
+        <button
+          type="button"
+          className="pill"
+          onClick={props.onFindAgain}
+          disabled={finding !== null}
+        >
           Find again
         </button>
       </header>
-      {finding && (
+      {finding && !result && (
         <Loading>
           <Looking key={repo}>Looking through the repository…</Looking>
         </Loading>
@@ -113,7 +144,7 @@ export function AgentsView(props: Props) {
       {!finding && found && !found.ok && <Failure outcome={found} />}
       {addError && !addError.ok && <Failure outcome={addError} />}
 
-      {!finding && result && (
+      {result && (
         <>
           {unsaved.length > 0 && (
             <section className="agent-group found" aria-label="Found, not saved">
@@ -122,32 +153,45 @@ export function AgentsView(props: Props) {
                   <h2>Found in {folderName(repo)}, not saved yet</h2>
                   <p>Saving writes them to gg-eval.yaml, so evals can run them.</p>
                 </div>
-                <button
-                  type="button"
-                  className="go"
-                  disabled={unsaved.every((a) => adding.includes(a.name))}
-                  onClick={() => void add(unsaved.map((a) => a.name))}
-                >
-                  {unsaved.every((a) => adding.includes(a.name))
-                    ? 'Saving…'
-                    : unsaved.length === 1
-                      ? 'Save it'
-                      : `Save all ${String(unsaved.length)}`}
-                </button>
+                {toSave.length > 0 && (
+                  <button
+                    type="button"
+                    className="go"
+                    disabled={toSave.every((a) => adding.includes(a.name))}
+                    onClick={() => void add(toSave.map((a) => a.name))}
+                  >
+                    {toSave.every((a) => adding.includes(a.name))
+                      ? 'Saving…'
+                      : toSave.length === 1
+                        ? `Save ${unsaved.length === 1 ? 'it' : (toSave[0]?.name ?? '')}`
+                        : `Save all ${String(toSave.length)}`}
+                  </button>
+                )}
               </div>
-              <ul className="agent-cards">
-                {unsaved.map((a) => (
-                  <AgentCard
-                    key={a.name}
-                    {...props}
-                    agent={a}
-                    saved={false}
-                    pairs={pairs.filter((p) => p.agent === a.name)}
-                    adding={adding.includes(a.name)}
-                    onSave={() => void add([a.name])}
-                  />
-                ))}
-              </ul>
+              <AgentGroups
+                groups={groups}
+                toggled={toggled}
+                onToggle={(key, now) => {
+                  setToggled((t) => ({ ...t, [key]: now }));
+                }}
+              >
+                {(agents) => (
+                  <ul className="agent-cards">
+                    {agents.map((a) => (
+                      <AgentCard
+                        key={a.name}
+                        {...props}
+                        agent={a}
+                        saved={false}
+                        pairs={pairs.filter((p) => p.agent === a.name)}
+                        adding={adding.includes(a.name)}
+                        onSave={() => void add([a.name])}
+                        onAskRemove={() => {}}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </AgentGroups>
             </section>
           )}
 
@@ -168,6 +212,10 @@ export function AgentsView(props: Props) {
                     pairs={pairs.filter((p) => p.agent === a.name)}
                     adding={false}
                     onSave={() => {}}
+                    onAskRemove={() => {
+                      setRemoving(a.name);
+                      props.onOpen(a.name);
+                    }}
                   />
                 ))}
               </ul>
@@ -196,6 +244,8 @@ interface CardProps extends Props {
   pairs: Pair[];
   adding: boolean;
   onSave: () => void;
+  /** Asks whether to take a saved one out of gg-eval.yaml. */
+  onAskRemove: () => void;
 }
 
 const MAX_SCORES = 4;
@@ -223,7 +273,9 @@ function AgentCard(props: CardProps) {
               {agent.name}
             </button>
           </h3>
-          <p>{whereOf(agent, saved)}</p>
+          <p>
+            <AgentWhere agent={agent} saved={saved} />
+          </p>
         </div>
         {saved ? (
           <span className="saved-mark">
@@ -278,6 +330,14 @@ function AgentCard(props: CardProps) {
         <div className="agent-card-foot">
           <button
             type="button"
+            className="text-button on-card"
+            aria-label={`Remove ${agent.name} from gg-eval.yaml`}
+            onClick={props.onAskRemove}
+          >
+            Remove…
+          </button>
+          <button
+            type="button"
             className="run-it on-card"
             onClick={() => {
               props.onRun(agent.name);
@@ -291,11 +351,6 @@ function AgentCard(props: CardProps) {
     </li>
   );
 }
-
-const whereOf = (agent: FoundAgent, saved: boolean): string => {
-  if (agent.about) return agent.about;
-  return saved ? `${frameworkName(agent.type)}, saved in gg-eval.yaml` : frameworkName(agent.type);
-};
 
 const MARK: Record<CanRun['ability'], string> = { yes: 'can', no: "can't", maybe: 'maybe' };
 
@@ -318,7 +373,14 @@ function Abilities({ list, long = false }: { list: CanRun[]; long?: boolean }) {
 }
 
 /** One agent's page: what it is, what it can run, and every eval it has run, each opening its history. */
-function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
+function AgentPage(
+  props: CardProps & {
+    addError: Outcome<null> | null;
+    /** Whether it asks about removing the agent. */
+    removing: boolean;
+    onKeep: () => void;
+  },
+) {
   const { agent, saved, pairs, catalog, adding } = props;
   return (
     <section className="view run-view agent-page">
@@ -336,7 +398,7 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
           <h1 className="title">{agent.name}</h1>
           <p>
             <span className="chip">{frameworkName(agent.type)}</span>
-            {whereOf(agent, saved)}
+            <AgentWhere agent={agent} saved={saved} named />
           </p>
         </div>
       </header>
@@ -364,6 +426,14 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
             >
               Suggest evals
             </button>
+            <button
+              type="button"
+              className="text-button"
+              aria-expanded={props.removing}
+              onClick={props.onAskRemove}
+            >
+              Remove from gg-eval.yaml…
+            </button>
           </>
         ) : (
           <>
@@ -374,6 +444,15 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
           </>
         )}
       </div>
+
+      {saved && props.removing && (
+        <RemoveAgent
+          repo={props.repo ?? ''}
+          name={agent.name}
+          onRemove={props.onRemove}
+          onKeep={props.onKeep}
+        />
+      )}
 
       <h2 className="page-section">What it can run</h2>
       <Abilities list={canRun(agent, props.results, catalog)} long />
@@ -404,6 +483,63 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
           })}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** Asks before it takes an agent out of gg-eval.yaml. Where gg-eval can't, the person can open the file. */
+export function RemoveAgent({
+  repo,
+  name,
+  onRemove,
+  onKeep,
+}: {
+  repo: string;
+  name: string;
+  onRemove: Props['onRemove'];
+  onKeep: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Outcome<null> | null>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    first.current?.focus();
+  }, []);
+  return (
+    <section className="remove-agent" aria-label={`Remove ${name}`}>
+      <p>
+        <strong>Remove {name} from gg-eval.yaml?</strong> Its lines there go, with any comments in
+        them. Its code and its results stay, and you can save it again.
+      </p>
+      {problem && !problem.ok && <Failure outcome={problem} />}
+      <div className="agent-actions">
+        <button
+          ref={first}
+          type="button"
+          className="pill"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setProblem(null);
+            void onRemove(name).then((outcome) => {
+              // Once it is removed, this is gone.
+              if (outcome?.ok) return;
+              setBusy(false);
+              setProblem(outcome);
+            });
+          }}
+        >
+          {busy ? 'Removing…' : 'Remove'}
+        </button>
+        {problem && (
+          <button type="button" className="pill" onClick={() => void api.openAgentsFile(repo)}>
+            Open gg-eval.yaml
+          </button>
+        )}
+        <button type="button" className="text-button" disabled={busy} onClick={onKeep}>
+          Keep it
+        </button>
+      </div>
     </section>
   );
 }

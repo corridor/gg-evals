@@ -15,6 +15,12 @@ export const started = (s: Saving, names: string[]): Saving => ({
   pending: [...s.pending, ...names],
 });
 
+/** One removed from gg-eval.yaml can be saved again. */
+export const forgotten = (s: Saving, name: string): Saving => ({
+  ...s,
+  done: s.done.filter((n) => n !== name),
+});
+
 export const finished = (s: Saving, names: string[], ok: boolean): Saving => ({
   pending: s.pending.filter((n) => !names.includes(n)),
   done: ok ? [...s.done, ...names] : s.done,

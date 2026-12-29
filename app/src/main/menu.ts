@@ -16,6 +16,7 @@ export interface MenuContext {
   recent: string[];
   send: (command: WindowCommand) => void;
   openLink: (url: string) => void;
+  sendFeedback: () => void;
   clearRecent: () => void;
 }
 
@@ -98,6 +99,13 @@ export function menuTemplate(ctx: MenuContext): Item[] {
             click: ctx.clearRecent,
           },
         ],
+      },
+      {
+        label: 'Close Folder',
+        enabled: state.folder !== null,
+        click: () => {
+          send({ command: 'close-folder' });
+        },
       },
       separator,
       { role: 'close', label: 'Close Window' },
@@ -211,10 +219,8 @@ export function menuTemplate(ctx: MenuContext): Item[] {
         },
       },
       {
-        label: 'Report a Problem…',
-        click: () => {
-          ctx.openLink(LINKS.newIssue);
-        },
+        label: 'Send Feedback…',
+        click: ctx.sendFeedback,
       },
       separator,
       {

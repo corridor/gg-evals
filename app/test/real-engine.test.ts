@@ -47,6 +47,9 @@ describe.runIf(command)('the real engine', () => {
     expect(await error(engineArgs.add(repo, ['--repo=/etc']))).toMatch(
       /agent called --repo=\/etc\./,
     );
+    expect(await error(engineArgs.remove(repo, ['--repo=/etc']))).toMatch(
+      /No agent called --repo=\/etc in/,
+    );
     expect(await error(engineArgs.add(repo, [' padded ']))).toMatch(/agent called {2}padded \./);
   }, 300_000);
 });

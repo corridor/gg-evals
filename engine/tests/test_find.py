@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
-from gg_eval.find import OutOfReach, _target, add_agents, find_agents
+from gg_eval.find import OutOfReach, Place, _target, add_agents, find_agents, remove_agents
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -83,6 +83,180 @@ def test_add_only_appends(tmp_path):
     after = (tmp_path / "gg-eval.yaml").read_bytes()
     assert after.startswith(before) and after.count(b"\n") == after.count(b"\r\n")
     assert [a.name for a in load_agents(tmp_path)] == ["a", "agent"]
+
+
+OURS = """\
+# Ours
+agents:
+  # For customers
+  - name: support # the old one
+    type: python
+    about: |
+      Answers customers.
+
+      - name: not an agent
+
+  # For us
+  - {name: triage, type: claude-code, model: m} # quick
+  -   type: python
+      name: last
+      entry: "bot:answer" # one line
+
+# The end
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "gone"),
+    [
+        ("support", OURS[OURS.index("  - name: support") : OURS.index("\n  # For us")]),
+        ("triage", "  - {name: triage, type: claude-code, model: m} # quick\n"),
+        ("last", OURS[OURS.index("  -   type") : OURS.index("\n# The end")]),
+    ],
+)
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_remove_keeps_every_other_line(tmp_path, name, gone, line_end):
+    ours = OURS.replace("    about: |", "    entry: bot:answer\n    about: |")
+    gone = gone.replace("    about: |", "    entry: bot:answer\n    about: |")
+    file = tmp_path / "gg-eval.yaml"
+    file.write_bytes(ours.replace("\n", line_end).encode())
+    remove_agents(tmp_path, [name])
+    assert gone in ours
+    assert file.read_bytes() == ours.replace(gone, "").replace("\n", line_end).encode()
+    assert [a.name for a in load_agents(tmp_path)] == [n for n in ("support", "triage", "last") if n != name]
+    assert [f.name for f in tmp_path.iterdir()] == ["gg-eval.yaml"]
+
+
+def test_one_can_be_picked_again_once_all_are_removed(tmp_path):
+    before = "agents: # ours\n  - name: agent\n    type: langgraph\n    graph: agent"
+    write(tmp_path, {"gg-eval.yaml": before, "langgraph.json": graphs(agent="a.py:graph"), "CLAUDE.md": "x"})
+    repo = ["--repo", str(tmp_path)]
+    assert CliRunner().invoke(app, ["remove", "agent", *repo]).exit_code == 0
+    assert (tmp_path / "gg-eval.yaml").read_text() == "agents: # ours\n"
+    found = find_agents(tmp_path)
+    assert found.listed == [] and [a.name for a in found.new] == ["agent", "claude-code"]
+    add_agents(tmp_path, ["claude-code"])
+    assert [a.name for a in load_agents(tmp_path)] == ["claude-code"]
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "agents: [{name: bot, type: python, entry: 'bot:answer'}, {name: b, type: python, entry: 'b:b'}]\n",
+        # The other one is made from it.
+        "agents:\n  - &bot\n    name: bot\n    type: python\n    entry: b:b\n  - <<: *bot\n    name: b\n",
+        "agents:\n  - name: bot\n    type: python\n    entry: &e b:b\n  - name: b\n    type: python\n    entry: *e\n",
+        "agents:\n  - # ours\n    name: bot\n    type: python\n    entry: b:b\n",
+    ],
+)
+def test_remove_leaves_a_file_it_cannot_take_one_out_of_alone(tmp_path, before):
+    write(tmp_path, {"gg-eval.yaml": before})
+    result = CliRunner().invoke(app, ["remove", "bot", "--repo", str(tmp_path)])
+    assert result.exit_code == 1 and "unchanged" in result.output
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+
+
+def test_remove_from_a_list_in_brackets(tmp_path):
+    before = "agents: [\n  {name: bot, type: python, entry: 'b:b'},\n  {name: b, type: python, entry: 'b:b'},\n]\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before.replace("  {name: bot, type: python, entry: 'b:b'},\n", "")
+
+
+def test_remove_says_why_it_did_not(tmp_path, monkeypatch):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    file = tmp_path / "gg-eval.yaml"
+    with pytest.raises(AgentError, match="No agent called other"):
+        remove_agents(tmp_path, ["bot", "other"])
+    with monkeypatch.context() as m, pytest.raises(AgentError, match="changed just now"):
+        # Someone saves the file while the agent is taken out of it.
+        m.setattr("shutil.copymode", lambda *_: file.write_text(before + "# mine\n"))
+        remove_agents(tmp_path, ["bot"])
+    assert file.read_text() == before + "# mine\n" and [f.name for f in tmp_path.iterdir()] == ["gg-eval.yaml"]
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write a read-only file")
+def test_remove_leaves_a_read_only_file_alone(tmp_path):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    (tmp_path / "gg-eval.yaml").chmod(0o444)
+    with pytest.raises(AgentError, match="Can't write .*read-only"):
+        remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_remove_does_not_write_through_a_link(tmp_path):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"ours.yaml": before})
+    (tmp_path / "gg-eval.yaml").symlink_to("ours.yaml")
+    with pytest.raises(AgentError, match="is a link"):
+        remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "ours.yaml").read_text() == before
+
+
+def test_says_where_each_agent_is(tmp_path):
+    agents = "agents:\n  - name: bot\n    type: python\n    entry: support.bot:answer\n"
+    agents += "  - name: gone\n    type: python\n    entry: gone:answer\n"
+    write(
+        tmp_path,
+        {
+            "gg-eval.yaml": agents,
+            "src/support/bot.py": "def answer(question): ...\n",
+            "apps/langgraph.json": graphs(chat="./chat/graph.py:graph", elsewhere="installed.graph:graph"),
+            "apps/chat/graph.py": "graph = None\n",
+            ".claude/skills/s/SKILL.md": "s",
+        },
+    )
+    assert {name: place.file for name, place in find_agents(tmp_path).places.items()} == {
+        "bot": "src/support/bot.py",
+        "chat": "apps/chat/graph.py",
+        "elsewhere": "apps/langgraph.json",
+        "claude-code": ".claude/skills/s/SKILL.md",
+    }
+
+
+def test_tells_examples_from_the_agents_that_people_use(tmp_path):
+    examples = [
+        "examples/a.py",
+        "langgraph-examples/b/agent.py",
+        "Playground/c.py",
+        "lib/__fixtures__/d.py",
+        "e_example.py",
+        "demo_f.py",
+    ]
+    real = ["support/agent.py", "test-writer/agent.py", "sample-tracker/agent.py", "latest/g.py"]
+    write(tmp_path, dict.fromkeys(examples + real, DEEP_AGENT))
+    places = find_agents(tmp_path).places.values()
+    assert {p.file for p in places if p.example} == set(examples)
+    assert {p.file for p in places if not p.example} == set(real)
+
+
+def test_tells_a_worktree_from_its_repository(tmp_path):
+    write(
+        tmp_path,
+        {
+            "shop/agent.py": DEEP_AGENT,
+            "shop-fix/.git": f"gitdir: {tmp_path / 'shop/.git/worktrees/shop-fix'}\n",
+            "shop-fix/bots/agent.py": DEEP_AGENT,
+            "shop/trees/new/.git": "gitdir: ../../.git/worktrees/new\n",
+            "shop/trees/new/agent.py": DEEP_AGENT,
+            "bare/.git": "gitdir: /srv/tools.git/worktrees/bare\n",
+            "bare/agent.py": DEEP_AGENT,
+            "module/.git": "gitdir: ../.git/modules/module\n",
+            "module/agent.py": DEEP_AGENT,
+        },
+    )
+    places = find_agents(tmp_path).places.values()
+    assert {p.file: p.worktree for p in places} == {
+        "shop/agent.py": None,
+        "shop-fix/bots/agent.py": ("shop-fix", "shop"),
+        "shop/trees/new/agent.py": ("shop/trees/new", "shop"),
+        "bare/agent.py": ("bare", "tools"),
+        "module/agent.py": None,
+    }
+    assert Place("module/agent.py") in places
 
 
 def test_folder_stays_inside_the_repository():

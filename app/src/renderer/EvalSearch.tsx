@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
-import { type EvalRow, evalRows } from './evals';
+import { type EvalRow, evalRows, firstSentence } from './evals';
 import { CloseIcon, KindIcon, SearchIcon } from './icons';
+import type { Reader } from './models';
 import { moveActive } from './popover-list';
 import { bestFirst } from './published';
 import { RangeBar } from './RangeBar';
@@ -16,8 +17,8 @@ interface Props {
   agent: string | null;
   suggestions: Outcome<SuggestResult> | null;
   asking: boolean;
-  /** Who reads the agent to suggest evals, as "your Claude Code or Codex", or null while nothing that can is connected. */
-  reader: string | null;
+  /** Who reads the agent to suggest evals, or null while nothing that can is connected. */
+  reader: Reader | null;
   onSuggest: (again: boolean) => void;
   onPick: (evalId: string) => void;
 }
@@ -25,7 +26,6 @@ interface Props {
 /** Finds the eval to run: a search over the ones that can run, or the ones suggested for the agent. */
 export function EvalSearch(props: Props) {
   const { entries, agent, suggestions, asking, reader, onSuggest, onPick } = props;
-  const canSuggest = reader !== null;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   // Suggestions show until the person searches or asks for every eval.
@@ -50,13 +50,19 @@ export function EvalSearch(props: Props) {
     if (row && row.cantRun === null) onPick(row.id);
   };
 
+  const suggest = (again: boolean) => {
+    setQuery('');
+    setEveryFor(null);
+    setActive(0);
+    onSuggest(again);
+  };
+
   let body: ReactNode;
-  if (thinking) body = <Thinking agent={agent ?? ''} reader={reader} />;
+  if (thinking) body = <Thinking agent={agent ?? ''} reader={reader?.name ?? null} />;
   else if (entries === null) body = <Skeleton rows={4} />;
   else {
     body = (
       <>
-        {suggesting && fits && <Profile result={fits} />}
         <div
           ref={list}
           id={id}
@@ -109,6 +115,15 @@ export function EvalSearch(props: Props) {
               ? `No eval in the catalog fits ${agent ?? 'this agent'}.`
               : 'No eval that can run matches. The Evals screen has all of them.'}
           </p>
+        )}
+        {suggesting && fits && (
+          <Why
+            result={fits}
+            reader={reader}
+            onAgain={() => {
+              suggest(true);
+            }}
+          />
         )}
       </>
     );
@@ -177,28 +192,30 @@ export function EvalSearch(props: Props) {
       <div className="suggest-strip">
         {agent === null ? (
           <span>
-            Once you choose an agent, {reader ?? 'a model you connect'} can suggest evals that fit
-            it.
+            Once you choose an agent, {reader?.name ?? 'a model you connect'} can suggest evals that
+            fit it.
           </span>
         ) : suggested === null || asking ? (
           <>
             <button
               type="button"
               className="pill pill-mark"
-              disabled={asking || !canSuggest}
+              disabled={asking || reader === null}
               onClick={() => {
-                setQuery('');
-                setEveryFor(null);
-                setActive(0);
-                onSuggest(false);
+                suggest(false);
               }}
             >
               {asking ? 'Suggesting…' : 'Suggest evals'}
             </button>
             <span>
-              {reader
-                ? `Shows up to 8 of this agent's files, such as its code and README, to ${reader}.`
-                : 'A model you connect can suggest evals that fit this agent.'}
+              {reader ? (
+                <>
+                  <strong>{reader.uses}</strong> Sends up to 8 of this agent&apos;s files, such as
+                  its code and README, to {reader.name}.
+                </>
+              ) : (
+                'A model you connect can suggest evals that fit this agent.'
+              )}
             </span>
           </>
         ) : (
@@ -216,19 +233,6 @@ export function EvalSearch(props: Props) {
               }}
             >
               {suggesting ? 'Show every eval' : 'Show the suggested'}
-            </button>
-            <button
-              type="button"
-              className="pill"
-              disabled={!canSuggest}
-              onClick={() => {
-                setQuery('');
-                setEveryFor(null);
-                setActive(0);
-                onSuggest(true);
-              }}
-            >
-              Suggest again
             </button>
           </>
         )}
@@ -248,13 +252,36 @@ export function EvalSearch(props: Props) {
   );
 }
 
-/** What the model made of the agent, and what it read to say so. */
-function Profile({ result }: { result: SuggestResult }) {
+/** What the model made of the agent and what it read, its reasons in full, and a way to ask again. */
+function Why({
+  result,
+  reader,
+  onAgain,
+}: {
+  result: SuggestResult;
+  reader: Reader | null;
+  onAgain: () => void;
+}) {
+  const longer = result.suggestions.filter((s) => firstSentence(s.reason) !== s.reason.trim());
   return (
-    <details className="profile">
-      <summary>
-        {result.profile} <span className="profile-more">What it read</span>
-      </summary>
+    <details
+      className="profile"
+      onToggle={(e) => {
+        if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
+      }}
+    >
+      <summary>Why these, and what it read</summary>
+      <p>{result.profile}</p>
+      {longer.length > 0 && (
+        <dl>
+          {longer.map((s) => (
+            <div key={s.evalId}>
+              <dt>{s.title}</dt>
+              <dd>{s.reason}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <p>
         {result.read.length === 0 ? (
           <>Written by {result.model} from the agent&apos;s description (about) in gg-eval.yaml.</>
@@ -270,6 +297,12 @@ function Profile({ result }: { result: SuggestResult }) {
             .
           </>
         )}
+      </p>
+      <p className="profile-again">
+        <button type="button" className="pill" disabled={reader === null} onClick={onAgain}>
+          Suggest again
+        </button>
+        {reader && <span>{reader.uses}</span>}
       </p>
     </details>
   );

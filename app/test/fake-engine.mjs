@@ -19,6 +19,9 @@
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
+// FAKE_FIND_MS: how long `find` takes (default 0)
+// FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
@@ -92,11 +95,46 @@ function keep(next) {
   if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
 }
 
-const found = [
-  { name: 'research', type: 'langgraph', about: 'LangGraph, research in langgraph.json' },
-  { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
-  { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
-];
+const inPlace = (file, more) => ({ file, example: false, worktree: null, ...more });
+const deepAgent = (name, file, more) => ({
+  name,
+  type: 'langgraph',
+  about: `Deep Agents, agent in ${file}`,
+  ...inPlace(file, more),
+});
+const claudeCode = {
+  name: 'claude-code',
+  type: 'claude-code',
+  about: 'Claude Code, on claude-sonnet-5-5',
+  ...inPlace('CLAUDE.md'),
+};
+const inWorktree = { worktree: { folder: 'shop-returns', of: 'shop' } };
+const found =
+  env.FAKE_AGENTS === 'many'
+    ? [
+        ...['test_agent', 'fixtures', 'broken'].map((name) =>
+          deepAgent(`${name}-agent`, `shop/fixtures/${name}/agent.py`, { example: true }),
+        ),
+        ...['a', 'b', 'c', 'd', 'e'].map((name) =>
+          deepAgent(`playground-${name}-agent`, `playground/${name}/agent.py`, { example: true }),
+        ),
+        deepAgent('refunds', 'shop/support/refunds.py'),
+        deepAgent('support-agent', 'shop/support/agent.py'),
+        deepAgent('research-agent', 'research/src/research/agent.py'),
+        deepAgent('shop-returns-refunds', 'shop-returns/support/refunds.py', inWorktree),
+        deepAgent('shop-returns-support-agent', 'shop-returns/support/agent.py', inWorktree),
+        claudeCode,
+      ]
+    : [
+        {
+          name: 'research',
+          type: 'langgraph',
+          about: 'LangGraph, research in langgraph.json',
+          ...inPlace('research/graph.py'),
+        },
+        deepAgent('support', 'apps/support/agent.py'),
+        claudeCode,
+      ];
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
@@ -1156,6 +1194,7 @@ async function answer() {
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
+      await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
         const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
@@ -1187,6 +1226,17 @@ async function answer() {
     case 'add': {
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
+      return;
+    }
+    case 'remove': {
+      if (env.FAKE_REMOVE === 'fail') {
+        process.stderr.write(
+          `Can't take ${positional.join(', ')} out of gg-eval.yaml as it's laid out, so it's unchanged. Open it and remove the lines yourself.\n`,
+        );
+        process.exit(1);
+      }
+      const s = state();
+      keep({ ...s, saved: s.saved.filter((name) => !positional.includes(name)) });
       return;
     }
     case 'results':

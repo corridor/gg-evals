@@ -379,6 +379,17 @@ describe('parseFind', () => {
     expect(f.outOfReach[0]?.line).toBe(3);
   });
 
+  it('reads where each agent is, which an older engine does not say', () => {
+    const worktree = { folder: 'shop-fix', of: 'shop' };
+    const agent = { name: 'a', type: 'langgraph', about: null };
+    const where = { file: 'shop-fix/tests/a.py', example: true, worktree };
+    const { found } = parseFind({ listed: [], new: [{ ...agent, ...where }, agent] });
+    expect(found[0]).toMatchObject(where);
+    expect(found[1]).toMatchObject({ file: null, example: false, worktree: null });
+    const bad = { ...agent, worktree: { folder: 'shop-fix' } };
+    expect(() => parseFind({ listed: [], new: [bad] })).toThrow(ShapeError);
+  });
+
   it('refuses the wrong shape', () => {
     expect(() => parseFind({ listed: 'research' })).toThrow(ShapeError);
     expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
@@ -400,7 +411,12 @@ describe('parsePropose', () => {
   const said = {
     id: 'ab'.repeat(32),
     reason: 'It answers.',
-    agents: [{ name: 'support', type: 'python', about: null, model: null }],
+    agents: [
+      {
+        ...{ name: 'support', type: 'python', about: null, model: null },
+        ...{ file: null, example: false, worktree: null },
+      },
+    ],
     addition: 'agents: []\n',
     file: { path: 'gg_eval_agent.py', text: 'x = 1\n' },
     left_out: true,

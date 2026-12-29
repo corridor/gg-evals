@@ -145,6 +145,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && props.agent?.type === 'claude-code' && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="agent's payment"
               groups={[
                 {
@@ -170,6 +171,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="grader"
               groups={modelGroups('grader', entry.publishedGrader, status, runOn)}
               selected={props.grader || (runOn === null ? (defaultGrader(status) ?? '') : '')}
@@ -187,6 +189,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="customer"
               groups={modelGroups('customer', entry.publishedUserModel, status, runOn)}
               selected={props.customer}

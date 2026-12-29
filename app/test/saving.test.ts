@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finished, NOT_SAVING, started, toSend } from '../src/renderer/saving';
+import { finished, forgotten, NOT_SAVING, started, toSend } from '../src/renderer/saving';
 
 describe('saving agents', () => {
   it('sends a name once while it is being saved, and keeps the others saving', () => {
@@ -14,6 +14,11 @@ describe('saving agents', () => {
     const s = finished(started(NOT_SAVING, ['A']), ['A'], true);
     expect(toSend(['A', 'C'], s, [])).toEqual(['C']);
     expect(toSend(['C'], NOT_SAVING, ['C'])).toEqual([]);
+  });
+
+  it('lets one that was removed be saved again', () => {
+    const s = finished(started(NOT_SAVING, ['A', 'B']), ['A', 'B'], true);
+    expect(toSend(['A', 'B'], forgotten(s, 'A'), [])).toEqual(['A']);
   });
 
   it('lets a failed save be tried again', () => {

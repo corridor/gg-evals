@@ -186,6 +186,12 @@ export const engineArgs = {
     '--',
     ...plainNames(names, 'agent'),
   ],
+  remove: (repo: string, names: unknown): string[] => [
+    'remove',
+    `--repo=${absolutePath(repo)}`,
+    '--',
+    ...plainNames(names, 'agent'),
+  ],
   propose: (repo: string): string[] => ['propose', `--repo=${absolutePath(repo)}`, '--json'],
   accept: (repo: string, id: unknown): string[] => [
     'accept',

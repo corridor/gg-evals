@@ -18,6 +18,7 @@ from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
+    from gg_eval.find import Place
     from gg_eval.run import Result
 
 DEFAULT_LIMIT = 5
@@ -181,9 +182,13 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             {
                 "listed": [
                     {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
+                    | _place(found.places.get(a.name))
                     for a in found.listed
                 ],
-                "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
+                "new": [
+                    {"name": a.name, "type": a.type, "about": found.about[a.name]} | _place(found.places[a.name])
+                    for a in found.new
+                ],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
                 "skipped": found.skipped,
@@ -233,6 +238,13 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         )
 
 
+def _place(place: "Place | None") -> dict[str, Any]:
+    if place is None:
+        return {"file": None, "example": False, "worktree": None}
+    worktree = place.worktree and {"folder": place.worktree[0], "of": place.worktree[1]}
+    return {"file": place.file, "example": place.example, "worktree": worktree}
+
+
 @app.command()
 def add(
     names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
@@ -248,6 +260,23 @@ def add(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
+@app.command()
+def remove(
+    names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Take agents out of gg-eval.yaml. Their code and results stay."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.find import remove_agents
+
+    try:
+        remove_agents(repo.resolve(), names)
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Removed {', '.join(dict.fromkeys(names))} from {repo / AGENTS_FILE}.")
 
 
 @app.command()

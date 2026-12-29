@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -56,6 +57,7 @@ export interface IpcContext {
   onWindowState?: (state: WindowState) => void;
   /** Hears that the list of recent repositories changed. */
   onReposChanged?: () => void;
+  sendFeedback?: () => void;
 }
 
 const SHORT = 60_000;
@@ -331,6 +333,12 @@ export function registerIpc(ctx: IpcContext): void {
     return chosen;
   });
 
+  handle(CHANNELS.forgetRepo, (repo) => {
+    const left = ctx.repos.forget(repo);
+    ctx.onReposChanged?.();
+    return left;
+  });
+
   handle(CHANNELS.find, (repo) =>
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.find(r), {
@@ -343,10 +351,38 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Not stopped by leaving the repository, so gg-eval.yaml is never left half written.
+  const writing = new Map<string, Promise<Outcome<null>>>();
+  /**
+   * A change to gg-eval.yaml. One at a time in each repository, as each reads the file before it writes it. Not stopped
+   * by leaving the repository, so that the file is never left half written.
+   */
+  const write = (r: string, args: () => string[]): Promise<Outcome<null>> => {
+    const answer = (writing.get(r) ?? Promise.resolve())
+      .then(() => call<null>(ctx, args))
+      .finally(() => {
+        // A find still going may have read the file before this.
+        for (const slot of slots.keys()) if (slot.startsWith('[["find"')) slots.delete(slot);
+        if (writing.get(r) === answer) writing.delete(r);
+      });
+    writing.set(r, answer);
+    return answer;
+  };
   handle(CHANNELS.add, (repo, names) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
+    inRepo(repo, (r) => write(r, () => engineArgs.add(r, names))),
   );
+  handle(CHANNELS.remove, (repo, names) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.remove(r, names))),
+  );
+
+  handle(CHANNELS.openAgentsFile, async (repo) => {
+    const allowed = ctx.repos.allowed(repo);
+    if (allowed === null) return;
+    const file = path.join(allowed, 'gg-eval.yaml');
+    const seen = fs.lstatSync(file, { throwIfNoEntry: false });
+    // A link could lead to anything, and some systems have no program for this kind of file.
+    if (seen && (!seen.isFile() || (await shell.openPath(file)) !== ''))
+      shell.showItemInFolder(file);
+  });
 
   handle(CHANNELS.propose, (repo) =>
     inRepo(repo, (r) =>
@@ -361,9 +397,8 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Like `add`, not stopped by leaving the repository.
   handle(CHANNELS.accept, (repo, id) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
+    inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
@@ -560,6 +595,7 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(CHANNELS.openLink, (url) => openHttps(url));
+  handle(CHANNELS.sendFeedback, () => ctx.sendFeedback?.());
 
   // A folder the window names must be one the person chose, as for every other call.
   handle(CHANNELS.windowState, (value) => {
