@@ -92,6 +92,24 @@ def test_found_python_agent_runs(repo):
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 
 
+@pytest.mark.parametrize(
+    ("code", "graph"),
+    [
+        ("class Bot:\n    def __init__(self, loud=True):\n        self.app = builder.compile()\n", "Bot.app"),
+        ("class Bot:\n    async def build(self):\n        return builder.compile()\n", "Bot.build"),
+        ("class Bot:\n    def build(self, config):\n        return builder.compile()\n", "Bot.build"),
+        ("class Bot:\n    @property\n    def app(self):\n        return builder.compile()\n", "Bot.app"),
+        ("class Bots:\n    lead = builder.compile()\n", "Bots.lead"),
+    ],
+)
+def test_a_found_agent_in_a_class_runs(repo, code, graph):
+    (repo / "app/agent.py").write_text(GRAPH.replace("graph = builder.compile()\n", code))
+    [agent] = find_agents(repo).new
+    assert isinstance(agent, LangGraphAgent) and agent.graph == f"app/agent.py:{graph}"
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, repo)).text == "HELLO"
+
+
 DEEP = "from deepagents import create_deep_agent\n{imports}\nagent = create_deep_agent(model=Shout())\n"
 NEAR, FAR = DEEP.format(imports="from .models import Shout"), DEEP.format(imports="from ..models import Shout")
 LATE = "from deepagents import create_deep_agent\ndef agent():\n    from .models import Shout\n"

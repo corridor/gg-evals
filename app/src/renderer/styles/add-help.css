@@ -65,3 +65,64 @@
 .disclosure > .add-help {
   margin-top: 14px;
 }
+
+.add-help > .look-progress {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.setup > .add-help + h2,
+.agents-view > .nothing-sure {
+  margin-top: 32px;
+}
+
+.agents-view > .nothing-sure {
+  margin-bottom: 24px;
+}
+
+.agent-card-name .agent-unsure {
+  display: block;
+  overflow: visible;
+}
+
+/* Asking a saved agent one question. */
+
+.try-form {
+  display: flex;
+  gap: 8px;
+  max-width: 560px;
+}
+
+.try-form input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.try-form input::placeholder {
+  color: var(--ink-3);
+}
+
+.try-agent .add-note {
+  margin: 10px 0 14px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.try-agent .plain {
+  user-select: text;
+}
+
+.try-answer {
+  max-height: 420px;
+  padding: 18px 22px;
+  overflow: auto;
+}
+
+.try-answer .add-note {
+  margin-bottom: 0;
+}

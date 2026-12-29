@@ -98,9 +98,9 @@ describe('where no agent was found', () => {
     for (const shown of both({})) {
       expect(shown).toContain('No agents found in kiku');
       expect(shown).toContain('a project with no agent in it has nothing to evaluate');
-      expect(shown).toContain('Ask Claude Code to look');
+      expect(shown).toContain('Have Claude Code find it');
       expect(shown).toContain(
-        'This sends code from kiku to Claude, on your subscription, and a key written in the code would go with it.',
+        'This sends code from kiku to Claude, and uses your Claude plan. A key written in the code would go with it.',
       );
       expect(shown).toContain('Copy prompt');
       expect(shown).toContain('agents: - name: mine');
@@ -110,14 +110,14 @@ describe('where no agent was found', () => {
 
   it("offers Claude Code only where it can be used, and says why Codex isn't", () => {
     for (const shown of both({ status: status(false, true) })) {
-      expect(shown).not.toContain('Ask Claude Code');
+      expect(shown).not.toContain('Have Claude Code');
       expect(shown).toContain("Codex can't be limited to reading files");
       expect(shown).toContain('Copy prompt');
     }
     for (const shown of both({ status: status(true, false, false) }))
-      expect(shown).not.toContain('Ask Claude Code');
+      expect(shown).not.toContain('Have Claude Code');
     // Not held back while it isn't known.
-    for (const shown of both({ status: null })) expect(shown).toContain('Ask Claude Code to look');
+    for (const shown of both({ status: null })) expect(shown).toContain('Have Claude Code find it');
   });
 
   it('can be stopped while Claude Code looks', () => {
@@ -157,6 +157,39 @@ describe('where no agent was found', () => {
       expect(shown).toContain('Ask Claude Code again');
       expect(shown).toContain('Dismiss');
     }
+  });
+});
+
+it('says which file Claude Code has open', () => {
+  const progress = { file: 'shop/bot.py', opened: 2 };
+  for (const shown of both({ looked: { at: 'looking', progress } }))
+    expect(shown).toContain('2 files opened, now shop/bot.py');
+});
+
+describe('where gg-eval is sure of none that it found', () => {
+  const doubt = "It's in a folder called examples.";
+  const agents = some.found.map((a) => ({ ...a, unsure: doubt }));
+  const unsure = { ...none, found: agents };
+
+  it('offers Claude Code first, unfolded, and says why of each', () => {
+    for (const shown of both({}, unsure)) {
+      expect(shown).toContain("gg-eval isn't sure which agent is yours in kiku");
+      expect(shown.indexOf('Have Claude Code find it')).toBeLessThan(shown.indexOf(doubt));
+      expect(shown).toContain('and uses your Claude plan');
+      expect(shown).toContain(doubt);
+      expect(shown).not.toContain('Is your agent missing?');
+    }
+  });
+
+  it('keeps it folded away once one is sure or saved', () => {
+    const sure = { ...none, found: [...agents, { ...agents[0], name: 'b', unsure: undefined }] };
+    const saved = { ...unsure, listed: [{ ...some.found[0], name: 'c' }] };
+    for (const result of [sure, saved] as FindResult[])
+      for (const shown of both({}, result)) {
+        expect(shown).not.toContain("isn't sure which agent is yours");
+        expect(shown).toContain('Is your agent missing?');
+        expect(shown).toContain(doubt);
+      }
   });
 });
 

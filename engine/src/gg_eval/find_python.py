@@ -1,13 +1,16 @@
 """Finds LangGraph graphs and Deep Agents in Python code by reading it. Nothing is imported or run.
 
-It follows one file at a time: what a name was imported as, which variables hold a graph, and which functions return
-one. It doesn't follow a graph from one file into another.
+It follows one file at a time: what a name was imported as, which variables hold a graph, and which functions and
+classes give one. It doesn't follow a graph from one file into another. It does look up what a file imports to see
+whether a graph can answer in an eval: the class of its state, and whether one of its functions asks a person.
 """
 
 import ast
+import copy
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from itertools import takewhile
 
 GRAPH, BUILDER = "graph", "builder"
@@ -33,10 +36,36 @@ STATE_BASES = ("TypedDict", "BaseModel")
 # What the code can show about a graph that gg-eval can't run.
 NO_MESSAGES = "has no `messages` in its state, which is where the question goes"
 BREAKPOINTS = "stops at a breakpoint, and nobody is there to continue it during an eval"
+ASKS_A_PERSON = "may stop to ask a person, and nobody is there to answer during an eval"
+
+STOPS_FOR_A_PERSON = ("langgraph.types.interrupt", "langchain.agents.middleware.HumanInTheLoopMiddleware")
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _SCOPES = (*_FUNCTIONS, ast.ClassDef, ast.Lambda)
+
+Look = Callable[[str], "tuple[File, str] | None"]
+"""Finds what a file imports, by its name as `_imports` gives it: the repository's file that it leads to, and what it's
+called there. None for what isn't the repository's own."""
+
+
+def _nowhere(_name: str) -> None:
+    return None
+
+
+class File:
+    """A file of the repository, read once something in it is asked about."""
+
+    def __init__(self, source: bytes, look: Look = _nowhere) -> None:
+        self.source = source
+        self.look = look
+
+    @cached_property
+    def reader(self) -> "_Reader | None":
+        try:
+            return _Reader(_parse(self.source), self.look)
+        except (SyntaxError, ValueError, RecursionError):
+            return None
 
 
 @dataclass(frozen=True)
@@ -60,7 +89,8 @@ class Made:
 @dataclass
 class InCode:
     name: str
-    """The variable that holds the graph, or the function that returns it when called with no arguments."""
+    """The variable that holds the graph, or the function that returns it when called with no arguments. Or either of a
+    class that can be made with none, as in `Bot.graph`."""
     made: Made
     also: list[str] = field(default_factory=list)
     """Other names in the file for the same graph."""
@@ -68,6 +98,7 @@ class InCode:
     """How many of the folders above the file its relative imports reach into, as `from ..models` reaches two."""
     imports: frozenset[str] = frozenset()
     """The modules it imports by name, each by the first part of the name."""
+    asks_a_person: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,14 +121,25 @@ def may_make_a_graph(source: bytes) -> bool:
     return any(name.encode() in source for name in MAKERS)
 
 
-def read(source: bytes) -> InFile:
+def read(source: bytes, look: Look = _nowhere) -> InFile:
     """Raises SyntaxError, ValueError or RecursionError for a file that Python can't parse."""
-    return _Reader(_parse(source)).read()
+    return _Reader(_parse(source), look).read()
+
+
+def cant_answer(file: File, name: str) -> str:
+    """Why the graph that a file has by a name wouldn't answer in an eval, as far as the code shows, or nothing."""
+    try:
+        found = _follow(name, lambda _: (file, name))
+        return found[0].cant_answer(found[1]) if found else ""
+    except RecursionError:
+        return ""
 
 
 def defines(source: bytes, name: str) -> bool:
     """Whether importing a file could give `name` a value, as far as its code shows. Raises as `read` does."""
     tree = _parse(source)
+    # Of `Bot.graph`, only the class is looked for.
+    name = name.partition(".")[0]
     top = list(_own(tree.body))
     everything = list(ast.walk(tree))
     # Ways to give a name a value that don't spell the name out.
@@ -121,11 +163,17 @@ class _Names(dict[str, Made]):
     """What the names in one part of the file hold: graphs, and whatever was imported or is a class there."""
 
     def __init__(
-        self, held: dict[str, Made], imported: dict[str, str], classes: dict[str, ast.AST], later: bool = False
+        self,
+        held: dict[str, Made],
+        imported: dict[str, str],
+        classes: dict[str, ast.AST],
+        look: Look,
+        later: bool = False,
     ) -> None:
         super().__init__(held)
         self.imported = imported
         self.classes = classes
+        self.look = look
         self.later = later
         """Whether this part runs once the whole file has, as a function's body does."""
 
@@ -168,8 +216,11 @@ class _Guards(ast.NodeTransformer):
 
 
 class _Reader:
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, look: Look = _nowhere, *, flat: bool = False) -> None:
         self.tree = tree
+        self.look = look
+        self.flat = flat
+        """Whether a class has been laid open in it. See `_laid_open`."""
         # What each function of the file returns, when that is a graph.
         self.factories: dict[_Function, Made] = {}
         guards = _Guards(_imports(_own(tree.body)))
@@ -179,6 +230,7 @@ class _Reader:
         self.top = list(_own(self.body))
         self.imported = _imports(self.top)
         self.classes = _classes(self.top)
+        self.names = _Names({}, self.imported, self.classes, look)
         # Everything that gives each name a value or takes it away, in order.
         self.bound: dict[str, list[ast.AST]] = {}
         for node in self.top:
@@ -212,19 +264,24 @@ class _Reader:
             last = node
         return last if isinstance(last, _FUNCTIONS) and last in self.defined else None
 
-    def read(self) -> InFile:
-        variables = _Names({}, self.imported, self.classes)
+    def _held(self) -> tuple[_Names, list[Made]]:
+        """The graphs that the file's variables hold, and those handed to another graph. Fills in `factories`."""
+        variables = self.names
         # The graphs themselves and not their ids, which Python gives to a new graph once an old one is gone.
         parts: list[Made] = []
         # A function may return what another one makes, and a variable what a function returns.
         for _ in range(10):
             parts = []
-            variables = self._variables(self.top, _Names({}, self.imported, self.classes), parts)
+            variables = self._variables(self.top, _Names({}, self.imported, self.classes, self.look), parts)
             factories = {f: made for f in self.defined if (made := self._returned(f, variables))}
             settled = factories == self.factories
             self.factories = factories
             if settled:
                 break
+        return variables, parts
+
+    def read(self) -> InFile:
+        variables, parts = self._held()
 
         # A function that only another one calls isn't an agent of its own, unless the other one can't be run.
         runnable = [self.factories[f] for f in self.functions if f in self.factories and self._fits(f)]
@@ -282,6 +339,14 @@ class _Reader:
         cant_run = [OutOfReach(f.made.line, f"{f.name} {f.made.cant_run}", False) for f in agents if f.made.cant_run]
         # Nor can a StateGraph be run that nothing adds a node to, and one file is all that is read.
         agents = [f for f in agents if not f.made.cant_run and not (f.made.empty and f.made.kind == BUILDER)]
+        if not agents and not self.flat:
+            agents = self._in_classes()
+        elif agents:
+            self._describe(agents)
+        # One place is enough to say that the file has an agent.
+        return InFile(agents, [] if agents else [*cant_run, *out_of_reach][:1])
+
+    def _describe(self, agents: list[InCode]) -> None:
         # Only the imports that are sure to run before gg-eval has the agent: the ones that the file makes outright, and
         # the ones a function starts with when it is the agent. Without them the agent can't have loaded before. A file
         # that sees to its own package or to where Python looks may have, so its imports aren't counted.
@@ -293,8 +358,96 @@ class _Reader:
             )
             packages, agent.imports = _imported([*self.tree.body, *first])
             agent.packages = 0 if sees_to_itself else packages
-        # One place is enough to say that the file has an agent.
-        return InFile(agents, [] if agents else [*cant_run, *out_of_reach][:1])
+            agent.asks_a_person = self._asks_a_person(agent.name)
+
+    def _in_classes(self) -> list[InCode]:
+        """The graphs that a class of the file gives once it's made, when that takes no arguments."""
+        found = []
+        for node in self.body:
+            if isinstance(node, ast.ClassDef) and self.scope(node.name) is node and (body := self._laid_open(node)):
+                for agent in _Reader(ast.Module(body, []), self.look, flat=True).read().agents:
+                    names = [name for name in (agent.name, *agent.also) if name.startswith(IN_CLASS)]
+                    own = [f"{node.name}.{name.removeprefix(IN_CLASS)}" for name in names]
+                    if own:
+                        found.append(replace(agent, name=own[0], also=own[1:]))
+        return found
+
+    def _laid_open(self, node: ast.ClassDef) -> list[ast.stmt] | None:
+        """The file as if the class's methods were functions of it, and it ended with what making one runs. What the
+        class keeps in `self.graph` is then in a variable of that name. None when it can't be made without arguments,
+        or the code doesn't show that."""
+        if node.decorator_list or node.keywords or any(getattr(base, "id", "") != "object" for base in node.bases):
+            return None
+        methods = [copy.deepcopy(m) for m in node.body if isinstance(m, _FUNCTIONS)]
+        start = next((m for m in methods if m.name == "__init__"), None)
+        if any(m.name == "__new__" for m in methods) or (start and start.decorator_list):
+            return None
+        for method in methods:
+            first = [*method.args.posonlyargs, *method.args.args][:1]
+            if first and not any(getattr(d, "id", "") == "staticmethod" for d in method.decorator_list):
+                (method.args.posonlyargs or method.args.args).pop(0)
+                _Kept(first[0].arg).visit(method)
+            method.name = IN_CLASS + method.name
+        begins: list[ast.stmt] = []
+        if start:
+            if _needs_arguments(start):
+                return None
+            given = [*start.args.posonlyargs, *start.args.args]
+            defaults = dict(zip(reversed(given), reversed(start.args.defaults), strict=False))
+            defaults |= {a: d for a, d in zip(start.args.kwonlyargs, start.args.kw_defaults, strict=True) if d}
+            begins = [ast.Assign([ast.Name(a.arg, ast.Store())], d, lineno=start.lineno) for a, d in defaults.items()]
+            begins += start.body
+            # It runs once the whole file has, so after every function in it is there.
+            end = max(n.end_lineno or 0 for n in self.tree.body)
+            for statement in begins:
+                ast.increment_lineno(statement, end)
+        rest = [copy.deepcopy(n) for n in node.body if not isinstance(n, _FUNCTIONS)]
+        own = {name for n in _own(rest) for name, _ in _bindings(n)}
+        return [*self.body, *(_Kept(own=own).visit(n) for n in rest), *(m for m in methods if m is not start), *begins]
+
+    def _asks_a_person(self, name: str) -> bool:
+        """Whether this file, or what it imports for one of its graphs, may stop to ask a person."""
+        if _asks(self.body, self.imported):
+            return True
+        for imported in set(self.imported.values()):
+            if there := _follow(imported, self.look):
+                reader, called = there
+                # All of the file for a variable, such as a list of tools.
+                node = reader.scope(called)
+                if _asks([node] if node else reader.body, reader.imported):
+                    return True
+        return False
+
+    def scope(self, name: str) -> _Function | ast.ClassDef | None:
+        """The function or class that a name of the file stands for."""
+        last = (self.bound.get(name) or [None])[-1]
+        return last if isinstance(last, (*_FUNCTIONS, ast.ClassDef)) else None
+
+    def cant_answer(self, name: str) -> str:
+        variables, _ = self._held()
+        function = self._function(name)
+        made = self.factories.get(function) if function else variables.get(name)
+        if made is None and not function:
+            # What it's made from can be another file's, such as a class that builds the graph.
+            graphs = [graph for imported in self._behind(name) for graph in _graphs_in(imported, self.look)]
+            if graphs and all(graph.cant_run for graph in graphs):
+                return graphs[0].cant_run
+        if made and made.cant_run:
+            return made.cant_run
+        return ASKS_A_PERSON if self._asks_a_person(name) else ""
+
+    def _behind(self, name: str) -> list[str]:
+        """What the file imports that the value of a variable is made from, through its other variables."""
+        seen, left, found = {name}, [name], []
+        while left:
+            if (now := left.pop()) in self.imported:
+                found.append(self.imported[now])
+            bindings = [pair for node in self.bound.get(now, ()) for pair in _bindings(node)]
+            for value in (given for bound, given in bindings if given and bound == now):
+                names = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+                left += names - seen
+                seen |= names
+        return found
 
     def _maker(self, function: ast.expr, names: _Names) -> tuple[str, str, str] | None:
         attributes = []
@@ -392,7 +545,8 @@ class _Reader:
         hidden = {a.arg for a in own if a}
         nodes = list(_own(function.body))
         held = {k: v for k, v in outer.items() if k not in hidden}
-        names = _Names(held, _imports(nodes, outer.imported), outer.classes | _classes(nodes), later=True)
+        classes = outer.classes | _classes(nodes)
+        names = _Names(held, _imports(nodes, outer.imported), classes, self.look, later=True)
         return nodes, self._variables(nodes, names)
 
     def _returned(self, function: _Function, outer: _Names) -> Made | None:
@@ -429,7 +583,7 @@ class _Reader:
 
     def _builds_here(self, nodes: Iterable[ast.AST], outer: _Names) -> tuple[int, str] | None:
         nodes = list(nodes)
-        names = _Names(outer, _imports(nodes, outer.imported), outer.classes | _classes(nodes))
+        names = _Names(outer, _imports(nodes, outer.imported), outer.classes | _classes(nodes), self.look)
         return self._first_new_graph(nodes, self._variables(nodes, names))
 
     def _first_new_graph(self, nodes: Iterable[ast.AST], names: _Names) -> tuple[int, str] | None:
@@ -438,6 +592,78 @@ class _Reader:
                 made = self._made(node, names)
                 return node.lineno, made.cant_run if made else ""
         return None
+
+
+IN_CLASS = "self."
+"""How the names of a class that is laid open start, which no name of a file can."""
+
+
+class _Kept(ast.NodeTransformer):
+    """Makes `self.graph` a plain name, whatever a method calls its first argument. And `graph` the same one, for the
+    names that the class's own body gives a value."""
+
+    def __init__(self, me: str = "", own: Collection[str] = ()) -> None:
+        self.me = me
+        self.own = own
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        return ast.copy_location(ast.Name(IN_CLASS + node.id, node.ctx), node) if node.id in self.own else node
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        self.generic_visit(node)
+        if isinstance(node.value, ast.Name) and node.value.id == self.me:
+            return ast.copy_location(ast.Name(IN_CLASS + node.attr, node.ctx), node)
+        return node
+
+
+def _follow(name: str, look: Look) -> tuple[_Reader, str] | None:
+    """The file that an import leads to in the end, through those that only pass it on, and what it's called there."""
+    for _ in range(10):
+        if not (there := look(name)) or (reader := there[0].reader) is None:
+            return None
+        file, called = there
+        if called not in reader.imported or called in reader.classes:
+            return reader, called
+        name, look = reader.imported[called], file.look
+    return None
+
+
+def _graphs_in(name: str, look: Look) -> list[Made]:
+    """The graphs that an imported function or class builds, wherever in it."""
+    if not (there := _follow(name, look)):
+        return []
+    reader, called = there
+    node = reader.scope(called)
+    inside = list(ast.walk(node)) if node else []
+    names = _Names({}, _imports(inside, reader.imported), reader.classes, reader.look)
+    calls = (n for n in inside if isinstance(n, ast.Call) and reader._maker(n.func, names))
+    return [made for call in calls if (made := reader._made(call, names))]
+
+
+def _asks(nodes: Iterable[ast.AST], imported: dict[str, str]) -> bool:
+    """Whether code that a graph runs may stop to ask a person: LangGraph's own ways to, or `input()` in a step or tool
+    of the graph."""
+    everything = [n for node in nodes for n in ast.walk(node)]
+    imported = _imports(everything, imported)
+    functions = {n.name: n for n in everything if isinstance(n, _FUNCTIONS)}
+    handed = {name for name, f in functions.items() if any("tool" in ast.dump(d) for d in f.decorator_list)}
+    for node in everything:
+        if isinstance(node, ast.List):
+            handed |= {e.id for e in node.elts if isinstance(e, ast.Name)}
+        if not isinstance(node, ast.Call):
+            continue
+        called = imported.get(getattr(node.func, "id", ""), "")
+        if called in STOPS_FOR_A_PERSON:
+            return True
+        if any(k.arg == "interrupt_on" and isinstance(k.value, ast.Dict) and k.value.keys for k in node.keywords):
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("add_node", "add_sequence"):
+            handed |= {a.id for a in node.args if isinstance(a, ast.Name)}
+    return any(
+        isinstance(n, ast.Call) and getattr(n.func, "id", "") == "input"
+        for name in handed & functions.keys()
+        for n in ast.walk(functions[name])
+    )
 
 
 def _out_of_reach(built: tuple[int, str], where: str) -> OutOfReach:
@@ -528,16 +754,18 @@ def _is_for_type_checkers(test: ast.expr, imported: dict[str, str]) -> bool:
 
 
 def _imports(nodes: Iterable[ast.AST], outer: dict[str, str] | None = None) -> dict[str, str]:
-    """Each imported name and where it comes from, until the code gives the name to a function or class of its own."""
+    """Each imported name and where it comes from, until the code gives the name to a function or class of its own. A
+    relative import keeps its dots: `from ..state import State` is `..state.State`."""
     imported = dict(outer or {})
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.partition(".")[0]
                 imported[alias.asname or top] = alias.name if alias.asname else top
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                module = "." * node.level + (f"{node.module}." if node.module else "")
+                imported[alias.asname or alias.name] = module + alias.name
         elif isinstance(node, (*_FUNCTIONS, ast.ClassDef)):
             imported.pop(node.name, None)
     return imported
@@ -567,10 +795,10 @@ def _lacks_messages(call: ast.Call, names: _Names) -> bool:
     def given(*keys: str) -> ast.expr | None:
         return next((keyword.value for keyword in call.keywords if keyword.arg in keys), None)
 
-    known: dict[str, set[str] | None] = {}
+    known: _Known = {}
 
     def lacks(schema: ast.expr | None) -> bool:
-        fields = _fields(schema.id, names, known) if isinstance(schema, ast.Name) else None
+        fields = _fields(schema, names, known) if schema else None
         return fields is not None and "messages" not in fields
 
     state = given("state_schema") or (call.args[0] if call.args else None)
@@ -579,27 +807,47 @@ def _lacks_messages(call: ast.Call, names: _Names) -> bool:
     return all(lacks(schema) for schema in (state, takes, returns) if schema) and bool(state) or lacks(returns or state)
 
 
-def _fields(name: str, names: _Names, known: dict[str, set[str] | None]) -> set[str] | None:
-    """The fields of a class in this file, or None when some of them come from somewhere else."""
-    if name in known or name not in names.classes:
-        return known.get(name)
+_Known = dict[tuple[int, str], set[str] | None]
+"""The fields of the classes that were looked at, by the file's names and the class's own."""
+
+
+def _fields(schema: ast.expr, names: _Names, known: _Known) -> set[str] | None:
+    """The fields of a class, or None when some of them come from outside the repository."""
+    if isinstance(schema, ast.Name):
+        name = schema.id
+        if name in names.classes:
+            return _fields_of(name, names, known)
+        there = _follow(names.imported[name], names.look) if name in names.imported else None
+    elif isinstance(schema, ast.Attribute) and getattr(schema.value, "id", None) in names.imported:
+        # As in `import state` and then `state.State`.
+        there = _follow(f"{names.imported[getattr(schema.value, 'id', '')]}.{schema.attr}", names.look)
+    else:
+        return None
+    return _fields_of(there[1], there[0].names, known) if there else None
+
+
+def _fields_of(name: str, names: _Names, known: _Known) -> set[str] | None:
+    key = (id(names.classes), name)
+    if key in known or name not in names.classes:
+        return known.get(key)
     # Until it's worked out, which also stops at a class that is made from itself.
-    known[name] = None
+    known[key] = None
     node = names.classes[name]
     if isinstance(node, ast.Call):
-        known[name] = _fields_in_call(node, names)
-        return known[name]
+        known[key] = _fields_in_call(node, names)
+        return known[key]
     assert isinstance(node, ast.ClassDef)
     fields = {n.target.id for n in node.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
     for base in node.bases:
         called = base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", "")
-        if names.imported.get(called, called).rpartition(".")[2] in STATE_BASES:
+        origin = names.imported.get(called, called)
+        if origin.rpartition(".")[2] in STATE_BASES and not origin.startswith("."):
             continue
-        inherited = _fields(base.id, names, known) if isinstance(base, ast.Name) else None
+        inherited = _fields(base, names, known)
         if inherited is None:
             return None
         fields |= inherited
-    known[name] = fields
+    known[key] = fields
     return fields
 
 

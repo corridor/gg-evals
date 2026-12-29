@@ -8,6 +8,7 @@ import {
   parseShow,
   parseStatus,
   parseSuggest,
+  parseTry,
   ShapeError,
 } from '../src/main/parse';
 
@@ -567,5 +568,48 @@ describe("what a run's log recorded", () => {
     expect(() => parseRun({ ...run, run_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, agent_on: 'x' })).toThrow(ShapeError);
     expect(() => parseRun({ ...run, paid_by: { agent: 'x' } })).toThrow(ShapeError);
+  });
+});
+
+describe('what was found, and trying it', () => {
+  const agent = { name: 'bot', type: 'langgraph', about: null };
+  const found = (more: object) =>
+    parseFind({ listed: [], new: [{ ...agent, ...more }], out_of_reach: [], problems: [] }).found;
+
+  it('has why the engine is not sure of an agent, and nothing for the others', () => {
+    expect(found({ sure: false, why: 'In examples.' })[0]).toMatchObject({
+      unsure: 'In examples.',
+    });
+    // An older engine says nothing of it.
+    for (const more of [{}, { sure: true, why: null }])
+      expect(found(more)[0]).not.toHaveProperty('unsure');
+    expect(() => found({ sure: false })).toThrow(ShapeError);
+    expect(() => found({ sure: 'no' })).toThrow(ShapeError);
+  });
+
+  const answered = {
+    ok: true,
+    answer: 'Hello.',
+    cut: false,
+    seconds: 1.2,
+    models: ['m-1'],
+    said: null,
+    details: null,
+  };
+  it('has the answer, or why there is none', () => {
+    const { ok: _, ...rest } = answered;
+    expect(parseTry(answered)).toEqual(rest);
+    const failed = { ...answered, ok: false, answer: null, models: [], said: 'No key.' };
+    expect(parseTry(failed)).toMatchObject({ answer: null, said: 'No key.' });
+  });
+
+  it.each([
+    [{ ok: 'yes' }],
+    [{ answer: null }],
+    [{ seconds: -1 }],
+    [{ models: 'm' }],
+    [{ ok: false }],
+  ])('refuses %j', (more) => {
+    expect(() => parseTry({ ...answered, ...more })).toThrow(ShapeError);
   });
 });

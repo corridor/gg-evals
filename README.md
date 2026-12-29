@@ -64,6 +64,7 @@ uv run gg-eval catalog                                             # the evals, 
 uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
 uv run gg-eval propose --repo path/to/your/repo                    # have your Claude Code look for one
+uv run gg-eval try --agent research --repo path/to/your/repo       # ask one a question, to see that it works
 uv run gg-eval prompt                                              # a prompt for any coding agent, to do the same
 uv run gg-eval suggest research --repo path/to/your/repo           # which evals fit
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
@@ -73,7 +74,7 @@ uv run gg-eval status                                              # which model
 uv run gg-eval check-model openai                                  # ask a provider if it takes your key, without running a model
 ```
 
-`run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
+`run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, `run --progress` reports each task as it ends, and `propose --progress` each file that Claude Code opens. `try` asks one question, `--question` or its own, just as a run would. It says how long the answer took and which models gave it, or why there was none, such as a missing package or key, and which Python it used. With `--proposal ID`, it tries an agent that `propose` proposed before you save it, and writes nothing in your repository itself. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
 
 Keys come from your environment. One that only gg-eval's own models should use, and not your agent, goes in a variable that starts with `GG_EVAL_ONLY_`, such as `GG_EVAL_ONLY_OPENAI_API_KEY`: it is used instead of `OPENAI_API_KEY`, which your agent still gets. gg-eval doesn't pass it on, but other programs you run, your agent included, can read the environment that gg-eval was started with, as `ps -E` and `/proc` show it. So this keeps a key from being used by mistake, not from a program that looks for it. The app gives its engine keys another way, which those don't show. For another server, set its address and key under a name of your own and use that name in the model's:
 
@@ -86,7 +87,9 @@ uv run gg-eval run simpleqa_verified --agent research --grader openai-api/acme/M
 
 `find` looks through the whole repository for LangGraph graphs and Deep Agents, both those listed in a `langgraph.json` and those built in Python code, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages, tests, folders that start with a dot and links that lead outside the repository. Files that a `.gitignore` leaves out aren't searched. It reads one file at a time and doesn't read notebooks.
 
-In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. An agent built anywhere else, such as inside a class, can't be run as it is: `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state.
+In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. In a file with neither, it also finds one that a class keeps or a method returns, if nothing there needs arguments. An agent built anywhere else can't be run as it is: `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state.
+
+`find` says which of its finds may not be the agent you're looking for, and why: one in a folder of examples, one that may stop to ask a person, or Claude Code with a `CLAUDE.md` that is mostly there for working on the code. When it's sure of none, `gg-eval propose` has your Claude Code look.
 
 ### gg-eval.yaml
 
@@ -96,7 +99,7 @@ Agents are saved in a `gg-eval.yaml` at the top of your repository, which you ca
 agents:
   - name: research
     type: langgraph
-    graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable
+    graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable, with Class.variable for one in a class
     folder: apps/research # where it runs, if that isn't the top of the repository
     python_path: [src] # more folders to import from, if the code isn't installed
     about: Answers research questions with web search. # optional, for `gg-eval suggest`

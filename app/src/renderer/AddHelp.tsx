@@ -1,5 +1,5 @@
 import { type ReactNode, useContext } from 'react';
-import { AGENTS_FILE_URL, type AgentHelp, type Proposal } from '../shared/api';
+import { AGENTS_FILE_URL, type AgentHelp, type LookProgress, type Proposal } from '../shared/api';
 import { usableClis } from './cli-setup';
 import { folderName } from './format';
 import { ChevronIcon } from './icons';
@@ -32,6 +32,9 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
       <div className="add-help" role="status">
         <h2>Claude Code is looking through {name}</h2>
         <p>It can take a few minutes. It only reads, and you see what it finds first.</p>
+        {looked.progress && looked.progress.opened > 0 && (
+          <p className="add-note look-progress">{lookText(looked.progress)}</p>
+        )}
         <div className="indeterminate" aria-hidden="true" />
         <div className="setup-actions">
           <button type="button" className="pill" onClick={onCancel}>
@@ -112,6 +115,9 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
   );
 }
 
+const lookText = ({ file, opened }: LookProgress): string =>
+  `${String(opened)} ${opened === 1 ? 'file' : 'files'} opened${file === null ? '' : `, now ${file}`}`;
+
 function Ways({
   name,
   help,
@@ -132,14 +138,14 @@ function Ways({
       <div className="setup-actions">
         {canLook && (
           <button type="button" className="go" onClick={onLook} aria-describedby="add-help-look">
-            {again ? 'Ask Claude Code again' : 'Ask Claude Code to look'}
+            {again ? 'Ask Claude Code again' : 'Have Claude Code find it'}
           </button>
         )}
         {help && <CopyButton text={help.prompt} label="Copy prompt" />}
       </div>
       <p className="add-note" id="add-help-look">
         {canLook
-          ? `This sends code from ${name} to Claude, on your subscription, and a key written in the code would go with it. Claude Code can only read, and you decide what is saved. `
+          ? `This sends code from ${name} to Claude, and uses your Claude plan. A key written in the code would go with it. Claude Code can only read, and you decide what is saved. `
           : clis?.includes('codex')
             ? "Codex can't be limited to reading files, so gg-eval doesn't start it for this. "
             : ''}

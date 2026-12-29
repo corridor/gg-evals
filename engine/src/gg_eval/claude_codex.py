@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import ClassVar, Literal
@@ -149,6 +149,8 @@ class Answer:
     text: str
     usage: ModelUsage | None = None
     """The tokens it took, when the agent reports them."""
+    models: list[str] = field(default_factory=list)
+    """The models that answered, by their providers' own words for them, when the agent reports them."""
 
 
 def own_model(name: str) -> tuple[str, str] | None:
@@ -824,7 +826,10 @@ def _claude_answer(lines: list[dict]) -> Answer | None:
             input_tokens_cache_read=read,
             input_tokens_cache_write=written,
         )
-    return Answer(result["result"], usage)
+    messages = [x["message"] for x in lines if x.get("type") == "assistant" and isinstance(x.get("message"), dict)]
+    # Claude Code names a model in angle brackets for what it says itself.
+    named = [m["model"] for m in messages if isinstance(m.get("model"), str) and not m["model"].startswith("<")]
+    return Answer(result["result"], usage, list(dict.fromkeys(named)))
 
 
 def _codex_answer(lines: list[dict]) -> Answer | None:

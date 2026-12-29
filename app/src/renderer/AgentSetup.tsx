@@ -3,6 +3,7 @@ import type { FindResult, Outcome } from '../shared/api';
 import { AddHelp, MissingAgent } from './AddHelp';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
+import { NothingSure, nothingSure } from './NothingSure';
 import { Failure } from './ui';
 
 interface Props {
@@ -151,9 +152,11 @@ function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo:
     setAdding([]);
     if (outcome && !outcome.ok) setProblem(outcome);
   };
+  const unsure = nothingSure(result);
   return (
     <div className="setup">
-      <h2>Which of these is yours?</h2>
+      {unsure && <NothingSure repo={repo} help={result.help} />}
+      <h2>{unsure ? 'Is it one of these?' : 'Which of these is yours?'}</h2>
       <p>Found in {folderName(repo)}. Saving one writes it to gg-eval.yaml there.</p>
       {problem && !problem.ok && <Failure outcome={problem} />}
       <ul className="setup-agents">
@@ -168,6 +171,7 @@ function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo:
               <span className="eval-row-text">
                 <span className="eval-row-title">{a.name}</span>
                 <span className="eval-row-about">{a.about ?? a.type}</span>
+                {a.unsure && <span className="eval-row-about">{a.unsure}</span>}
               </span>
               <span className="setup-save">{adding.includes(a.name) ? 'Saving…' : 'Save'}</span>
             </button>
@@ -186,7 +190,7 @@ function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo:
           </button>
         </div>
       )}
-      <MissingAgent repo={repo} help={result.help} />
+      {!unsure && <MissingAgent repo={repo} help={result.help} />}
     </div>
   );
 }

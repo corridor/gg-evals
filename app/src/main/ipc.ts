@@ -10,7 +10,7 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
+import type { Outcome, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
@@ -29,8 +29,9 @@ import {
   parseShow,
   parseStatus,
   parseSuggest,
+  parseTry,
 } from './parse';
-import { ProgressReader } from './progress';
+import { ProgressReader, readLook, readProgress } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -71,8 +72,8 @@ interface Tracked {
   leaves?: string;
   /** The slot this call answers for, freed when it settles or is left. */
   slot?: string;
-  /** Whether Claude Code is looking for an agent, which the person can stop by itself. */
-  proposing?: boolean;
+  /** Whether Claude Code is looking for an agent, or an agent is being tried, which the person can stop by itself. */
+  doing?: 'proposing' | 'trying';
 }
 
 /** Calls waiting for the environment, which the person can still leave or stop before an engine starts. */
@@ -150,7 +151,7 @@ interface Options<T> {
   timeoutMs?: number;
   ifTooLong?: string;
   leaves?: string;
-  proposing?: boolean;
+  doing?: Tracked['doing'];
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
 }
@@ -215,7 +216,7 @@ function call<T>(
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
   const answer = (async () => {
-    const tracked: Tracked = { leaves: options.leaves, slot, proposing: options.proposing };
+    const tracked: Tracked = { leaves: options.leaves, slot, doing: options.doing };
     const wait: Waiting = { ...tracked, cancelled: false };
     waiting.add(wait);
     try {
@@ -263,10 +264,8 @@ function tooOld(outcome: Outcome<unknown>): Outcome<never> | null {
     : null;
 }
 
-function sendProgress(to: WebContents | undefined, progress: RunProgress): void {
-  if (to && typeof to.send === 'function' && !to.isDestroyed()) {
-    to.send(CHANNELS.onRunProgress, progress);
-  }
+function sendProgress(to: WebContents | undefined, channel: string, progress: unknown): void {
+  if (to && typeof to.send === 'function' && !to.isDestroyed()) to.send(channel, progress);
 }
 
 export function registerIpc(ctx: IpcContext): void {
@@ -348,14 +347,17 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
   );
 
-  handle(CHANNELS.propose, (repo) =>
+  handleFrom(CHANNELS.propose, (sender, repo) =>
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.propose(r), {
         parse: parsePropose,
+        reader: new ProgressReader(readLook, (progress) => {
+          sendProgress(sender, CHANNELS.onLookProgress, progress);
+        }),
         // The engine gives Claude Code 10 minutes, and says so itself.
         timeoutMs: SUGGEST,
         leaves: r,
-        proposing: true,
+        doing: 'proposing',
         slot: sameQuestion,
       }),
     ),
@@ -364,6 +366,19 @@ export function registerIpc(ctx: IpcContext): void {
   // Like `add`, not stopped by leaving the repository.
   handle(CHANNELS.accept, (repo, id) =>
     inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
+  );
+
+  handle(CHANNELS.tryAgent, (repo, agent, question) =>
+    inRepo(repo, (r) =>
+      call(ctx, () => engineArgs.tryAgent(r, agent, question), {
+        parse: parseTry,
+        // The engine gives the agent 10 minutes, and says so itself.
+        timeoutMs: SUGGEST,
+        leaves: r,
+        doing: 'trying',
+        slot: sameQuestion,
+      }),
+    ),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
@@ -509,7 +524,10 @@ export function registerIpc(ctx: IpcContext): void {
     stopCalls((t) => t.leaves !== undefined && t.leaves === repo);
   });
   handle(CHANNELS.cancelPropose, () => {
-    stopCalls((t) => t.proposing === true);
+    stopCalls((t) => t.doing === 'proposing');
+  });
+  handle(CHANNELS.cancelTry, () => {
+    stopCalls((t) => t.doing === 'trying');
   });
 
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader, how) =>
@@ -525,10 +543,14 @@ export function registerIpc(ctx: IpcContext): void {
       let c: EngineCall<RunResult> | Outcome<never> | null = null;
       // Validated by engineArgs.run above.
       const names = { evalId: evalId as string, agent: agent as string };
-      const reader = new ProgressReader(names, (progress) => {
-        // Only the run still going is told about; a stopped one's last lines go nowhere.
-        if (c !== null && currentRun === c) sendProgress(sender, progress);
-      });
+      const reader = new ProgressReader(
+        (doc) => readProgress(doc, names),
+        (progress) => {
+          // Only the run still going is told about; a stopped one's last lines go nowhere.
+          if (c !== null && currentRun === c)
+            sendProgress(sender, CHANNELS.onRunProgress, progress);
+        },
+      );
       runCancelled = false;
       starting = true;
       try {

@@ -20,9 +20,8 @@ from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
 
 AGENT = "from deepagents import create_deep_agent\nagent = create_deep_agent()\n"
-INSIDE = (
-    "from deepagents import create_deep_agent\nclass Bots:\n    def make(self):\n        return create_deep_agent()\n"
-)
+INSIDE = "from deepagents import create_deep_agent\nclass Bots:\n    def make(self, m):\n"
+INSIDE += "        return create_deep_agent(m)\n"
 
 
 @pytest.fixture
@@ -123,7 +122,10 @@ def test_find(repo):
     found = printed("find", "--repo", str(repo))
     assert found == {
         "listed": [{"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}],
-        "new": [{"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}],
+        "new": [
+            {"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}
+            | {"sure": True, "why": None}
+        ],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
         "skipped": [],

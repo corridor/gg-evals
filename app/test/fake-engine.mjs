@@ -19,7 +19,9 @@
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_AGENTS=unsure: `find` is sure of none of the agents it finds
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
+// FAKE_TRY=fail: an agent that is asked a question with `try` doesn't answer. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
@@ -76,6 +78,7 @@ const option = (name) => options.find((a) => a.startsWith(`--${name}=`))?.slice(
 const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const printLine = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
 const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
 const old = env.FAKE_ENGINE_OLD === '1';
 
@@ -1123,6 +1126,13 @@ function keys() {
   ];
 }
 
+const UNSURE = {
+  'claude-code':
+    "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on the code. " +
+    "If the code has an agent of its own, that's another one.",
+  other: "It's in a folder called examples, so it may not be this project's own agent.",
+};
+
 async function answer() {
   switch (command) {
     case 'status':
@@ -1171,7 +1181,13 @@ async function answer() {
             about: saidAbout[a.name] ?? null,
             model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
           })),
-        new: found.filter((a) => !names.has(a.name)),
+        new: found
+          .filter((a) => !names.has(a.name))
+          .map((a) =>
+            env.FAKE_AGENTS === 'unsure' || a.type === 'claude-code'
+              ? { ...a, sure: false, why: UNSURE[a.type] ?? UNSURE.other }
+              : { ...a, sure: true, why: null },
+          ),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1191,13 +1207,41 @@ async function answer() {
     }
     case 'results':
       return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
-    case 'propose':
-      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+    case 'propose': {
+      const files = ['README.md', 'shop/bot.py', 'shop/tools.py'];
+      const tell = args.includes('--progress');
+      if (tell) printLine({ event: 'start', files: 40 });
+      for (const [i, file] of files.entries()) {
+        await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0) / files.length);
+        if (tell) printLine({ event: 'look', file, opened: i + 1 });
+      }
       if (env.FAKE_PROPOSAL === 'fail') {
         process.stderr.write("Claude Code: You've hit your usage limit. It resets at 3pm.\n");
         process.exit(1);
       }
-      return print(env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL);
+      const said = env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL;
+      return tell ? printLine({ event: 'result', ...said }) : print(said);
+    }
+    case 'try': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const failed = env.FAKE_TRY === 'fail';
+      return print({
+        agent: option('agent'),
+        question: option('question') ?? 'What can you help with? Answer in one or two sentences.',
+        ok: !failed,
+        answer: failed ? null : 'I answer research questions by searching the web.',
+        cut: false,
+        seconds: 2.4,
+        models: failed ? [] : ['gpt-6.1-terra'],
+        reason: failed ? 'package' : null,
+        said: failed
+          ? "It needs the Python package tavily, which isn't installed in the Python that gg-eval ran it with, " +
+            '/usr/bin/python3, which is Python 3.9.6. The project has no .venv, so gg-eval used the one on your PATH.'
+          : null,
+        details: failed ? "ModuleNotFoundError: No module named 'tavily'" : null,
+        python: { path: '/usr/bin/python3', version: '3.9.6', from: 'path' },
+      });
+    }
     case 'accept': {
       if (positional[0] !== PROPOSAL.id) {
         process.stderr.write("That proposal isn't here any more. Ask Claude Code to look again.\n");

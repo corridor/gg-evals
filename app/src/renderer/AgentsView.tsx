@@ -6,9 +6,11 @@ import { kindName } from './evals';
 import { failedToo, folderName, percentText, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
+import { NothingSure, nothingSure } from './NothingSure';
 import { PairRow } from './PairRow';
 import { at, band, comparable } from './published';
 import { finished, NOT_SAVING, type Saving, started, toSend } from './saving';
+import { TryAgent } from './TryAgent';
 import { BackButton, Failure, Loading, Message } from './ui';
 
 interface Props {
@@ -75,6 +77,7 @@ export function AgentsView(props: Props) {
   const isSaved = (a: FoundAgent) =>
     (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
   const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
+  const unsure = result !== null && unsaved.length === all.length && nothingSure(result);
 
   if (opened) {
     return (
@@ -115,6 +118,12 @@ export function AgentsView(props: Props) {
 
       {!finding && result && (
         <>
+          {unsure && (
+            <div className="sheet empty nothing-sure">
+              <NothingSure repo={repo} help={result.help} />
+            </div>
+          )}
+
           {unsaved.length > 0 && (
             <section className="agent-group found" aria-label="Found, not saved">
               <div className="agent-group-head">
@@ -183,7 +192,7 @@ export function AgentsView(props: Props) {
           )}
 
           <OutOfReach result={result} />
-          {all.length > 0 && <MissingAgent repo={repo} help={result.help} />}
+          {all.length > 0 && !unsure && <MissingAgent repo={repo} help={result.help} />}
         </>
       )}
     </section>
@@ -224,6 +233,7 @@ function AgentCard(props: CardProps) {
             </button>
           </h3>
           <p>{whereOf(agent, saved)}</p>
+          {!saved && agent.unsure && <p className="agent-unsure">{agent.unsure}</p>}
         </div>
         {saved ? (
           <span className="saved-mark">
@@ -374,6 +384,10 @@ function AgentPage(props: CardProps & { addError: Outcome<null> | null }) {
           </>
         )}
       </div>
+
+      {saved && props.repo && (
+        <TryAgent key={`${props.repo}\n${agent.name}`} repo={props.repo} agent={agent} />
+      )}
 
       <h2 className="page-section">What it can run</h2>
       <Abilities list={canRun(agent, props.results, catalog)} long />

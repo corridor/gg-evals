@@ -33,6 +33,19 @@ from gg_eval.ignored import ignores, rules_above, rules_in
 # that start with a dot are skipped too.
 SKIPPED_FOLDERS = {"node_modules", "site-packages", "tests", "test"}
 
+# Folders of code that shows something, tries it out or is out of use, and so mostly isn't the project's own agent.
+NOT_THE_MAIN = {
+    *("example", "examples", "sample", "samples", "demo", "demos", "tutorial", "tutorials", "cookbook", "cookbooks"),
+    *("docs", "notebooks", "test", "tests", "testing", "fixtures", "benchmark", "benchmarks", "eval", "evals"),
+    *("legacy", "deprecated", "archive", "archived"),
+}
+
+# The files that hold code, in any language.
+CODE = {
+    *(".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".scala", ".rb"),
+    *(".php", ".swift", ".m", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".ex", ".exs", ".clj", ".lua", ".r", ".jl"),
+}
+
 # Where a Python project starts. An agent found in code runs from the nearest one.
 PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt", ".venv/pyvenv.cfg")
 
@@ -59,6 +72,9 @@ class Found:
     new: list[Agent] = field(default_factory=list)
     about: dict[str, str] = field(default_factory=dict)
     """What each new agent is and where it was found, by its name."""
+    unsure: dict[str, str] = field(default_factory=dict)
+    """Why a new agent may not be the one that the repository is about, or may not answer, by its name. The rest are
+    sure."""
     listed: list[Agent] = field(default_factory=list)
     """Already in gg-eval.yaml."""
     problems: list[str] = field(default_factory=list)
@@ -105,7 +121,15 @@ def find_agents(repo: Path) -> Found:
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
-    files = list(own_files(repo, found.skipped, _may_have_agents))
+    look = _Imports(repo)
+    code = False
+
+    def wanted(name: str) -> bool:
+        nonlocal code
+        code = code or os.path.splitext(name)[1].lower() in CODE
+        return _may_have_agents(name)
+
+    files = list(own_files(repo, found.skipped, wanted))
 
     for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
@@ -157,12 +181,16 @@ def find_agents(repo: Path) -> Found:
                 names.add(name)
                 found.new.append(LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix()))
                 found.about[name] = f"LangGraph, {graph} in {shown}"
+                file = look.file(target[0], path.parent) if target else None
+                why = find_python.cant_answer(file, target[1]) if target and file else ""
+                if doubt := f"It {why}." if why else aside(path.relative_to(repo)):
+                    found.unsure[name] = doubt
 
     for path in (f for f in files if f.suffix == ".py"):
         # A link may lead out of the repository, to itself, or to something that isn't a file at all.
         try:
             if not path.is_symlink() and path.resolve() not in named:
-                _read_python(repo, path, found, names, known)
+                _read_python(repo, path, found, names, known, look)
         except OSError:
             found.skipped.append(path.relative_to(repo).as_posix())
 
@@ -172,10 +200,63 @@ def find_agents(repo: Path) -> Found:
         )
         found.new.append(agent)
         found.about[agent.name] = f"Claude Code, on {agent.model}"
+        if code:
+            # A folder of instructions alone is an agent made of them.
+            found.unsure[agent.name] = (
+                "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on"
+                " the code. If the code has an agent of its own, that's another one."
+            )
     return found
 
 
-def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str]]) -> None:
+def aside(path: Path) -> str:
+    """Why an agent in this file, from the top of the repository, may not be the one that the repository is about."""
+    for folder in path.parent.parts:
+        if NOT_THE_MAIN & {folder.lower(), *re.split("[-_.]", folder.lower())}:
+            return f"It's in a folder called {folder}, so it may not be this project's own agent."
+    return ""
+
+
+class _Imports:
+    """Finds the repository's files that others of them import. Each is read once."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo.resolve()
+        self.files: dict[tuple[Path, Path], find_python.File] = {}
+
+    def file(self, path: Path, home: Path) -> find_python.File | None:
+        """A file of a project that runs in `home`."""
+        home = home.resolve()
+        if (path, home) not in self.files:
+            try:
+                if not path.is_file() or path.stat().st_size > LONGEST_FILE:
+                    return None
+                self.files[path, home] = find_python.File(path.read_bytes(), self.for_file(path, home))
+            except OSError:
+                return None
+        return self.files[path, home]
+
+    def for_file(self, path: Path, home: Path) -> find_python.Look:
+        def look(name: str) -> tuple[find_python.File, str] | None:
+            module, _, variable = name.lstrip(".").rpartition(".")
+            level = len(name) - len(name.lstrip("."))
+            if level > len(path.parents):
+                return None
+            if level:
+                target = _target(self.repo, path.parents[level - 1], f"{module or '__init__'}:{variable}")
+            else:
+                # Then from the folders above it, nearest first, as what Python is given to look in isn't known here.
+                above = [str(folder) for folder in path.parents if folder.is_relative_to(self.repo)]
+                target = _target(self.repo, home, f"{module}:{variable}", above) if module else None
+            file = target and self.file(target[0], home)
+            return (file, target[1]) if target and file else None
+
+        return look
+
+
+def _read_python(
+    repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str]], look: _Imports
+) -> None:
     shown = path.relative_to(repo).as_posix()
     try:
         if not path.is_file() or path.stat().st_size > LONGEST_FILE:
@@ -183,7 +264,10 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
         source = path.read_bytes()
         if not find_python.may_make_a_graph(source):
             return
-        in_file = find_python.read(source)
+        home = next(
+            folder for folder in path.parents if folder == repo or any((folder / f).is_file() for f in PROJECT_FILES)
+        )
+        in_file = find_python.read(source, look.for_file(path.resolve(), home.resolve()))
     except OSError:
         found.skipped.append(shown)
         return
@@ -194,9 +278,6 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
         running = ".".join(map(str, sys.version_info[:2]))
         found.problems.append(f"Can't read {shown}: it isn't valid in Python {running}, which gg-eval is running on.")
         return
-    home = next(
-        folder for folder in path.parents if folder == repo or any((folder / f).is_file() for f in PROJECT_FILES)
-    )
     found.out_of_reach += [OutOfReach(shown, o.line, o.why, o.needs_a_function) for o in in_file.out_of_reach]
     for in_code in in_file.agents:
         variable, made = in_code.name, in_code.made
@@ -204,7 +285,7 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
             continue
         # `agent` in research/agent.py is told apart by `research`, and `graph` in it by `agent`.
         where = path.relative_to(repo).with_suffix("")
-        name = re.sub(r"[^\w.-]+", "-", made.name or "").strip("-") or variable
+        name = re.sub(r"[^\w.-]+", "-", made.name or "").strip("-") or variable.partition(".")[0]
         name = _unused_name(name, where.parent if where.name == name else where, names)
         names.add(name)
         source, python_path = _entry(repo, home, path, in_code)
@@ -218,6 +299,9 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
             )
         )
         found.about[name] = f"{made.label}, {variable} in {shown}"
+        asks = f"It {find_python.ASKS_A_PERSON}." if in_code.asks_a_person else ""
+        if doubt := asks or aside(path.relative_to(repo)):
+            found.unsure[name] = doubt
 
 
 def _entry(repo: Path, home: Path, path: Path, agent: find_python.InCode) -> tuple[str, list[str]]:

@@ -775,3 +775,89 @@ def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     found = find_agents(tmp_path)
     assert found.skipped == ["langgraph.json"] and found.problems == []
+
+
+LACKS = "It has no `messages` in its state, which is where the question goes."
+ASKS = "It may stop to ask a person, and nobody is there to answer during an eval."
+IN_EXAMPLES = "It's in a folder called examples, so it may not be this project's own agent."
+FLOW = "from langgraph.graph import StateGraph\n{}\ngraph = StateGraph(State).add_node('a', a).compile()\n"
+STATE = "class State(TypedDict):\n    topic: str\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "unsure"),
+    [
+        ({"agent.py": DEEP_AGENT}, {}),
+        ({"examples/one/agent.py": DEEP_AGENT}, {"agent": IN_EXAMPLES}),
+        ({"examples/one/langgraph.json": graphs(agent="a.py:graph")}, {"agent": IN_EXAMPLES}),
+        # Followed through the project's own imports, by name, with a dot, and from a folder next to the project's.
+        (
+            {
+                "langgraph.json": graphs(agent="src/flow/graph.py:graph"),
+                "src/flow/graph.py": FLOW.format("from flow.state import State"),
+                "src/flow/state.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow/graph.py:graph"),
+                "flow/graph.py": FLOW.format("from .state import State"),
+                "flow/state/__init__.py": "from .own import State\n",
+                "flow/state/own.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow.py:graph"),
+                "flow.py": FLOW.format("from langgraph.graph import MessagesState as State\nfrom steps import ask"),
+                "steps.py": "from langgraph.types import interrupt\ndef ask(state):\n    interrupt('OK?')\n",
+            },
+            {"agent": ASKS},
+        ),
+    ],
+)
+def test_says_which_finds_it_is_not_sure_of(tmp_path, files, unsure):
+    found = find_agents(write(tmp_path, files))
+    assert (len(found.new), found.unsure) == (1, unsure)
+
+
+def test_a_state_in_another_file_puts_a_graph_in_code_out_of_reach(tmp_path):
+    write(tmp_path, {"flow/graph.py": FLOW.format("from .state import State"), "flow/state.py": STATE})
+    found = find_agents(tmp_path)
+    assert found.new == [] and [o.why for o in found.out_of_reach] == [f"graph {LACKS[3:-1]}"]
+
+
+def test_claude_code_is_sure_only_where_there_is_no_code(tmp_path):
+    write(tmp_path, {"CLAUDE.md": "Answer in verse.", "notes.txt": "x", "tests/test_a.py": ""})
+    assert find_agents(tmp_path).unsure == {}
+    write(tmp_path, {"app/Main.swift": ""})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["claude-code"] and "working on the code" in found.unsure["claude-code"]
+    told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert "\nThese may not be what you're looking for:\n  claude-code  It's Claude Code with" in told.stdout
+    assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
+    # Not once there is one to be sure of.
+    write(tmp_path, {"agent.py": DEEP_AGENT})
+    assert "gg-eval propose" not in CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_a_state_is_not_followed_out_of_the_repository(tmp_path):
+    outside = write(tmp_path / "outside", {"state.py": STATE})
+    repo = write(tmp_path / "repo", {"flow/graph.py": FLOW.format("from .state import State")})
+    (repo / "flow/state.py").symlink_to(outside / "state.py")
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+    write(repo, {"flow/graph.py": FLOW.format("from .....outside.state import State")})
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+
+
+def test_an_agent_in_a_class_is_called_after_the_class(tmp_path):
+    code = "from deepagents import create_deep_agent\nclass Support:\n    def build(self):\n"
+    write(tmp_path, {"bot.py": code + "        return create_deep_agent()\n"})
+    found = find_agents(tmp_path)
+    assert found.new == [LangGraphAgent(name="Support", type="langgraph", graph="bot.py:Support.build")]
+    assert found.about == {"Support": "Deep Agents, Support.build in bot.py"}
+    add_agents(tmp_path, ["Support"])
+    assert find_agents(tmp_path).new == []

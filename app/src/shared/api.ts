@@ -132,6 +132,8 @@ export interface FoundAgent {
   about: string | null;
   /** For a saved Claude Code agent. Another chooses its model in its own code. */
   model: string | null;
+  /** For one that was found, why it may not be the agent the person is looking for. Missing when nothing says so. */
+  unsure?: string;
 }
 
 export interface OutOfReach {
@@ -171,6 +173,28 @@ export interface Proposal {
   file: { path: string; text: string } | null;
   /** Whether there was too much code for it to be given all of it. */
   leftOut: boolean;
+}
+
+/** What Claude Code has opened so far of the code it was given, as it looks for an agent. */
+export interface LookProgress {
+  /** The file it opens now, or null while it searches them all. */
+  file: string | null;
+  opened: number;
+}
+
+/** How one question to an agent went. */
+export interface Tried {
+  /** Null when it didn't answer. */
+  answer: string | null;
+  /** Whether the answer was longer than what is here. */
+  cut: boolean;
+  seconds: number;
+  /** The models that it says answered. */
+  models: string[];
+  /** Why it didn't answer, in plain words. */
+  said: string | null;
+  /** The end of what it printed as it failed. */
+  details: string | null;
 }
 
 export interface Suggestion {
@@ -384,8 +408,13 @@ export interface GgEvalApi extends ConnectApi {
   /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
   propose(repo: string): Promise<Outcome<Proposal>>;
   cancelPropose(): Promise<void>;
+  /** Calls `listener` as Claude Code opens files. Returns a function that stops it. */
+  onLookProgress(listener: (progress: LookProgress) => void): () => void;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
+  /** Asks a saved agent one question the way a run would. An empty question is the engine's own. */
+  tryAgent(repo: string, agent: string, question: string): Promise<Outcome<Tried>>;
+  cancelTry(): Promise<void>;
   /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
   suggest(
     repo: string,
@@ -438,6 +467,7 @@ export const DEFAULT_TASKS = 5;
 export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;
 export const MAX_MODEL_NAME = 200;
+export const MAX_QUESTION = 10_000;
 
 /** The CLI that runs a model of the person's own Claude Code or Codex, or null for any other model. */
 export function cliOf(model: string): CliName | null {
