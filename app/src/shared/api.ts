@@ -257,6 +257,8 @@ export interface RunResult {
   agentType: string | null;
   /** The model the agent was set up with, for an agent that names one. */
   agentModel: string | null;
+  /** The models the agent called in its own code. Left out when it didn't say. */
+  agentModels?: string[];
   evalVersion: string | null;
   /** The version of gg-eval that ran it. */
   ggEvalVersion: string | null;
@@ -266,6 +268,8 @@ export interface RunResult {
   runOn: RunOn | null;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
+  /** How long its tasks took. Left out for a run from before it was recorded. */
+  seconds?: number;
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -305,7 +309,10 @@ export interface TaskStep {
   error: LogText | null;
 }
 
-/** One task of a run as its log has it. `leftOut` when the run had too much to send it with the others. */
+/**
+ * One task of a run as its log has it. `leftOut` when the run had too much to send it with the others: it then has only
+ * the start of its `input`.
+ */
 export interface TaskTranscript {
   id: string;
   epoch: number;
@@ -369,6 +376,8 @@ export type RunProgress =
       /** Only for an eval that attacks the agent. */
       attacksWorked?: number;
       errors: number;
+      /** The models the agent has said it called, once it has. */
+      agentModels?: string[];
     };
 
 /** The only way the window reaches the main process. One function per action. */
@@ -434,6 +443,8 @@ export interface GgEvalApi extends ConnectApi {
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';
 export const AGENTS_FILE_URL = 'https://github.com/corridor/gg-evals#gg-evalyaml';
 export const DEFAULT_TASKS = 5;
+/** Tasks the engine runs at the same time, its own TASKS_AT_ONCE. */
+export const TASKS_AT_ONCE = 4;
 /** Fewer graded tasks than this is only a first look. */
 export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;

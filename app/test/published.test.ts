@@ -4,7 +4,6 @@ import {
   bestFirst,
   countWithin,
   groupMarks,
-  placeAmong,
   placeFlags,
   publishedPercent,
   reach,
@@ -198,14 +197,6 @@ describe('reach', () => {
 
 describe('a run among the published scores', () => {
   const sorted = [0.9, 0.6, 0.6, 0.3].map((score) => at('A', score));
-
-  it('goes before the first that is not above it', () => {
-    expect(placeAmong(sorted, 0.95)).toBe(0);
-    expect(placeAmong(sorted, 0.6)).toBe(1);
-    expect(placeAmong(sorted, 0.5)).toBe(3);
-    expect(placeAmong(sorted, 0.1)).toBe(4);
-    expect(placeAmong([], 0.1)).toBe(0);
-  });
 
   it('counts the ones inside its likely range, the ends too', () => {
     expect(countWithin(sorted, [0.3, 0.6])).toBe(3);

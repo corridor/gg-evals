@@ -25,8 +25,29 @@
   max-width: 100%;
 }
 
-.question-end {
-  margin-left: -0.16em;
+/* The words are never broken or squeezed: a name too long for the line is cut instead. */
+.question-word {
+  flex: none;
+  white-space: nowrap;
+}
+
+.question-last {
+  display: flex;
+  align-items: center;
+  gap: 0.08em;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.question-long {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0.24em;
+  font-size: clamp(27px, 4.4cqi, 39px);
+}
+
+.question-long .question-line {
+  display: contents;
 }
 
 /* A blank in the question: dashed until it's filled in, then in the colour that is yours. */
@@ -35,6 +56,7 @@
   align-items: center;
   gap: 0.14em;
   min-width: 0;
+  max-width: 100%;
   height: 1.2em;
   padding: 0 0.26em;
   border: 2px dashed var(--line-strong);
@@ -392,7 +414,7 @@ button.blank:active {
 /* What each part of the run is done with, and who pays. */
 
 .models {
-  margin: 0 12px 4px;
+  margin: 0 12px 12px;
   padding: 14px 16px 6px;
   border-radius: 16px;
   background: var(--sunken);
@@ -774,7 +796,18 @@ button.blank:active {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 26px 28px 0;
+  padding: 18px 28px 0;
+}
+
+.run-who {
+  margin: 0;
+  padding: 22px 28px 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.run-who strong {
+  color: var(--ink);
 }
 
 .count {
@@ -811,6 +844,13 @@ button.blank:active {
   justify-content: flex-end;
   gap: 4px 14px;
   text-align: right;
+}
+
+.run-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 220px;
 }
 
 .elapsed {
@@ -953,30 +993,15 @@ button.blank:active {
 }
 
 .likely {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
   max-width: 640px;
-  margin-bottom: 24px;
 }
 
-.likely > p,
-p.likely {
-  margin: 0 0 24px;
-  font-size: 21px;
+.likely > p {
+  margin: 0 0 8px;
+  font-size: 18px;
   line-height: 1.4;
   letter-spacing: -0.01em;
   text-wrap: pretty;
-}
-
-.result-body .field {
-  margin: 0 -12px;
-}
-
-.result-body .published-caption,
-.result-body .published-note {
-  padding: 0 12px;
 }
 
 .run-card .sheet-foot {

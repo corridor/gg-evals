@@ -149,6 +149,8 @@ class Answer:
     text: str
     usage: ModelUsage | None = None
     """The tokens it took, when the agent reports them."""
+    models: list[str] | None = None
+    """The models that an agent called in its own code, when it reports every one."""
 
 
 def own_model(name: str) -> tuple[str, str] | None:

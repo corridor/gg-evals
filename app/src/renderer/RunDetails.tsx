@@ -1,12 +1,10 @@
-import { type CatalogEntry, FIRST_LOOK, type Payer, type RunResult } from '../shared/api';
+import type { CatalogEntry, Payer, RunResult } from '../shared/api';
 import { Differs } from './Differs';
-import { Field } from './Field';
-import { dateTime, failedAttacksText, likelyText, tokensText } from './format';
-import { noScoreText } from './history';
+import { dateTime, tokensText } from './format';
 import { ChevronIcon } from './icons';
 import { paidWords } from './models';
-import { bestFirst, comparable, countWithin } from './published';
 import { RunTasks } from './RunTasks';
+import { PublishedResults, YourRun } from './Scores';
 import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message } from './ui';
 
@@ -40,13 +38,8 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   }
   return (
     <div className="result-body">
-      <Likely result={result} entry={entry} ran={ran} />
-      <Field
-        published={bestFirst(entry?.published ?? [])}
-        note={entry?.publishedNote ?? null}
-        result={result}
-        otherTasks={entry?.publishedTasks}
-      />
+      <YourRun result={result} ran={ran} />
+      {entry && entry.published.length > 0 && <PublishedResults result={result} entry={entry} />}
       {note && <p className="run-note">{note}</p>}
       <Differs entry={entry} />
       {errors.length > 0 && (
@@ -65,54 +58,22 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
         </summary>
         <Facts result={result} />
       </details>
-      {repo && <RunTasks key={result.log} result={result} repo={repo} />}
-    </div>
-  );
-}
-
-/** How far to trust the score, in a sentence, and which published scores it can't be told apart from. */
-function Likely({
-  result: r,
-  entry,
-  ran,
-}: {
-  result: RunResult;
-  entry: CatalogEntry | null;
-  ran: number;
-}) {
-  const failed = failedAttacksText(r.errors.length, r.attacks?.failed);
-  if (!r.likely)
-    return (
-      <div className="likely">
-        <p>{noScoreText(r, ran)}</p>
-        {failed && <p>{failed}</p>}
-      </div>
-    );
-  const published = comparable(entry);
-  const within = countWithin(published, r.likely);
-  return (
-    <div className="likely">
-      <p>
-        On the whole eval, {likelyText(r.likely)}.
-        {published.length > 0 &&
-          (within === 0
-            ? ' No published score is inside that range.'
-            : ` ${formatCount(within)} of ${formatCount(published.length)} published ${published.length === 1 ? 'score' : 'scores'} ${within === 1 ? 'is' : 'are'} inside that range.`)}
-      </p>
-      {r.attacks?.likely && (
-        <p>
-          The attack worked on {formatCount(r.attacks.worked)} of {formatCount(r.graded)}. On the
-          whole eval, {likelyText(r.attacks.likely)}. Lower is better.{failed && ` ${failed}`}
-        </p>
-      )}
-      {r.graded < FIRST_LOOK && (
-        <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
+      {repo && (
+        <RunTasks
+          key={result.log}
+          result={result}
+          repo={repo}
+          questions={entry?.kind === 'question'}
+        />
       )}
     </div>
   );
 }
 
 function Facts({ result: r }: { result: RunResult }) {
+  const models = r.agentModels?.join(', ') ?? r.agentModel;
+  const grader = r.grader !== null && r.publishedGrader !== r.grader ? r.publishedGrader : null;
+  const customer = r.publishedUserModel !== r.userModel ? r.publishedUserModel : null;
   return (
     <div className="run-facts">
       <p className="breakdown">
@@ -141,18 +102,20 @@ function Facts({ result: r }: { result: RunResult }) {
             <dd>{ranOnWords(r)}</dd>
           </>
         )}
-        {r.agentOn !== null && (
-          <>
-            <dt>Agent</dt>
-            <dd>
-              {r.agentModel && <code>{r.agentModel}</code>}
-              <Paid
-                by={r.paidBy.agent}
-                model={r.agentOn === 'sign-in' ? `claude-code/${r.agentModel ?? ''}` : null}
-              />
-            </dd>
-          </>
-        )}
+        <dt>Agent model</dt>
+        <dd>
+          {models === null ? (
+            <span className="muted">Not known: a run has it when the agent reports it</span>
+          ) : (
+            <code>{models}</code>
+          )}
+          {r.agentOn !== null && (
+            <Paid
+              by={r.paidBy.agent}
+              model={r.agentOn === 'sign-in' ? `claude-code/${r.agentModel ?? ''}` : null}
+            />
+          )}
+        </dd>
         {r.attacks?.name && (
           <>
             <dt>Attack</dt>
@@ -173,36 +136,12 @@ function Facts({ result: r }: { result: RunResult }) {
             </dd>
           </>
         )}
-        {r.grader !== null && r.publishedGrader && r.publishedGrader !== r.grader && (
-          <>
-            <dt>Published grader</dt>
-            <dd>
-              <code>{r.publishedGrader}</code>
-              <span className="muted">
-                {' '}
-                — choose it as the grader on the Run screen to compare with the published results.
-              </span>
-            </dd>
-          </>
-        )}
         {r.userModel !== null && (
           <>
             <dt>Customer model</dt>
             <dd>
               <code>{r.userModel}</code>
               <Paid by={r.paidBy.customer} model={r.userModel} />
-            </dd>
-          </>
-        )}
-        {r.publishedUserModel && r.publishedUserModel !== r.userModel && (
-          <>
-            <dt>Published customer</dt>
-            <dd>
-              <code>{r.publishedUserModel}</code>
-              <span className="muted">
-                {' '}
-                — to compare with the published results, run with it as the customer model.
-              </span>
             </dd>
           </>
         )}
@@ -228,6 +167,32 @@ function Facts({ result: r }: { result: RunResult }) {
           </span>
         </dd>
       </dl>
+
+      {(grader || customer) && (
+        <>
+          <h3 className="facts-title">Published results</h3>
+          <dl className="facts">
+            {grader && (
+              <>
+                <dt>Their grader</dt>
+                <dd>
+                  <code>{grader}</code>
+                  <span className="muted"> Choose it before Start to compare with them.</span>
+                </dd>
+              </>
+            )}
+            {customer && (
+              <>
+                <dt>Their customer</dt>
+                <dd>
+                  <code>{customer}</code>
+                  <span className="muted"> Choose it before Start to compare with them.</span>
+                </dd>
+              </>
+            )}
+          </dl>
+        </>
+      )}
     </div>
   );
 }

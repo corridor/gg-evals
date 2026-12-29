@@ -198,12 +198,15 @@ def test_run(repo, clis, monkeypatch):
         # As the run's log has them. A made-up eval has no version.
         "agent_type": "python",
         "agent_model": None,
+        "agent_models": None,
         "eval_version": None,
         "gg_eval_version": version("gg-eval"),
         "run_on": None,
         "agent_on": None,
         "paid_by": {"grader": "plan"},
+        "seconds": result["seconds"],
     }
+    assert result["seconds"] >= 0
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
     # By the tasks' own ids, as text, and without an epoch, as the run has one.
     assert sorted(result["tasks"], key=lambda task: task["id"]) == [
@@ -369,7 +372,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 5,
+        "format": 6,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -409,12 +412,15 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 6),
+        ("format", 7),
         # Of an eval that doesn't attack the agent.
         ("attacks_worked", 1),
         ("tasks.0.attack_worked", False),
         ("failed_attacks", {"worked": 0, "unknown": 0}),
         ("agent_on", "x"),
+        ("agent_models", ["m"] * 21),
+        ("agent_models", "gpt-4.1"),
+        ("seconds", -1),
         ("run_on", "x"),
         ("paid_by", {"agent": "x"}),
         ("paid_by", {"other": "plan"}),

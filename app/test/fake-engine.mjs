@@ -564,6 +564,9 @@ function taskList(evalId, agent, when, counts) {
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
 const agentTokens = { research: 2568, 'claude-code': 3104 };
 
+// The models that LangGraph agents say they called. Another agent doesn't say.
+const agentModels = { research: ['gpt-4.1-2025-04-14'], support: ['gpt-4.1', 'gpt-4.1-mini'] };
+
 function result({
   evalId,
   agent,
@@ -579,6 +582,7 @@ function result({
   agentOn = null,
   runOn = null,
   attackName = null,
+  seconds = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -647,6 +651,9 @@ function result({
     },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
     agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
+    agent_models: keptBefore ? null : (agentModels[agent] ?? null),
+    // As a run of 25 seconds a task, four at once, would take.
+    seconds: keptBefore ? null : (seconds ?? 25 * Math.ceil((graded + errors.length) / 4)),
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
     tasks,
@@ -848,6 +855,7 @@ async function run() {
   const runOn = option('run-on');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  const started = Date.now();
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
@@ -885,6 +893,7 @@ async function run() {
         ...(hasNotAttempted ? { not_attempted: counts.not_attempted } : {}),
         ...(attacks(evalId) ? { attacks_worked: Math.ceil((done - 1) / 5) } : {}),
         errors: counts.error,
+        ...(agentModels[agent] ? { agent_models: agentModels[agent] } : {}),
       };
       if (noise) {
         line({ ...event, done: tasks + 1 });
@@ -914,6 +923,7 @@ async function run() {
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
+    seconds: Math.round((Date.now() - started) / 1000),
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -946,7 +956,10 @@ async function show() {
     .filter((t) => task === undefined || (t.id === task && (t.epoch ?? 1) === epoch))
     .map(({ id, outcome, attack_worked, epoch: e, i }) => {
       const about = { id, epoch: e ?? 1, outcome, attack_worked };
-      if (task === undefined && i >= 8) return { ...about, left_out: true };
+      const input = text(
+        `Task ${id}: In what year did the made-up town of Example open its first library?`,
+      );
+      if (task === undefined && i >= 8) return { ...about, input, left_out: true };
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
         outcome
       ];
@@ -958,9 +971,7 @@ async function show() {
       return {
         ...about,
         left_out: false,
-        input: text(
-          `Task ${id}: In what year did the made-up town of Example open its first library?`,
-        ),
+        input,
         answer:
           answer === undefined
             ? null

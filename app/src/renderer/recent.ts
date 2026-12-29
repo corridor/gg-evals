@@ -13,11 +13,14 @@ import type { Draft } from './Composer';
 import { hasGrader } from './grader';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
+import type { Timing } from './time-left';
 
 export interface SessionRun {
   id: number;
   evalId: string;
   agent: string;
+  /** The model it is set up with, for an agent that names one. */
+  agentModel: string | null;
   tasks: TaskCount;
   userModel: string | null;
   /** The grader chosen for it; null for the engine's own choice. */
@@ -30,6 +33,9 @@ export interface SessionRun {
   /** How far it has got, while it runs. Each run starts from nothing. */
   progress: Progress;
   tiles: Tile[];
+  timing: Timing;
+  /** The seconds it may take, by an earlier run, or null without one. */
+  expected: number | null;
 }
 
 /** A run to show: one of this session by its id, or a saved one by its log. */

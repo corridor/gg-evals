@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   folderButton,
   keyOf,
+  questionOf,
   type Reads,
   readOf,
+  readsAhead,
   readsToStart,
   retried,
   roleName,
@@ -82,6 +84,27 @@ describe("reading a run's log", () => {
       run: false,
       alone: [],
     });
+  });
+
+  it('reads the run once for its questions when they are wanted ahead', () => {
+    expect(readsToStart({ run: null, alone: {} }, [], true)).toEqual({ run: true, alone: [] });
+    for (const run of ['loading', failed, read] as const)
+      expect(readsToStart({ run, alone: {} }, [], true)).toEqual({ run: false, alone: [] });
+    expect([readsAhead(20, false), readsAhead(21, false), readsAhead(1000, true)]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("gives a task's question in one line, and none before it is read", () => {
+    const asked = { text: '  What is\n 1 plus 1? ', cut: false };
+    const value = { ...run, tasks: [{ ...task('9', true), input: asked }, task('1', false)] };
+    const reads = { run: { ok: true as const, value }, alone: {} };
+    expect(questionOf(reads, nine)).toBe('What is 1 plus 1?');
+    expect(questionOf(reads, one)).toBeNull();
+    for (const run of [null, 'loading', failed] as const)
+      expect(questionOf({ run, alone: {} }, nine)).toBeNull();
   });
 
   it('reads a task left out of the run once the run is read, if its row opened first', () => {

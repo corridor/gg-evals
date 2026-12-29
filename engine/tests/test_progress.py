@@ -80,7 +80,38 @@ def test_each_event_is_a_line_of_json(repo, mixed):
     alone = gg_eval(repo, "--json")
     assert alone.stdout.count("\n") == 1
     assert list(last) == ["event", *json.loads(alone.stdout)]
-    assert last == {"event": "result", **json.loads(alone.stdout), "when": last["when"], "log": last["log"]}
+    its_own = {name: last[name] for name in ("when", "seconds", "log")}
+    assert last == {"event": "result", **json.loads(alone.stdout), **its_own}
+
+
+GRAPH = """
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langgraph.graph import START, MessagesState, StateGraph
+
+def reply(state):
+    said = {"model_name": "gpt-4.1"} if SAYS in state["messages"][-1].text else {}
+    message = AIMessage("4", response_metadata=said)
+    return {"messages": [GenericFakeChatModel(messages=iter([message])).invoke(state["messages"])]}
+
+graph = StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+"""
+
+
+# The last says it for one of the five tasks, which isn't all that the run used.
+@pytest.mark.parametrize(("says", "names"), [("What", ["gpt-4.1"]), ("never", None), ("What is 1", None)])
+def test_the_models_an_agent_says_it_called_are_in_the_progress_and_the_result(repo, clis, says, names):
+    (repo / "graph.py").write_text(f"SAYS = {says!r}\n{GRAPH}")
+    agent = f"{{name: bot, type: langgraph, graph: 'graph.py:graph', python: '{sys.executable}'}}"
+    (repo / "gg-eval.yaml").write_text(f"agents:\n  - {agent}\n")
+    ran = gg_eval(repo, "--json", "--progress")
+    assert ran.exit_code == 0, ran.output
+    _, *tasks, result = events(ran.stdout)
+    assert result["agent_models"] == names
+    assert tasks[-1].get("agent_models") == names
+    # The same when it is read again.
+    listed = CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"])
+    assert json.loads(listed.stdout)[0]["agent_models"] == names
 
 
 def test_the_tasks_to_run_are_those_of_the_limit(repo, clis):

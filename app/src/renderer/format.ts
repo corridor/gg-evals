@@ -14,6 +14,43 @@ function wholePercent(share: number): number {
 
 export const percent = (share: number): string => `${String(wholePercent(share))}%`;
 
+/** "40% to 90%", as a range of scores. */
+export const rangeText = ([low, high]: [number, number]): string =>
+  percent(low) === percent(high) ? percent(low) : `${percent(low)} to ${percent(high)}`;
+
+/** What the bar of a range says, in a sentence. A run of every task still says only how another would do. */
+export function rangeSays(likely: [number, number], graded: number, evalTasks: number): string {
+  if (graded >= evalTasks)
+    return `That was every task. Another run would likely score ${rangeText(likely)}.`;
+  return `On all ${count(evalTasks)} tasks it would likely score ${rangeText(likely)}. More tasks narrow this.`;
+}
+
+/** The models in a few words: "gpt-4.1", "gpt-4.1 and gpt-4.1-mini", "gpt-4.1 and 2 more". Null for none. */
+export function modelNames(models: string[] | null | undefined): string | null {
+  const [first, second] = models ?? [];
+  if (first === undefined) return null;
+  if (second === undefined) return first;
+  return `${first} and ${models?.length === 2 ? second : `${String((models?.length ?? 0) - 1)} more`}`;
+}
+
+/** The model a run's agent used: those it said it called, or the one it was set up with. Null when not known. */
+export const modelOf = (r: Pick<RunResult, 'agentModel' | 'agentModels'>): string | null =>
+  modelNames(r.agentModels) ?? r.agentModel;
+
+/** "support (gpt-4.1)", or the name alone when its model isn't known. */
+export const withModel = (agent: string, model: string | null): string =>
+  model === null ? agent : `${agent} (${model})`;
+
+/** "1 min 53 s", with spaces that never break. */
+export function duration(seconds: number): string {
+  const s = Math.floor(seconds);
+  const m = Math.floor(s / 60);
+  return (m > 0 ? `${String(m)} min ${String(s % 60)} s` : `${String(s)} s`).replaceAll(
+    ' ',
+    '\u00a0',
+  );
+}
+
 export const likelyText = ([low, high]: [number, number]): string =>
   `likely ${percent(low)} to ${percent(high)}`;
 

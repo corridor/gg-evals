@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
 import { Differs } from './Differs';
 import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
-import { Field } from './Field';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
 import { Picker } from './Picker';
 import { bestFirst, publishedCount, publishedText } from './published';
 import { RangeBar } from './RangeBar';
+import { PublishedResults, YourRun } from './Scores';
 import { api, Failure, formatCount, Loading } from './ui';
 
 interface Props {
@@ -364,14 +364,8 @@ function EvalDetail({
       </dl>
       {e.note && <p className="eval-detail-note">{e.note}</p>}
       <Differs entry={e} />
-      {e.published.length > 0 && (
-        <Field
-          published={bestFirst(e.published)}
-          note={e.publishedNote}
-          result={result}
-          otherTasks={e.publishedTasks}
-        />
-      )}
+      {result?.likely && <YourRun result={result} title="Your newest run" />}
+      {e.published.length > 0 && <PublishedResults result={result} entry={e} />}
     </aside>
   );
 }

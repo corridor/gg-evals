@@ -16,7 +16,7 @@ import { connectedAny } from './models';
  */
 export function graderNote(grader: string | null, published: string | null): string | null {
   if (published === null || grader === published) return null;
-  return "The grader isn't the one the published results used, so the score may not compare with theirs.";
+  return `Published results were graded by ${published}, yours by ${grader ?? 'another model'}, so the scores may not compare.`;
 }
 
 /**

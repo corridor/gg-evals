@@ -327,6 +327,27 @@ describe('a shared result', () => {
       expect(model(local)).toBe('a local model');
   });
 
+  it('names the models an agent said it called only when they are surely public', () => {
+    const shared = (agentModels?: string[]) =>
+      sharedRun({ ...result, agentModels }, entry, null, repo, { repository: false });
+    const names = [
+      'gpt-4.1-2025-04-14',
+      'gpt-4o-mini',
+      'claude-sonnet-5-5',
+      'gemini-2.5-pro',
+      'o3',
+    ];
+    expect(shared(names).agent.model).toBe(names.join(', '));
+    const unsure = ['gpt-4.1-acme', 'ft:gpt-4.1:acme::x', '/Users/test-person/m', 'claude-alice'];
+    for (const name of unsure)
+      expect(shared([name]).agent.model).toBe('a model whose name is not shared');
+    expect(shareHtml(shared(['gpt-4.1']))).toContain('<h1>research (gpt-4.1) on ');
+    // Not known, it is said to be, and the title has the agent alone.
+    const unknown = shareHtml(shared());
+    expect(unknown).toContain('<dt>Model</dt><dd>Not known</dd>');
+    expect(unknown).toContain('<h1>research on ');
+  });
+
   it('says once whose grader or customer the published scores used, and leaves each row as written', () => {
     const tau: CatalogEntry = {
       ...entry,
@@ -424,7 +445,7 @@ describe('a shared result', () => {
       "2026-12-20, 8 of the eval's 1,000 tasks",
       '67%',
       '4 of 6 graded tasks correct',
-      'Likely 23% to 88% on the whole eval',
+      'On all 1,000 tasks it would likely score 23% to 88%.',
       'Correct 4',
       'Wrong 1',
       'Not attempted 1',

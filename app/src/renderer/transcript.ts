@@ -54,15 +54,29 @@ export interface Reads {
 export const keyOf = (t: Pick<TaskOutcome, 'id' | 'epoch'>): string =>
   `${t.id}\u0000${String(t.epoch ?? 1)}`;
 
+/** A task's question in a line, by the run's log, or null while it isn't read or when the log has none. */
+export function questionOf(reads: Reads, key: string): string | null {
+  if (reads.run === null || reads.run === 'loading' || !reads.run.ok) return null;
+  const task = reads.run.value.tasks.find((t) => keyOf(t) === key);
+  const line = task?.input?.text.slice(0, 600).replace(/\s+/g, ' ').trim();
+  return line ? line.slice(0, 300) : null;
+}
+
+/** Whether to read a run's log for its questions before a row opens: not a long one's, whose log can be very large. */
+export const readsAhead = (tasks: number, questions: boolean): boolean =>
+  questions || tasks <= FIRST_TASKS;
+
 /**
  * The reads to start for the rows that are open: the run's, once, and then each open task's that was left out of
- * it. A read that failed isn't started again until its row is opened again or it is asked for.
+ * it. The run's is read with none open when it is wanted `ahead`, for its questions. A read that failed isn't started
+ * again until its row is opened again or it is asked for.
  */
 export function readsToStart(
   reads: Reads,
   open: readonly string[],
+  ahead = false,
 ): { run: boolean; alone: string[] } {
-  if (open.length === 0) return { run: false, alone: [] };
+  if (open.length === 0 && !(ahead && reads.run === null)) return { run: false, alone: [] };
   const run = reads.run;
   if (run === null) return { run: true, alone: [] };
   if (run === 'loading' || !run.ok) return { run: false, alone: [] };

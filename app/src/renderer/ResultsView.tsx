@@ -1,9 +1,20 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
 import type { Section } from './App';
 import { CompareView } from './CompareView';
-import { folderName, percent, percentText, scoreText, share, shortDate } from './format';
+import {
+  folderName,
+  likelyText,
+  modelOf,
+  percent,
+  percentText,
+  scoreText,
+  share,
+  shortDate,
+  withModel,
+} from './format';
 import { HistoryChart } from './HistoryChart';
+import { HowItWorks, RangeKey } from './HowItWorks';
 import {
   aboutTheSame,
   attackNamesText,
@@ -11,7 +22,6 @@ import {
   compareFrom,
   movedText,
   noScoreShort,
-  noScoreText,
   type Pair,
   pairKey,
   pairsOf,
@@ -45,6 +55,8 @@ interface Props {
   onCompose: (agent: string, evalId: string | null) => void;
   /** Opens a run on the Run screen. */
   onOpenRun: (log: string) => void;
+  /** A run in its card, as the Run screen shows it. */
+  runCard: (result: RunResult) => ReactNode;
 }
 
 export function ResultsView(props: Props) {
@@ -95,6 +107,7 @@ export function ResultsView(props: Props) {
           }}
           backLabel={place.back.at === 'pair' ? 'Every run' : 'All results'}
           onOpenRun={props.onOpenRun}
+          repo={repo}
         />
       );
     }
@@ -108,7 +121,6 @@ export function ResultsView(props: Props) {
           {...props}
           pair={pair}
           others={pairs.filter((p) => p.evalId === pair.evalId && p.agent !== pair.agent)}
-          title={titleOf(pair.evalId)}
           entry={catalog.find((e) => e.id === pair.evalId) ?? null}
         />
       );
@@ -149,9 +161,9 @@ function ResultsList(
     <section className="view results-view">
       <Head {...props} />
       <p className="page-lede">
-        The newest run of each agent on each eval. The bar is the whole eval from 0 to 100%: the
-        band is where its score likely is, the ticks under it are others&apos; published scores.
+        The newest run of each agent on each eval, from 0 to 100% correct. <HowItWorks />
       </p>
+      <RangeKey before />
       {order.map((evalId) => {
         const entry = catalog.find((e) => e.id === evalId) ?? null;
         const published = comparable(entry);
@@ -192,24 +204,19 @@ const rank = (agents: string[], name: string): number => {
   return i === -1 ? agents.length : i;
 };
 
-/** Every run of one agent on one eval: a chart over time, then the runs newest first, two of which can be compared. */
-function PairHistory(
-  props: Props & {
-    pair: Pair;
-    others: Pair[];
-    title: string;
-    entry: CatalogEntry | null;
-  },
-) {
-  const { pair, others, title, entry, onPlace } = props;
+/**
+ * One agent on one eval: its newest run as the Run screen shows it, then every run over time, newest first, two of
+ * which can be compared.
+ */
+function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: CatalogEntry | null }) {
+  const { pair, others, entry, onPlace } = props;
   // By log, and only those still in the list after it is read again.
   const [checked, setPicked] = useState<string[]>([]);
   const picked = stillThere(checked, pair.runs);
   const published = comparable(entry);
   const names = attackNamesText(pair.runs);
-  const [newest] = pair.runs;
+  const [newest, before] = pair.runs;
   if (!newest) return null;
-  const scored = share(newest);
   const here: ResultsPlace = { at: 'pair', agent: pair.agent, evalId: pair.evalId };
   const compare = (a: string, b: string) => {
     onPlace({ at: 'compare', a, b, back: here });
@@ -217,6 +224,24 @@ function PairHistory(
   const toggle = (log: string) => {
     setPicked(picked.includes(log) ? picked.filter((l) => l !== log) : [...picked, log].slice(-2));
   };
+  const withAnother = others.length > 0 && (
+    <Picker
+      name="Compare with another agent"
+      label="Compare with another agent"
+      items={others.map((o) => {
+        const top = o.runs[0];
+        return {
+          value: top?.log ?? o.agent,
+          label: top ? withModel(o.agent, modelOf(top)) : o.agent,
+          hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
+        };
+      })}
+      selected={null}
+      onPick={(log) => {
+        compare(compareFrom(picked, newest.log), log);
+      }}
+    />
+  );
 
   return (
     <section className="view run-view">
@@ -226,152 +251,97 @@ function PairHistory(
           onPlace({ at: 'list' });
         }}
       />
-      <h1 className="question">
-        <span className="question-line">
-          <span>How has</span>{' '}
-          <span className="blank filled fixed">
-            <span className="picker-label">{pair.agent}</span>
-          </span>{' '}
-          <span>done</span>
-        </span>{' '}
-        <span className="question-line">
-          <span>on</span>{' '}
-          <span className="blank filled fixed">
-            <span className="picker-label">{title}</span>
-          </span>
-          <span className="question-end">?</span>
-        </span>
-      </h1>
+      {props.runCard(newest)}
 
-      <article className="sheet history-card">
-        <div className="history-top">
-          <p className="count">
-            {scored === null ? (
-              <span className="number none">No score</span>
-            ) : (
-              <span className="number">{percent(scored)}</span>
-            )}
-            <span className="count-of">
-              {scored === null ? 'the newest run' : `newest, ${scoreText(newest)}`}
-            </span>
-          </p>
-          <p className="history-say">
-            {scored === null
-              ? noScoreText(newest)
-              : pair.runs[1]
-                ? sayChange(newest, pair.runs[1])
-                : 'The first run. Run it again to see whether it moves.'}
-          </p>
-        </div>
-        {names && <p className="history-caution">{names}</p>}
-        <HistoryChart runs={pair.runs} published={published} picked={picked} />
+      {before === undefined ? (
+        withAnother && <div className="history-other">{withAnother}</div>
+      ) : (
+        <article className="sheet history-card">
+          <h2 className="history-title">Every run</h2>
+          <p className="history-say">{sayChange(newest, before)}</p>
+          {names && <p className="history-caution">{names}</p>}
+          <HistoryChart runs={pair.runs} published={published} picked={picked} />
 
-        <h2 className="history-list-title">
-          Every run, newest first
-          <span className="muted">choose two to compare</span>
-        </h2>
-        <ol className="history-runs-list">
-          {pair.runs.map((r, i) => {
-            const s = share(r);
-            const older = pair.runs[i + 1];
-            const moved = older ? changeText(r, older) : null;
-            const isPicked = picked.includes(r.log);
-            return (
-              <li key={r.log} className={isPicked ? 'picked' : undefined}>
-                <label className="history-pick">
-                  <input
-                    type="checkbox"
-                    className="visually-hidden"
-                    checked={isPicked}
-                    onChange={() => {
-                      toggle(r.log);
+          <h3 className="history-list-title">
+            Newest first
+            <span className="muted">choose two to compare</span>
+          </h3>
+          <ol className="history-runs-list">
+            {pair.runs.map((r, i) => {
+              const s = share(r);
+              const older = pair.runs[i + 1];
+              const moved = older ? changeText(r, older) : null;
+              const isPicked = picked.includes(r.log);
+              return (
+                <li key={r.log} className={isPicked ? 'picked' : undefined}>
+                  <label className="history-pick">
+                    <input
+                      type="checkbox"
+                      className="visually-hidden"
+                      checked={isPicked}
+                      onChange={() => {
+                        toggle(r.log);
+                      }}
+                    />
+                    <span className="check-box" aria-hidden="true">
+                      {isPicked && <CheckIcon />}
+                    </span>
+                    <span className="history-when">{shortDate(r.when)}</span>
+                    <span className="history-score">{s === null ? 'no score' : percent(s)}</span>
+                    <span className="history-bar">
+                      <RangeBar result={r} published={published} still />
+                    </span>
+                    <span className="history-note">
+                      {s === null ? noScoreShort(r) : scoreText(r)}
+                      {r.likely && `, ${likelyText(r.likely)}`}
+                      {moved && `, ${moved}`}
+                      {s !== null && r.graded < FIRST_LOOK && (
+                        <span className="chip">first look</span>
+                      )}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className="pill quiet"
+                    onClick={() => {
+                      props.onOpenRun(r.log);
                     }}
-                  />
-                  <span className="check-box" aria-hidden="true">
-                    {isPicked && <CheckIcon />}
-                  </span>
-                  <span className="history-when">{shortDate(r.when)}</span>
-                  <span className="history-score">{s === null ? 'no score' : percent(s)}</span>
-                  <span className="history-bar">
-                    <RangeBar result={r} published={published} still />
-                  </span>
-                  <span className="history-note">
-                    {s === null ? noScoreShort(r) : scoreText(r)}
-                    {moved && `, ${moved}`}
-                    {s !== null && r.graded < FIRST_LOOK && (
-                      <span className="chip">first look</span>
-                    )}
-                  </span>
-                </label>
-                <button
-                  type="button"
-                  className="pill quiet"
-                  onClick={() => {
-                    props.onOpenRun(r.log);
-                  }}
-                >
-                  Open
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+                  >
+                    Open
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
 
-        <footer className="sheet-foot">
-          <button
-            type="button"
-            className="go"
-            disabled={picked.length !== 2}
-            onClick={() => {
-              const [a, b] = picked;
-              if (a && b) compare(a, b);
-            }}
-          >
-            <CompareIcon />
-            {picked.length === 2
-              ? 'Compare these two'
-              : picked.length === 1
-                ? 'Choose one more to compare'
-                : 'Choose two runs to compare'}
-          </button>
-          {others.length > 0 && (
-            <Picker
-              name="Compare with another agent"
-              label="Compare with another agent"
-              items={others.map((o) => {
-                const top = o.runs[0];
-                return {
-                  value: top?.log ?? o.agent,
-                  label: o.agent,
-                  hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
-                };
-              })}
-              selected={null}
-              onPick={(log) => {
-                compare(compareFrom(picked, newest.log), log);
-              }}
-            />
-          )}
-          {/* Only an agent still saved can run: the composer would put another in its place. */}
-          {props.agents.includes(pair.agent) && (
+          <footer className="sheet-foot">
             <button
               type="button"
-              className="pill push-right"
+              className="go"
+              disabled={picked.length !== 2}
               onClick={() => {
-                props.onCompose(pair.agent, pair.evalId);
+                const [a, b] = picked;
+                if (a && b) compare(a, b);
               }}
             >
-              Run it again
+              <CompareIcon />
+              {picked.length === 2
+                ? 'Compare these two'
+                : picked.length === 1
+                  ? 'Choose one more to compare'
+                  : 'Choose two runs to compare'}
             </button>
-          )}
-        </footer>
-      </article>
+            {withAnother}
+          </footer>
+        </article>
+      )}
     </section>
   );
 }
 
 const sayChange = (newest: RunResult, before: RunResult): string => {
   const moved = changeText(newest, before);
+  if (share(newest) === null) return 'The newest run has no score to compare with.';
   if (moved === null) return 'The run before has no score to compare with.';
   const start = `${moved.charAt(0).toUpperCase()}${moved.slice(1)}`;
   return aboutTheSame(newest, before) && !attackNamesText([newest, before])

@@ -12,6 +12,9 @@ type Fields = Record<string, unknown>;
 const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_COUNT;
 
+const isNames = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string' && name.length <= 200);
+
 function isObject(v: unknown): v is Fields {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -47,7 +50,20 @@ export function readProgress(
   if (done < 1 || done > tasks || correct + incorrect + (notAttempted ?? 0) + errors > done)
     return null;
   const attacks = attacksWorked === null ? {} : { attacksWorked };
-  return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
+  const models = doc.agent_models ?? null;
+  if (models !== null && !isNames(models)) return null;
+  const called = models === null ? {} : { agentModels: models };
+  return {
+    event: 'task',
+    done,
+    tasks,
+    correct,
+    incorrect,
+    notAttempted,
+    ...attacks,
+    errors,
+    ...called,
+  };
 }
 
 /**

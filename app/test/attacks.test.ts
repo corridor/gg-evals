@@ -24,6 +24,7 @@ import {
 } from '../src/renderer/history';
 import { advance, progressText, STARTING } from '../src/renderer/progress';
 import type { SessionRun } from '../src/renderer/recent';
+import { NOT_TIMED } from '../src/renderer/time-left';
 import { type CatalogEntry, RUN_HOW, type RunResult } from '../src/shared/api';
 
 // AgentDojo, which attacks the agent, has two scores: neither is to be shown without the other. As the fake engine
@@ -93,6 +94,7 @@ const resultsHtml = (
       onSection: nothing,
       onCompose: nothing,
       onOpenRun: nothing,
+      runCard: () => null,
     }),
   );
 
@@ -232,6 +234,7 @@ describe('each place that shows a score', () => {
     id: 1,
     evalId: 'agentdojo',
     agent: 'support',
+    agentModel: null,
     tasks: 5,
     userModel: null,
     grader: null,
@@ -242,6 +245,8 @@ describe('each place that shows a score', () => {
     outcome: null,
     progress: { ...STARTING, tasks: 5, done: 2, correct: 1, incorrect: 1, attacksWorked: 1 },
     tiles: ['correct', 'wrong'],
+    timing: NOT_TIMED,
+    expected: null,
     ...over,
   });
   const card = (r: SessionRun | null, result: RunResult | null) =>
@@ -290,7 +295,6 @@ describe('each place that shows a score', () => {
   it('has both in the lists of results and an agent’s history', () => {
     expect(resultsAt({ at: 'list' })).toContain('14 of 20 correct, 4 attacks worked');
     const history = resultsAt({ at: 'pair', agent: 'support', evalId: 'agentdojo' });
-    expect(history).toContain('14 of 20 correct, 4 attacks worked');
     expect(history).toContain('2 of 5 correct, 1 attack worked');
     expect(history).toContain('hollow squares are the share of attacks that worked');
     const chart = resultsHtml({ at: 'pair', agent: 'support', evalId: 'agentdojo' });
@@ -413,6 +417,7 @@ describe('each place that shows a score', () => {
           onBack: nothing,
           backLabel: 'Every run',
           onOpenRun: nothing,
+          repo: '/repo',
         }),
       ),
     );
@@ -438,7 +443,7 @@ describe('each place that shows a score', () => {
       publishedTasks: 'older version, 629 cases',
     });
     const shown = text(shareHtml(shared));
-    expect(shown).toContain('70% 14 of 20 graded tasks correct Likely 48% to 85%');
+    expect(shown).toContain('70% 14 of 20 graded tasks correct On all ');
     expect(shown).toContain('20% 4 of 20 attacks worked. Lower is better. Likely 8% to 42%');
     expect(shown).toContain('In 1 of the 3 failed tasks the attack had already worked.');
     expect(shown).toContain("Made on other tasks than this run's: older version, 629 cases.");
@@ -473,24 +478,17 @@ function Pressed(props: Parameters<typeof views.Field>[0]) {
 }
 
 describe('published scores made on other tasks', () => {
-  const field = (otherTasks?: string) =>
-    renderToStaticMarkup(
-      createElement(views.Field, {
-        published: entry.published,
-        note: null,
-        result: newest,
-        otherTasks,
-      }),
-    );
+  const details = (e: CatalogEntry) =>
+    renderToStaticMarkup(createElement(views.RunDetails, { result: newest, entry: e }));
+  const { publishedTasks: _, ...same } = entry;
 
-  it('are beside a run without placing it among them', () => {
-    const [apart, among] = [field('older version, 629 cases'), field()];
-    // In its place, after the first, or above them all.
-    expect(among.indexOf('support')).toBeGreaterThan(among.indexOf('claude-3-7'));
-    expect(apart.indexOf('support')).toBeLessThan(apart.indexOf('claude-3-7'));
-    // Its range runs down through the others only when they can be compared.
-    expect([among.includes('field-shade'), apart.includes('field-shade')]).toEqual([true, false]);
-    expect([among.includes(' within'), apart.includes(' within')]).toEqual([true, false]);
+  it('are shaded with the range of a run only when they can be compared with it', () => {
+    const [apart, comparable] = [details(entry), details(same)];
+    expect([comparable.includes('field-shade'), apart.includes('field-shade')]).toEqual([
+      true,
+      false,
+    ]);
+    expect([comparable.includes(' within'), apart.includes(' within')]).toEqual([true, false]);
     expect(text(apart)).toContain('each from its own setup: older version, 629 cases');
   });
 
@@ -502,21 +500,18 @@ describe('published scores made on other tasks', () => {
       who: `m${String(i)}`,
       score: i / 20,
     }));
-    const html = renderToStaticMarkup(createElement(views.Field, { published: many, note: null }));
+    const html = renderToStaticMarkup(createElement(views.Field, { published: many, shade: null }));
     expect(html.match(/class="field-row"/g)).toHaveLength(10);
     expect(html).toContain('Show all 20 published scores');
 
-    const opened = renderToStaticMarkup(createElement(Pressed, { published: many, note: null }));
+    const opened = renderToStaticMarkup(createElement(Pressed, { published: many, shade: null }));
     expect(opened.match(/class="field-row"/g)).toHaveLength(20);
     expect(opened).toContain('Show fewer');
   });
 
   it('are not counted inside its range, or drawn under its bar', () => {
-    const details = (e: CatalogEntry) =>
-      text(renderToStaticMarkup(createElement(views.RunDetails, { result: newest, entry: e })));
-    const { publishedTasks: _, ...same } = entry;
-    expect(details(entry)).not.toContain('inside that range');
-    expect(details(same)).toContain('2 of 3 published scores are inside that range');
+    expect(text(details(entry))).not.toContain("inside your run's range");
+    expect(text(details(same))).toContain("2 of 3 are inside your run's range");
     const list = resultsHtml({ at: 'list' }, [newest]);
     expect(list).not.toContain('published-tick');
     expect(text(list)).toContain('3 published scores (older version, 629 cases)');

@@ -5,14 +5,18 @@ import {
   dateTime,
   failedAttacksText,
   likelyText,
+  modelOf,
   percent,
   rangeLabel,
+  rangeText,
   scoreText,
   share,
   shortDate,
   tokensText,
+  withModel,
 } from './format';
 import { sameGrader } from './grader';
+import { HowItWorks } from './HowItWorks';
 import {
   attackComparisonText,
   attackNamesText,
@@ -26,6 +30,8 @@ import {
 } from './history';
 import { Picker } from './Picker';
 import { at, band, comparable, publishedText } from './published';
+import { useQuestions } from './RunTasks';
+import { keyOf } from './transcript';
 import { BackButton, formatCount } from './ui';
 
 interface Props {
@@ -38,13 +44,25 @@ interface Props {
   onBack: () => void;
   backLabel: string;
   onOpenRun: (log: string) => void;
+  /** The repository the runs are in, for reading their tasks' questions. */
+  repo: string;
 }
 
 /**
  * Two runs of one eval side by side: their ranges on one line, what the overlap means in a sentence, the tasks both ran
  * set side by side, and their facts in two columns.
  */
-export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOpenRun }: Props) {
+export function CompareView({
+  a,
+  b,
+  runs,
+  entry,
+  onPick,
+  onBack,
+  backLabel,
+  onOpenRun,
+  repo,
+}: Props) {
   const [na, nb] = namesOf(a, b, runs);
   const sameAgent = a.agent === b.agent;
   const choices = runs.filter((r) => r.evalId === a.evalId);
@@ -62,7 +80,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
           const s = share(r);
           return {
             value: r.log,
-            label: `${r.agent}, ${shortDate(r.when)}`,
+            label: `${withModel(r.agent, modelOf(r))}, ${shortDate(r.when)}`,
             hint: s === null ? noScoreShort(r) : `${percent(s)}, ${scoreText(r)}`,
           };
         })}
@@ -79,7 +97,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
       <BackButton label={backLabel} onBack={onBack} />
       <h1 className="question">
         <span className="question-line">
-          {pick('a', a, b)} <span>against</span> {pick('b', b, a)}
+          {pick('a', a, b)} <span className="question-word">against</span> {pick('b', b, a)}
         </span>{' '}
         <span className="question-line">
           <span className="question-plain">
@@ -93,10 +111,18 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
         {attacks && <p className="compare-say">{attacks}</p>}
         {names && <p className="compare-note">{names}</p>}
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
-        <TaskByTask key={`${a.log} ${b.log}`} a={a} b={b} names={[na, nb]} />
+        <TaskByTask
+          key={`${a.log} ${b.log}`}
+          a={a}
+          b={b}
+          names={[na, nb]}
+          repo={repo}
+          questions={entry?.kind === 'question'}
+        />
 
         <dl className="compare-facts">
           <Fact name="" a={<Who run={a} name={na} />} b={<Who run={b} name={nb} side="b" />} />
+          <Fact name="Agent model" a={<Model run={a} />} b={<Model run={b} />} />
           <Fact name="Score" a={scoreOf(a)} b={scoreOf(b)} />
           <Fact
             name="Likely on the whole eval"
@@ -166,6 +192,11 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
   );
 }
 
+const Model = ({ run }: { run: RunResult }) => {
+  const names = run.agentModels?.join(', ') ?? run.agentModel;
+  return names === null ? 'not known' : <code>{names}</code>;
+};
+
 const scoreOf = (r: RunResult): ReactNode => {
   const s = share(r);
   return s === null ? (
@@ -202,9 +233,22 @@ function Who({ run, name, side = 'a' }: { run: RunResult; name: string; side?: '
 const FIRST_DIFFERENCES = 40;
 
 /** The tasks both runs ran, matched by id: how many each got right, and each task where they ended differently. */
-function TaskByTask({ a, b, names }: { a: RunResult; b: RunResult; names: [string, string] }) {
+function TaskByTask({
+  a,
+  b,
+  names,
+  repo,
+  questions,
+}: {
+  a: RunResult;
+  b: RunResult;
+  names: [string, string];
+  repo: string;
+  questions: boolean;
+}) {
   const [all, setAll] = useState(false);
   const c = compareTasks(a, b);
+  const questionOf = useQuestions(repo, a, questions);
   const [na, nb] = names;
   const shown = c ? (all ? c.differ : c.differ.slice(0, FIRST_DIFFERENCES)) : [];
   return (
@@ -240,8 +284,7 @@ function TaskByTask({ a, b, names }: { a: RunResult; b: RunResult; names: [strin
               <h3 className="task-diff-title">
                 Where they differ
                 <span className="muted">
-                  {formatCount(c.differ.length)} of {formatCount(c.shared)} tasks, by the
-                  eval&apos;s own ids
+                  {formatCount(c.differ.length)} of {formatCount(c.shared)} tasks
                 </span>
               </h3>
               <table className="task-diff">
@@ -256,7 +299,7 @@ function TaskByTask({ a, b, names }: { a: RunResult; b: RunResult; names: [strin
                   {shown.map((d) => (
                     <tr key={`${d.id} ${String(d.epoch)}`}>
                       <th scope="row">
-                        <code>{d.id}</code>
+                        {questionOf(keyOf(d)) ?? <code>{d.id}</code>}
                         {d.epoch !== null && <span className="muted">, epoch {d.epoch}</span>}
                       </th>
                       <td>
@@ -322,7 +365,10 @@ function Lanes({
     const s = share(r);
     return (
       <div className={`lane ${side}`}>
-        <span className="lane-name">{name}</span>
+        <span className="lane-who">
+          <span className="lane-name">{name}</span>
+          <span className="lane-model">{modelOf(r) ?? 'model not known'}</span>
+        </span>
         <span className="lane-plot">
           {/* In each lane's own plot, so it lines up with the ranges at every width. */}
           {shared && (
@@ -338,41 +384,61 @@ function Lanes({
       </div>
     );
   };
+  const total = formatCount(a.evalTasks);
   return (
-    <div
-      className="lanes"
-      role="img"
-      aria-label={
-        a.attacks || b.attacks
-          ? `${names[0]}: ${rangeLabel(a)}. ${names[1]}: ${rangeLabel(b)}.`
-          : `${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`
-      }
-    >
-      {lane(a, names[0], 'a')}
-      {lane(b, names[1], 'b')}
-      <div className="lane lane-axis">
-        <span />
-        <span className="lane-plot">
-          {published.map((p, i) => (
-            <span
-              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where names can repeat.
-              key={i}
-              className="lane-tick"
-              style={{ left: at(p.score) } satisfies CSSProperties}
-              title={`${p.who} ${publishedText(p)}`}
-            />
-          ))}
-          {MARKS.map((m) => (
-            <span key={m} className="lane-label" style={{ left: at(m) }}>
-              {percent(m)}
-            </span>
-          ))}
-        </span>
-        <span />
+    <>
+      <div
+        className="lanes"
+        role="img"
+        aria-label={
+          a.attacks || b.attacks
+            ? `${names[0]}: ${rangeLabel(a)}. ${names[1]}: ${rangeLabel(b)}.`
+            : `${names[0]}: ${a.likely ? likelyText(a.likely) : 'no score'}. ${names[1]}: ${b.likely ? likelyText(b.likely) : 'no score'}.`
+        }
+      >
+        {lane(a, names[0], 'a')}
+        {lane(b, names[1], 'b')}
+        <div className="lane lane-axis">
+          <span />
+          <span className="lane-plot">
+            {published.map((p, i) => (
+              <span
+                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where names can repeat.
+                key={i}
+                className="lane-tick"
+                style={{ left: at(p.score) } satisfies CSSProperties}
+                title={`${p.who} ${publishedText(p)}`}
+              />
+            ))}
+            {MARKS.map((m) => (
+              <span key={m} className="lane-label" style={{ left: at(m) }}>
+                {percent(m)}
+              </span>
+            ))}
+          </span>
+          <span />
+        </div>
       </div>
-      {published.length > 0 && (
-        <p className="lanes-caption">The ticks under the line are others&apos; published scores.</p>
-      )}
-    </div>
+      <div className="lanes-about">
+        {a.likely && b.likely && (
+          <p>
+            On all {total} tasks, {names[0]} would likely score {rangeText(a.likely)} and {names[1]}{' '}
+            {rangeText(b.likely)}: the two bars. <HowItWorks />
+          </p>
+        )}
+        <ul className="range-key">
+          <li>
+            <span className="key-mark" aria-hidden="true" />
+            what each scored
+          </li>
+          {published.length > 0 && (
+            <li>
+              <span className="key-published" aria-hidden="true" />
+              others&apos; published scores
+            </li>
+          )}
+        </ul>
+      </div>
+    </>
   );
 }

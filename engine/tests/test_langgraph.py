@@ -18,6 +18,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 class Shout(BaseChatModel):
     reports: bool = True
+    called: str = "shout-1"
 
     @property
     def _llm_type(self):
@@ -29,7 +30,8 @@ class Shout(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         usage = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12, "input_token_details": {"cache_read": 4}}
         text = [{"type": "text", "text": messages[-1].text.upper()}]
-        message = AIMessage(content=text, usage_metadata=usage if self.reports else None)
+        said = {"model_name": self.called} if self.called else {}
+        message = AIMessage(content=text, usage_metadata=usage if self.reports else None, response_metadata=said)
         return ChatResult(generations=[ChatGeneration(message=message)])
 """
 
@@ -70,6 +72,26 @@ def test_graph_answers_and_reports_its_tokens(repo):
     assert answer.text == "HELLO"
     assert answer.usage
     assert (answer.usage.input_tokens, answer.usage.input_tokens_cache_read, answer.usage.total_tokens) == (6, 4, 12)
+
+
+@pytest.mark.parametrize(
+    ("called", "models"),
+    [
+        (["shout-1", "shout-1"], ["shout-1"]),
+        (["shout-2", "shout-1"], ["shout-2", "shout-1"]),
+        # A part would look like all of them.
+        (["shout-1", ""], None),
+        ([], None),
+    ],
+)
+def test_graph_reports_the_models_it_called(repo, called, models):
+    code = f"""
+def each(state):
+    texts = [Shout(called=name).invoke(state["messages"]).text for name in {called!r}]
+    return {{"messages": [("ai", "".join(texts) or "none")]}}
+many = StateGraph(MessagesState).add_node("each", each).add_edge(START, "each").compile()
+"""
+    assert ask(repo, code, graph="app/agent.py:many").models == models
 
 
 def test_found_graph_in_a_subfolder_runs(repo):

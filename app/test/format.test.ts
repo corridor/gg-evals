@@ -2,7 +2,18 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { likelyText, percent, rangeLabel, scoreText, share } from '../src/renderer/format';
+import {
+  duration,
+  likelyText,
+  modelNames,
+  modelOf,
+  percent,
+  rangeLabel,
+  rangeSays,
+  scoreText,
+  share,
+  withModel,
+} from '../src/renderer/format';
 import type { RunResult } from '../src/shared/api';
 
 // Made by test/make-percent-fixture.py: Python's `:.0%` where it differs from Math.round, and a hash of all of it.
@@ -103,4 +114,30 @@ describe('percent', () => {
     }
     expect(createHash('sha256').update(lines.join('\n')).digest('hex')).toBe(fixture.sha256);
   });
+});
+
+describe('what a range says', () => {
+  it('is a sentence with its numbers, and another for a run of every task', () => {
+    expect(rangeSays([0.4, 0.9], 5, 1000)).toBe(
+      'On all 1,000 tasks it would likely score 40% to 90%. More tasks narrow this.',
+    );
+    expect(rangeSays([0.4, 0.4], 114, 114)).toBe(
+      'That was every task. Another run would likely score 40%.',
+    );
+  });
+});
+
+describe('the model a run used', () => {
+  it('is what the agent said it called, or what it was set up with, or not known', () => {
+    expect(modelOf({ agentModel: null, agentModels: ['gpt-4.1'] })).toBe('gpt-4.1');
+    expect(modelOf({ agentModel: 'claude-sonnet-5-5' })).toBe('claude-sonnet-5-5');
+    expect(modelOf({ agentModel: null })).toBeNull();
+    expect(modelNames(['a', 'b'])).toBe('a and b');
+    expect(modelNames(['a', 'b', 'c'])).toBe('a and 2 more');
+    expect([withModel('bot', 'gpt-4.1'), withModel('bot', null)]).toEqual(['bot (gpt-4.1)', 'bot']);
+  });
+});
+
+it('writes how long a run took with spaces that never break', () => {
+  expect([duration(9.9), duration(113)]).toEqual(['9\u00a0s', '1\u00a0min\u00a053\u00a0s']);
 });

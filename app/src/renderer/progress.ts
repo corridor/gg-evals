@@ -13,6 +13,8 @@ export interface Progress {
   /** Only for an eval that attacks the agent. */
   attacksWorked?: number;
   errors: number;
+  /** The models the agent has said it called, once it has. */
+  agentModels?: string[];
 }
 
 export const STARTING: Progress = {
@@ -41,6 +43,7 @@ export function advance(state: Progress, event: RunProgress): Progress {
     notAttempted: event.notAttempted,
     attacksWorked: event.attacksWorked,
     errors: event.errors,
+    agentModels: event.agentModels,
   };
 }
 
