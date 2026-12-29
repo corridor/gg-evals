@@ -7,6 +7,7 @@ export const CHANNELS = {
   chooseRepo: 'gg-eval:choose-repo',
   find: 'gg-eval:find',
   add: 'gg-eval:add',
+  addOther: 'gg-eval:add-other',
   propose: 'gg-eval:propose',
   cancelPropose: 'gg-eval:cancel-propose',
   accept: 'gg-eval:accept',

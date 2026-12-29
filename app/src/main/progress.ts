@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import type { RunProgress } from '../shared/api';
+import { addressProblem } from '../shared/connect';
 import type { StdoutReader } from './engine';
 
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
@@ -50,12 +51,28 @@ export function readProgress(
   return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
 }
 
+/** Where a run would send the eval's questions, and with which environment variables, that the person must agree to. */
+export interface SendTo {
+  address: string;
+  variables: string[];
+}
+
+function readSendTo({ address, variables }: Fields): SendTo | null {
+  if (typeof address !== 'string' || address.length > 4000 || addressProblem(address)) return null;
+  if (!Array.isArray(variables) || variables.length > 20) return null;
+  if (!variables.every((v) => typeof v === 'string' && /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
+    return null;
+  return { address, variables };
+}
+
 /**
  * Reads `run --json --progress` as it comes: one JSON object a line. Checked progress goes to `onProgress`; the
  * `result` line is kept as the answer. Anything else, including a line longer than `maxLine`, is dropped.
  */
 export class ProgressReader implements StdoutReader {
   tooLong = false;
+  /** Set by a run that stopped before it sent anything, as the person hasn't agreed to where. */
+  sendTo: SendTo | null = null;
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
   /** Inside a line that is already too long, dropped up to its end. */
@@ -121,6 +138,10 @@ export class ProgressReader implements StdoutReader {
     if (!isObject(doc)) return;
     if (doc.event === 'result') {
       this.result = text;
+      return;
+    }
+    if (doc.event === 'send_to') {
+      this.sendTo = readSendTo(doc);
       return;
     }
     const progress = readProgress(doc, this.run);

@@ -30,6 +30,7 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
+// FAKE_SEND_TO: an address that `run` stops for until it is given as --send-to, with a key's variable
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -82,9 +83,9 @@ const old = env.FAKE_ENGINE_OLD === '1';
 function state() {
   try {
     const s = JSON.parse(fs.readFileSync(env.FAKE_ENGINE_STATE, 'utf8'));
-    return { saved: s.saved ?? [], runs: s.runs ?? [] };
+    return { saved: s.saved ?? [], runs: s.runs ?? [], others: s.others ?? [] };
   } catch {
-    return { saved: [], runs: [] };
+    return { saved: [], runs: [], others: [] };
   }
 }
 
@@ -848,6 +849,12 @@ async function run() {
   const runOn = option('run-on');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  if (env.FAKE_SEND_TO && option('send-to') !== env.FAKE_SEND_TO) {
+    if (progress)
+      line({ event: 'send_to', address: env.FAKE_SEND_TO, variables: ['ACME_API_KEY'] });
+    process.stderr.write(`If you agree, add --send-to ${env.FAKE_SEND_TO}\n`);
+    process.exit(1);
+  }
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
@@ -1158,19 +1165,22 @@ async function answer() {
     case 'find': {
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        const listed = [...(names.has('support') ? [PROPOSAL.agents[0]] : []), ...state().others];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
         help: HELP,
         // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
-        listed: found
-          .filter((a) => names.has(a.name))
-          .map((a) => ({
-            ...a,
-            about: saidAbout[a.name] ?? null,
-            model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
-          })),
+        listed: [
+          ...found
+            .filter((a) => names.has(a.name))
+            .map((a) => ({
+              ...a,
+              about: saidAbout[a.name] ?? null,
+              model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
+            })),
+          ...state().others,
+        ],
         new: found.filter((a) => !names.has(a.name)),
         out_of_reach: [
           {
@@ -1187,6 +1197,20 @@ async function answer() {
     case 'add': {
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
+      return;
+    }
+    case 'add-command':
+    case 'add-http': {
+      const s = state();
+      const [name, ...rest] = positional;
+      const [type, does] = command === 'add-http' ? ['http', 'Asks'] : ['command', 'Starts'];
+      const other = {
+        name,
+        type,
+        about: `${does} ${rest.join(' ')}`,
+        model: option('model') ?? null,
+      };
+      keep({ ...s, others: [...s.others, other] });
       return;
     }
     case 'results':

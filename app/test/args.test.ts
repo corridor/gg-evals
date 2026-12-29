@@ -57,6 +57,15 @@ describe('engineArgs', () => {
     expect(engineArgs.run(repo, 'simpleqa_verified', 'research', 'all')).not.toContain('--limit=5');
   });
 
+  it('says where questions may go only when the main process asked', () => {
+    const run = (sendTo?: string) =>
+      engineArgs.run(repo, 'simpleqa_verified', 'bot', 5, null, null, null, sendTo);
+    expect(run().join(' ')).not.toContain('send-to');
+    const args = run('https://a.example.com/v1');
+    expect(args.indexOf('--send-to=https://a.example.com/v1')).toBeGreaterThan(0);
+    expect(args.indexOf('--send-to=https://a.example.com/v1')).toBeLessThan(args.indexOf('--'));
+  });
+
   it('keeps names that look like options where they stay names', () => {
     expect(engineArgs.run(repo, '--full', '-x', 5)).toEqual([
       'run',

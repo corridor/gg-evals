@@ -1,8 +1,8 @@
-import { BrowserWindow, dialog, type MessageBoxOptions } from 'electron';
 import type { Outcome } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import type { Checked, Kept } from '../shared/connect';
 import { InvalidArgument } from './args';
+import { ASKING, askPerson } from './ask-person';
 import type { Connections } from './connections';
 import type { EngineCommand } from './engine-command';
 
@@ -43,34 +43,16 @@ export function shownHost(address: string): string {
 
 /**
  * Asks the person, in the window, whether to send data to a server that isn't on this computer: a run's questions and
- * the agent's answers (the server may be the grader), and files when it suggests evals. Cancel is what Enter and Escape
- * choose.
+ * the agent's answers (the server may be the grader), and files when it suggests evals.
  */
-async function sendThere(address: string): Promise<boolean> {
-  const host = shownHost(address);
-  const options: MessageBoxOptions = {
-    type: 'warning',
-    message: `Send data to ${host}?`,
+const sendThere = (address: string): Promise<boolean | null> =>
+  askPerson({
+    message: `Send data to ${shownHost(address)}?`,
     detail:
       "When you choose this server for a run, it gets the eval's questions and your agent's answers. " +
       "When it suggests evals, it gets up to 8 of your agent's files. Only add a server you trust with them.",
-    buttons: ['Use This Server', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  };
-  const window = BrowserWindow.getFocusedWindow();
-  const { response } = window
-    ? await dialog.showMessageBox(window, options)
-    : await dialog.showMessageBox(options);
-  return response === 0;
-}
-
-const ASKING = {
-  ok: false,
-  reason: 'busy',
-  error: 'gg-eval is already asking you about a server. Answer that first.',
-} as const;
+    yes: 'Use This Server',
+  });
 
 /** Adding, removing and checking keys and servers. A key comes in here once, and no answer has one. */
 export function registerConnect({ handle, connections, changed, check }: Context): void {
@@ -88,8 +70,6 @@ export function registerConnect({ handle, connections, changed, check }: Context
     if (outcome.ok) changed();
     return outcome;
   };
-  // One question at a time, so that a second request can't pile another on it or take its answer.
-  let asking = false;
   handle(CHANNELS.saveKey, (provider, key, model) =>
     doing(() => connections.saveKey(provider, key, model)),
   );
@@ -97,14 +77,9 @@ export function registerConnect({ handle, connections, changed, check }: Context
     const address = attempt(() => connections.addressToConfirm(server));
     if (!address.ok) return address;
     if (address.value !== null) {
-      if (asking) return ASKING;
-      asking = true;
-      try {
-        if (!(await sendThere(address.value)))
-          return { ok: false, reason: 'cancelled', error: 'Not saved.' };
-      } finally {
-        asking = false;
-      }
+      const agreed = await sendThere(address.value);
+      if (agreed === null) return ASKING;
+      if (!agreed) return { ok: false, reason: 'cancelled', error: 'Not saved.' };
     }
     return doing(() => connections.saveServer(server));
   });

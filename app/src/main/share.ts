@@ -140,7 +140,7 @@ export function publishedModel(text: string | null): string | null {
 const agentModel = (text: string | null): string | null =>
   publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
 
-const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);
+const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code', 'command', 'http']);
 
 const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
   correct: 'correct',
@@ -185,7 +185,11 @@ export function sharedRun(
       name: plainName(result.agent) ?? 'an agent',
       type:
         result.agentType !== null && AGENT_TYPES.has(result.agentType) ? result.agentType : null,
-      model: result.agentModel === null ? null : (agentModel(result.agentModel) ?? 'a local model'),
+      model:
+        result.agentModel === null
+          ? null
+          : (agentModel(result.agentModel) ??
+            (result.agentType === 'http' ? 'a model of its own' : 'a local model')),
     },
     grader: named(result.grader, 'a custom grader'),
     customer: named(result.userModel, 'a local model'),

@@ -3,6 +3,7 @@ import { AGENTS_FILE_URL, type AgentHelp, type Proposal } from '../shared/api';
 import { usableClis } from './cli-setup';
 import { folderName } from './format';
 import { ChevronIcon } from './icons';
+import { OtherAgentForm } from './OtherAgentForm';
 import { AddHelpContext } from './proposal';
 import { CopyButton, Failure, LinkButton } from './ui';
 
@@ -98,6 +99,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
           </div>
         </details>
       )}
+      <OtherAgentForm repo={repo} />
       {(onChoose || more) && (
         <div className="add-more">
           {onChoose && (
@@ -206,7 +208,7 @@ export function MissingAgent({ repo, help }: { repo: string; help: AgentHelp | n
       <AddHelp repo={repo} help={help} others>
         <p>
           gg-eval finds LangGraph, Deep Agents and Claude Code agents by itself. You can add any
-          other agent that a Python function can call.
+          other agent that a Python function or a command can start, or that has a web address.
         </p>
       </AddHelp>
     </details>

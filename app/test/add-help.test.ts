@@ -47,6 +47,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
     onCancel: nothing,
     onDismiss: nothing,
     onSave: nothing,
+    onAdded: nothing,
     ...state,
   };
   const found = { ok: true, value: result } as const;
@@ -105,6 +106,8 @@ describe('where no agent was found', () => {
       expect(shown).toContain('Copy prompt');
       expect(shown).toContain('agents: - name: mine');
       expect(shown).toContain('Everything gg-eval.yaml can say');
+      expect(shown).toContain('Use a command or web address');
+      expect(shown).toMatch(/Command .*without a shell.*Name .*Folder it runs in .*Save/);
     }
   });
 

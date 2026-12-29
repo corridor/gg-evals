@@ -46,7 +46,8 @@ export function NoAgents({ name }: { name: string }) {
       <p>
         An eval asks an AI agent questions and grades its answers, so a project with no agent in it
         has nothing to evaluate. gg-eval finds LangGraph, Deep Agents and Claude Code agents by
-        itself. You can add any other agent that a Python function can call.
+        itself. You can add any other agent that a Python function or a command can start, or that
+        has a web address.
       </p>
     </>
   );

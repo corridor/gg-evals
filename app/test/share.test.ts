@@ -325,6 +325,11 @@ describe('a shared result', () => {
     expect(model('claude-sonnet-5-5')).toBe('claude-sonnet-5-5');
     for (const local of ['secret-tune', 'alice', 'vllm/alice/checkpoint'])
       expect(model(local)).toBe('a local model');
+    const http = { ...result, agentType: 'http', agentModel: 'acme-secret-tune' };
+    expect(sharedRun(http, entry, null, repo, { repository: false }).agent).toMatchObject({
+      type: 'http',
+      model: 'a model of its own',
+    });
   });
 
   it('says once whose grader or customer the published scores used, and leaves each row as written', () => {

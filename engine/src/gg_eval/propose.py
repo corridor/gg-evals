@@ -25,6 +25,7 @@ from gg_eval.agents import (
     LANGGRAPH_FILE,
     Agent,
     AgentError,
+    HttpAgent,
     LangGraphAgent,
     LangGraphFile,
     PythonAgent,
@@ -33,13 +34,9 @@ from gg_eval.agents import (
     nearest_python,
 )
 from gg_eval.find import LONGEST_FILE, _target, _unused_name, addition, check_folder, own_files, save_agents
-from gg_eval.suggest import MODELS, _plain, cache_folder
+from gg_eval.suggest import CODE, MODELS, _plain, cache_folder
 
-# What Claude Code is given a copy of: code, and the few files that say what a project is and needs.
-CODE = {
-    *(".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".scala", ".rb"),
-    *(".php", ".swift", ".m", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".ex", ".exs", ".clj", ".lua", ".r", ".jl"),
-}
+# What Claude Code is given a copy of besides code: the few files that say what a project is and needs.
 PROJECT_FILE = re.compile(r"pyproject\.toml|requirements[\w.-]*\.txt|langgraph\.json|readme(\.(md|rst|txt))?", re.I)
 # The usual names of files and folders for keys. A key written in the code still goes with it, as the user is told.
 SECRET_NAME = re.compile(r"secret|credential|(^|[._-])env\.(?!py)", re.I)
@@ -278,7 +275,10 @@ def _as_listed(files: dict[str, bytes]) -> str:
 def _as_added(listed: list[Agent]) -> str:
     if not listed:
         return ""
-    entries = "\n".join(json.dumps(_entry(a)) for a in listed)
+    # Not where one answers, which is sometimes all that keeps others from it.
+    entries = "\n".join(
+        json.dumps({"name": a.name, "type": a.type} if isinstance(a, HttpAgent) else _entry(a)) for a in listed
+    )
     return f"\n{AGENTS_FILE} has these agents already, so leave them out, and any function that asks them:\n{entries}\n"
 
 

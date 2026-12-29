@@ -10,6 +10,7 @@ const api: GgEvalApi = {
   chooseRepo: () => ipcRenderer.invoke(CHANNELS.chooseRepo),
   find: (repo) => ipcRenderer.invoke(CHANNELS.find, repo),
   add: (repo, names) => ipcRenderer.invoke(CHANNELS.add, repo, names),
+  addOther: (repo, agent) => ipcRenderer.invoke(CHANNELS.addOther, repo, agent),
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),

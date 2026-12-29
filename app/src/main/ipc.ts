@@ -15,10 +15,12 @@ import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
+import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
 import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
+import { addOther, sendQuestion } from './other-agents';
 import {
   parseCatalog,
   parseCheckModel,
@@ -30,7 +32,7 @@ import {
   parseStatus,
   parseSuggest,
 } from './parse';
-import { ProgressReader } from './progress';
+import { ProgressReader, type SendTo } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -348,6 +350,11 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
   );
 
+  // The same, once the person has agreed to it.
+  handle(CHANNELS.addOther, (repo, agent) =>
+    inRepo(repo, (r) => addOther(r, agent, (argv) => call(ctx, () => argv))),
+  );
+
   handle(CHANNELS.propose, (repo) =>
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.propose(r), {
@@ -516,37 +523,52 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, async (r) => {
       if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
+      const argvFor = (sendTo: string | null) =>
+        engineArgs.run(r, evalId, agent, tasks, userModel, grader, how, sendTo);
       let argv: string[];
       try {
-        argv = engineArgs.run(r, evalId, agent, tasks, userModel, grader, how);
+        argv = argvFor(null);
       } catch (err) {
         return failure(err);
       }
-      let c: EngineCall<RunResult> | Outcome<never> | null = null;
       // Validated by engineArgs.run above.
       const names = { evalId: evalId as string, agent: agent as string };
-      const reader = new ProgressReader(names, (progress) => {
-        // Only the run still going is told about; a stopped one's last lines go nowhere.
-        if (c !== null && currentRun === c) sendProgress(sender, progress);
-      });
       runCancelled = false;
-      starting = true;
-      try {
-        await ctx.ready;
-      } finally {
-        starting = false;
-      }
+      const once = async (): Promise<[Outcome<RunResult>, SendTo | null]> => {
+        let c: EngineCall<RunResult> | Outcome<never> | null = null;
+        const reader = new ProgressReader(names, (progress) => {
+          // Only the run still going is told about; a stopped one's last lines go nowhere.
+          if (c !== null && currentRun === c) sendProgress(sender, progress);
+        });
+        c = start(ctx, argv, { parse: parseRun, reader });
+        if (!('done' in c)) return [c, null];
+        currentRun = c;
+        try {
+          const outcome = await track(c, {});
+          if (outcome.ok) logs.add(outcome.value.log);
+          return [tooOld(outcome) ?? outcome, outcome.ok ? null : reader.sendTo];
+        } finally {
+          currentRun = null;
+        }
+      };
+      const waitFor = async <T>(what: Promise<T> | undefined): Promise<T | undefined> => {
+        starting = true;
+        try {
+          return await what;
+        } finally {
+          starting = false;
+        }
+      };
+      await waitFor(ctx.ready);
       if (runCancelled) return STOPPED;
-      c = start(ctx, argv, { parse: parseRun, reader });
-      if (!('done' in c)) return c;
-      currentRun = c;
-      try {
-        const outcome = await track(c, {});
-        if (outcome.ok) logs.add(outcome.value.log);
-        return tooOld(outcome) ?? outcome;
-      } finally {
-        currentRun = null;
-      }
+      const [outcome, sendTo] = await once();
+      if (sendTo === null || (!outcome.ok && outcome.reason === 'cancelled')) return outcome;
+      // By what the engine read in gg-eval.yaml, and nothing that the window said.
+      const agreed = await waitFor(askPerson(sendQuestion(sendTo.address, sendTo.variables)));
+      if (agreed === null) return ASKING;
+      if (!agreed || runCancelled) return STOPPED;
+      argv = argvFor(sendTo.address);
+      return (await once())[0];
     }),
   );
 

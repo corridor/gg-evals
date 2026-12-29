@@ -215,6 +215,8 @@ export const engineArgs = {
     userModel: unknown = null,
     grader: unknown = null,
     how: unknown = null,
+    // An address that the person agreed to, which the main process asked them and never takes from the window.
+    sendTo: string | null = null,
   ): string[] => {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
@@ -230,6 +232,7 @@ export const engineArgs = {
       ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
       ...(agentChecked ? ['--agent-checked'] : []),
+      ...(sendTo === null ? [] : [`--send-to=${sendTo}`]),
       '--json',
       '--progress',
       '--',

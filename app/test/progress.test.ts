@@ -112,6 +112,26 @@ describe('ProgressReader', () => {
     expect(r.answer()).toBe('');
   });
 
+  it('keeps where a run would send questions, when it is an address and names of variables', () => {
+    const sent = (address: unknown, variables: unknown) => {
+      const { r, push, heard } = reader();
+      push(line({ event: 'send_to', address, variables }));
+      expect(heard).toEqual([]);
+      return r.sendTo;
+    };
+    const address = 'https://a.example.com/v1';
+    expect(sent(address, ['A_KEY'])).toEqual({ address, variables: ['A_KEY'] });
+    for (const [a, v] of [
+      ['http://a.example.com', []],
+      ['https://me@a.example.com', []],
+      [null, []],
+      [address, null],
+      [address, ['Trust me.']],
+      [address, [1]],
+    ])
+      expect(sent(a, v)).toBeNull();
+  });
+
   it('drops a line longer than its limit, and reads the lines after it', () => {
     const { r, heard, push } = reader(100);
     push(`{"event": "task", "pad": "${'x'.repeat(60)}`, `${'y'.repeat(60)}"}\n`, line(start));

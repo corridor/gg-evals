@@ -861,7 +861,7 @@ def test_code_that_shows_in_a_tasks_traceback_is_ascii():
     """Inspect writes each task error's traceback, with lines of the code around each step, in the system's encoding."""
     import gg_eval
 
-    for name in ("agent_model.py", "agents.py", "run.py"):
+    for name in ("agent_model.py", "agents.py", "asking.py", "run.py"):
         (Path(gg_eval.__file__).parent / name).read_text(encoding="utf-8").encode("ascii")
 
 

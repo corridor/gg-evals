@@ -1,0 +1,301 @@
+// Adding an agent that a command starts or that answers at a web address: what the person sees before it is saved, and
+// that nothing the page says gets round it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Connections } from '../src/main/connections';
+import type { RepoStore } from '../src/main/repos';
+import type { Outcome } from '../src/shared/api';
+import { CHANNELS } from '../src/shared/channels';
+
+type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
+const handlers = vi.hoisted(() => new Map<string, Handler>());
+const asked = vi.hoisted(() => ({
+  options: [] as { message: string; detail: string; buttons: string[]; defaultId: number }[],
+  answer: 0,
+  open: null as Promise<void> | null,
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: Handler) => {
+      handlers.set(channel, fn);
+    },
+  },
+  BrowserWindow: { getFocusedWindow: () => null },
+  clipboard: {},
+  app: {},
+  dialog: {
+    showMessageBox: async (options: (typeof asked.options)[number]) => {
+      asked.options.push(options);
+      const response = asked.answer;
+      await asked.open;
+      return { response };
+    },
+  },
+  shell: {},
+}));
+
+const { registerIpc, killAll } = await import('../src/main/ipc');
+const { shownCommand } = await import('../src/main/other-agents');
+
+const YES = 0;
+const NO = 1;
+let dir: string;
+let repo: string;
+let env: Record<string, string>;
+let trusted: boolean;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-other-'));
+  repo = path.join(dir, 'kiku');
+  fs.mkdirSync(repo);
+  env = { FAKE_ENGINE_LOG: path.join(dir, 'argv') };
+  trusted = true;
+  Object.assign(asked, { options: [], answer: YES, open: null });
+  registerIpc({
+    ready: Promise.resolve(),
+    engine: () => ({
+      file: process.execPath,
+      args: [path.join(import.meta.dirname, 'fake-engine.mjs')],
+      env: { ...process.env, ...env },
+      viaUv: false,
+    }),
+    repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
+    connections: { forEngine: () => ({}), added: () => null } as unknown as Connections,
+    trusted: () => trusted,
+    onWindowState: () => {},
+  });
+});
+
+afterEach(() => {
+  killAll();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const starts = (): string[][] =>
+  fs.existsSync(path.join(dir, 'argv'))
+    ? fs
+        .readFileSync(path.join(dir, 'argv'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[])
+    : [];
+const sender = { send: () => {}, isDestroyed: () => false };
+const invoke = async (channel: string, ...args: unknown[]) => {
+  const handler = handlers.get(channel);
+  if (!handler) throw new Error(`no handler for ${channel}`);
+  return handler({ sender }, ...args);
+};
+const add = (agent: unknown, folder: unknown = repo) => invoke(CHANNELS.addOther, folder, agent);
+
+const COMMAND = {
+  type: 'command',
+  name: 'bot',
+  command: 'node "my bot.js" --ask={question}',
+  folder: 'apps/bot',
+  answer: 'result.text',
+};
+const HTTP = {
+  type: 'http',
+  name: 'bot',
+  address: 'https://Agent.example.com/v1',
+  model: 'support',
+  body: '',
+  answer: '',
+  variable: 'ACME_API_KEY',
+};
+
+describe('an agent that a command starts', () => {
+  it('is saved once the person agreed to all of what it starts', async () => {
+    expect(await add(COMMAND)).toEqual({ ok: true, value: null });
+    const [question] = asked.options;
+    expect(question).toMatchObject({
+      message: 'Let evals start this command?',
+      buttons: ['Save This Command', 'Cancel'],
+      defaultId: NO,
+      cancelId: NO,
+    });
+    expect(question?.detail).toContain('node "my bot.js" --ask={question}\n');
+    expect(question?.detail).toContain(`in ${path.join('kiku', 'apps', 'bot')}, with your own`);
+    expect(starts()).toEqual([
+      [
+        'add-command',
+        `--repo=${repo}`,
+        '--folder=apps/bot',
+        '--answer=result.text',
+        ...['--', 'bot', 'node', 'my bot.js', '--ask={question}'],
+      ],
+    ]);
+  });
+
+  it("isn't saved when they cancel", async () => {
+    asked.answer = NO;
+    expect(await add(COMMAND)).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(starts()).toEqual([]);
+  });
+
+  it('is shown word by word as it will be started', () => {
+    for (const [command, shown] of [
+      [['node', 'bot.js'], 'node bot.js'],
+      [['a b', '', 'c;d', '$(x)'], '"a b" "" "c;d" "$(x)"'],
+      [['say "hi"'], '"say \\"hi\\""'],
+      // Another alphabet's letters that look like these stand out.
+      [['n\u043ede'], '"n\u043ede"'],
+      [['C:\\bots\\a.exe'], 'C:\\bots\\a.exe'],
+    ] as const)
+      expect(shownCommand([...command])).toBe(shown);
+  });
+
+  it('is refused before anything is asked when the person could not see it right', async () => {
+    for (const bad of [
+      { ...COMMAND, command: 'node bot.js\nrm x' },
+      { ...COMMAND, command: 'node \u202egnp.js' },
+      { ...COMMAND, command: 'node a\u200bb' },
+      { ...COMMAND, command: 'node a\ufe0f' },
+      { ...COMMAND, command: `node ${'a'.repeat(600)}` },
+      { ...COMMAND, command: 'node "bot.js' },
+      { ...COMMAND, command: ' ' },
+      { ...COMMAND, command: ['node'] },
+      { ...COMMAND, folder: '../other' },
+      { ...COMMAND, folder: '/etc' },
+      { ...COMMAND, name: 'a\u202eb' },
+      { ...COMMAND, name: '' },
+      { ...COMMAND, type: 'python' },
+      { ...COMMAND, answer: undefined },
+      null,
+      [],
+    ])
+      expect(await add(bad)).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(asked.options).toEqual([]);
+    expect(starts()).toEqual([]);
+  });
+
+  it('is only for a page and a folder that the person opened', async () => {
+    expect(await add(COMMAND, dir)).toMatchObject({ ok: false });
+    trusted = false;
+    await add(COMMAND).catch(() => null);
+    expect(asked.options).toEqual([]);
+    expect(starts()).toEqual([]);
+  });
+
+  it('waits for the question that is open', async () => {
+    let release = () => {};
+    asked.open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    asked.answer = NO;
+    const first = add(COMMAND);
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1));
+    asked.answer = YES;
+    expect(await add({ ...COMMAND, command: 'other' })).toMatchObject({ reason: 'busy' });
+    release();
+    expect(await first).toMatchObject({ reason: 'cancelled' });
+    expect(starts()).toEqual([]);
+  });
+});
+
+describe('an agent at a web address', () => {
+  it('is saved once the person agreed to where questions and which key go', async () => {
+    expect(await add(HTTP)).toEqual({ ok: true, value: null });
+    const [question] = asked.options;
+    expect(question?.message).toBe("Send evals' questions to agent.example.com?");
+    expect(question?.detail).toContain('to https://agent.example.com/v1.');
+    expect(question?.detail).toContain('the key in ACME_API_KEY');
+    expect(starts()).toEqual([
+      [
+        'add-http',
+        `--repo=${repo}`,
+        '--model=support',
+        '--key-from=ACME_API_KEY',
+        '--agreed',
+        ...['--', 'bot', 'https://agent.example.com/v1'],
+      ],
+    ]);
+    asked.answer = NO;
+    expect(await add(HTTP)).toMatchObject({ reason: 'cancelled' });
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('on this computer is asked about only when it is sent a key', async () => {
+    const here = { ...HTTP, address: 'http://127.0.0.1:8000/ask/', variable: '', model: '' };
+    const body = '{"q":\n "{question}"}';
+    expect(await add({ ...here, body, answer: 'output.0.text' })).toMatchObject({ ok: true });
+    expect(asked.options).toEqual([]);
+    expect(starts()).toEqual([
+      [
+        'add-http',
+        `--repo=${repo}`,
+        `--body=${body}`,
+        '--answer=output.0.text',
+        ...['--', 'bot', 'http://127.0.0.1:8000/ask/'],
+      ],
+    ]);
+    await add({ ...here, variable: 'ACME_API_KEY' });
+    expect(asked.options).toHaveLength(1);
+  });
+
+  it('is refused with a plain reason, which never has a key', async () => {
+    const key = 'sk-made-up-0123456789';
+    for (const bad of [
+      { ...HTTP, variable: key },
+      { ...HTTP, address: `https://me:${key}@agent.example.com` },
+      { ...HTTP, address: 'http://agent.example.com' },
+      { ...HTTP, address: 'file:///etc/passwd' },
+      { ...HTTP, body: null },
+    ]) {
+      const said = await add(bad);
+      expect(said).toMatchObject({ ok: false, reason: 'invalid' });
+      expect(JSON.stringify(said)).not.toContain(key);
+    }
+    expect(asked.options).toEqual([]);
+    expect(starts()).toEqual([]);
+  });
+});
+
+describe('a run on an agent at another address', () => {
+  const run = (...more: unknown[]) =>
+    invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 5, ...more);
+  const address = 'https://agent.example.com/v1/chat/completions';
+  beforeEach(() => {
+    env.FAKE_SEND_TO = address;
+  });
+
+  it('asks the person, by what the engine read, and then runs', async () => {
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]?.message).toBe("Send evals' questions to agent.example.com?");
+    expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
+    const sent = starts().map((a) => a.filter((x) => x.startsWith('--send-to')));
+    expect(sent).toEqual([[], [`--send-to=${address}`]]);
+  });
+
+  it('is stopped when they cancel, and can be started again', async () => {
+    asked.answer = NO;
+    expect(await run()).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(starts()).toHaveLength(1);
+    asked.answer = YES;
+    expect(await run()).toMatchObject({ ok: true });
+  });
+
+  it('takes no address from the page', async () => {
+    asked.answer = NO;
+    await run(null, null, null, address);
+    expect(starts().flat().join(' ')).not.toContain('send-to');
+  });
+
+  it('is still one run while it asks, and Cancel in the window stops it', async () => {
+    let release = () => {};
+    asked.open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = run();
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1), 10_000);
+    expect(await run()).toMatchObject({ reason: 'busy' });
+    await invoke(CHANNELS.cancelRun);
+    release();
+    expect(await first).toMatchObject({ reason: 'cancelled' });
+    expect(starts()).toHaveLength(1);
+  });
+});

@@ -1,5 +1,6 @@
 """The agents listed in a repository's gg-eval.yaml, and how each kind is asked a question."""
 
+import errno
 import json
 import os
 import posixpath
@@ -8,26 +9,30 @@ import shutil
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
 import anyio
+import psutil
 import yaml
 from anyio.abc import ByteReceiveStream, ByteSendStream
 from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
 from inspect_ai.util import _subprocess as inspects
 from inspect_ai.util import concurrency
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from gg_eval import claude_codex, own_keys
+from gg_eval import asking, claude_codex, models, own_keys
+from gg_eval.asking import QUESTION, AskError
 from gg_eval.claude_codex import Answer
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
 TASK_TIMEOUT_S = 600
+WINDOWS_TOO_LONG = 206
+ANSWER_PATH = r"^[^.\s]+(\.[^.\s]+)*$"
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
@@ -48,6 +53,13 @@ Ask = Callable[[str], Awaitable[Answer]]
 
 class AgentError(Exception):
     pass
+
+
+def _folder_inside(folder: str) -> str:
+    folder = posixpath.normpath(PurePath(folder).as_posix())
+    if folder.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
+        raise ValueError("must be a folder inside the repository")
+    return folder
 
 
 class _RunsInPython(BaseModel):
@@ -75,10 +87,7 @@ class _RunsInPython(BaseModel):
     @field_validator("folder")
     @classmethod
     def _inside_the_repository(cls, folder: str) -> str:
-        folder = posixpath.normpath(PurePath(folder).as_posix())
-        if folder.split("/")[0] in ("", "..") or PurePath(folder).is_absolute():
-            raise ValueError("must be a folder inside the repository")
-        return folder
+        return _folder_inside(folder)
 
     @model_validator(mode="after")
     def _imports_from_inside_the_repository(self) -> Self:
@@ -171,7 +180,8 @@ class LangGraphAgent(_RunsInPython):
 
 @dataclass(frozen=True)
 class Launch:
-    """How to start python_runner.py for an agent: in its own interpreter and folder, with its own variables."""
+    """How to start an agent: python_runner.py in its own interpreter, or its command. In its own folder, with its own
+    variables."""
 
     command: list[str]
     folder: Path
@@ -191,9 +201,7 @@ def _launch(
     folders: list[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> Launch:
-    home = repo / agent.folder
-    if not home.is_dir():
-        raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
+    home = _home(agent, repo)
     for folder in agent.python_path:
         if not _leads_inside(home / folder, repo):
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
@@ -203,6 +211,13 @@ def _launch(
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     _forget_own_environment()
     return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
+
+
+def _home(agent: "PythonAgent | LangGraphAgent | CommandAgent", repo: Path) -> Path:
+    home = repo / agent.folder
+    if not home.is_dir():
+        raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
+    return home
 
 
 def _leads_inside(path: Path, repo: Path) -> bool:
@@ -265,10 +280,15 @@ async def _run(launch: Launch, question: str) -> tuple[int, str, str]:
         async with anyio.create_task_group() as talk:
             talk.start_soon(_read, process.stdout, said)
             talk.start_soon(_read, process.stderr, printed)
-            talk.start_soon(_give, process.stdin, question.encode())
+            talk.start_soon(_give, process.stdin, question.encode(errors="replace"))
         code = await process.wait()
         return code, said.decode(errors="replace"), printed.decode(errors="replace")
     except anyio.get_cancelled_exc_class():
+        # First, as a command such as npx only starts the program that answers, which would hold the output open.
+        with suppress(psutil.Error):
+            for started in psutil.Process(process.pid).children(recursive=True):
+                with suppress(psutil.Error):
+                    started.kill()
         await inspects.gracefully_terminate_cancelled_subprocess(process)
         raise
     finally:
@@ -380,7 +400,206 @@ class ClaudeCodeAgent(BaseModel):
         return ask
 
 
-Agent = Annotated[PythonAgent | LangGraphAgent | ClaudeCodeAgent, Field(discriminator="type")]
+class CommandAgent(BaseModel):
+    """A program in any language, started once for each question."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    type: Literal["command"]
+    command: list[str] = Field(
+        description="The program and its arguments, which no shell reads. The question comes on standard input, or in"
+        f" the place of {QUESTION} in an argument"
+    )
+    answer: str | None = Field(
+        default=None,
+        pattern=ANSWER_PATH,
+        description="Where the answer is in the JSON that it prints, such as result.text. Without it, all it prints is"
+        " the answer",
+    )
+    folder: str = Field(default=".", description="Where in the repository the command runs")
+    about: str | None = Field(default=None, description="What the agent is for, in your own words")
+
+    @field_validator("command")
+    @classmethod
+    def _question_stays_a_question(cls, command: list[str]) -> list[str]:
+        if problem := asking.command_problem(command):
+            raise ValueError(problem)
+        return command
+
+    @field_validator("folder")
+    @classmethod
+    def _inside_the_repository(cls, folder: str) -> str:
+        return _folder_inside(folder)
+
+    def connect(self, repo: Path) -> Ask:
+        launch = self._launch(repo)
+
+        async def ask(question: str) -> Answer:
+            try:
+                arguments, given = asking.with_question(launch.command, question)
+                async with concurrency("agents", inspects.default_max_subprocesses()):
+                    with anyio.fail_after(TASK_TIMEOUT_S):
+                        code, said, printed = await _run(replace(launch, command=arguments), given)
+                if code != 0:
+                    raise AskError(f"It ended with exit code {code}:\n{(printed.strip() or said.strip())}")
+                text = asking.pick(said, self.answer) if self.answer else said.strip()
+            except AskError as err:
+                raise _failed(self.name, str(err)) from None
+            except TimeoutError:
+                raise _too_long(self.name) from None
+            except OSError as err:
+                too_long = err.errno == errno.E2BIG or getattr(err, "winerror", None) == WINDOWS_TOO_LONG
+                why = f"The question is too long for an argument. Leave out {QUESTION}." if too_long else err.strerror
+                raise AgentError(f"{self.name} couldn't start {self.command[0]}: {why}") from None
+            return Answer(own_keys.without_models_keys(text, None))
+
+        return ask
+
+    def _launch(self, repo: Path) -> Launch:
+        home = _home(self, repo)
+        _forget_own_environment()
+        # On Windows, Python would write and read in the system's own encoding.
+        env = {} if "PYTHONIOENCODING" in os.environ else {"PYTHONIOENCODING": "utf-8"}
+        program, *arguments = self.command
+        # Python looks for one with a folder in its path in different places on each system.
+        found = shutil.which(str(home / program) if os.path.dirname(program) else program)
+        if found is None:
+            raise AgentError(f"{self.name} starts {program}, which isn't a program that this computer can start.")
+        if found.lower().endswith((".cmd", ".bat")) and any(QUESTION in part for part in arguments):
+            raise AgentError(
+                f"{self.name} starts {Path(found).name}, which Windows runs in a shell, where a question could be"
+                f" run as code. Leave {QUESTION} out of `command`, and the question comes on standard input."
+            )
+        return Launch([found, *arguments], home, env)
+
+
+class HttpAgent(BaseModel):
+    """An agent that answers at a web address."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    type: Literal["http"]
+    url: str = Field(description="Its web address, with https unless it is on this computer")
+    model: str | None = Field(default=None, description="The model to ask for, at an address that works like OpenAI's")
+    body: dict[str, JsonValue] | None = Field(
+        default=None,
+        description=f"The JSON to send, with {QUESTION} in it. Without it, it is asked as OpenAI's chat API is",
+    )
+    answer: str | None = Field(
+        default=None,
+        pattern=ANSWER_PATH,
+        description="Where the answer is in the JSON that comes back, such as output.0.text",
+    )
+    headers: dict[str, str] = Field(
+        default={}, description="Headers to send, with a key only as the name of its variable: `Bearer {MY_API_KEY}`"
+    )
+    about: str | None = Field(default=None, description="What the agent is for, in your own words")
+
+    @field_validator("url")
+    @classmethod
+    def _can_be_asked(cls, url: str) -> str:
+        if problem := asking.address_problem(url):
+            raise ValueError(problem.rstrip("."))
+        return url
+
+    @field_validator("headers")
+    @classmethod
+    def _has_no_key(cls, headers: dict[str, str]) -> dict[str, str]:
+        for name, value in headers.items():
+            if problem := asking.header_problem(name, value):
+                raise ValueError(problem)
+        return headers
+
+    @model_validator(mode="after")
+    def _has_a_place_for_both(self) -> Self:
+        if self.body is None:
+            return self
+        if not asking.has_question(self.body):
+            raise ValueError(f"`body` needs {QUESTION} in one of its texts")
+        if self.answer is None:
+            raise ValueError("`body` needs `answer` beside it: where the answer is in the JSON that comes back")
+        if self.model is not None:
+            raise ValueError("`model` goes inside `body` when there is one")
+        return self
+
+    @property
+    def address(self) -> str:
+        """Where it is asked."""
+        if self.body is not None:
+            return self.url
+        return f"{self.url.rstrip('/').removesuffix(asking.CHAT)}{asking.CHAT}"
+
+    @property
+    def variables(self) -> list[str]:
+        """The environment variables that are sent there."""
+        return sorted({name for value in self.headers.values() for name in asking.VARIABLE.findall(value)})
+
+    @property
+    def is_here(self) -> bool:
+        return models.is_here(self.url)
+
+    def connect(self, repo: Path) -> Ask:
+        # Now, so that a run that can't work doesn't start.
+        self._headers()
+        path = self.answer or asking.CHAT_ANSWER
+
+        async def ask(question: str) -> Answer:
+            # Nothing here holds a key, as a traceback can be set to show what is in each function that it has.
+            try:
+                with anyio.fail_after(TASK_TIMEOUT_S):
+                    said = await self._post(question)
+                text = asking.pick(said, path)
+            except AskError as err:
+                raise _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET)) from None
+            except TimeoutError:
+                raise _too_long(self.name) from None
+            text = self._without_keys(text, own_keys.SHORTEST_IN_AN_ANSWER)
+            return Answer(own_keys.without_models_keys(text, None))
+
+        return ask
+
+    async def _post(self, question: str) -> str:
+        body = self.body
+        if body is None:
+            named = {"model": self.model} if self.model else {}
+            body = {**named, "messages": [{"role": "user", "content": QUESTION}]}
+        return await asking.post(self.address, self._headers(), asking.in_body(body, question))
+
+    def _headers(self) -> dict[str, str]:
+        # What the user has set, and never a key that is for gg-eval's own models.
+        env = own_keys.for_agents()
+        for name in self.variables:
+            value = env.get(name, "").strip()
+            if not value:
+                raise AgentError(f"{self.name} sends {name} in a header, and it isn't set in your environment.")
+            if not (value.isascii() and value.isprintable()):
+                raise AgentError(f"{self.name} sends {name} in a header, which has a character that no header can.")
+        return {
+            name: asking.VARIABLE.sub(lambda variable: env[variable[1]].strip(), value)
+            for name, value in self.headers.items()
+        }
+
+    def _without_keys(self, text: str, shortest: int) -> str:
+        """What came back, without what was sent in the headers, whatever its variable is called."""
+        return own_keys.without_secrets(text, lambda name: name in self.variables, shortest=shortest)
+
+
+def _failed(name: str, why: str) -> AgentError:
+    # The start of what was said and its end, as the reason can be at either.
+    why = redact(why[-MOST_REDACTED_CHARS:])
+    shown = why if len(why) <= MOST_ERROR_CHARS else f"{why[:200]}\u2026\n\u2026{why[-MOST_ERROR_CHARS:]}"
+    return AgentError(f"{name} failed. {shown}")
+
+
+def _too_long(name: str) -> AgentError:
+    return AgentError(f"{name} took longer than {TASK_TIMEOUT_S / 60:g} minutes to answer.")
+
+
+Agent = Annotated[
+    PythonAgent | LangGraphAgent | ClaudeCodeAgent | CommandAgent | HttpAgent, Field(discriminator="type")
+]
 
 
 def cant_take_tools(agent: Agent, *, added: bool = False) -> str | None:
@@ -388,6 +607,9 @@ def cant_take_tools(agent: Agent, *, added: bool = False) -> str | None:
     through a conversation."""
     if isinstance(agent, ClaudeCodeAgent):
         return "A Claude Code agent can't be given an eval's tools."
+    if isinstance(agent, CommandAgent | HttpAgent):
+        what = "command" if isinstance(agent, CommandAgent) else "web address"
+        return f"{agent.name} is a {what}, which can't be given them. A LangGraph or Python agent can."
     if agent.with_tools is None:
         return NEEDS_WITH_TOOLS.format(name=agent.name)
     if added and isinstance(agent, PythonAgent):
@@ -399,7 +621,8 @@ def cant_take_tools(agent: Agent, *, added: bool = False) -> str | None:
 
 
 class AgentsFile(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # An error doesn't repeat what is in the file, which can be a key that someone put there.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     agents: list[Agent]
 

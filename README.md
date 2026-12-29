@@ -10,7 +10,7 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 
 ## Using it
 
-1. Open your project's folder. gg-eval finds the LangGraph graphs, Deep Agents and Claude Code setups in it, without running your code. Other Python agents go in a `gg-eval.yaml` (see [below](#gg-evalyaml)).
+1. Open your project's folder. gg-eval finds the LangGraph graphs, Deep Agents and Claude Code setups in it, without running your code. Any other agent that a Python function or a command can start, or that has a web address, goes in a `gg-eval.yaml` (see [below](#gg-evalyaml)).
 2. Pick an eval and how many tasks to run: 5, 20, 100 or all.
 3. Run it, and see your score next to the published ones, with the range the full eval's score is likely in.
 4. Open a task to see what was asked, what the agent answered and how it was graded.
@@ -20,9 +20,9 @@ Download it from [GitHub Releases](https://github.com/corridor/gg-evals/releases
 
 | Eval                                                                          | What it tests                                                               | Tasks | Agents that can run it                      | License    |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----: | ------------------------------------------- | ---------- |
-| [SimpleQA Verified](https://huggingface.co/datasets/google/simpleqa-verified) | Short factual questions, for agents without web search                      |  1000 | LangGraph, Deep Agents, Claude Code, Python | MIT        |
-| BrowseComp                                                                    | Hard questions that take persistent web research                            |  1266 | LangGraph, Deep Agents, Claude Code, Python | MIT        |
-| [DeepSearchQA](https://huggingface.co/datasets/google/deepsearchqa)           | Web research in many steps, mostly for a complete list of answers           |   900 | LangGraph, Deep Agents, Claude Code, Python | Apache-2.0 |
+| [SimpleQA Verified](https://huggingface.co/datasets/google/simpleqa-verified) | Short factual questions, for agents without web search                      |  1000 | Any agent                                   | MIT        |
+| BrowseComp                                                                    | Hard questions that take persistent web research                            |  1266 | Any agent                                   | MIT        |
+| [DeepSearchQA](https://huggingface.co/datasets/google/deepsearchqa)           | Web research in many steps, mostly for a complete list of answers           |   900 | Any agent                                   | Apache-2.0 |
 | τ²-bench retail                                                               | Customer service for a shop, following a policy over many turns             |   114 | LangGraph, Deep Agents, Python              | MIT        |
 | τ²-bench airline                                                              | Customer service for an airline                                             |    50 | LangGraph, Deep Agents, Python              | MIT        |
 | τ²-bench telecom                                                              | Technical support for a phone company, guiding a customer who has tools too |   114 | LangGraph, Deep Agents, Python              | MIT        |
@@ -51,7 +51,7 @@ Some evals could look adversarial to a model's provider, such as AgentDojo, whic
 
 ## Costs and privacy
 
-A run costs what your agent, the grader and the customer use on your subscription or keys; the app shows the tokens after each run. Nothing is sent to Corridor and the app has no analytics. Logs and results stay in your repository's `.gg-eval/`, which git ignores.
+A run costs what your agent, the grader and the customer use on your subscription or keys; the app shows the tokens after each run. Nothing is sent to Corridor and the app has no analytics. An agent with a web address on another computer gets the eval's questions, once you agree to it. Logs and results stay in your repository's `.gg-eval/`, which git ignores.
 
 ## Command line
 
@@ -65,6 +65,8 @@ uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
 uv run gg-eval propose --repo path/to/your/repo                    # have your Claude Code look for one
 uv run gg-eval prompt                                              # a prompt for any coding agent, to do the same
+uv run gg-eval add-command bot --repo path/to/your/repo -- node bot.js      # one in any language, by its command
+uv run gg-eval add-http chat http://127.0.0.1:8000/v1 --repo path/to/your/repo   # or by its web address
 uv run gg-eval suggest research --repo path/to/your/repo           # which evals fit
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
 uv run gg-eval results --repo path/to/your/repo                    # runs so far, newest first
@@ -105,6 +107,20 @@ agents:
     entry: support.agent:answer # a function that takes the question and returns text
     with_tools: support.agent:make_chat # optional, for evals that hand the agent their own tools
     uses_model: claude-sonnet-5-5 # optional, what its code uses, for AgentDojo's attack to call it by name. A wrong one weakens the attack
+  - name: bot
+    type: command
+    command: [node, bot.js] # gets the question on standard input, or in the place of {question} in an argument
+    answer: result.text # optional, where the answer is if it prints JSON
+  - name: chat
+    type: http
+    url: https://agent.example.com/v1 # asked as OpenAI's chat API is
+    model: support # optional
+    headers: { Authorization: "Bearer {MY_API_KEY}" } # with your environment variable's value
+  - name: service
+    type: http
+    url: http://127.0.0.1:8000/ask
+    body: { input: "{question}" } # any other JSON
+    answer: output.0.text # where the answer is in the JSON that comes back
   - name: claude-code
     type: claude-code
     model: claude-sonnet-5-5 # `gg-eval add` uses the one in .claude/settings.json if there is one
@@ -112,7 +128,10 @@ agents:
 
 - **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
-- **Both kinds** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
+- **Python and LangGraph agents** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
+- **Any other agent** can be a `command`, which gg-eval starts once for each question in `folder`, without a shell and with your own environment variables. All it prints is the answer, unless you name a field with `answer`. A question that the program could read as an option or a file, as one that starts with `-` or `@` can be, fails that task when it is an argument; standard input takes any question.
+- **An agent with a web address** uses `type: http`. The address starts with `https`, or `http` on this computer. Before its first questions go to another computer, the app asks you, and `run` stops until you add `--send-to` with the address; gg-eval remembers it. A key goes in `headers` only as the name of its environment variable. gg-eval doesn't follow a redirect.
+- **Neither of those** can run the evals that hand the agent their own tools.
 - **Claude Code agents** run as Claude Code is signed in, or on your Anthropic API key with `--agent-on api-key`: the one added in the app, or else `ANTHROPIC_API_KEY` from your shell or a `.env`. `run` says which, and never uses `GG_EVAL_ONLY_ANTHROPIC_API_KEY` for one. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files, and can't read the usual places for keys and sign-ins, such as `~/.ssh`. On Linux, install the packages `bubblewrap` and `socat`, which Claude Code's sandbox needs. On Windows, where it has no sandbox, a Claude Code agent can't run commands, so its score can be lower; WSL2 avoids that. `web: true` lets one search and read the web, for BrowseComp and DeepSearchQA; it can then also send what it reads to a website.
 - **Grading** uses your Claude Code, or your Codex without it, or the model you pass with `--grader`, such as `codex/gpt-6.1-terra`, `openai/gpt-6.2-sol`, `ollama/NAME` or, for another server on this computer, `openai-api/local-PORT/MODEL`. gg-eval names the published grader after each run.
 

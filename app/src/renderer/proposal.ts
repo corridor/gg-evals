@@ -19,6 +19,8 @@ export interface AddHelpState {
   /** Puts the proposal, or what went wrong, away. */
   onDismiss: () => void;
   onSave: () => void;
+  /** Hears that an agent was saved some other way. */
+  onAdded: (repo: string) => void;
 }
 
 const IDLE: Looked = { at: 'idle' };
@@ -32,6 +34,7 @@ export const AddHelpContext = createContext<AddHelpState>({
   onCancel: () => {},
   onDismiss: () => {},
   onSave: () => {},
+  onAdded: () => {},
 });
 
 const failed = (err: unknown): Extract<Outcome<never>, { ok: false }> => ({
@@ -116,5 +119,9 @@ export function useProposal(
       });
   }, [repo, looked]);
 
-  return { status, looked, saveError, onLook, onCancel, onDismiss, onSave };
+  const onAdded = useCallback((folder: string) => {
+    then.current.onSaved(folder);
+  }, []);
+
+  return { status, looked, saveError, onLook, onCancel, onDismiss, onSave, onAdded };
 }

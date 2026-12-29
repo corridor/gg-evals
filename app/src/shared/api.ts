@@ -128,11 +128,36 @@ export interface PublishedScore {
 export interface FoundAgent {
   name: string;
   type: string;
-  /** For a saved agent, the person's own description, if they wrote one. */
+  /** For a saved agent, the person's own description if they wrote one, or what a command starts or an address is. */
   about: string | null;
-  /** For a saved Claude Code agent. Another chooses its model in its own code. */
+  /** For a saved agent that names one, as a Claude Code agent does. Another chooses its model in its own code. */
   model: string | null;
 }
+
+/** An agent in any language, as the person describes it. What is left empty isn't used. */
+export type OtherAgent = {
+  name: string;
+  /** Where the answer is in JSON that comes back, such as output.0.text. */
+  answer: string;
+} & (
+  | {
+      type: 'command';
+      /** As it is typed: split on spaces, with quotes around what belongs together. */
+      command: string;
+      /** Where it runs, from the top of the repository. */
+      folder: string;
+    }
+  | {
+      type: 'http';
+      address: string;
+      /** For an address that is asked as OpenAI's chat API is, which one without a body is. */
+      model: string;
+      /** The JSON to send, with {question} in it. */
+      body: string;
+      /** The environment variable that has its key. Never the key. */
+      variable: string;
+    }
+);
 
 export interface OutOfReach {
   file: string;
@@ -381,6 +406,8 @@ export interface GgEvalApi extends ConnectApi {
   chooseRepo(): Promise<string | null>;
   find(repo: string): Promise<Outcome<FindResult>>;
   add(repo: string, names: string[]): Promise<Outcome<null>>;
+  /** Saves an agent that the person describes, once they agreed to what it starts or where it sends questions. */
+  addOther(repo: string, agent: OtherAgent): Promise<Outcome<null>>;
   /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
   propose(repo: string): Promise<Outcome<Proposal>>;
   cancelPropose(): Promise<void>;

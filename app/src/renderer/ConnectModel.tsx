@@ -278,7 +278,10 @@ function Row({
 type Saved = (text: string, kept: Kept) => Promise<void>;
 
 /** Saves with a button or Enter, and says what is wrong with what was typed, in the main process's words. */
-function useSaving(save: () => Promise<Outcome<Kept>>, then: (kept: Kept) => Promise<void>) {
+export function useSaving<T>(
+  save: () => Promise<Outcome<T>>,
+  then: (kept: T) => Promise<void> | void,
+) {
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const go = () => {
@@ -303,7 +306,7 @@ function useSaving(save: () => Promise<Outcome<Kept>>, then: (kept: Kept) => Pro
   return { saving, problem, go, onKeyDown };
 }
 
-function SaveRow({
+export function SaveRow({
   saving,
   problem,
   onSave,
@@ -328,7 +331,7 @@ function SaveRow({
   );
 }
 
-function Field({
+export function Field({
   label,
   hint,
   children,
@@ -351,7 +354,7 @@ function Field({
   );
 }
 
-const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
+export const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 
 /** Said by both forms that take a key. */
 const NOT_THE_AGENTS =

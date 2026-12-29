@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
 import { splitCommand } from '../src/main/engine-command';
+import { toAdd } from '../src/main/other-agents';
 import { parseRun, parseSuggest } from '../src/main/parse';
 
 // Runs only with a real engine, such as GG_EVAL_ENGINE="uv run --project /full/path/to/engine gg-eval".
@@ -48,5 +49,18 @@ describe.runIf(command)('the real engine', () => {
       /agent called --repo=\/etc\./,
     );
     expect(await error(engineArgs.add(repo, [' padded ']))).toMatch(/agent called {2}padded \./);
+  }, 300_000);
+
+  it('saves what the person agreed to, word for word', async () => {
+    const shared = { name: '-b', answer: '' };
+    const command = 'node "my bot.js" --repo=/etc -x {question}';
+    const bot = toAdd(repo, { ...shared, type: 'command', command, folder: '' });
+    expect(await error(bot.argv)).toBe('');
+    const chat = { address: 'https://a.example.com/v1', model: '--m', body: '', variable: 'A_KEY' };
+    expect(await error(toAdd(repo, { ...shared, ...chat, type: 'http', name: 'c' }).argv)).toBe('');
+    const saved = fs.readFileSync(path.join(repo, 'gg-eval.yaml'), 'utf8').replace(/\s+/g, ' ');
+    expect(saved).toContain("command: - node - my bot.js - --repo=/etc - -x - '{question}'");
+    expect(saved).toContain('url: https://a.example.com/v1 model: --m');
+    expect(saved).toContain('Authorization: Bearer {A_KEY}');
   }, 300_000);
 });

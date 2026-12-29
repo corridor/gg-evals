@@ -18,6 +18,8 @@ from gg_eval.agents import (
     MOST_REDACTED_CHARS,
     Agent,
     ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
     LangGraphAgent,
     LangGraphFile,
     cant_take_tools,
@@ -37,6 +39,11 @@ MOST_PER_FILE = 20_000
 MOST_OF_A_README = 8_000
 MOST_IN_ALL = 60_000
 MOST_FILES = 8
+
+CODE = {
+    *(".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".scala", ".rb"),
+    *(".php", ".swift", ".m", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".ex", ".exs", ".clj", ".lua", ".r", ".jl"),
+}
 
 MOST_SUGGESTIONS = 5
 
@@ -163,6 +170,13 @@ def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
         if isinstance(agent, ClaudeCodeAgent):
             found = ((path.relative_to(repo).as_posix(), _text(repo, path)) for path in claude_paths(repo))
             files = {path: text for path, text in found if text is not None}
+        elif isinstance(agent, HttpAgent):
+            files = _readme(repo, repo)
+        elif isinstance(agent, CommandAgent):
+            home = repo / agent.folder
+            named = next((home / part for part in agent.command if (home / part).suffix in {*CODE, ".sh"}), None)
+            code = _with_what_it_imports(repo, named, [home]) if named else {}
+            files = dict(list(code.items())[:1]) | _readme(repo, named.parent if code and named else home) | code
         else:
             home = repo / agent.folder
             entry = agent.graph if isinstance(agent, LangGraphAgent) else agent.entry

@@ -409,6 +409,15 @@ def add_agents(repo: Path, names: list[str]) -> None:
     save_agents(repo, found.listed, [new[name] for name in dict.fromkeys(names)])
 
 
+def add_agent(repo: Path, agent: Agent) -> None:
+    """Saves an agent that the user described."""
+    # A link that leads nowhere isn't a file that can be made.
+    listed = load_agents(repo) if os.path.lexists(repo / AGENTS_FILE) else []
+    if any(a.name == agent.name for a in listed):
+        raise AgentError(f"{agent.name} is already in {AGENTS_FILE}. Use another name.")
+    save_agents(repo, listed, [agent])
+
+
 def addition(repo: Path, listed: list[Agent], added: list[Agent]) -> str:
     """What to put at the end of gg-eval.yaml to add these agents to those listed there."""
     path = repo / AGENTS_FILE
