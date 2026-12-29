@@ -151,6 +151,7 @@ describe('opening another folder', () => {
     customers: { retail: 'anthropic/custom' },
     graders: {},
     agentsOn: {},
+    agentModels: {},
     runsOn: {},
     agentsChecked: {},
   };
@@ -163,6 +164,7 @@ describe('opening another folder', () => {
         customers: {},
         graders: {},
         agentsOn: {},
+        agentModels: {},
         runsOn: {},
         agentsChecked: {},
       },

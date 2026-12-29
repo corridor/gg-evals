@@ -39,9 +39,6 @@ PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt", ".venv/pyvenv
 # Generated code. No one writes an agent in a file this long.
 LONGEST_FILE = 1_000_000
 
-# For a Claude Code agent whose repository doesn't name a model.
-CLAUDE_MODEL = "claude-sonnet-5-5"
-
 
 @dataclass(frozen=True)
 class OutOfReach:
@@ -171,7 +168,7 @@ def find_agents(repo: Path) -> Found:
             name=_unused_name("claude-code", Path(), names), type="claude-code", model=_claude_model(repo)
         )
         found.new.append(agent)
-        found.about[agent.name] = f"Claude Code, on {agent.model}"
+        found.about[agent.name] = f"Claude Code, on {agent.model}" if agent.model else "Claude Code"
     return found
 
 
@@ -514,15 +511,16 @@ def _unused_name(name: str, folder: Path, used: set[str]) -> str:
     return next(n for n in chain(names, numbered) if n not in used)
 
 
-def _claude_model(repo: Path) -> str:
+def _claude_model(repo: Path) -> str | None:
+    """The model that the repository says, if it does."""
     settings = repo / ".claude/settings.json"
     try:
         readable = settings.is_file() and not _leads_outside(repo, settings)
         model = json.loads(settings.read_bytes())["model"] if readable else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return CLAUDE_MODEL
+        return None
     # Not text that can't be shown, such as half of a character.
     if not isinstance(model, str) or not model.isprintable():
-        return CLAUDE_MODEL
+        return None
     # claude_codex.MODEL doesn't take Claude Code's suffix for the longer context window.
-    return model.removesuffix("[1m]") or CLAUDE_MODEL
+    return model.removesuffix("[1m]") or None

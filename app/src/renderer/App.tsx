@@ -441,8 +441,13 @@ export function App() {
       : entry?.couldLookAdversarial
         ? (shownResult?.grader ?? null)
         : againGrader(shownResult?.grader ?? null);
+    // The exact one that ran, for an agent whose model is chosen for each run.
+    const opens = listed.some(
+      (a) => a.name === agentName && a.type === 'claude-code' && a.model === null,
+    );
     const how: RunHow = shownRun?.how ?? {
       agentOn: shownResult?.agentOn ?? null,
+      agentModel: opens ? (shownResult?.agentModel ?? null) : null,
       runOn: shownResult?.runOn ?? null,
       agentChecked: false,
     };
@@ -494,6 +499,10 @@ export function App() {
             runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
             agentsOn:
               how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
+            agentModels:
+              how.agentModel == null
+                ? d.agentModels
+                : { ...d.agentModels, [agentName]: how.agentModel },
           }));
           compose({ agent: sameAgent, evalId });
         }}

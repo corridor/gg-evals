@@ -129,6 +129,7 @@ export const NEW_DRAFT: Draft = {
   customers: {},
   graders: {},
   agentsOn: {},
+  agentModels: {},
   runsOn: {},
   agentsChecked: {},
 };

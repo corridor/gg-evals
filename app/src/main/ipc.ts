@@ -10,7 +10,7 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
+import type { ModelLists, Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
@@ -23,6 +23,7 @@ import {
   parseCatalog,
   parseCheckModel,
   parseFind,
+  parseModels,
   parsePropose,
   parseResults,
   parseRun,
@@ -63,6 +64,8 @@ export const FIND = 5 * 60_000;
 // The first call after launch may wait while uv installs the engine.
 const SETUP = 10 * 60_000;
 const SUGGEST = 15 * 60_000;
+/** How long the lists of models are kept, as asking each provider for its own takes seconds. */
+export const KEEP_LISTS = 10 * 60_000;
 /** More engines than this at once are refused as busy. */
 export const MAX_ENGINES = 8;
 
@@ -298,13 +301,31 @@ export function registerIpc(ctx: IpcContext): void {
     return said.ok ? { ...said, value: withAdded(said.value, ctx.connections.added()) } : said;
   };
   handle(CHANNELS.status, (repo = null) => (repo === null ? status(null) : inRepo(repo, status)));
+  let lists = new Map<string | null, { until: number; said: Outcome<ModelLists> }>();
+  const models = async (repo: string | null) => {
+    // Another map once a key has changed, so that an answer from before isn't kept.
+    const kept = lists;
+    const last = kept.get(repo);
+    if (last && Date.now() < last.until) return last.said;
+    const said = await call(ctx, () => engineArgs.models(repo), {
+      parse: parseModels,
+      timeoutMs: SHORT,
+      slot: sameQuestion,
+    });
+    // One that a provider is missing from is asked for again.
+    if (said.ok && said.value.failed.length === 0)
+      kept.set(repo, { until: Date.now() + KEEP_LISTS, said });
+    return said;
+  };
+  handle(CHANNELS.models, (repo = null) => (repo === null ? models(null) : inRepo(repo, models)));
   registerConnect({
     handle,
     connections: ctx.connections,
-    // A status or a check still being asked for is from before.
+    // A status, a check or the lists of models still being asked for are from before.
     changed: () => {
+      lists = new Map();
       for (const slot of slots.keys())
-        if (/^\[\["(status|check-model)"/.test(slot)) slots.delete(slot);
+        if (/^\[\["(status|check-model|models)"/.test(slot)) slots.delete(slot);
     },
     check: (name) =>
       call(ctx, () => engineArgs.checkModel(name()), {

@@ -354,7 +354,7 @@ class ClaudeCodeAgent(BaseModel):
 
     name: str
     type: Literal["claude-code"]
-    model: str
+    model: str | None = Field(default=None, description="Left out, it is chosen for each run")
     web: bool = Field(default=False, description="Allow web search and fetch")
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
@@ -368,7 +368,7 @@ class ClaudeCodeAgent(BaseModel):
             return await claude_codex.ask(
                 question,
                 cli="claude",
-                model=self.model,
+                model=self.model or claude_codex.AGENT_MODEL,
                 files=files,
                 programs=programs,
                 tools=True,

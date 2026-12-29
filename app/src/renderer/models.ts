@@ -1,5 +1,6 @@
 import {
   type AgentOn,
+  CLAUDE_NAMES,
   CLIS,
   type CliName,
   cliOf,
@@ -7,6 +8,8 @@ import {
   DEFAULT_GRADERS,
   graderModelProblem,
   type KeyProvider,
+  type ModelLists,
+  type Outcome,
   type Payer,
   type RunOn,
   type Status,
@@ -35,6 +38,8 @@ export interface ModelChoice {
   /** Why it can't be used now, or null when it can. */
   problem: string | null;
   recommended: boolean;
+  /** One of many of a provider's, which only a search shows. */
+  extra?: true;
 }
 
 export interface ModelGroup {
@@ -102,11 +107,19 @@ function cliProblem(cli: CliName, status: Status): string | null {
 
 const modelOf = (name: string): string => name.slice(name.indexOf('/') + 1);
 
+/** "newest Sonnet" for `sonnet`, as Claude Code has a new model under the old name once there is one. */
+const claudeName = (model: string): string =>
+  CLAUDE_NAMES.some((n) => n === model)
+    ? `newest ${model.charAt(0).toUpperCase()}${model.slice(1)}`
+    : model;
+
 /** The model without its provider, or the server it is on. */
-const shortName = (name: string): string =>
-  name.startsWith('openai-api/')
+const shortName = (name: string): string => {
+  if (cliOf(name) === 'claude') return claudeName(modelOf(name));
+  return name.startsWith('openai-api/')
     ? modelOf(name).replace(/^(local-\d+|my-[a-z0-9-]+)\//, '')
     : modelOf(name);
+};
 
 /** The server added in the app that a model is on. */
 const addedServer = (name: string, status: Status): OtherServer | undefined =>
@@ -243,15 +256,19 @@ const CLAUDE_CODE_NOT_HERE = "Claude Code can't use a model on this computer. Ch
 
 const KEY_FROM = { app: 'added in this app', shell: 'from your shell', dotenv: 'from a .env file' };
 
-/** The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. */
+/**
+ * The model of the agent under test, which only a Claude Code agent has gg-eval choose the payer of. `chosen` is the
+ * person's choice for one that names none.
+ */
 export function agentRow(
   agent: { type: string; model: string | null },
   on: AgentOn | null,
   status: Status | null,
   runOn: RunOn | null = null,
+  chosen: string | null = null,
 ): ModelRow {
   if (agent.type !== 'claude-code') return { ...EMPTY, name: 'Chosen in its own code' };
-  const name = agent.model ?? 'Claude Code';
+  const name = claudeName(agent.model ?? chosen ?? CLAUDE_NAMES[0]);
   if (status === null) return { ...EMPTY, name };
   const kept = runOn === 'local' ? CLAUDE_CODE_NOT_HERE : null;
   if (on !== 'api-key')
@@ -298,12 +315,86 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
   ];
 }
 
-/** Everything a role can be given, in groups by who pays, with what can't be used now and why. */
+/** The models of a Claude Code agent that names none. A model's full name is the same with an API key. */
+export function agentModels(lists: ModelLists | null): ModelChoice[] {
+  const choice = { problem: null, recommended: false };
+  const exact = (lists?.keys.anthropic ?? []).map(modelOf);
+  return [
+    ...CLAUDE_NAMES.map((name, i) => ({
+      ...choice,
+      value: name,
+      name: claudeName(name),
+      about: i === 0 ? 'used unless you choose' : '',
+    })),
+    ...exact.map((name) => ({ ...choice, value: name, name, about: '', extra: true as const })),
+  ];
+}
+
+/** How many of a provider's models are shown before the person searches. */
+const SHOWN = 4;
+/** How many a search shows in each group. */
+const MOST_FOUND = 30;
+
+const cut = (choices: ModelChoice[]): ModelChoice[] =>
+  choices.map((c, i) => (i < SHOWN ? c : { ...c, extra: true }));
+
+/** What the picker shows: a few of each provider's until the person searches, and then all that has every word. */
+export function shownGroups(groups: ModelGroup[], search: string, selected: string): ModelGroup[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0)
+    return groups.map((g) => ({
+      ...g,
+      choices: g.choices.filter((c) => !c.extra || c.value === selected),
+    }));
+  return groups
+    .map((g) => ({
+      ...g,
+      choices: g.choices
+        .filter((c) => {
+          const said = `${c.value} ${c.name}`.toLowerCase();
+          return words.every((word) => said.includes(word));
+        })
+        .slice(0, MOST_FOUND),
+    }))
+    .filter((g) => g.choices.length > 0);
+}
+
+/**
+ * What Enter picks for the text in the search, or null. Part of a name can look like a whole one, so while it finds
+ * others, only a name that is there is taken, or the one match for a text that can't be a name.
+ */
+export function entered(typed: string, isName: boolean, found: ModelChoice[]): string | null {
+  const usable = found.filter((c) => c.problem === null && !needsName(c.value));
+  if (usable.some((c) => c.value === typed)) return typed;
+  if (isName) return found.length === 0 ? typed : null;
+  return found.length === 1 ? (usable[0]?.value ?? null) : null;
+}
+
+/** That the models shown may not be the newest, and why, or null. `lists` is null until they are asked for. */
+export function listsNote(
+  lists: Outcome<ModelLists> | null,
+  asking: boolean,
+  status: Status,
+): string | null {
+  if (asking) return 'Asking for the newest models…';
+  if (lists === null) return null;
+  const known = 'so these are the ones that gg-eval knows';
+  if (!lists.ok) return `Couldn't ask for the newest models, ${known}.`;
+  const failed = status.keys.filter((k) => lists.value.failed.includes(k.provider));
+  if (failed.length === 0) return null;
+  return `Couldn't read the list of models from ${failed.map((k) => k.title).join(', ')}, ${known}.`;
+}
+
+/**
+ * Everything a role can be given, in groups by who pays, with what can't be used now and why. With `lists`, the models
+ * that there are now, and without, those that gg-eval knows.
+ */
 export function modelGroups(
   role: Role,
   published: string | null,
   status: Status,
   on: RunOn | null = null,
+  lists: ModelLists | null = null,
 ): ModelGroup[] {
   const choice = (name: string, about: string, problem: string | null): ModelChoice => ({
     value: name,
@@ -312,20 +403,32 @@ export function modelGroups(
     problem: barred(name, status, on) ?? problem,
     recommended: name === published,
   });
-  const cli = (c: CliName) => ({
-    ...choice(
-      DEFAULT_GRADERS[c],
-      `on ${cliPays(c, status)}`,
-      role === 'customer' ? CLIS_CANT_TALK : cliProblem(c, status),
-    ),
-    name: `${CLI_NAMES[c]}, ${modelOf(DEFAULT_GRADERS[c])}`,
-  });
+  const cli = (c: CliName): ModelChoice[] => {
+    const problem = role === 'customer' ? CLIS_CANT_TALK : cliProblem(c, status);
+    const unless = on === null && role === 'grader' ? defaultGrader(status) : null;
+    const own = (name: string): ModelChoice => ({
+      ...choice(
+        name,
+        `${name === unless ? 'used unless you choose, ' : ''}on ${cliPays(c, status)}`,
+        problem,
+      ),
+      name: `${CLI_NAMES[c]}, ${shortName(name)}`,
+    });
+    const first = own(DEFAULT_GRADERS[c]);
+    // Any other of its models would say the same.
+    if (first.problem !== null) return [first];
+    const names = c === 'claude' ? CLAUDE_NAMES.map((n) => `claude-code/${n}`) : [];
+    const others = (lists?.clis[c] ?? names).filter((n) => n !== DEFAULT_GRADERS[c]);
+    return [first, ...cut(others.map(own))];
+  };
   const byKey = CLIS.filter((c) => status.clis[c].billing === 'api_key');
   const byPlan = CLIS.filter((c) => !byKey.includes(c));
 
+  const namesOf = (k: KeyProvider): string[] =>
+    (k.payer === 'api_key' ? lists?.keys[k.provider] : null) ?? k.models;
   const models = status.keys.flatMap((k) =>
     k.set
-      ? k.models.length === 0
+      ? namesOf(k).length === 0
         ? // Whose models gg-eval doesn't know. Picking it starts the name to type.
           [
             {
@@ -336,7 +439,11 @@ export function modelGroups(
               recommended: false,
             },
           ]
-        : k.models.filter((m) => m !== published).map((m) => choice(m, `on ${keyPays(k)}`, null))
+        : cut(
+            namesOf(k)
+              .filter((m) => m !== published)
+              .map((m) => choice(m, `on ${keyPays(k)}`, null)),
+          )
       : // One row for a provider without a key, as any of its models would say the same.
         published?.startsWith(`${k.provider}/`)
         ? []
@@ -368,8 +475,8 @@ export function modelGroups(
       .filter((s) => s.here === onThis)
       .map((s) => choice(s.model, `on ${serverPays(s)}`, s.problem));
   const groups: ModelGroup[] = [
-    { title: 'Your subscription', choices: byPlan.map(cli), empty: null },
-    { title: 'API key', choices: [...byKey.map(cli), ...models], empty: null },
+    { title: 'Your subscription', choices: byPlan.flatMap(cli), empty: null },
+    { title: 'API key', choices: [...byKey.flatMap(cli), ...models], empty: null },
     { title: 'Other servers', choices: servers(false), empty: null },
     {
       title: 'This computer',

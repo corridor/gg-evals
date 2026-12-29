@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 
 import httpx2
 
@@ -35,14 +36,22 @@ def check(name: str) -> tuple[bool, str]:
         return False, f"gg-eval can't check {name}. It can check: {', '.join(p.name for p in models.KEY_PROVIDERS)}."
     if known.used is None:
         return False, f"{known.variable} isn't set."
-    if models.payer(f"{name}/any") != "api_key":
+    own = own_api(known)
+    if own is None:
         return False, f"What is set beside {known.variable} changes who is asked, so gg-eval doesn't check it."
-    path, header = HOW.get(name, ("/models", "authorization"))
+    return _ask(own[0], HOW.get(name, ("/models", ""))[0], own[1], known.title)
+
+
+def own_api(known: models.KeyProvider) -> tuple[str, dict[str, str]] | None:
+    """A provider's own address, and the headers that have its key, or None if the key that is set may not be for it."""
+    if known.used is None or models.payer(f"{known.name}/any") != "api_key":
+        return None
+    _, header = HOW.get(known.name, ("", "authorization"))
     key = _key(known.used)
     headers = {header: f"Bearer {key}" if header == "authorization" else key}
-    if name == "anthropic":
+    if known.name == "anthropic":
         headers["anthropic-version"] = "2023-06-01"
-    return _ask(own_keys.OWN_API[known.variable.removesuffix("_API_KEY")], path, headers, known.title)
+    return own_keys.OWN_API[known.variable.removesuffix("_API_KEY")], headers
 
 
 def _key(variable: str) -> str:
@@ -51,17 +60,10 @@ def _key(variable: str) -> str:
 
 def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = "") -> tuple[bool, str]:
     keyless = headers.get("authorization") == f"Bearer {own_keys.NO_KEY}"
-    try:
-        # Nowhere that it redirects to, as the key would go along, and to this computer through no proxy.
-        with httpx2.Client(follow_redirects=False, timeout=TIMEOUT_S, trust_env=not models.is_here(url)) as client:
-            with client.stream("GET", url.rstrip("/") + path, headers=headers) as response:
-                status, data = response.status_code, b""
-                for chunk in response.iter_bytes():
-                    data += chunk
-                    if len(data) > models.MOST_BYTES * 10:
-                        break
-    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError):
+    found = get(url.rstrip("/") + path, headers)
+    if found is None:
         return False, f"{who} didn't answer at {url}."
+    status, data = found
     if status in (401, 403) or (status == 400 and _is_googles_no(data)):
         return False, f"{who} {'needs a key' if keyless else "didn't take the key"}."
     if 300 <= status < 400:
@@ -76,6 +78,26 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
     if model not in names:
         return False, f"{who} answers, but {model} isn't among its models. It has: {models.some(names)}."
     return True, f"{who} answers, and has {model}."
+
+
+def get(url: str, headers: dict[str, str], seconds: float = TIMEOUT_S) -> tuple[int, bytes] | None:
+    """The status and the text that an address answers with, or None if it doesn't in time."""
+    end = time.monotonic() + seconds
+    try:
+        # Nowhere that it redirects to, as the key would go along, and to this computer through no proxy.
+        with httpx2.Client(follow_redirects=False, timeout=seconds, trust_env=not models.is_here(url)) as client:
+            with client.stream("GET", url, headers=headers) as response:
+                data = b""
+                for chunk in response.iter_bytes():
+                    data += chunk
+                    if len(data) > models.MOST_BYTES * 10:
+                        break
+                    # The client's own time limit starts again with each piece that comes.
+                    if time.monotonic() > end:
+                        return None
+                return response.status_code, data
+    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError):
+        return None
 
 
 def _is_googles_no(data: bytes) -> bool:

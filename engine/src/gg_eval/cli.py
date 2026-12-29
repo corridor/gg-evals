@@ -132,6 +132,27 @@ def check_model(
         raise typer.Exit(1)
 
 
+@app.command("models")
+def list_models(
+    repo: Annotated[
+        Path | None, typer.Option(help="Your repository's folder. A CLI in it isn't taken for your own.")
+    ] = None,
+    as_json: Json = False,
+) -> None:
+    """List the models there are now, from each provider whose key is set, Claude Code and Codex. No model is run."""
+    from gg_eval import claude_codex, newest
+
+    claude_codex.for_agents_of(repo)
+    found = newest.lists()
+    if as_json:
+        return _print_json(found)
+    for listed in (*found["clis"].values(), *found["keys"].values()):
+        for name in listed:
+            typer.echo(name)
+    for name in found["failed"]:
+        typer.echo(f"Couldn't read the list of models from {name}.", err=True)
+
+
 @app.command()
 def catalog(as_json: Json = False) -> None:
     """List the evals, how an agent plugs into each, and their licenses."""
@@ -402,6 +423,13 @@ def run(
             help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
         ),
     ] = None,
+    agent_model: Annotated[
+        str | None,
+        typer.Option(
+            help="The model of a Claude Code agent whose entry in gg-eval.yaml names none, such as opus or"
+            " claude-opus-5-6. sonnet, Claude Code's newest Sonnet, if not given."
+        ),
+    ] = None,
     agent_on: Annotated[
         Literal["sign-in", "api-key"] | None,
         typer.Option(
@@ -450,6 +478,7 @@ def run(
                 grader=grader,
                 limit=None if full else limit or DEFAULT_LIMIT,
                 user_model=user_model,
+                agent_model=agent_model,
                 agent_on=agent_on,
                 run_on=run_on,
                 agent_checked=agent_checked,
