@@ -4,6 +4,7 @@ import path from 'node:path';
 import { attackShare, failedAttacksText, folderName, percent, share } from '../renderer/format';
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
+import { type OnOtherModel, otherModelText } from '../shared/other-model';
 // The app's Corridor colours, light and dark, with system fonts: the app's own would take more than the rest of the
 // file. The window's policy allows this stylesheet by its hash, for the preview: see vite.renderer.config.mts.
 import shareCss from './share.css?raw';
@@ -25,6 +26,8 @@ export interface SharedRun {
   /** Null when the eval checks the work itself. */
   grader: string | null;
   customer: string | null;
+  /** That the agent was put on another model than its own, with what is said of it. Null for its own. */
+  otherModel: (OnOtherModel & { said: string }) | null;
   /** The day the run started, YYYY-MM-DD. */
   day: string;
   tasks: { ran: number; inEval: number; graded: number };
@@ -140,6 +143,21 @@ export function publishedModel(text: string | null): string | null {
 const agentModel = (text: string | null): string | null =>
   publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
 
+/** The makers' own names for their models. Any other, such as a deployment's or a fine-tuned one's, can be private. */
+const MAKERS_MODEL =
+  /^(gpt-[0-9]|chatgpt-|o[1-9]|claude-|gemini-|mistral-|deepseek-|llama-|grok-)[a-z0-9.-]{0,60}$/;
+
+function sharedOtherModel({ model, askedFor, changed }: OnOtherModel): SharedRun['otherModel'] {
+  const own = askedFor.map((name) => (MAKERS_MODEL.test(name) ? name : 'model'));
+  const on = {
+    model: publishedModel(model) ?? 'a local model',
+    askedFor: [...new Set(own)],
+    // The engine's words, and the names of any fields that it doesn't know.
+    changed: changed.filter((what) => /^[A-Za-z][A-Za-z ]{0,60}$/.test(what)),
+  };
+  return { ...on, said: otherModelText(on) };
+}
+
 const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);
 
 const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
@@ -189,6 +207,7 @@ export function sharedRun(
     },
     grader: named(result.grader, 'a custom grader'),
     customer: named(result.userModel, 'a local model'),
+    otherModel: result.otherModel ? sharedOtherModel(result.otherModel) : null,
     day: day(result.when),
     tasks: {
       ran: result.tasks?.length ?? result.graded + result.errors.length,
@@ -292,6 +311,7 @@ export function shareHtml(run: SharedRun): string {
     ],
     ['Agent', `${run.agent.name}${run.agent.type ? ` (${run.agent.type})` : ''}`],
     ['Model', run.agent.model],
+    ['Put on', run.otherModel?.model ?? null],
     ['Grader', run.grader ?? (run.customer ? null : 'The eval checks the work itself')],
     ['Customer played by', run.customer],
     ['The attack called it', run.attacks?.name ?? null],
@@ -329,6 +349,7 @@ export function shareHtml(run: SharedRun): string {
     run.score === null
       ? '<p class="big">No score</p>'
       : `<p class="big">${h(run.score)}</p><p>${h(count(run.counts.correct))} of ${h(count(run.tasks.graded))} graded tasks correct</p>`,
+    run.otherModel ? `<p>${h(run.otherModel.said)}</p>` : '',
     run.likely
       ? `<p class="muted">Likely ${h(run.likely[0])} to ${h(run.likely[1])} on the whole eval</p>`
       : '',

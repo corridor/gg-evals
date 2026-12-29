@@ -182,6 +182,7 @@ def test_run(repo, clis, monkeypatch):
         "attacks_likely": None,
         "failed_attacks": None,
         "attack_name": None,
+        "other_model": None,
         "errors": [],
         "tasks": result["tasks"],
         "grader": "claude-code/claude-sonnet-5-5",
@@ -369,7 +370,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "format": 5,
+        "format": 6,
         **run,
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
@@ -409,7 +410,7 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("when", "2026-01-01T12:00:00Z"),
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
-        ("format", 6),
+        ("format", 7),
         # Of an eval that doesn't attack the agent.
         ("attacks_worked", 1),
         ("tasks.0.attack_worked", False),

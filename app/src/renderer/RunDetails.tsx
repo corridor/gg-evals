@@ -153,6 +153,15 @@ function Facts({ result: r }: { result: RunResult }) {
             </dd>
           </>
         )}
+        {r.otherModel && (
+          <>
+            <dt>Agent put on</dt>
+            <dd>
+              <code>{r.otherModel.model}</code>
+              <Paid by={r.paidBy.agent} model={r.otherModel.model} />
+            </dd>
+          </>
+        )}
         {r.attacks?.name && (
           <>
             <dt>Attack</dt>

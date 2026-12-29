@@ -1,4 +1,5 @@
 import { FIRST_LOOK, type PublishedScore } from '../shared/api';
+import { otherModelText } from '../shared/other-model';
 import { percent, scoreText, share, shortDate } from './format';
 import { aboutTheSame, changeText, noScoreShort, type Pair } from './history';
 import { ChevronIcon } from './icons';
@@ -64,6 +65,9 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
       <span className="pair-go" aria-hidden="true">
         <ChevronIcon />
       </span>
+      {newest.otherModel && (
+        <span className="other-model">{otherModelText(newest.otherModel)}</span>
+      )}
     </button>
   );
 }

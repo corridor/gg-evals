@@ -132,6 +132,7 @@ def _show(
         "log": str(file),
         "eval": eval_id,
         "agent": _name(agent_name) if isinstance(agent_name, str) else None,
+        "on_model": _name(on_model) if isinstance(on_model := said.get("other_model"), str) else None,
         "tasks": tasks,
     }
 

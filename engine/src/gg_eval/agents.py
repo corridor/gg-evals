@@ -9,8 +9,9 @@ import sys
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePath
-from typing import Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 import anyio
 import yaml
@@ -23,6 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from gg_eval import claude_codex, own_keys
 from gg_eval.claude_codex import Answer
+
+if TYPE_CHECKING:
+    from gg_eval.other_model import OtherModel
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
@@ -98,8 +102,10 @@ class PythonAgent(_RunsInPython):
     type: Literal["python"]
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
-    def connect(self, repo: Path) -> Ask:
-        return _ask(self, _launch(self, repo, "python", self.entry))
+    def connect(self, repo: Path, other: "OtherModel | None" = None) -> Ask:
+        """With `other`, on that model and not its own."""
+        launch = _launch(self, repo, "python", self.entry)
+        return other.ask(launch, partial(_ask, self)) if other else _ask(self, launch)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -135,9 +141,11 @@ class LangGraphAgent(_RunsInPython):
     type: Literal["langgraph"]
     graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
 
-    def connect(self, repo: Path) -> Ask:
+    def connect(self, repo: Path, other: "OtherModel | None" = None) -> Ask:
+        """With `other`, on that model and not its own."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _ask(self, _launch(self, repo, "langgraph", entry, folders=folders, env=env))
+        launch = _launch(self, repo, "langgraph", entry, folders=folders, env=env)
+        return other.ask(launch, partial(_ask, self)) if other else _ask(self, launch)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -177,9 +185,11 @@ class Launch:
     folder: Path
     env: dict[str, str] | None
     """Variables to add to the user's own."""
+    given: Callable[[dict[str, str]], dict[str, str]] = dict
+    """What the agent gets in place of all of those, when it is put on another model."""
 
     def environment(self) -> dict[str, str]:
-        return own_keys.for_agents() | (self.env or {})
+        return self.given(own_keys.for_agents() | (self.env or {}))
 
 
 def _launch(

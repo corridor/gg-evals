@@ -10,6 +10,8 @@ import {
   type RunOn,
   type Status,
 } from '../shared/api';
+import { NOT_USUAL } from '../shared/other-model';
+import { otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
@@ -24,6 +26,7 @@ import {
   modelGroups,
   modelRow,
 } from './models';
+import { AgentModelPicker } from './OtherModel';
 import { api, failed } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
@@ -39,7 +42,10 @@ export interface ModelsProps {
   entry: CatalogEntry;
   agent: { type: string; model: string | null } | null;
   agentOn: AgentOn | null;
-  /** What the person chose for a Claude Code agent that names no model, or null for the engine's own choice. */
+  /**
+   * What the person chose for a Claude Code agent that names no model, or the model that another agent is put on in place
+   * of the one in its own code. Null for the engine's own choice, and the agent's.
+   */
   agentModel?: string | null;
   /** Empty for the engine's own choice. */
   grader: string;
@@ -79,7 +85,10 @@ export function modelRows(
   >,
 ): ModelRows {
   return {
-    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.agentModel),
+    agent:
+      o.agentModel && o.agent?.type !== 'claude-code'
+        ? otherModelRow(o.agentModel, o.status, o.runOn)
+        : o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.agentModel),
     grader: hasGrader(o.entry)
       ? modelRow('grader', o.grader, o.status, o.graderChosen, o.runOn)
       : null,
@@ -140,7 +149,7 @@ export function ModelsSection(props: ModelsProps) {
           label="Agent"
           row={rows.agent}
           offer={
-            status && rows.agent.problem && runOn !== 'local'
+            status && rows.agent.problem && runOn !== 'local' && !props.agentModel
               ? {
                   ...connect,
                   say:
@@ -155,7 +164,11 @@ export function ModelsSection(props: ModelsProps) {
               claude.model !== null &&
               'gg-eval.yaml names its model. Without one there, choose it here.'
             ) : runOn === null ? (
-              'The account or key it uses there pays.'
+              props.agentModel ? (
+                NOT_USUAL
+              ) : (
+                'The account or key it uses there pays.'
+              )
             ) : (
               <label className="model-confirm">
                 <input
@@ -202,6 +215,16 @@ export function ModelsSection(props: ModelsProps) {
                 }}
               />
             </div>
+          )}
+          {status && props.agent && !claude && props.onAgentModel && (
+            <AgentModelPicker
+              status={status}
+              runOn={runOn}
+              model={props.agentModel ?? ''}
+              lists={now}
+              {...listed}
+              onPick={props.onAgentModel}
+            />
           )}
         </Row>
       )}

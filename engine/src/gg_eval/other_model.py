@@ -1,0 +1,359 @@
+"""Runs a Python or LangGraph agent on another model than the one in its code.
+
+For each task, a server on this computer takes the calls that the agent makes to its model, asks the chosen one, and
+answers as the agent's own would have. The agent is given the server's address and a throwaway token, and redirect.py
+sends it the calls of an agent that has an address of its own in its code. The chosen model's key stays here.
+
+A run where a call went anywhere else, or where none was seen, has no score, as it isn't known to be the model's.
+"""
+
+import asyncio
+import contextvars
+import hmac
+import secrets
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from functools import partial
+from typing import TYPE_CHECKING, Annotated, Any, TypedDict
+
+from aiohttp import web
+from inspect_ai.log import EvalSample
+from inspect_ai.model import ChatMessageAssistant, GenerateConfig, Model, ModelOutput, ModelUsage, get_model
+from inspect_ai.solver._task_state import sample_state
+from pydantic import ConfigDict, Field, with_config
+
+from gg_eval import models, own_keys, run_on
+from gg_eval.agents import MOST_ERROR_CHARS, AgentError, redact
+from gg_eval.claude_codex import Answer
+from gg_eval.model_calls import DIALECTS, CantPassOn, Dialect
+from gg_eval.redirect import DEPLOYMENT, SERVER, STOPPED, TOKEN, TOKEN_HEADER, TRACES
+
+if TYPE_CHECKING:
+    from gg_eval.agents import Ask, Launch
+
+RECORD = "gg-eval:other_model"
+"""Where a task's metadata has what became of its agent's calls."""
+MOST_BODY_BYTES = 100_000_000
+MOST_NAMES = 20
+# What an agent could sign in with or be billed to besides a key, or have added to its calls.
+NOT_FOR_IT = (
+    *("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
+    *("OPENAI_ADMIN_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_CUSTOM_HEADERS"),
+)
+
+_Name = Annotated[str, Field(max_length=200)]
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class OnOtherModel(TypedDict):
+    """That a run's agent was put on another model than its own."""
+
+    model: _Name
+    """The one that was used, as PROVIDER/MODEL."""
+    asked_for: Annotated[list[_Name], Field(max_length=MOST_NAMES)]
+    """Those that its code asked for, the most asked first."""
+    changed: Annotated[list[_Name], Field(max_length=MOST_NAMES)]
+    """What its code set for its model that the other wasn't given."""
+
+
+class OtherModelError(AgentError):
+    pass
+
+
+def short(name: str) -> str:
+    """A model's name without its provider or the server that it is on."""
+    provider, _, model = name.partition("/")
+    return model.partition("/")[2] or model if provider in models.SERVICES else model or name
+
+
+def said(on: OnOtherModel) -> str:
+    """What is to be read wherever the run's score is."""
+    used, own = short(on["model"]), [name for name in on["asked_for"] if name != short(on["model"])]
+    text = f"On {used}, not its own {_and(own)}." if own else f"On {used}, asked through gg-eval."
+    text += " This isn't your agent's usual score."
+    if on["changed"]:
+        text += f" Not passed on to {used}: {_and(on['changed'])}."
+    return text
+
+
+def _and(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), *names[-1:]]))
+
+
+def check(name: str) -> None:
+    """Fails unless an agent can be put on this model."""
+    provider, _, model = name.partition("/")
+    if not model:
+        raise OtherModelError(
+            f"{name} isn't the name of a model that an agent with a model in its own code can be put on. Write"
+            " PROVIDER/MODEL, such as anthropic/claude-sonnet-5-6."
+        )
+    why = run_on.on_a_subscription(name)
+    if why is None and models.cloud_of(provider, model):
+        why = "It would need your account with a cloud, which gg-eval can't keep from the agent."
+    if why:
+        raise OtherModelError(
+            f"{name} can't answer for the agent. {why} Choose one on an API key, a server you connected or this "
+            "computer with --agent-model."
+        )
+
+
+@dataclass
+class OtherModel:
+    """The model that a run's agent is put on."""
+
+    name: str
+    agent: str
+    stopped: str | None = None
+    """Why the run can't have a score, once that is known. No more is asked of the model then."""
+
+    def stop(self, why: str) -> None:
+        self.stopped = self.stopped or f"{self.agent} can't be scored on {short(self.name)}: {why}"
+
+    def ask(self, launch: "Launch", ask_with: "Callable[[Launch], Ask]") -> "Ask":
+        """How the agent is asked a question, given how it is with its own model."""
+
+        async def ask(question: str) -> Answer:
+            task = await Serving.start(self, launch)
+            try:
+                answer = await ask_with(task.launch)(question)
+                task.check_seen()
+            except Exception:
+                if not task.problem:
+                    raise
+            finally:
+                await task.close()
+                if state := sample_state():
+                    state.metadata[RECORD] = task.record()
+            # Rather than what the agent made of it.
+            if task.problem:
+                raise AgentError(task.problem)
+            return Answer(answer.text, task.take_used())
+
+        return ask
+
+
+@dataclass
+class Serving:
+    """The server for one task's agent."""
+
+    other: OtherModel
+    launch: "Launch"
+    """How to start the agent, so that its calls come here."""
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
+    failed: str | None = None
+    """Why the model didn't answer a call. The task fails then, whatever its agent made of it."""
+    calls: int = 0
+    asked_for: Counter[str] = field(default_factory=Counter)
+    changed: dict[str, None] = field(default_factory=dict)
+    """In the order they were first seen."""
+    used: ModelUsage | None = field(default_factory=ModelUsage)
+    """Since it was last taken, or None once a call's tokens are unknown."""
+    replies: dict[str, ChatMessageAssistant] = field(default_factory=dict)
+    """The model's own messages, by the first tool call in each: they have its reasoning, which the agent isn't given,
+    and which some models need back with the tool's result."""
+    runner: web.AppRunner | None = None
+
+    @classmethod
+    async def start(cls, other: OtherModel, launch: "Launch") -> "Serving":
+        if other.stopped:
+            raise AgentError(other.stopped)
+        task = cls(other, launch)
+        # Apart from the eval's task: Inspect would put the model's calls and tokens in with those of the eval's own.
+        port = await asyncio.create_task(task._serve(), context=contextvars.Context())
+        task.launch = replace(launch, given=lambda env: task._environment(env, port))
+        return task
+
+    async def _serve(self) -> int:
+        # An agent that stops waiting for an answer, as when it tries again, has no more use for it.
+        app = web.Application(client_max_size=MOST_BODY_BYTES, middlewares=[self._only_the_agent])
+        for path, dialect in DIALECTS.items():
+            app.router.add_post(path, partial(self._answer, dialect))
+        app.router.add_post(STOPPED, self._was_stopped)
+        app.router.add_post(TRACES, self._drop)
+        app.router.add_route("*", "/{path:.*}", self._not_served)
+        self.runner = web.AppRunner(app, access_log=None, handler_cancellation=True, shutdown_timeout=0)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, models.HERE, 0)
+        await site.start()
+        return self.runner.addresses[0][1]
+
+    async def close(self) -> None:
+        if self.runner:
+            await self.runner.cleanup()
+
+    def _environment(self, env: dict[str, str], port: int) -> dict[str, str]:
+        """The agent's, with every model's key in it swapped for the token, and the server as OpenAI's and Anthropic's
+        address. A library that asks another service then gets no answer there."""
+        key = getattr(get_model(self.other.name).api, "api_key", None) or ""
+        # Without a proxy, which would be sent what is for this computer.
+        direct = {
+            name: _with(env.get(name) or env.get(name.swapcase()), models.HERE) for name in ("NO_PROXY", "no_proxy")
+        }
+        kept = {
+            name: self.token
+            if (own_keys.is_models_key(name) and name.endswith(own_keys.KEY))
+            or (len(key) >= own_keys.SHORTEST_SECRET and key in value)
+            else value
+            for name, value in env.items()
+            if name not in NOT_FOR_IT
+        }
+        server = f"http://{models.HERE}:{port}"
+        openai, anthropic = dict.fromkeys(("OPENAI_BASE_URL", "OPENAI_API_BASE"), f"{server}/v1"), server
+        keys = dict.fromkeys(("OPENAI_API_KEY", "ANTHROPIC_API_KEY"), self.token)
+        return kept | direct | openai | {"ANTHROPIC_BASE_URL": anthropic, SERVER: server, TOKEN: self.token} | keys
+
+    @web.middleware
+    async def _only_the_agent(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        bearer = request.headers.get("authorization", "").removeprefix("Bearer ")
+        given = (request.headers.get(TOKEN_HEADER), bearer, request.headers.get("x-api-key"))
+        if not any(hmac.compare_digest(token.encode(), self.token.encode()) for token in given if token):
+            return _refused("This server is for one run of gg-eval, which has its own key for it.", 401)
+        return await handler(request)
+
+    async def _was_stopped(self, request: web.Request) -> web.Response:
+        where = str((await request.json()).get("where"))
+        self.other.stop(f"it called {_shown(where)}, and gg-eval can't put that on another model.")
+        return web.json_response({})
+
+    async def _drop(self, _request: web.Request) -> web.Response:
+        return web.json_response({})
+
+    async def _not_served(self, request: web.Request) -> web.Response:
+        # Reading, such as a list of models, does nothing that a score could be from.
+        if request.method not in ("GET", "HEAD"):
+            what = f"it asked its model's service for {_shown(request.path)}"
+            self.other.stop(f"{what}, and gg-eval can only pass on questions to a model.")
+        return _refused(self.other.stopped or "gg-eval doesn't have this.", 404)
+
+    async def _answer(self, dialect: Dialect, request: web.Request) -> web.Response:
+        if self.other.stopped:
+            return _refused(self.other.stopped)
+        try:
+            body = await request.json()
+            body["model"] = body.get("model") or request.headers.get(DEPLOYMENT) or "unnamed"
+            call = await dialect.read(body)
+        except CantPassOn as err:
+            self.other.stop(f"{err}, and gg-eval can't pass that on to another model.")
+            return _refused(str(self.other.stopped))
+        except Exception as err:
+            self.other.stop(f"gg-eval couldn't read one of its calls to its model ({type(err).__name__}).")
+            return _refused(str(self.other.stopped))
+        self.calls += 1
+        self.asked_for[_shown(call.model)] += 1
+        self.changed |= dict.fromkeys(call.changed)
+        try:
+            output = await self._ask(get_model(self.other.name), call)
+        except Exception as err:
+            # Inspect has the whole request before what went wrong.
+            why = redact(str(err).rpartition("\n}\n\n")[2], self.launch.env)[:MOST_ERROR_CHARS]
+            self.failed = self.failed or f"{self.other.name} didn't answer the agent: {why}"
+            # Not as an error that the agent's library would try again after: Inspect has tried.
+            return _refused(self.failed)
+        reply = output.choices[0].message
+        if reply.tool_calls:
+            self.replies[reply.tool_calls[0].id] = reply
+        sent, kind = dialect.write(body, output, int(time.time()))
+        return web.Response(text=sent, content_type=kind)
+
+    async def _ask(self, model: Model, call: Any) -> ModelOutput:
+        messages = [self._as_it_was(m) if isinstance(m, ChatMessageAssistant) else m for m in call.messages]
+        config = GenerateConfig(
+            stop_seqs=call.stop, response_schema=call.schema, parallel_tool_calls=call.parallel_tool_calls
+        )
+        output = await model.generate(messages, call.tools, call.tool_choice, config)
+        self.used = self.used + output.usage if self.used and output.usage else None
+        if output.error or not output.choices:
+            raise RuntimeError(output.error or "it sent nothing back")
+        # As Inspect says that a model doesn't take a choice of tool that must be used.
+        if "tool_choice_degraded" in (output.metadata or {}):
+            self.changed |= {"having to use a tool": None}
+        return output
+
+    def _as_it_was(self, message: ChatMessageAssistant) -> ChatMessageAssistant:
+        """The model's own message in the place of what the agent sent back of it, unless the agent changed it."""
+        own = self.replies.get(message.tool_calls[0].id) if message.tool_calls else None
+        if own is None or own.text.strip() != message.text.strip():
+            return message
+        made = [[(c.id, c.function, c.arguments) for c in m.tool_calls or []] for m in (own, message)]
+        return own if made[0] == made[1] else message
+
+    def take_used(self) -> ModelUsage | None:
+        """The tokens since this was last asked."""
+        used, self.used = self.used, ModelUsage()
+        return used
+
+    @property
+    def problem(self) -> str | None:
+        """Why nothing that the agent says now counts."""
+        return self.other.stopped or self.failed
+
+    def check_seen(self) -> None:
+        """For a task that the agent has done: the run has no score if no call of it came here."""
+        if not self.calls:
+            self.other.stop(
+                "it answered a task without any call to a model that gg-eval could see, so the answer may be another "
+                "model's."
+            )
+
+    def record(self) -> dict[str, Any]:
+        asked_for = [name for name, _ in self.asked_for.most_common(MOST_NAMES)]
+        return {"calls": self.calls, "asked_for": asked_for, "changed": [*self.changed][:MOST_NAMES]} | (
+            {"stopped": self.other.stopped} if self.other.stopped else {}
+        )
+
+
+@dataclass
+class Tally:
+    """What became of a run's calls, from the records of its tasks."""
+
+    model: str
+    asked_for: Counter[str] = field(default_factory=Counter)
+    """By how many tasks."""
+    changed: dict[str, None] = field(default_factory=dict)
+    seen: bool = True
+
+    def add(self, s: EvalSample) -> None:
+        record = (s.metadata or {}).get(RECORD)
+        record = record if isinstance(record, dict) else {}
+        # A task that failed may not have come as far as a call.
+        self.seen &= "stopped" not in record and (s.error is not None or bool(record.get("calls")))
+        self.asked_for.update(_names(record.get("asked_for")))
+        self.changed |= dict.fromkeys(_names(record.get("changed")))
+
+    def result(self) -> OnOtherModel | None:
+        """None for a run whose score isn't known to be the model's."""
+        if not self.seen or not self.asked_for:
+            return None
+        asked_for = [name for name, _ in self.asked_for.most_common(MOST_NAMES)]
+        return {"model": _shown(self.model), "asked_for": asked_for, "changed": [*self.changed][:MOST_NAMES]}
+
+
+def plain(on: OnOtherModel) -> OnOtherModel:
+    """As a kept result has it, without what could change what a terminal shows."""
+    return {
+        "model": _shown(on["model"]),
+        "asked_for": [_shown(name) for name in on["asked_for"]],
+        "changed": [_shown(what) for what in on["changed"]],
+    }
+
+
+def _names(value: object) -> Iterable[str]:
+    return [_shown(name) for name in value if isinstance(name, str)] if isinstance(value, list) else []
+
+
+def _shown(text: str) -> str:
+    return "".join(c if c.isprintable() else "?" for c in text)[:200]
+
+
+def _with(hosts: str | None, host: str) -> str:
+    return hosts if hosts == "*" else ",".join(filter(None, [hosts, host]))
+
+
+def _refused(why: str, status: int = 400) -> web.Response:
+    """An error as OpenAI and Anthropic both write theirs."""
+    return web.json_response(
+        {"type": "error", "error": {"type": "invalid_request_error", "message": why}}, status=status
+    )

@@ -10,4 +10,6 @@ For an eval that attacks the agent, AgentDojo so far, each task also has `attack
 
 `tasks` is `null` when the tasks aren't known, for a result kept before gg-eval kept them (format 1). An empty list is a run with no tasks.
 
+`other_model` is `null` unless the run put the agent on another model with `--agent-model`. Then it has the `model` used, the models the agent's code `asked_for`, and what was `changed`: the settings that couldn't be passed on. Such a score isn't the agent's usual one, and it is to be said wherever the score is shown. `show --json` has only the model's name, under `on_model`.
+
 Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question and of DeepSearchQA's question, and τ²-bench's task ids. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.

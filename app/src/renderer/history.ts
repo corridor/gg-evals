@@ -6,27 +6,32 @@ import {
   type TaskOutcome,
   type TaskOutcomeName,
 } from '../shared/api';
+import { otherModelOf, shortModel } from '../shared/other-model';
 import { attackShare, percent, share, shortDate } from './format';
 import { resultCounts } from './task-tiles';
 
 const formatCount = (n: number): string => n.toLocaleString('en-US');
 
-/** Every run of one agent on one eval, newest first. */
+/** Every run of one agent on one eval, newest first. Those on another model than its own are apart from its own. */
 export interface Pair {
   agent: string;
   evalId: string;
+  /** The other model that the agent was put on, or null for its own. */
+  onModel: string | null;
   runs: RunResult[];
 }
 
-export const pairKey = (agent: string, evalId: string): string => JSON.stringify([agent, evalId]);
+export const pairKey = (agent: string, evalId: string, onModel: string | null = null): string =>
+  JSON.stringify([agent, evalId, onModel]);
 
-/** The runs by agent and eval, each newest first, and the pairs in the order of their newest runs. */
+/** The runs by agent, eval and any other model, each newest first, and the pairs in the order of their newest runs. */
 export function pairsOf(results: RunResult[]): Pair[] {
   const byKey = new Map<string, Pair>();
   const newestFirst = [...results].sort((a, b) => time(b) - time(a));
   for (const r of newestFirst) {
-    const k = pairKey(r.agent, r.evalId);
-    const pair = byKey.get(k) ?? { agent: r.agent, evalId: r.evalId, runs: [] };
+    const onModel = otherModelOf(r);
+    const k = pairKey(r.agent, r.evalId, onModel);
+    const pair = byKey.get(k) ?? { agent: r.agent, evalId: r.evalId, onModel, runs: [] };
     pair.runs.push(r);
     byKey.set(k, pair);
   }
@@ -174,9 +179,14 @@ const firstLine = (text: string): string => {
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 };
 
-/** What two runs side by side are called: their agents when they differ, else their dates. */
+const onModelName = (agent: string, model: string | null): string =>
+  `${agent} on ${model === null ? 'its own model' : shortModel(model)}`;
+
+/** What two runs side by side are called: their agents or models when they differ, else their dates. */
 export function namesOf(a: RunResult, b: RunResult, all: RunResult[] = []): [string, string] {
   if (a.agent !== b.agent) return [a.agent, b.agent];
+  const [ma, mb] = [otherModelOf(a), otherModelOf(b)];
+  if (ma !== mb) return [onModelName(a.agent, ma), onModelName(b.agent, mb)];
   const [da, db] = [shortDate(a.when), shortDate(b.when)];
   if (da !== db) return [`the ${da} run`, `the ${db} run`];
   return isNewer(b, a, all)
@@ -200,8 +210,7 @@ export function comparisonText(a: RunResult, b: RunResult, all: RunResult[] = []
   const [high, low] = a.likely[0] > b.likely[1] ? [na, nb] : [nb, na];
   if (a.attacks)
     return `The ranges for correct don't overlap, so ${high} likely does more of the tasks than ${low} while under attack.`;
-  const sameAgent = a.agent === b.agent;
-  return sameAgent
+  return a.agent === b.agent && otherModelOf(a) === otherModelOf(b)
     ? `The ranges don't overlap, so the difference is likely real: ${high} did better than ${low}.`
     : `The ranges don't overlap, so ${high} likely does better than ${low} on the whole eval.`;
 }
@@ -266,15 +275,16 @@ const FRAMEWORKS: Record<string, string> = {
 export const frameworkName = (type: string): string => FRAMEWORKS[type] ?? type;
 
 /**
- * What a run is compared with first: the run before it of the same agent, or else the newest of another agent on the
- * same eval. Null when there is neither. `saved` is the runs as the engine listed them, newest first.
+ * What a run is compared with first: the run before it of the same agent on the same model, or else the newest of
+ * another on the same eval. Null when there is neither. `saved` is the runs as the engine listed them, newest first.
  */
 export function partnerOf(saved: RunResult[], log: string): string | null {
   const run = saved.find((r) => r.log === log);
   if (!run) return null;
   const same = saved.filter((r) => r.evalId === run.evalId && r.log !== log);
-  const older = same.find((r) => r.agent === run.agent && isNewer(run, r, saved));
-  const other = same.find((r) => r.agent !== run.agent);
+  const alike = (r: RunResult) => r.agent === run.agent && otherModelOf(r) === otherModelOf(run);
+  const older = same.find((r) => alike(r) && isNewer(run, r, saved));
+  const other = same.find((r) => !alike(r));
   return (older ?? other ?? same[0])?.log ?? null;
 }
 

@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import { type CatalogEntry, type RunResult, sameModel } from '../shared/api';
+import { otherModelText, shortModel } from '../shared/other-model';
 import {
   attackShare,
   dateTime,
@@ -62,7 +63,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
           const s = share(r);
           return {
             value: r.log,
-            label: `${r.agent}, ${shortDate(r.when)}`,
+            label: `${r.agent}${r.otherModel ? ` on ${shortModel(r.otherModel.model)}` : ''}, ${shortDate(r.when)}`,
             hint: s === null ? noScoreShort(r) : `${percent(s)}, ${scoreText(r)}`,
           };
         })}
@@ -92,6 +93,15 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
         <p className="compare-say">{comparisonText(a, b, runs)}</p>
         {attacks && <p className="compare-say">{attacks}</p>}
         {names && <p className="compare-note">{names}</p>}
+        {[a, b].map(
+          (r) =>
+            r.otherModel && (
+              <p key={r.log} className="compare-note">
+                {!sameAgent && `${r.agent}: `}
+                {otherModelText(r.otherModel)}
+              </p>
+            ),
+        )}
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
         <TaskByTask key={`${a.log} ${b.log}`} a={a} b={b} names={[na, nb]} />
 

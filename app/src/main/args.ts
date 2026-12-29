@@ -14,6 +14,7 @@ import {
   type TaskCount,
   type TaskKey,
 } from '../shared/api';
+import { agentOnProblem } from '../shared/other-model';
 
 export class InvalidArgument extends Error {}
 
@@ -116,7 +117,7 @@ export function runHow(value: unknown): RunHow {
   if (agentModel !== null) {
     if (typeof agentModel !== 'string')
       throw new InvalidArgument("The agent's model is not a name.");
-    const problem = agentModelProblem(agentModel);
+    const problem = agentModelProblem(agentModel) && agentOnProblem(agentModel);
     if (problem) throw new InvalidArgument(problem);
   }
   if (runOn !== null && !RUN_ON.includes(runOn as RunOn))

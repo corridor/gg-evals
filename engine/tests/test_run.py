@@ -280,7 +280,7 @@ def test_the_user_chooses_the_model_of_an_agent_that_names_none(repo, clis):
     ("agent", "model", "said"),
     [
         ("claude", "opus", "claude runs on claude-test, as gg-eval.yaml says. Leave out --agent-model."),
-        ("bot", "opus", "bot chooses its model in its own code. Leave out --agent-model."),
+        ("bot", "opus", "Write PROVIDER/MODEL, such as"),
         ("open", "sonnet & calc", "'sonnet & calc' isn't the name of a model"),
         ("open", "", "--agent-model is empty. Name a model, such as opus, or leave it out."),
         ("claude", " ", "--agent-model is empty."),

@@ -1,4 +1,5 @@
 import type { Added, ConnectApi } from './connect';
+import type { OnOtherModel } from './other-model';
 import type { WindowCommand, WindowState } from './window';
 
 // What the engine returns, after the main process has checked its shape.
@@ -82,7 +83,10 @@ export type RunOn = (typeof RUN_ON)[number];
 export interface RunHow {
   /** Only for a Claude Code agent. Null for its sign-in, which is what the engine uses when it isn't told. */
   agentOn: AgentOn | null;
-  /** Only for a Claude Code agent that names no model, which has the engine's choice without it. */
+  /**
+   * For a Claude Code agent that names no model, which has the engine's choice without it, only the model. For any other
+   * agent, the PROVIDER/MODEL to put it on in place of the one in its own code.
+   */
   agentModel?: string | null;
   /** Only for an eval that could look adversarial, which needs it. */
   runOn: RunOn | null;
@@ -275,6 +279,8 @@ export interface RunResult {
   agentOn: AgentOn | null;
   /** What an eval that could look adversarial was kept to; null for another. */
   runOn: RunOn | null;
+  /** For a run that put the agent on another model than its own, whose score isn't the agent's usual one. */
+  otherModel?: OnOtherModel;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
 }

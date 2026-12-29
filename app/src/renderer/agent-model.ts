@@ -1,0 +1,34 @@
+import { cliOf, type ModelLists, type RunOn, type Status } from '../shared/api';
+import { agentOnProblem, shortModel } from '../shared/other-model';
+import { type ModelGroup, type ModelRow, modelGroups, modelRow } from './models';
+
+/** Whether an agent's model can be chosen for a run: not when gg-eval.yaml names a Claude Code agent's. */
+export const canChangeModel = (agent: { type: string; model: string | null }): boolean =>
+  agent.type !== 'claude-code' || agent.model === null;
+
+/** The Agent row for one that is put on another model. */
+export function otherModelRow(model: string, status: Status | null, on: RunOn | null): ModelRow {
+  const problem = agentOnProblem(model);
+  if (problem !== null) return { name: shortModel(model), pays: null, problem, note: null };
+  // No agent is put on a subscription, whatever the eval.
+  return modelRow('customer', model, status, true, on ?? 'api-key');
+}
+
+/** What the agent can run on: its own model first, then those on a key, a server or this computer. */
+export function agentModelGroups(
+  status: Status,
+  on: RunOn | null,
+  lists: ModelLists | null = null,
+): ModelGroup[] {
+  const own = {
+    value: '',
+    name: 'Its own',
+    about: 'The model in its own code, for its usual score',
+    problem: null,
+    recommended: false,
+  };
+  const others = modelGroups('customer', null, status, on ?? 'api-key', lists)
+    .map((g) => ({ ...g, choices: g.choices.filter((c) => cliOf(c.value) === null) }))
+    .filter((g) => g.choices.length > 0 || g.empty !== null);
+  return [{ title: "The agent's own", choices: [own], empty: null }, ...others];
+}

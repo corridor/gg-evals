@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
+import { goingOn, otherModelText } from '../shared/other-model';
 import { moreTasks } from './evals';
 import { attacksWorked, correctCount, dateTime, folderName, rangeLabel } from './format';
 import { graderNote } from './grader';
 import { noScoreShort, noScoreText } from './history';
+import { OtherModelNote } from './OtherModel';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
 import { Filled, Question } from './Question';
 import { RunDetails } from './RunDetails';
@@ -74,6 +76,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           </div>
         </div>
 
+        <OtherModelNote result={result} going={goingOn(run?.how)} />
         <Tiles
           tiles={tasks !== null && tasks <= MAX_TILES ? nextTiles(run?.tiles ?? [], counts) : []}
           counts={counts}
@@ -218,7 +221,7 @@ function Announcer({ run }: { run: SessionRun }) {
     text =
       o.value.graded === 0
         ? `Finished. ${noScoreText(o.value, run.progress.done)}`
-        : `Finished: ${rangeLabel(o.value)}.`;
+        : `Finished: ${rangeLabel(o.value)}.${o.value.otherModel ? ` ${otherModelText(o.value.otherModel)}` : ''}`;
   } else if (o) {
     text = o.reason === 'cancelled' ? 'The run was stopped.' : 'The run failed.';
   }

@@ -14,6 +14,7 @@ import {
 } from '../shared/api';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { canChangeModel } from './agent-model';
 import { ConnectModel } from './ConnectModel';
 import { cliNames, readyFrom, setUp } from './cli-setup';
 import { Differs } from './Differs';
@@ -39,7 +40,10 @@ export interface Draft {
   graders: Record<string, string>;
   /** What each Claude Code agent runs on; until the person chooses, its sign-in. */
   agentsOn: Record<string, AgentOn>;
-  /** The model the person chose for each Claude Code agent that names none. */
+  /**
+   * The model the person chose for each Claude Code agent that names none, and the one that any other agent is put on in
+   * place of its own. Empty for neither.
+   */
   agentModels: Record<string, string>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
@@ -135,10 +139,7 @@ export function Composer(props: ComposerProps) {
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
-  const agentModel =
-    agent?.type === 'claude-code' && agent.model === null
-      ? (draft.agentModels[agent.name] ?? null)
-      : null;
+  const agentModel = (agent && canChangeModel(agent) && draft.agentModels[agent.name]) || null;
   const agentChecked =
     agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.

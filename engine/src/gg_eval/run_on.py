@@ -66,11 +66,12 @@ def check_choice(
     return agent_on
 
 
-def check_model(e: Eval, run_on: RunOn | None, part: Literal["grader", "customer"], name: str) -> None:
+def check_model(e: Eval, run_on: RunOn | None, part: Literal["grader", "customer", "agent"], name: str) -> None:
     """Fails if this model is, or can be, on what the eval may not run on."""
     if e.could_look_adversarial is None:
         return
-    another = f"Choose another with {'--grader' if part == 'grader' else '--user-model'}."
+    option = {"grader": "--grader", "customer": "--user-model", "agent": "--agent-model"}[part]
+    another = f"Choose another with {option}."
     if why := on_a_subscription(name):
         raise RunOnError(
             f"{name} can't be the {part} of {e.title}, which gg-eval never runs on a subscription. {why} {another}"

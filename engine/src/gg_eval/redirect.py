@@ -1,0 +1,161 @@
+"""Sends an agent's calls to its own model to gg-eval instead, for a run on another model: see other_model.py.
+
+python_runner.py loads this into the agent's own process, so it may only use the standard library, and must not import
+gg_eval.
+
+The libraries for OpenAI's, Anthropic's and most others' models send every call through httpx, whatever address or key
+the agent's code has. A call that gg-eval can answer goes to gg-eval from there. One that it can't is stopped, and
+gg-eval is told, as is one that the agent makes some other way to a service that is known to have models.
+"""
+
+import functools
+import http.client
+import importlib
+import json
+import os
+import re
+import sys
+from contextlib import suppress
+from urllib.parse import urlsplit
+
+SERVER, TOKEN = "GG_EVAL_MODEL_SERVER", "GG_EVAL_MODEL_TOKEN"
+TOKEN_HEADER = "x-gg-eval-token"
+"""Beside the usual one, which a client with a sign-in of its own writes over."""
+DEPLOYMENT = "x-gg-eval-deployment"
+"""The model of a call that names it in its address, as Azure has it."""
+STOPPED = "/gg-eval/stopped"
+TRACES = "/v1/traces/ingest"
+"""Where OpenAI's agents library sends what the agent did, unless told not to. It is no call to a model."""
+
+# What gg-eval answers, by how the path of a call ends: OpenAI's two ways, on Azure too, and Anthropic's.
+ANSWERED = {
+    "/chat/completions": "/v1/chat/completions",
+    "/responses": "/v1/responses",
+    "/v1/messages": "/v1/messages",
+    TRACES: TRACES,
+}
+# Other ways to ask a model, wherever it is.
+OTHER_CALL = re.compile(
+    r":(stream)?generatecontent$|:(raw|streamraw)predict$|/api/(chat|generate)$|/v\d/chat$|(?<!chat)/completions$"
+    r"|/model/[^/]+/(converse|invoke)[a-z-]*$",
+    re.IGNORECASE,
+)
+# Models that search as they answer, which another in their place wouldn't.
+SEARCHES = ("perplexity.ai",)
+MODELS_AT = re.compile(
+    r"(^|\.)(api\.openai\.com|openai\.azure\.com|services\.ai\.azure\.com|api\.anthropic\.com"
+    r"|generativelanguage\.googleapis\.com|([a-z0-9-]+-)?aiplatform\.googleapis\.com|bedrock-(runtime|mantle)[a-z0-9.-]*"
+    r"|openrouter\.ai|api\.mistral\.ai|api\.groq\.com|api\.x\.ai|api\.deepseek\.com|api\.together\.(xyz|ai)"
+    r"|api\.fireworks\.ai|api\.cerebras\.ai|api\.perplexity\.ai)$",
+    re.IGNORECASE,
+)
+"""Where services that have models are. Of a client whose calls can't be read, only that it goes there is seen."""
+
+
+class StoppedByGgEval(RuntimeError):
+    pass
+
+
+def install() -> None:
+    server = urlsplit(os.environ[SERVER])
+    ours = (server.hostname or "", server.port)
+
+    def stop(host, path=""):
+        where = f"{host}{path}"
+        with suppress(OSError, http.client.HTTPException):
+            asked = http.client.HTTPConnection(*ours, timeout=10)
+            headers = {TOKEN_HEADER: os.environ[TOKEN], "content-type": "application/json"}
+            asked.request("POST", STOPPED, json.dumps({"where": where}), headers)
+            asked.getresponse().read()
+            asked.close()
+        raise StoppedByGgEval(f"gg-eval stopped a call to {where}, as this run puts the agent on another model.")
+
+    def redirect(request) -> None:
+        """Points a call to a model at gg-eval, or stops it. Its body has been read by now."""
+        url = request.url
+        host, path = url.host, url.path.rstrip("/")
+        if (host, url.port) != ours:
+            to = _answered(request.method, host, path)
+            if to is None or (to != TRACES and not _asks(request)):
+                if _asks_a_model(request.method, host, path):
+                    stop(host, path)
+                return
+            if deployment := re.search(r"/deployments/([^/]+)/", path):
+                request.headers[DEPLOYMENT] = deployment[1]
+            request.url = type(url)(os.environ[SERVER] + to)
+            request.headers["host"] = request.url.netloc.decode()
+        # Not the agent's own, if it has one in its code.
+        for name in ("api-key", "x-api-key"):
+            request.headers.pop(name, None)
+        request.headers["authorization"] = f"Bearer {os.environ[TOKEN]}"
+        request.headers[TOKEN_HEADER] = os.environ[TOKEN]
+
+    def needs_reading(request) -> bool:
+        return _answered(request.method, request.url.host, request.url.path.rstrip("/")) is not None
+
+    # httpx2 is what the newer of the same libraries use.
+    for name in ("httpx", "httpx2"):
+        with suppress(ImportError):
+            httpx = importlib.import_module(name)
+            _wrap(httpx.Client, httpx.AsyncClient, redirect, needs_reading)
+
+    def watch(event, args) -> None:
+        if event in ("socket.getaddrinfo", "socket.gethostbyname"):
+            host = args[0].decode("ascii", "replace") if isinstance(args[0], bytes) else args[0]
+            if isinstance(host, str) and MODELS_AT.search(host.rstrip(".")):
+                stop(host)
+        elif event == "http.client.send" and isinstance(args[1], bytes):
+            # What requests and boto3 use. Through a proxy, only this has where the call goes.
+            connection, data = args
+            method, _, rest = data[:4096].partition(b" ")
+            target = rest.partition(b" ")[0].decode("ascii", "replace")
+            if method == b"CONNECT" and MODELS_AT.search(target.rpartition(":")[0]):
+                stop(target.rpartition(":")[0])
+            if method == b"POST":
+                to = urlsplit(target)
+                host = to.hostname or getattr(connection, "_tunnel_host", None) or connection.host
+                if (host, connection.port) != ours and (
+                    _answered("POST", host, to.path) or _asks_a_model("POST", host, to.path)
+                ):
+                    stop(host, to.path)
+
+    sys.addaudithook(watch)
+
+
+def _answered(method, host, path):
+    if method != "POST" or host.endswith(SEARCHES):
+        return None
+    return next((to for end, to in ANSWERED.items() if path.endswith(end)), None)
+
+
+def _asks(request) -> bool:
+    """Whether it is what a model is sent, and not what another service has at an address that ends the same."""
+    try:
+        said = json.loads(request.content)
+    except ValueError:
+        return False
+    return isinstance(said, dict) and ("messages" in said or ("input" in said and "model" in said))
+
+
+def _asks_a_model(method, host, path) -> bool:
+    return method != "GET" and bool(MODELS_AT.search(host) or OTHER_CALL.search(path) or host.endswith(SEARCHES))
+
+
+def _wrap(client, async_client, redirect, needs_reading) -> None:
+    send, send_async = client.send, async_client.send
+
+    @functools.wraps(send)
+    def redirected(self, request, *args, **kwargs):
+        if needs_reading(request):
+            request.read()
+        redirect(request)
+        return send(self, request, *args, **kwargs)
+
+    @functools.wraps(send_async)
+    async def redirected_async(self, request, *args, **kwargs):
+        if needs_reading(request):
+            await request.aread()
+        redirect(request)
+        return await send_async(self, request, *args, **kwargs)
+
+    client.send, async_client.send = redirected, redirected_async

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
+import { otherModelOf } from '../shared/other-model';
 import { Differs } from './Differs';
 import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
 import { Field } from './Field';
@@ -174,6 +175,7 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
                 (r) =>
                   r.evalId === open.id &&
                   share(r) !== null &&
+                  otherModelOf(r) === null &&
                   (agent === null || r.agent === agent),
               ) ?? null
             }

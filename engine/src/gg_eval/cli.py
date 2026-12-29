@@ -426,8 +426,10 @@ def run(
     agent_model: Annotated[
         str | None,
         typer.Option(
-            help="The model of a Claude Code agent whose entry in gg-eval.yaml names none, such as opus or"
-            " claude-opus-5-6. sonnet, Claude Code's newest Sonnet, if not given."
+            help="The agent's model, for this run. For a Claude Code agent whose entry in gg-eval.yaml names none, only"
+            " the model, such as opus or claude-opus-5-6; sonnet, Claude Code's newest Sonnet, if not given. For a"
+            " LangGraph or Python agent, PROVIDER/MODEL, on an API key, a server you connected or this computer, to put"
+            " it on in place of its own. That isn't the agent's usual score.",
         ),
     ] = None,
     agent_on: Annotated[
@@ -462,6 +464,7 @@ def run(
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
+    from gg_eval.other_model import said as on_other_model
     from gg_eval.run import RunError, find_eval
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
@@ -497,6 +500,8 @@ def run(
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
     typer.echo(grades)
+    if result.other_model:
+        typer.echo(on_other_model(result.other_model))
     if result.likely:
         typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
     if result.attacks_likely:
@@ -581,6 +586,7 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
 @app.command()
 def results(repo: Repo = Path("."), as_json: Json = False) -> None:
     """List the runs so far in your repository, the newest first."""
+    from gg_eval.other_model import said as on_other_model
     from gg_eval.run import results as past_results
 
     found = past_results(repo.resolve())
@@ -590,8 +596,10 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo("No runs yet. `gg-eval run EVAL --agent NAME` makes the first.")
     rows = [(r.when[:16].replace("T", " "), r.eval, _shown(r.agent), _score(r)) for r in found]
     widths = [max(len(row[n]) for row in rows) + 2 for n in range(3)] if rows else []
-    for row in rows:
+    for r, row in zip(found, rows, strict=True):
         typer.echo("".join(f"{cell:<{width}}" for cell, width in zip(row, widths, strict=False)) + row[3])
+        if r.other_model:
+            typer.echo(f"  {on_other_model(r.other_model)}")
 
 
 SHORT_STEP = 160
@@ -617,6 +625,8 @@ def show(
         raise typer.Exit(1) from None
     if as_json:
         return _print_json(run)
+    if run["on_model"]:
+        typer.echo(f"On {run['on_model']}, not its own model. This isn't your agent's usual score.\n")
     # A run of more than one epoch has each task more than once.
     epochs = any(t["epoch"] != 1 for t in run["tasks"])
     for t in run["tasks"]:

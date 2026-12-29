@@ -563,6 +563,7 @@ def test_run_and_results_agree(repo):
         "attacks_likely": None,
         "failed_attacks": None,
         "attack_name": None,
+        "other_model": None,
         "errors": [],
         "tasks": run["tasks"],
         "grader": None,

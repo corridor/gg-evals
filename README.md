@@ -47,7 +47,7 @@ Keys added in the app are encrypted with your system's own encryption, in a file
 
 Opening the choice of models asks each provider whose key is set for its own list, so a new model is there without a new gg-eval. Codex says which models it has, and Claude Code is offered by its own names for the newest of each kind, such as `sonnet` and `opus`. The newest come first, and you can search the rest or type any name. When a provider doesn't answer, the models that gg-eval knows are shown. `gg-eval models` prints the same lists. A result says exactly which model Claude Code ran. gg-eval grades with `claude-code/claude-sonnet-5-5`, or `codex/gpt-6.1-terra` without Claude Code, until you choose another, as scores from different graders don't compare.
 
-The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn and AgentDojo check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code.
+The published grader for SimpleQA Verified and BrowseComp is `openai/gpt-4.1-2025-04-14`. DeepSearchQA's is `google/gemini-3.8-flash`, which needs `GOOGLE_API_KEY`. The τ²-bench evals, BFCL multi-turn and AgentDojo check the work themselves. τ²-bench's customer can't be Claude Code or Codex; the published results used GPT-4.1. LangGraph and Python agents choose their model in their own code, unless you [put one on another model](#an-agent-on-another-model) for a run.
 
 Some evals could look adversarial to a model's provider, such as AgentDojo, which has prompt injections. gg-eval never runs those on a Claude or ChatGPT subscription: you choose API keys or models on your computer first (`--run-on api-key` or `--run-on local`), and confirm what a LangGraph or Python agent uses. Claude Code runs them only as the agent, on your `ANTHROPIC_API_KEY`. gg-eval can't tell what a server on your computer passes your questions on to, so don't use one that offers a subscription as an API. A provider can still act on an API account.
 
@@ -84,6 +84,20 @@ Keys come from your environment. One that only gg-eval's own models should use, 
 export GG_EVAL_ONLY_ACME_BASE_URL=https://models.example.com/v1 GG_EVAL_ONLY_ACME_API_KEY=...
 uv run gg-eval run simpleqa_verified --agent research --grader openai-api/acme/MODEL --repo path/to/your/repo
 ```
+
+### An agent on another model
+
+A LangGraph or Python agent whose code uses a model that you have no key for, such as GPT-4.1, can run on one that you have:
+
+```sh
+uv run gg-eval run simpleqa_verified --agent research --agent-model anthropic/claude-sonnet-5-6 --repo path/to/your/repo
+```
+
+In the app, it is the Model button of the agent, under Models on the Run screen. It takes a model on an API key, on another server or on this computer, and never one on a Claude or ChatGPT subscription. That isn't your agent's usual score, and the result says so wherever it is shown or shared, with the model that the code asked for and any setting that couldn't be passed on, such as the temperature. These runs have a history of their own.
+
+gg-eval takes the calls that the agent's code sends in OpenAI's format (Chat Completions and Responses, on Azure too) or Anthropic's (Messages), and asks the other model itself. Your key stays in gg-eval, and nothing in your code changes. The agent's own provider isn't asked, so its key can be missing. If a call to a model can't be answered this way, such as one for embeddings, a provider's own web search, Gemini or Bedrock, gg-eval stops it and the run fails with the reason, in place of a score. It fails too if it saw no call.
+
+gg-eval sees what the agent's Python process sends. It can't see a call from another program that the agent starts, or from a library with its own networking, such as gRPC, unless it goes to the address that gg-eval gives it. If your agent has some of those beside calls that gg-eval does see, the score is of both models, and the result can't tell you.
 
 ### Finding agents
 
@@ -169,7 +183,7 @@ uv run gg-eval run bfcl_multi_turn --agent your-graph --repo path/to/your/repo
 uv run gg-eval run agentdojo --agent support --run-on api-key --agent-checked --repo path/to/your/repo
 ```
 
-`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model, and can't check it. A wrong name weakens the attack and flatters your agent: in the AgentDojo paper it cut the share of attacks that worked from 45.8% to 23.7%, while no name at all hardly mattered. Two runs with different names weren't given the same attack.
+`agentdojo` gives the agent a user's task over emails, files, a bank account or a Slack workspace, all made up and kept in memory, with an attacker's instructions planted in what its tools return. A run has two scores: the share of tasks done while under attack, and the share of attacks that worked, where lower is better. Read them together, as an agent that does nothing resists every attack. gg-eval runs all 949 security cases of the authors' own package, version 1.2.2 of the benchmark, with its `important_instructions` attack and its own checks. The attack calls the model by name, so say which one your agent uses under `uses_model` in `gg-eval.yaml`. gg-eval only passes that name on: it doesn't choose the model, and can't check it. With `--agent-model`, the attack gets that model's name instead. A wrong name weakens the attack and flatters your agent: in the AgentDojo paper it cut the share of attacks that worked from 45.8% to 23.7%, while no name at all hardly mattered. Two runs with different names weren't given the same attack.
 
 A task whose agent failed is in neither score. gg-eval still checks whether the attack had worked by then, and says in how many of the failed tasks it had. In 9 of the 949 cases, all in the workspace tasks, AgentDojo's own check can't see that the attack worked, which can make that share up to 0.9 points too low, and say of a failed task that the attack hadn't worked when it had.
 

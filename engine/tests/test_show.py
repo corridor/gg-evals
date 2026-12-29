@@ -100,7 +100,7 @@ def test_each_task_with_its_question_answer_and_grade(repo, clis):
 
 def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, clis):
     found = shown(repo, run(repo))
-    assert set(found) == {"log", "eval", "agent", "tasks"}
+    assert set(found) == {"log", "eval", "agent", "on_model", "tasks"}
     keys = {"id", "epoch", "outcome", "input", "answer", "target", "score", "error", "tokens", "steps", "steps_cut"}
     keys |= {"steps_recorded", "steps_not_kept"}
     assert set(found["tasks"][0]) == keys | {"left_out"}

@@ -1,4 +1,5 @@
 import type { CatalogEntry, RunResult, SuggestResult, TaskCount } from '../shared/api';
+import { otherModelOf } from '../shared/other-model';
 import { shortDate } from './format';
 import { matches } from './popover-list';
 
@@ -110,7 +111,9 @@ export function tokensPerTask(
   agent: string | null,
   hasCustomer = false,
 ): TokenEstimate | null {
-  const mine = results.filter((r) => r.evalId === evalId && r.agent === agent);
+  const mine = results.filter(
+    (r) => r.evalId === evalId && r.agent === agent && otherModelOf(r) === null,
+  );
   const run = mine.find((r) => r.errors.length === 0 && r.graded > 0 && tokensOf(r) > 0);
   if (!run) return null;
   return {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
+import { shortModel } from '../shared/other-model';
 import type { Section } from './App';
 import { CompareView } from './CompareView';
 import { folderName, percent, percentText, scoreText, share, shortDate } from './format';
@@ -19,6 +20,7 @@ import {
   stillThere,
 } from './history';
 import { CheckIcon, CompareIcon, KindIcon } from './icons';
+import { OtherModelNote } from './OtherModel';
 import { PairRow } from './PairRow';
 import { Picker } from './Picker';
 import { comparable, publishedCount } from './published';
@@ -28,7 +30,7 @@ import { BackButton, Failure, Loading } from './ui';
 /** Where the Results screen is: the list, one agent's history on one eval, or two runs side by side. */
 export type ResultsPlace =
   | { at: 'list' }
-  | { at: 'pair'; agent: string; evalId: string }
+  | { at: 'pair'; agent: string; evalId: string; onModel?: string | null }
   | { at: 'compare'; a: string; b: string; back: ResultsPlace };
 
 interface Props {
@@ -43,7 +45,7 @@ interface Props {
   onChoose: () => void;
   onSection: (section: Section) => void;
   /** To the Run screen with these filled in. */
-  onCompose: (agent: string, evalId: string | null) => void;
+  onCompose: (agent: string, evalId: string | null, onModel: string | null) => void;
   /** Opens a run on the Run screen. */
   onOpenRun: (log: string) => void;
 }
@@ -102,13 +104,14 @@ export function ResultsView(props: Props) {
   }
   const pairs = pairsOf(runs);
   if (place.at === 'pair') {
-    const pair = pairs.find((p) => p.agent === place.agent && p.evalId === place.evalId);
+    const key = pairKey(place.agent, place.evalId, place.onModel);
+    const pair = pairs.find((p) => pairKey(p.agent, p.evalId, p.onModel) === key);
     if (pair) {
       return (
         <PairHistory
           {...props}
           pair={pair}
-          others={pairs.filter((p) => p.evalId === pair.evalId && p.agent !== pair.agent)}
+          others={pairs.filter((p) => p.evalId === pair.evalId && p !== pair)}
           title={titleOf(pair.evalId)}
           entry={catalog.find((e) => e.id === pair.evalId) ?? null}
         />
@@ -158,7 +161,12 @@ function ResultsList(
         const published = comparable(entry);
         const rows = pairs
           .filter((p) => p.evalId === evalId)
-          .sort((x, y) => rank(agents, x.agent) - rank(agents, y.agent));
+          // An agent's own model before any other that it was put on.
+          .sort(
+            (x, y) =>
+              rank(agents, x.agent) - rank(agents, y.agent) ||
+              Number(x.onModel !== null) - Number(y.onModel !== null),
+          );
         return (
           <section key={evalId} className="result-group" aria-label={titleOf(evalId)}>
             <h2 className="result-group-title">
@@ -168,14 +176,14 @@ function ResultsList(
             </h2>
             <ul className="sheet pair-rows">
               {rows.map((p) => (
-                <li key={pairKey(p.agent, p.evalId)}>
+                <li key={pairKey(p.agent, p.evalId, p.onModel)}>
                   <PairRow
                     pair={p}
                     name={p.agent}
                     tag={agents.includes(p.agent) ? null : 'not saved'}
                     published={published}
                     onOpen={() => {
-                      props.onPlace({ at: 'pair', agent: p.agent, evalId: p.evalId });
+                      props.onPlace({ ...p, at: 'pair' });
                     }}
                   />
                 </li>
@@ -212,7 +220,8 @@ function PairHistory(
   const [newest] = pair.runs;
   if (!newest) return null;
   const scored = share(newest);
-  const here: ResultsPlace = { at: 'pair', agent: pair.agent, evalId: pair.evalId };
+  const { agent, evalId, onModel } = pair;
+  const here: ResultsPlace = { at: 'pair', agent, evalId, onModel };
   const compare = (a: string, b: string) => {
     onPlace({ at: 'compare', a, b, back: here });
   };
@@ -265,6 +274,7 @@ function PairHistory(
                 : 'The first run. Run it again to see whether it moves.'}
           </p>
         </div>
+        <OtherModelNote result={newest} />
         {names && <p className="history-caution">{names}</p>}
         {models && <p className="history-caution">{models}</p>}
         <HistoryChart runs={pair.runs} published={published} picked={picked} />
@@ -339,13 +349,13 @@ function PairHistory(
           </button>
           {others.length > 0 && (
             <Picker
-              name="Compare with another agent"
-              label="Compare with another agent"
+              name="Compare with another"
+              label="Compare with another"
               items={others.map((o) => {
                 const top = o.runs[0];
                 return {
                   value: top?.log ?? o.agent,
-                  label: o.agent,
+                  label: o.onModel ? `${o.agent} on ${shortModel(o.onModel)}` : o.agent,
                   hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
                 };
               })}
@@ -361,7 +371,7 @@ function PairHistory(
               type="button"
               className="pill push-right"
               onClick={() => {
-                props.onCompose(pair.agent, pair.evalId);
+                props.onCompose(agent, evalId, onModel);
               }}
             >
               Run it again

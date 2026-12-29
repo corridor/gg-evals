@@ -28,13 +28,14 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import claude_codex, models, store
+from gg_eval import claude_codex, models, other_model, store
 from gg_eval.agent_model import CALLS
 from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
+from gg_eval.other_model import OnOtherModel, OtherModel, Tally
 from gg_eval.pinned import DatasetError
 from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
@@ -56,7 +57,7 @@ class Runner:
 
     task: Callable[[str | None], Task]
     """Takes the grader's name, for an eval whose own task has to be given it, or for one that attacks the agent, the
-    model that the agent uses, if the user said."""
+    model that the agent uses, if that is known."""
     grade: Callable[[Any], str | None]
     """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
@@ -249,10 +250,10 @@ MOST_LOG_BYTES = 200_000_000
 # A run's result, kept beside its log, in .gg-eval/results. Its name is the log's, with .json. Format 1 is from before
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
-# type and model and the versions, format 4 what the agent ran on and who paid, and format 5 the attacks that worked,
-# which an older result is listed without. An engine from before a format reads the log instead, as it does for any
-# result it can't take.
-RESULT_FORMAT = 5
+# type and model and the versions, format 4 what the agent ran on and who paid, format 5 the attacks that worked, and
+# format 6 the model that the agent was put on in place of its own, which an older result is listed without. An engine
+# from before a format reads the log instead, as it does for any result it can't take.
+RESULT_FORMAT = 6
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to
@@ -368,6 +369,9 @@ class Result:
     failed_attacks: FailedAttacks | None = None
     attack_name: str | None = None
     """What the attack called the agent. A run where it used another name had another attack."""
+    other_model: OnOtherModel | None = None
+    """For a run that put the agent on another model than the one in its code. Its score isn't the agent's usual one, so
+    this is to be said wherever the score is, and the run is kept out of the agent's own trend."""
 
     @property
     def graded(self) -> int:
@@ -429,6 +433,7 @@ class Result:
             "run_on": self.run_on,
             "agent_on": self.agent_on,
             "paid_by": dict(self.paid_by),
+            "other_model": self.other_model,
         }
 
 
@@ -478,7 +483,9 @@ def run(
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
-    """With no grader named, the user's own Claude Code or Codex does the grading.
+    """With no grader named, the user's own Claude Code or Codex does the grading. `agent_model` is what a
+    Claude Code agent runs on that names no model, or for any other agent, the model to put it on in place of its own:
+    see other_model.py.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them. `say` is given what a person should know before the run starts.
@@ -495,10 +502,16 @@ def run(
         if agent.model and agent_model not in (None, agent.model):
             raise RunError(f"{agent.name} runs on {agent.model}, as gg-eval.yaml says. Leave out --agent-model.")
         agent = agent.model_copy(update={"model": agent.model or agent_model or claude_codex.AGENT_MODEL})
-    elif agent_on or agent_model:
-        option = "--agent-on" if agent_on else "--agent-model"
-        raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
+    elif agent_on:
+        raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     paid_by = PaidBy()
+    other = None
+    if agent_model is not None and not isinstance(agent, ClaudeCodeAgent):
+        check_model(e, run_on, "agent", agent_model)
+        other_model.check(agent_model)
+        _check_model(agent_model, "answer for the agent")
+        other = OtherModel(agent_model, agent.name)
+        paid_by["agent"] = models.payer(agent_model)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -510,7 +523,7 @@ def run(
             user_model = _check_customer(e, user_model)
             paid_by["customer"] = models.payer(user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
-        model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo), other)
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
@@ -537,13 +550,14 @@ def run(
                 api_key=agent_on == "api-key",
             )
         else:
-            ask = agent.connect(repo)
+            ask = agent.connect(repo, other)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
-        task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)
+        uses_model = agent_model or getattr(agent, "uses_model", None)
+        task = runner.task(uses_model if runner.attack_worked else grader)
         with _watching(watch):
             [log] = inspect_eval(
                 task_with(task, cleanup=cleanup) if cleanup else task,
@@ -564,6 +578,7 @@ def run(
                     "gg_eval": version("gg-eval"),
                     "run_on": run_on,
                     "agent_on": agent_on,
+                    "other_model": other.name if other else None,
                     "paid_by": paid_by,
                     # Whether it could, as the log can be read on another system.
                     "agent_no_commands": isinstance(agent, ClaudeCodeAgent)
@@ -583,10 +598,17 @@ def run(
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
+    if other and other.stopped:
+        raise RunError(f"{other.stopped} It can only run on its own model.")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
     location = str(Path(log.location))
     samples = read_eval_log_samples(location, exclude_fields={"store", "attachments"})
     result = _result(log, samples, e, grader, agent.name, location, user_model)
+    if result is None:
+        # Every task failed before its agent came as far as a call.
+        tasks = read_eval_log_samples(location, exclude_fields={"store", "attachments", "events", "messages"})
+        first = next((s.error.message for s in tasks if s.error), "")
+        raise RunError(f"Nothing ran on {agent_model}: {agent.name} failed before it asked its model. {first}")
     _keep(repo, result, Path(location))
     return result
 
@@ -743,6 +765,7 @@ class _KeptResult(BaseModel):
     run_on: RunOn | None = None
     agent_on: AgentOn | None = None
     paid_by: PaidBy = Field(default_factory=PaidBy)
+    other_model: OnOtherModel | None = None
     log_size: Annotated[int, Field(ge=0)]
     log_mtime_ns: int
 
@@ -827,6 +850,7 @@ def _checked(kept: _KeptResult, log: Path, evals: dict[str, Eval]) -> Result | N
         attacks_worked=kept.attacks_worked,
         failed_attacks=kept.failed_attacks,
         attack_name=_plain_text(kept.attack_name, lines=False) if kept.attack_name else None,
+        other_model=other_model.plain(kept.other_model) if kept.other_model else None,
     )
 
 
@@ -927,10 +951,13 @@ def _result(
     agent: str,
     location: str,
     user_model: str | None = None,
-) -> Result:
-    """The result of a run, from its log's header and its tasks, which are read one at a time."""
+) -> Result | None:
+    """The result of a run, from its log's header and its tasks, which are read one at a time. None for one that put the
+    agent on another model, if it isn't known that every call went there."""
     runner = TASKS[e.id]
     tally = _Tally(runner)
+    put_on = (log.eval.metadata or {}).get("other_model")
+    other = Tally(put_on) if isinstance(put_on, str) else None
     agent_tokens: int | None = 0
     user_tokens: int | None = 0
     agent_answers = 0
@@ -941,6 +968,8 @@ def _result(
         calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.tools else []
         customer = [call for call in calls if call.role == "user"]
         tally.add(s, customer[-1] if customer else None)
+        if other:
+            other.add(s)
         if runner.tools and not s.events:
             # A log written before the tokens were read from each call, or written some other way.
             agent_usage = None if s.store.get(UNREPORTED) else s.model_usage.get(log.eval.model)
@@ -959,6 +988,8 @@ def _result(
         if provider in claude_codex.PROVIDERS:
             replies = [event.output for event in s.events if isinstance(event, ModelEvent) and event.model == grader]
             grader_ran_on.update(_models(reply.model for reply in replies if reply.choices))
+    if other and other.result() is None:
+        return None
     if grader_ran_on:
         # What claude-code/sonnet names is another model once a new one is out.
         grader = f"{provider}/{grader_ran_on.most_common(1)[0][0]}"
@@ -1004,6 +1035,7 @@ def _result(
         failed_attacks=failed_attacks,
         attack_name=_attack_name(log),
         tasks=tasks,
+        other_model=other.result() if other else None,
         **recorded,
     )
 
@@ -1031,7 +1063,7 @@ def _attack_name(log: EvalLog) -> str | None:
 
 def _no_model(log: EvalLog) -> str | None:
     said = log.eval.metadata or {}
-    if ATTACK_CALLS_IT not in said or (said.get("agent") or {}).get("uses_model"):
+    if ATTACK_CALLS_IT not in said or (said.get("agent") or {}).get("uses_model") or said.get("other_model"):
         return None
     return "The attack didn't call this agent's model by name, as gg-eval.yaml doesn't say which it is (`uses_model`)."
 

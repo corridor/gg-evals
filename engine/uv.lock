@@ -1007,6 +1007,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "agentdojo" },
+    { name = "aiohttp" },
     { name = "anthropic" },
     { name = "google-genai" },
     { name = "inspect-ai" },
@@ -1035,6 +1036,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agentdojo", specifier = "==0.1.35" },
+    { name = "aiohttp", specifier = ">=3.14" },
     { name = "anthropic", specifier = ">=0.80" },
     { name = "google-genai", specifier = ">=3.3.0" },
     { name = "inspect-ai", specifier = ">=0.3.298" },
