@@ -157,6 +157,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Check that every platform is there
+        # A failed job that is run again after a day finds the other builds' files gone.
+        working-directory: dist
+        run: |
+          for platform in darwin-arm64 darwin-x64 win32-x64 linux-x64; do
+            if ! ls gg-eval-"$platform"-*.zip > /dev/null; then
+              echo "::error::The $platform build isn't here. Run all jobs again, not only the failed ones."
+              exit 1
+            fi
+          done
       - name: Write checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
