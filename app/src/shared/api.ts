@@ -110,6 +110,8 @@ export interface CatalogEntry {
   publishedGrader: string | null;
   /** The model that played the customer in the published results. Set only for evals that have a customer. */
   publishedUserModel: string | null;
+  /** Whether the eval hands its customer tools, which Claude Code can't be given. */
+  customerHasTools?: boolean;
   note: string | null;
   /** Others' published scores, in the engine's order. Empty for an engine that doesn't list them. */
   published: PublishedScore[];
@@ -597,9 +599,9 @@ export function sameModel(a: string, b: string): boolean {
  */
 export function customerModelProblem(name: string): string | null {
   if (name.trim() === '') return 'Enter the model that plays the customer, as PROVIDER/MODEL.';
-  if (cliOf(newName(name)) !== null)
-    return "Claude Code and Codex can't play the customer. Use a model you have an API key for.";
-  return modelProblem(name);
+  if (cliOf(newName(name)) === 'codex')
+    return "Codex can't play the customer, as it adds instructions of its own.";
+  return oldOrWrong(name) ?? modelProblem(name);
 }
 
 /**
@@ -608,11 +610,16 @@ export function customerModelProblem(name: string): string | null {
  */
 export function graderModelProblem(name: string): string | null {
   if (/^gg-agent\//i.test(name)) return "gg-agent is your agent, so it can't grade itself.";
+  return oldOrWrong(name) ?? modelProblem(name);
+}
+
+/** What is wrong with the name of one of Claude Code's or Codex's models. */
+function oldOrWrong(name: string): string | null {
   if (newName(name) !== name)
     return `gg-eval runs Claude Code and Codex itself now, so this is called ${newName(name)}.`;
   if (cliOf(name) !== null && !CLI_MODEL.test(name))
     return 'Write it as claude-code/MODEL or codex/MODEL, such as claude-code/claude-sonnet-5-5.';
-  return modelProblem(name);
+  return null;
 }
 
 /** Why a model can't be given to a Claude Code agent, or null when it can. */

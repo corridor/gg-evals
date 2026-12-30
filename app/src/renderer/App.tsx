@@ -17,7 +17,7 @@ import { EvalsView } from './EvalsView';
 import { askedFor, moreTasks } from './evals';
 import type { FindReason } from './finding';
 import { folderName } from './format';
-import { againGrader, cliNeeds, clisBlock } from './grader';
+import { againGrader } from './grader';
 import { partnerOf } from './history';
 import { connectedAny } from './models';
 import { advance, STARTING } from './progress';
@@ -466,13 +466,8 @@ export function App() {
       here,
       sameAgent: sameAgent === agentName,
       running: running !== null,
-      clisDown:
-        status?.ok === true &&
-        entry !== null &&
-        clisBlock(
-          status.value.clis,
-          cliNeeds(entry, grader, listedAgent?.type ?? null, how.agentOn),
-        ),
+      clis: status?.ok ? status.value.clis : null,
+      agentType: listedAgent?.type ?? null,
       tasks,
       how,
     });
@@ -664,6 +659,7 @@ export function App() {
             }}
             results={saved}
             agent={agent}
+            status={status?.ok ? status.value : null}
           />
         )}
         {section === 'agents' && (

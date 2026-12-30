@@ -444,6 +444,7 @@ const catalog = [
     source: 'https://github.com/sierra-research/tau2-bench',
     published_grader: null,
     published_user_model: 'openai/gpt-4.1-2025-04-14',
+    customer_has_tools: false,
     note: tau2Note,
     published: publishedOf('tau2_retail'),
     published_note: tau2PublishedNote,
@@ -462,6 +463,7 @@ const catalog = [
     source: 'https://github.com/sierra-research/tau2-bench',
     published_grader: null,
     published_user_model: 'openai/gpt-4.1-2025-04-14',
+    customer_has_tools: true,
     note: tau2Note,
     published: publishedOf('tau2_telecom'),
     published_note: tau2PublishedNote,
@@ -480,6 +482,7 @@ const catalog = [
     source: 'https://github.com/sierra-research/tau2-bench',
     published_grader: null,
     published_user_model: 'openai/gpt-4.1-2025-04-14',
+    customer_has_tools: true,
     note: `${tau2Note} The agent searches the documents with the eval's grep tool, where the leaderboard set it up another way, so scores can't be compared with it.`,
     published: [],
     published_note: null,
@@ -688,7 +691,10 @@ function result({
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
-    note: evalOf(evalId)?.note ?? null,
+    note:
+      customer && userModel?.startsWith('claude-code/')
+        ? `${evalOf(evalId).note} Claude Code played the customer. It can't be set to the temperature of 0 that the eval asks for.`
+        : (evalOf(evalId)?.note ?? null),
     agent_tokens,
     grader_tokens,
     user_tokens,
@@ -713,7 +719,7 @@ function result({
       ...(onModel === null ? {} : { agent: 'api_key' }),
       ...(agentOn === null ? {} : { agent: agentOn === 'api-key' ? 'api_key' : 'plan' }),
       ...(customer
-        ? { customer: 'api_key' }
+        ? { customer: userModel?.startsWith('claude-code/') ? 'plan' : 'api_key' }
         : itself
           ? {}
           : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
@@ -907,11 +913,23 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
     refuse(
       `${e.title} hands the agent its own tools. ${CLAUDE_CODE_NO_TOOLS}. See the README for how.`,
     );
-  if (userModel === undefined || /^(claude-code|codex|gg-login)\//.test(userModel))
+  const another =
+    'Use a model that you have an API key for, or one on this computer: --user-model PROVIDER/MODEL.';
+  if (userModel === undefined)
     refuse(
-      `${e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL. ` +
-        `The published results used ${e.published_user_model}. The customer's tokens are billed to your API key.\n\n` +
-        "Claude Code and Codex can't play the customer: they take one message and give back text, and the customer needs a system prompt, a conversation of many turns and, in some of these evals, tools of its own.",
+      `${e.title} has a customer who talks with your agent, and a model has to play them. Name one that you have an API key for: --user-model PROVIDER/MODEL. ` +
+        `The published results used ${e.published_user_model}.` +
+        (e.customer_has_tools
+          ? ''
+          : '\n\nTo use Claude Code, add --user-model claude-code/claude-sonnet-5-5.'),
+    );
+  if (userModel.startsWith('codex/'))
+    refuse(
+      `Codex can't play the customer: it adds instructions of its own to the eval's, and they can't be turned off. ${another}`,
+    );
+  if (userModel.startsWith('claude-code/') && e.customer_has_tools)
+    refuse(
+      `Claude Code can't play the customer of ${e.title}, who has tools of their own from the eval. gg-eval can't give Claude Code an eval's tools. ${another}`,
     );
 }
 

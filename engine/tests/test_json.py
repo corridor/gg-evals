@@ -113,6 +113,7 @@ def test_catalog():
         "differs": None,
         "could_look_adversarial": None,
         "published_user_model": None,
+        "customer_has_tools": False,
         "note": by_id["browse_comp"]["note"],
     }
     assert by_id["tau2_retail"]["cant_run"] is None

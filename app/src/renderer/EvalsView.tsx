@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
+import type { CatalogEntry, Outcome, RunResult, Status } from '../shared/api';
 import { otherModelOf } from '../shared/other-model';
 import { Differs } from './Differs';
 import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
+import { NeedLine } from './NeedLine';
+import { canRunNow } from './needs';
 import { Picker } from './Picker';
 import { bestFirst, publishedCount, publishedText } from './published';
 import { RangeBar } from './RangeBar';
@@ -18,6 +20,8 @@ interface Props {
   /** The repository's runs, newest first. */
   results: RunResult[];
   agent: string | null;
+  /** What is connected, or null while that isn't known. */
+  status: Status | null;
 }
 
 const SORTS: { value: EvalSort; label: string; hint: string }[] = [
@@ -27,7 +31,7 @@ const SORTS: { value: EvalSort; label: string; hint: string }[] = [
   { value: 'published', label: 'Most published', hint: 'most published scores first' },
 ];
 
-export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
+export function EvalsView({ catalog, onReload, onRun, results, agent, status }: Props) {
   const [filter, setFilter] = useState<EvalFilter>({
     query: '',
     kind: null,
@@ -41,9 +45,10 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
   const openedFrom = useRef<HTMLElement | null>(null);
 
   const entries = catalog?.ok ? catalog.value : [];
-  const shown = listEvals(entries, filter);
-  const open = openEval(entries, filter, openId);
-  const runnable = entries.filter((e) => e.cantRun === null).length;
+  const canRun = (e: CatalogEntry) => canRunNow(e, status);
+  const shown = listEvals(entries, filter, canRun);
+  const open = openEval(entries, filter, openId, canRun);
+  const runnable = entries.filter(canRun).length;
   const search = useRef<HTMLInputElement>(null);
   const close = () => {
     setOpenId(null);
@@ -85,9 +90,9 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
             {
               kind: null,
               label: 'All',
-              count: listEvals(entries, { ...filter, kind: null }).length,
+              count: listEvals(entries, { ...filter, kind: null }, canRun).length,
             },
-            ...kindCounts(entries, filter).map((k) => ({ ...k, label: kindName(k.kind) })),
+            ...kindCounts(entries, filter, canRun).map((k) => ({ ...k, label: kindName(k.kind) })),
           ].map((k) => (
             <label key={k.label}>
               <input
@@ -157,6 +162,7 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
             <EvalCard
               key={e.id}
               entry={e}
+              status={status}
               open={e.id === openId}
               onOpen={(from) => {
                 openedFrom.current = from;
@@ -170,6 +176,7 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
           <EvalDetail
             key={open.id}
             entry={open}
+            status={status}
             runs={results.filter(
               (r) =>
                 r.evalId === open.id &&
@@ -187,11 +194,13 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
 
 function EvalCard({
   entry: e,
+  status,
   open,
   onOpen,
   onRun,
 }: {
   entry: CatalogEntry;
+  status: Status | null;
   open: boolean;
   onOpen: (from: HTMLElement) => void;
   onRun: (evalId: string) => void;
@@ -222,6 +231,7 @@ function EvalCard({
         </button>
       </h2>
       <p className="eval-card-about">{e.description}</p>
+      <NeedLine entry={e} status={status} />
       <div className="eval-card-published">
         {best[0] ? (
           <>
@@ -259,11 +269,13 @@ function EvalCard({
 /** Exported for the tests. */
 export function EvalDetail({
   entry: e,
+  status = null,
   runs,
   onRun,
   onClose,
 }: {
   entry: CatalogEntry;
+  status?: Status | null;
   /** The person's own on this eval, newest first. */
   runs: RunResult[];
   onRun: (evalId: string) => void;
@@ -299,6 +311,7 @@ export function EvalDetail({
         {e.title}
       </h2>
       <p className="eval-detail-about">{e.description}</p>
+      <NeedLine entry={e} status={status} />
       <div className="eval-detail-actions">
         {e.cantRun ? (
           <p className="eval-detail-cant">Can&apos;t run: {e.cantRun}</p>

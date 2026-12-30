@@ -164,7 +164,8 @@ def catalog(as_json: Json = False) -> None:
             [
                 e.model_dump(mode="json", include={"id", "title", "description", "tasks", "kind", "needs", "tags"})
                 | {"source": str(e.source), "published_grader": e.published_grader}
-                | {"published_user_model": e.published_user_model, "note": e.note}
+                | {"published_user_model": e.published_user_model, "customer_has_tools": e.customer_has_tools}
+                | {"note": e.note}
                 | {"published": [x.model_dump(mode="json") for x in e.published]}
                 | {"differs": e.differs, "published_tasks": e.published_tasks}
                 | {"published_note": e.published_note, "could_look_adversarial": e.could_look_adversarial}
@@ -560,7 +561,8 @@ def run(
     user_model: Annotated[
         str | None,
         typer.Option(
-            help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
+            help="The model that plays the customer, for evals that have one, such as τ²-bench: one that you have an"
+            " API key for, one on this computer or, for retail and airline, your own Claude Code."
         ),
     ] = None,
     agent_model: Annotated[
