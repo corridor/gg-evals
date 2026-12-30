@@ -87,6 +87,10 @@ class FakeClis:
         init = {"type": "system", "subtype": "init", "cwd": seen["folder"], "apiKeySource": "x"}
         init["model"] = self.newest.get(spec["model"], spec["model"])
         steps = [init, *_as_allowed(self.steps(spec), args)] if name == "claude" else []
+        if "--system-prompt-file" in args:
+            # In a conversation, Claude Code's own messages say which model spoke.
+            text = answer if isinstance(answer, str) else ""
+            steps.append({"type": "assistant", "message": {"model": init["model"], "content": text}})
         if isinstance(answer, str):
             return {"out": _lines(steps + (_claude(answer) if name == "claude" else _codex(answer)))}
         if "error" not in answer:

@@ -15,6 +15,17 @@ from pathlib import Path
 
 def main() -> None:
     port, name, *args = sys.argv[1:]
+    if "--input-format" in args:
+        # A conversation: a message on each line, and an answer to each before the next.
+        for line in sys.stdin.buffer:
+            code = answer(port, name, args, line)
+            if code is not None:
+                sys.exit(code)
+        return
+    sys.exit(answer(port, name, args, sys.stdin.buffer.read()) or 0)
+
+
+def answer(port: str, name: str, args: list[str], read: bytes) -> int | None:
     here = Path.cwd()
     seen = {
         "cli": name,
@@ -22,7 +33,7 @@ def main() -> None:
         "env": dict(os.environ),
         "folder": str(here),
         "files": {p.relative_to(here).as_posix(): p.read_text("utf-8") for p in here.rglob("*") if p.is_file()},
-        "prompt": sys.stdin.buffer.read().decode("utf-8"),
+        "prompt": read.decode("utf-8"),
         "pid": os.getpid(),
     }
     with socket.create_connection(("127.0.0.1", int(port))) as test, test.makefile("rw", encoding="utf-8") as talk:
@@ -49,7 +60,7 @@ def main() -> None:
     sys.stdout.buffer.flush()
     if do.get("hang"):
         time.sleep(120)
-    sys.exit(do.get("code", 0))
+    return do.get("code")
 
 
 main()

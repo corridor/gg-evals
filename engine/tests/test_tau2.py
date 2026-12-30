@@ -16,10 +16,11 @@ from inspect_ai.model import ChatMessageAssistant, ModelOutput, ModelUsage, mode
 from inspect_ai.model._model import ModelAPI
 from typer.testing import CliRunner
 
-from gg_eval import agent_model
+from gg_eval import agent_model, claude_codex
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, parse_agents
 from gg_eval.cli import app
+from gg_eval.customer import ClaudeCodeCustomer
 
 # What the customer says, a line a turn, by the name of the model that plays it. After its lines it says it's done.
 SCRIPTS = {
@@ -396,8 +397,8 @@ def repo(tmp_path, tasks_file, started):
     return tmp_path
 
 
-def gg_eval(repo, agent, *args):
-    return CliRunner().invoke(app, ["run", "tau2_airline", "--repo", str(repo), "--agent", agent, *args])
+def gg_eval(repo, agent, *args, eval="tau2_airline"):
+    return CliRunner().invoke(app, ["run", eval, "--repo", str(repo), "--agent", agent, *args])
 
 
 def only_sample(result_output: str):
@@ -553,16 +554,211 @@ def test_a_customer_whose_model_fails_is_an_error(repo):
     assert "No such model" in result.output
 
 
-def test_the_customer_needs_a_model_with_an_api_key(repo, started):
-    for name in (None, "claude-code/claude-sonnet-5-5", "codex/gpt-6.1-terra", "gg-login/claude-sonnet-5-5"):
-        args = [] if name is None else ["--user-model", name]
-        result = gg_eval(repo, "with_tools", *args)
-        assert result.exit_code == 1
-        assert "--user-model PROVIDER/MODEL" in result.output
-        assert "The published results used openai/gpt-4.1-2025-04-14" in result.output
-        assert "billed to your API key" in result.output
-        assert "Claude Code and Codex can't play the customer" in result.output
+def test_the_customer_needs_a_model(repo, clis, started):
+    result = gg_eval(repo, "with_tools")
+    assert result.exit_code == 1
+    assert "a model has to play them" in result.output and "--user-model PROVIDER/MODEL" in result.output
+    assert "The published results used openai/gpt-4.1-2025-04-14" in result.output
+    assert "To use Claude Code, add --user-model claude-code/claude-sonnet-5-5." in result.output
+    result = gg_eval(repo, "with_tools", eval="tau2_telecom")
+    assert result.exit_code == 1 and "a model has to play them" in result.output
+    assert "Claude Code" not in result.output
     assert started == []
+
+
+@pytest.mark.parametrize(
+    ("eval", "model", "why"),
+    [
+        ("tau2_airline", "codex/gpt-6.1-terra", "Codex can't play the customer: it adds instructions of its own"),
+        ("tau2_telecom", "claude-code/haiku", "who has tools of their own from the eval"),
+        ("tau2_banking", "claude-code/haiku", "who has tools of their own from the eval"),
+        ("tau2_airline", "gg-login/claude-sonnet-5-5", "is called claude-code/claude-sonnet-5-5."),
+        ("tau2_airline", "claude-code/hai ku", "isn't the name of a model"),
+    ],
+)
+def test_who_cant_play_the_customer(repo, clis, eval, model, why):
+    clis.found = ["claude", "codex"]
+    result = gg_eval(repo, "with_tools", "--user-model", model, eval=eval)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert why in result.output
+    assert clis.runs == []
+
+
+def test_claude_code_has_to_be_there_and_signed_in_to_play_the_customer(repo, clis):
+    clis.signed_in["claude"] = False
+    result = gg_eval(repo, "with_tools", "--user-model", "claude-code/haiku")
+    assert result.exit_code == 1 and "Claude Code isn't signed in." in result.output
+    clis.found = []
+    result = gg_eval(repo, "with_tools", "--user-model", "claude-code/haiku")
+    assert result.exit_code == 1 and "gg-eval can't find Claude Code." in result.output
+    assert clis.runs == []
+
+
+def says(*lines: str):
+    """What Claude Code says as the customer, a line a turn in each conversation, which is a process of its own."""
+    turns: dict[int, int] = {}
+
+    def answer(spec):
+        turn = turns[spec["pid"]] = turns.get(spec["pid"], -1) + 1
+        return lines[turn]
+
+    return answer
+
+
+def test_claude_code_plays_the_customer(repo, clis):
+    clis.newest["haiku"] = "claude-haiku-5-5"
+    clis.answer = says("Hi, I need a sum.", "Please add 2 and 3.", "Thanks. ###STOP###")
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "2")
+    assert run["scores"] == {"correct": 2, "incorrect": 0} and run["errors"] == []
+    # The model that it was, who paid, and what isn't as the eval has it.
+    assert run["user_model"] == "claude-code/claude-haiku-5-5"
+    assert run["paid_by"] == {"customer": "plan"}
+    assert "Claude Code played the customer. It can't be set to the temperature of 0" in run["note"]
+    # Three answers of 15 tokens in each task.
+    assert run["user_tokens"] == 90
+
+    talks: dict[int, list[dict]] = {}
+    for spec in clis.runs:
+        talks.setdefault(spec["pid"], []).append(spec)
+    assert len(talks) == 2 and all(gone(pid) for pid in talks)
+    from inspect_ai.log import read_eval_log
+
+    prompts = {sample.messages[0].text: sample for sample in read_eval_log(run["log"]).samples or []}
+    for talk in talks.values():
+        # The eval's own words, each from who said them there, and no tools.
+        [(name, instructions)] = talk[0]["files"].items()
+        sample = prompts[instructions]
+        args = talk[0]["args"]
+        assert args[args.index("--system-prompt-file") + 1] == name and args[args.index("--tools") + 1] == ""
+        assert [spec["prompt"] for spec in talk] == [m.text for m in sample.messages if m.role == "user"]
+        assert [m.text for m in sample.messages if m.role == "assistant"][0] == "Hi, I need a sum."
+        assert talk[0]["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1"
+        assert Path(talk[0]["folder"]).exists() is False
+
+
+def test_an_api_key_that_claude_code_is_signed_in_with_pays_for_the_customer(repo, clis):
+    clis.by_key = {"claude"}
+    clis.answer = says("Please add 2 and 3.", "###STOP###")
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["paid_by"] == {"customer": "api_key"}
+
+
+LIMIT = "You've hit your 5-hour limit \N{MIDDLE DOT} resets 5:40am"
+
+
+@pytest.mark.parametrize(
+    ("after", "fails", "why"),
+    [
+        (0, {"error": LIMIT}, LIMIT),
+        (1, {"error": LIMIT}, LIMIT),
+        (1, {"code": 1, "stderr": "Invalid API key"}, "Invalid API key"),
+        (1, {"code": 0}, "It stopped with exit code 0."),
+        (0, {"hang": True}, "It took longer than"),
+        (1, {"out": '{"type": "result", "is_error": false, "result": 3}\n'}, "finished without an answer"),
+    ],
+)
+def test_a_customer_whose_claude_code_fails_is_never_a_wrong_answer(repo, clis, monkeypatch, after, fails, why):
+    if "hang" in fails:
+        monkeypatch.setattr(claude_codex, "RUN_TIMEOUT_S", 3)
+    clis.answer = says(*["Please add 2 and 3."] * after, fails)
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["scores"] == {"correct": 0, "incorrect": 0}
+    [failure] = run["failures"]
+    assert failure["reason"].startswith("The customer's model failed: Claude Code") and why in failure["reason"]
+    # The eval's loop would have asked it a hundred times.
+    assert len(clis.runs) == after + 1
+    assert all(gone(spec["pid"]) for spec in clis.runs)
+
+
+def test_only_one_customers_failure_is_that_tasks(repo, clis):
+    pids = []
+
+    def answer(spec):
+        if spec["pid"] not in pids:
+            pids.append(spec["pid"])
+            return "Please add 2 and 3."
+        return {"error": LIMIT} if spec["pid"] == pids[0] else "###STOP###"
+
+    clis.answer = answer
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "2")
+    assert run["scores"] == {"correct": 1, "incorrect": 0} and len(run["errors"]) == 1
+
+
+def test_a_customer_on_two_models_is_the_one_that_it_mostly_was(repo, clis):
+    says_next = says("Hi, I need a sum.", "Please add 2 and 3.", "Yes, those.", "###STOP###")
+
+    def answer(spec):
+        text = says_next(spec)
+        clis.newest["haiku"] = "claude-haiku-5-4" if text == "Hi, I need a sum." else "claude-haiku-5-5"
+        return text
+
+    clis.answer = answer
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["user_model"] == "claude-code/claude-haiku-5-5"
+    assert "The customer ran on more than one model: claude-haiku-5-5 (3), claude-haiku-5-4 (1)." in run["note"]
+
+
+def test_a_customer_ends_when_its_agent_cant_be_ended(repo, clis, monkeypatch):
+    left = []
+    end = agent_model.AgentModel.end
+
+    async def fails(self, state):
+        await end(self, state)
+        raise OSError("The agent's pipe broke")
+
+    async def looked_at(self, state):
+        left.extend(self.talks.values())
+        await ended(self, state)
+
+    ended = ClaudeCodeCustomer.end
+    monkeypatch.setattr(agent_model.AgentModel, "end", fails)
+    monkeypatch.setattr(ClaudeCodeCustomer, "end", looked_at)
+    clis.answer = says("Please add 2 and 3.", "###STOP###")
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["scores"] == {"correct": 1, "incorrect": 0}
+    # gg-eval's own ending would end it as well, but only after every other task.
+    assert len(left) == 1 and left[0].running.done()
+
+
+def test_a_customer_is_stopped_when_its_task_is_cancelled_in_its_turn(repo, clis, monkeypatch):
+    from functools import partial
+
+    from gg_eval.claude_codex import Conversation
+
+    ended = []
+    end = Conversation.end
+
+    async def looked_at(self):
+        await end(self)
+        ended.append(alive(clis.runs[0]["pid"]))
+
+    monkeypatch.setattr(Conversation, "end", looked_at)
+    monkeypatch.setattr(run_module, "inspect_eval", partial(run_module.inspect_eval, time_limit=3))
+    clis.answer = lambda spec: {"hang": True}
+    json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert ended == [False]
+
+
+def gone(pid: int) -> bool:
+    began = time.monotonic()
+    while alive(pid) and time.monotonic() - began < 5:
+        time.sleep(0.05)
+    return not alive(pid)
+
+
+def test_which_customers_have_tools_is_as_the_eval_has_it(monkeypatch):
+    import importlib
+
+    from gg_eval.catalog import load_catalog
+
+    given = {}
+    for e in load_catalog():
+        given.clear()
+        if e.published_user_model:
+            agents = importlib.import_module(f"inspect_evals.tau2.{e.id.removeprefix('tau2_')}.agents")
+            monkeypatch.setattr(agents, "get_user_simulator_agent", lambda **kwargs: given.update(kwargs))
+            agents.get_user_agent("instance")
+        assert bool(given.get("tools")) == e.customer_has_tools, e.id
 
 
 def test_a_customer_with_no_api_key_is_an_error_in_plain_words(repo, monkeypatch):

@@ -1135,6 +1135,16 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(startEnabled(card({ evalId: 'tau2_retail', clis: [] }))).toBe(true);
   });
 
+  it('says that it waits for the Claude Code that is to play the customer', () => {
+    const draft = { customers: { tau2_retail: 'claude-code/claude-sonnet-5-5' } };
+    const without = card({ evalId: 'tau2_retail', clis: ['codex'], draft });
+    expect(startEnabled(without)).toBe(false);
+    expect(text(without)).toContain('Waiting for Claude Code');
+    expect(text(without)).toContain('This run needs Claude Code');
+    const html = card({ evalId: 'tau2_retail', clis: ['claude'], draft });
+    expect(startEnabled(html)).toBe(true);
+  });
+
   it('offers the model that is connected in one click, and no way that looks stuck', () => {
     const local = [
       { name: 'Ollama', address: '127.0.0.1:1', models: ['ollama/qwen4'], problem: null },

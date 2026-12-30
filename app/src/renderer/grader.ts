@@ -35,15 +35,21 @@ export interface CliNeeds {
 /**
  * The CLIs a run needs, signed in, as the engine checks it, or null for none. The default grader is whichever can be
  * used; a claude-code or codex grader needs its own; a Claude Code agent needs Claude Code, unless it runs on an API
- * key. An eval that checks the work itself needs neither, and the engine refuses Claude Code for it.
+ * key. An eval that checks the work itself has no grader and the engine refuses a Claude Code agent for it, so it needs
+ * Claude Code only to play its customer.
  */
 export function cliNeeds(
-  entry: Pick<CatalogEntry, 'kind'> & Partial<Pick<CatalogEntry, 'couldLookAdversarial'>>,
+  entry: Pick<CatalogEntry, 'kind'> &
+    Partial<Pick<CatalogEntry, 'couldLookAdversarial' | 'customerHasTools'>>,
   grader: string | null,
   agentType: string | null,
   agentOn: AgentOn | null = null,
+  customer: string | null = null,
 ): CliNeeds | null {
-  if (!hasGrader(entry)) return null;
+  if (!hasGrader(entry)) {
+    const plays = customer !== null && cliOf(customer) === 'claude' && !entry.customerHasTools;
+    return plays ? { any: false, clis: ['claude'] } : null;
+  }
   const clis: CliName[] = agentType === 'claude-code' && agentOn !== 'api-key' ? ['claude'] : [];
   const name = grader?.trim() ?? '';
   const grading = cliOf(name);
