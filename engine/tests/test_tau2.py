@@ -1,7 +1,9 @@
 """τ²-bench, with made-up tasks and a scripted customer, and agents that take the eval's own tools."""
 
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,7 @@ import time
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -171,6 +174,19 @@ def says_tau(tools, system_prompt):
 def tells_its_key(tools, system_prompt):
     def agent(state):
         raise RuntimeError(f"Refused: {os.environ['MADE_UP_API_KEY']}")
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def starts_with_its_key(tools, system_prompt):
+    def agent(state):
+        raise RuntimeError(os.environ["MADE_UP_API_KEY"] + " " + "b" * 19_000)
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def ends_in_a_long_line(tools, system_prompt):
+    def agent(state):
+        key = os.environ["MADE_UP_API_KEY"]
+        raise RuntimeError("Too big: " + "a" * 1_900 + key + "a" * 1_100_000 + key)
 
     return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
@@ -368,6 +384,7 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "plain.py").write_text(PLAIN, encoding="utf-8")
     python = f"python: '{sys.executable}'"
     graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau", "saving"]
+    graphs += ["starts_with_its_key", "ends_in_a_long_line"]
     plain = [
         "make_chat",
         "make_async_chat",
@@ -1043,6 +1060,44 @@ def test_the_agents_secrets_are_left_out_of_its_errors(repo, monkeypatch):
     assert key not in json.dumps(run)
 
 
+def test_an_error_with_a_very_long_last_line_keeps_its_start(repo, monkeypatch):
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    run = json_run(repo, "ends_in_a_long_line", "--user-model", "customer/one-turn", "--limit", "1")
+    [error] = run["errors"]
+    assert "RuntimeError: Too big: aaaa" in error and error.rstrip().endswith("… [cut]")
+    assert key[:6] not in json.dumps(run)
+
+
+def test_an_agent_that_printed_one_very_long_line_doesnt_just_stop_without_a_word():
+    errors = io.BytesIO(b"a" * (agent_model.MOST_PRINTED_BYTES + 10))
+    none: Any = None
+    assert agent_model._Runner(none, none, errors, None).printed() == "It printed a line too long to show."
+
+
+def logged(run: dict) -> str:
+    """The traceback that Inspect logs with INSPECT_TRACEBACK_LOCALS=1, without its colors and frames."""
+    traceback = only_sample(f"Log: {run['log']}").error.traceback_ansi
+    assert "locals" in traceback
+    return re.sub(r"\x1b\[[\d;]*m|[\s\u2502]", "", traceback)
+
+
+def test_what_an_agent_wrote_or_was_given_isnt_in_a_log_of_the_variables(repo, monkeypatch):
+    from gg_eval.agents import Launch
+
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    options = ("--user-model", "customer/one-turn", "--limit", "1")
+    run = json_run(repo, "starts_with_its_key", *options)
+    assert "bbb" in run["errors"][0] and key not in logged(run)
+
+    # First, as only the first few are shown.
+    monkeypatch.setattr(Launch, "environment", lambda self: {"A_KEY": key, **os.environ, "BAD": "\x00"})
+    run = json_run(repo, "make_chat", *options)
+    assert "couldn't start" in run["errors"][0] and key not in logged(run)
+
+
 def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
     from pydantic import ValidationError
 
@@ -1145,7 +1200,7 @@ def test_code_that_shows_in_a_tasks_traceback_is_ascii():
     """Inspect writes each task error's traceback, with lines of the code around each step, in the system's encoding."""
     import gg_eval
 
-    for name in ("agent_model.py", "agents.py", "run.py"):
+    for name in ("agent_model.py", "agents.py", "asking.py", "run.py"):
         (Path(gg_eval.__file__).parent / name).read_text(encoding="utf-8").encode("ascii")
 
 

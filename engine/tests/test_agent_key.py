@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from gg_eval import agent_key, own_keys
 from gg_eval.agent_key import missing_key
-from gg_eval.agents import ClaudeCodeAgent, LangGraphAgent, PythonAgent
+from gg_eval.agents import ClaudeCodeAgent, CommandAgent, HttpAgent, LangGraphAgent, PythonAgent
 from gg_eval.cli import app
 
 OPENAI = {"provider": "OpenAI", "variable": "OPENAI_API_KEY"}
@@ -204,3 +204,15 @@ def test_find_says_it_of_the_agents_in_gg_eval_yaml(tmp_path):
     (tmp_path / "gg-eval.yaml").write_text("agents:\n  - {name: a, type: langgraph, graph: 'agent.py:graph'}\n")
     found = CliRunner().invoke(app, ["find", "--repo", str(tmp_path), "--json"])
     assert [agent["missing_key"] for agent in json.loads(found.stdout)["listed"]] == [OPENAI]
+
+
+def test_only_an_address_lacks_a_variable_that_it_is_sent(tmp_path, monkeypatch):
+    (tmp_path / "bot.py").write_text(CODE)
+    headers = {"Authorization": "Bearer {BOT_ENTRY}", "X-Version": "2"}
+    agent = HttpAgent(name="a", type="http", url="https://a.example.com/v1", headers=headers)
+    monkeypatch.delenv("BOT_ENTRY", raising=False)
+    assert missing_key(tmp_path, agent) == {"provider": None, "variable": "BOT_ENTRY"}
+    monkeypatch.setenv("BOT_ENTRY", "made-up-value")
+    assert missing_key(tmp_path, agent) is None
+    assert missing_key(tmp_path, agent.model_copy(update={"headers": {}})) is None
+    assert missing_key(tmp_path, CommandAgent(name="c", type="command", command=["python", "bot.py"])) is None

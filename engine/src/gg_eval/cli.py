@@ -18,6 +18,7 @@ from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
+    from gg_eval.agents import Agent
     from gg_eval.find import Place
     from gg_eval.run import Result
 
@@ -55,6 +56,8 @@ def main(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
+
+MOST_RUNS_CHARS = 2000
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
 
@@ -204,8 +207,8 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         return _print_json(
             {
                 "listed": [
-                    {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
-                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
+                    {"name": a.name, "type": a.type, "about": a.about or _about(a), "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a), "runs": _runs(a)}
                     | _place(found.places.get(a.name))
                     | {"missing_key": missing_key(repo.resolve(), a)}
                     for a in found.listed
@@ -272,9 +275,29 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         so_far = "gg-eval finds LangGraph, Deep Agents and Claude Code agents so far."
         typer.echo(
             f"\n{so_far} For another, `gg-eval propose`{same_repo} has your Claude Code look for it and say how to add"
-            f" it to {AGENTS_FILE}, and `gg-eval prompt` prints a prompt to give any coding agent.",
+            f" it to {AGENTS_FILE}, and `gg-eval prompt` prints a prompt to give any coding agent. One that a command"
+            " starts or that answers at a web address can be in any language: `gg-eval add-command` and `gg-eval"
+            " add-http`.",
             err=True,
         )
+
+
+def _about(agent: "Agent") -> str | None:
+    runs = _runs(agent, 200)
+    return f"{'Starts' if agent.type == 'command' else 'Asks'} {runs}" if runs else None
+
+
+def _runs(agent: "Agent", most: int = MOST_RUNS_CHARS) -> str | None:
+    """The command that is started or the address that is asked, for a person to see before they run an eval on it."""
+    from gg_eval.agents import CommandAgent, HttpAgent
+
+    if isinstance(agent, CommandAgent):
+        runs = shlex.join(agent.command)
+    elif isinstance(agent, HttpAgent):
+        runs = agent.address
+    else:
+        return None
+    return _shown(runs, most) + ("…" if len(runs) > most else "")
 
 
 def _aside(place: "Place") -> str:
@@ -313,6 +336,154 @@ def add(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
+New = Annotated[str, typer.Argument(metavar="NAME", help="What to call the agent.")]
+About = Annotated[str | None, typer.Option(help="What the agent is for, for `gg-eval suggest`.")]
+
+
+@app.command()
+def add_command(
+    name: New,
+    command: Annotated[
+        list[str],
+        typer.Argument(
+            metavar="-- PROGRAM [ARGUMENT]...",
+            help="What starts the agent, once for each question. It gets the question on standard input, or in the"
+            " place of {question} in an argument, and what it prints is the answer.",
+        ),
+    ],
+    repo: Repo = Path("."),
+    folder: Annotated[str, typer.Option(help="Where in the repository it runs.")] = ".",
+    answer: Annotated[
+        str | None, typer.Option(help="Where the answer is, if it prints JSON, such as result.text.")
+    ] = None,
+    about: About = None,
+    agreed_folder: Annotated[
+        Path | None,
+        typer.Option(help="The full path of the folder you agreed to, without links. Nothing is saved for another."),
+    ] = None,
+) -> None:
+    """Save an agent that a command starts, in any language, to gg-eval.yaml."""
+    from gg_eval import agreed
+    from gg_eval.agents import AGENTS_FILE, CommandAgent
+
+    agent, home = _add_described(
+        repo,
+        {"name": name, "type": "command", "command": command, "answer": answer, "folder": folder, "about": about},
+        agreed_folder,
+    )
+    assert isinstance(agent, CommandAgent)
+    # As whoever adds it has just written it.
+    agreed.keep(agent, repo, home)
+    typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was started.")
+
+
+@app.command()
+def add_http(
+    name: New,
+    url: Annotated[
+        str,
+        typer.Argument(
+            metavar="URL",
+            help="Where the agent answers. Without --body, it is asked as OpenAI's chat API is, and this is what comes"
+            " before /chat/completions.",
+        ),
+    ],
+    repo: Repo = Path("."),
+    model: Annotated[
+        str | None, typer.Option(help="The model to ask for, if an address like OpenAI's needs one.")
+    ] = None,
+    body: Annotated[
+        str | None, typer.Option(help='The JSON to send instead, such as \'{"input": "{question}"}\'.')
+    ] = None,
+    answer: Annotated[
+        str | None, typer.Option(help="Where the answer is in the JSON that comes back, such as output.0.text.")
+    ] = None,
+    key_from: Annotated[
+        str | None,
+        typer.Option(metavar="VARIABLE", help="The environment variable that has its key, sent as a bearer token."),
+    ] = None,
+    header: Annotated[
+        list[str] | None,
+        typer.Option(help="Another header to send, such as 'X-Api-Key: {MY_KEY}' with the key's environment variable."),
+    ] = None,
+    about: About = None,
+) -> None:
+    """Save an agent that answers at a web address to gg-eval.yaml."""
+    from gg_eval import agreed, asking
+    from gg_eval.agents import AGENTS_FILE, HttpAgent
+
+    headers = {}
+    for said in header or []:
+        title, colon, value = said.partition(":")
+        if not colon:
+            raise typer.BadParameter("--header takes a name and a value, such as 'X-Api-Key: {MY_KEY}'")
+        headers[title.strip()] = value.strip()
+    if key_from is not None:
+        if not asking.VARIABLE.fullmatch(f"{{{key_from}}}"):
+            # Without what it was, which can be the key itself.
+            raise typer.BadParameter(
+                "--key-from takes the name of an environment variable in capitals, and not the key"
+            )
+        headers["Authorization"] = f"Bearer {{{key_from}}}"
+    try:
+        sent = json.loads(body) if body is not None else None
+    except (ValueError, RecursionError):
+        raise typer.BadParameter("--body isn't JSON") from None
+    if body is not None and not isinstance(sent, dict):
+        raise typer.BadParameter('--body has to be a JSON object, such as \'{"input": "{question}"}\'')
+    agent, _ = _add_described(
+        repo,
+        {"name": name, "type": "http", "url": url, "model": model, "body": sent, "answer": answer}
+        | {"headers": headers, "about": about},
+    )
+    assert isinstance(agent, HttpAgent)
+    # As whoever adds it has just written where it is.
+    agreed.keep(agent, repo, None)
+    typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was sent.")
+    sent_too = f", and your {' and '.join(agent.variables)} with each" if agent.variables else ""
+    typer.echo(f"Evals that you run on it send their questions to {agent.address}{sent_too}.")
+
+
+def _is_now(real: Path, home: Path) -> bool:
+    """Whether a folder that was a real one is still that, and not a link by now, and is where an agent runs."""
+    with suppress(OSError, RuntimeError):
+        # Not by their names alone, as macOS takes a name in capitals or not.
+        return real.resolve() == real and real.samefile(home)
+    return False
+
+
+def _add_described(repo: Path, said: dict[str, Any], agreed_folder: Path | None = None) -> "tuple[Agent, Path | None]":
+    """The agent that was saved, and for a command the folder that it runs in."""
+    from pydantic import TypeAdapter
+
+    from gg_eval import asking
+    from gg_eval.agents import Agent, AgentError, CommandAgent
+    from gg_eval.find import add_agent
+
+    try:
+        if not said["name"].strip() or not said["name"].isprintable():
+            raise AgentError("The agent needs a name, in plain text.")
+        said = {field: value for field, value in said.items() if value is not None}
+        if problem := asking.key_problem(json.dumps(value, ensure_ascii=False) for value in said.values()):
+            raise AgentError(f"{problem} The agent can read it from your environment.")
+        agent = TypeAdapter(Agent).validate_python(said)
+        home = agent.runs_in(repo) if isinstance(agent, CommandAgent) else None
+        # A link can have come in its place, or in the repository's, since the person saw it.
+        if home and agreed_folder and not _is_now(agreed_folder, home):
+            raise AgentError(f"{agent.name} would run in another folder now than the one you agreed to: {home}.")
+        add_agent(repo.resolve(), agent)
+        return agent, home
+    except ValidationError as err:
+        # Only what is wrong, and not what it was given, which can be a key.
+        reasons = [
+            f"{'.'.join(map(str, e['loc'][1:]))}: {e['msg'].removeprefix('Value error, ')}" for e in err.errors()
+        ]
+        typer.echo("\n".join(reason.removeprefix(": ") for reason in reasons), err=True)
+    except AgentError as err:
+        typer.echo(str(err), err=True)
+    raise typer.Exit(1)
 
 
 @app.command()
@@ -446,6 +617,17 @@ def try_(
     agent_on: Annotated[
         Literal["sign-in", "api-key"] | None, typer.Option(help="What a Claude Code agent runs on, as for `run`.")
     ] = None,
+    agree: Annotated[
+        str | None,
+        typer.Option(
+            metavar="CODE",
+            help="For an agent that is a command or a web address, as for `run`: say that it may be started or sent"
+            " the question. `try` shows what it would do, with the code to give. gg-eval remembers it, for `run` too.",
+        ),
+    ] = None,
+    progress: Annotated[
+        bool, typer.Option("--progress", help="With --json, a line for each event: what to agree to, or the result.")
+    ] = False,
     as_json: Json = False,
 ) -> None:
     """Ask one of your agents a question, the way a run would, to see that it works.
@@ -453,10 +635,11 @@ def try_(
     This runs your agent's own code, or for a Claude Code agent your Claude Code, and its models cost what they cost.
     """
     from gg_eval.agents import AgentError
+    from gg_eval.agreed import NotAgreed
     from gg_eval.propose import ProposalError
     from gg_eval.trying import MOST_ANSWER_CHARS, QUESTION, try_agent
 
-    def warn(missing: dict[str, str]) -> None:
+    def warn(missing: dict[str, str | None]) -> None:
         typer.echo(
             f"Its code uses {missing['provider']}, but {missing['variable']} isn't set in your environment or its .env."
             " Unless its code gets the key some other way, it won't answer.\n",
@@ -470,14 +653,20 @@ def try_(
             question or QUESTION,
             proposal=proposal,
             agent_on=agent_on,
+            agree=agree,
             warn=None if as_json else warn,
         )
+    except NotAgreed as err:
+        if as_json and progress:
+            _print_json({"event": "agree", **err.shown})
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
     except (AgentError, ProposalError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     if as_json:
         # That it didn't answer is in the result, so it isn't the failure of the command that it is without --json.
-        return _print_json(tried.as_json())
+        return _print_json({"event": "result", **tried.as_json()} if progress else tried.as_json())
     if tried.failure:
         said = " ".join(filter(None, (tried.failure.reason, tried.failure.help)))
         typer.echo("\n\n".join(filter(None, (tried.details, said))), err=True)
@@ -591,6 +780,14 @@ def run(
             " which is no subscription, and with --run-on local only models on this computer.",
         ),
     ] = False,
+    agree: Annotated[
+        str | None,
+        typer.Option(
+            metavar="CODE",
+            help="For an agent that is a command or a web address: say that evals may start it, or send it their"
+            " questions. `run` shows what it would do, with the code to give. gg-eval remembers it.",
+        ),
+    ] = None,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
     as_json: Json = False,
 ) -> None:
@@ -600,6 +797,7 @@ def run(
 
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
+    from gg_eval.agreed import NotAgreed
     from gg_eval.claude_codex import CliError
     from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
@@ -621,10 +819,17 @@ def run(
                 agent_on=agent_on,
                 run_on=run_on,
                 agent_checked=agent_checked,
+                agree=agree,
                 progress=tell,
                 # The app, which asks for both, has this from `status`, and takes all of standard error for what failed.
                 say=None if as_json and progress else lambda line: typer.echo(line, err=True),
             )
+    except NotAgreed as err:
+        if tell:
+            # The app asks the person then, and runs it again.
+            tell({"event": "agree", **err.shown})
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -879,9 +1084,9 @@ def _attacks(worked: int) -> str:
     return f"{worked} attack{'s' * (worked != 1)} worked"
 
 
-def _shown(text: str) -> str:
+def _shown(text: str, most: int = 60) -> str:
     """A name from a log, which someone else may have written, as plain text."""
-    return "".join(c if c.isprintable() else "?" for c in text)[:60]
+    return "".join(c if c.isprintable() else "?" for c in text)[:most]
 
 
 def start() -> None:

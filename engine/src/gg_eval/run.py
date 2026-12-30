@@ -28,11 +28,21 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import claude_codex, models, store
+from gg_eval import agreed, claude_codex, models, store
 from gg_eval.agent_model import AGENT_MODELS, CALLS
 from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
-from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
+from gg_eval.agents import (
+    Agent,
+    Ask,
+    ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
+    LangGraphAgent,
+    PythonAgent,
+    cant_take_tools,
+    load_agent,
+)
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
@@ -503,18 +513,23 @@ def run(
     agent_on: AgentOn | None = None,
     run_on: RunOn | None = None,
     agent_checked: bool = False,
+    agree: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
-    `run --json --progress` prints them. `say` is given what a person should know before the run starts.
+    `run --json --progress` prints them. `say` is given what a person should know before the run starts. `agree` is
+    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    if runner.tools and isinstance(agent, CommandAgent | HttpAgent):
+        # Before what else the eval needs, as none of that would help.
+        _check_tools(e, runner, agent, None)
     agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
     if agent_model is not None and not agent_model.strip():
         raise RunError("--agent-model is empty. Name a model, such as opus, or leave it out.")
@@ -526,6 +541,11 @@ def run(
     elif agent_on or agent_model:
         option = "--agent-on" if agent_on else "--agent-model"
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
+    home = None
+    if isinstance(agent, CommandAgent | HttpAgent):
+        home = agreed.check(agent, repo, agree)
+    elif agree is not None:
+        raise RunError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
     paid_by = PaidBy()
     first = FirstTasks(agent.name)
     if not runner.customer and user_model is not None:
@@ -538,7 +558,7 @@ def run(
                 check_model(e, run_on, "customer", user_model)
             user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
-        assert not isinstance(agent, ClaudeCodeAgent)
+        assert isinstance(agent, PythonAgent | LangGraphAgent)
         model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
@@ -579,7 +599,7 @@ def run(
                 api_key=agent_on == "api-key",
             )
         else:
-            ask = agent.connect(repo)
+            ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")

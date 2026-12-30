@@ -8,11 +8,13 @@ import type { FindResult, Proposal, Status } from '../src/shared/api';
 let AgentSetup: typeof import('../src/renderer/AgentSetup').AgentSetup;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let AddHelpContext: typeof import('../src/renderer/proposal').AddHelpContext;
+let fieldsFor: typeof import('../src/renderer/OtherAgentForm').fieldsFor;
 let afterFinding: typeof import('../src/renderer/proposal').afterFinding;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ AgentSetup } = await import('../src/renderer/AgentSetup'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
+  ({ fieldsFor } = await import('../src/renderer/OtherAgentForm'));
   ({ AddHelpContext, afterFinding } = await import('../src/renderer/proposal'));
 });
 
@@ -52,6 +54,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
     onCancel: nothing,
     onDismiss: nothing,
     onSave: nothing,
+    onAdded: nothing,
     ...state,
   };
   const found = { ok: true, value: result } as const;
@@ -111,6 +114,8 @@ describe('where no agent was found', () => {
       expect(shown).toContain('Copy prompt');
       expect(shown).toContain('agents: - name: mine');
       expect(shown).toContain('Everything gg-eval.yaml can say');
+      expect(shown).toContain('Use a command or web address');
+      expect(shown).toMatch(/Command .*without a shell.*Name .*Folder it runs in .*Save/);
     }
   });
 
@@ -271,4 +276,12 @@ describe("where the person's agent may not be among those found", () => {
         expect(shown).not.toContain('Choose another folder');
       }
   });
+});
+
+it('keeps nothing that was typed for a command in the fields of a web address', () => {
+  const [command, http] = (['command', 'http'] as const).map(
+    (kind) => fieldsFor(kind, '/x/kiku', 'chat', nothing).key,
+  );
+  // React keeps an input, and what is in it, where the element in its place has the same type and key.
+  expect(command).not.toBe(http);
 });

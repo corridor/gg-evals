@@ -790,9 +790,9 @@ def _without_keys(raw: bytes, env: dict[str, str]) -> bytes:
 
 def _redacted(text: str) -> str:
     """What a CLI says about itself, without the secrets in gg-eval's environment."""
-    from gg_eval.agents import MOST_REDACTED_CHARS, redact
+    from gg_eval.agents import redact_part
 
-    return redact(text[:MOST_REDACTED_CHARS])
+    return redact_part(text, start=True)
 
 
 @dataclass
@@ -810,7 +810,9 @@ class _Ended:
 
     def last_words(self) -> str:
         """The end of what it printed as errors, for when it said nothing about why it failed."""
-        said = Paths(self.folder)(_redacted(self.stderr.strip()))[-MOST_ERROR_CHARS:]
+        from gg_eval.agents import redact_part
+
+        said = Paths(self.folder)(redact_part(self.stderr))[-MOST_ERROR_CHARS:]
         return said or f"It stopped with exit code {self.code}."
 
 

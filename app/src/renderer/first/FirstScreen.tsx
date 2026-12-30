@@ -1,6 +1,7 @@
 import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
 import { folderName } from '../format';
+import { frameworkName } from '../history';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
 import { NeedLine } from '../NeedLine';
 import { AddHelpContext } from '../proposal';
@@ -191,7 +192,8 @@ function Steps({ first }: { first: First }) {
             <strong>{name}</strong>
             {agent && (
               <span className="muted">
-                <Whole>{whatIs(agent, saved)}</Whole>
+                {/* What it starts or asks is said whole in the next step. */}
+                <Whole>{agent.runs ? frameworkName(agent.type) : whatIs(agent, saved)}</Whole>
               </span>
             )}
           </>

@@ -80,6 +80,11 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
             <strong>{claudeUses(status)}</strong> Runs your Claude Code in a copy of the project, on{' '}
             {claudeOn(agent.model)}.
           </>
+        ) : agent.type === 'http' ? (
+          <>
+            <strong>Sends your question to your agent&apos;s web address</strong>, where it uses its
+            own models and tools, which can cost money.
+          </>
         ) : (
           <>
             <strong>Runs your agent&apos;s own code</strong> on this computer, with the models and

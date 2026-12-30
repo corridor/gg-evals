@@ -189,6 +189,8 @@ describe('the lists of agents', () => {
     for (const show of [agents, setup]) {
       const saves = (finding: FindReason | null) =>
         show(finding)
+          // The form for another agent saves what the person typed, and nothing of the list.
+          .replace(/<legend[^>]*>How gg-eval reaches it.*?>Save</s, '')
           .split('<button')
           .filter((b) => /Save( all 3)?</.test(b));
       expect(saves('removed').length).toBeGreaterThan(1);

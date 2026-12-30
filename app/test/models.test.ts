@@ -645,6 +645,11 @@ describe('the Models section', () => {
     const warns = 'OPENAI_API_KEY isn&#x27;t set in your environment or its .env.';
     expect(section({}, { ...python, missingKey })).toContain(warns);
     expect(section({}, python)).not.toContain(warns);
+    // Of an address, whose code gg-eval doesn't see.
+    const address = { type: 'http', model: null };
+    const sent = section({}, { ...address, missingKey: { provider: null, variable: 'BOT_ENTRY' } });
+    expect(sent).toContain('It is sent BOT_ENTRY in a header, but that isn&#x27;t set');
+    expect(sent).not.toContain('Its code');
     // Beside what they are to confirm, for an eval that could look adversarial.
     const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
     const both = section(bait, { ...python, missingKey }, { runOn: 'api-key', grader: PUBLISHED });

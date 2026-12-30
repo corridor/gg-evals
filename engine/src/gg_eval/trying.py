@@ -18,7 +18,7 @@ from typing import Literal
 import anyio
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from gg_eval import claude_codex
+from gg_eval import agreed, claude_codex
 from gg_eval.agent_key import missing_key
 from gg_eval.agents import (
     AGENTS_FILE,
@@ -27,6 +27,8 @@ from gg_eval.agents import (
     AgentError,
     Ask,
     ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
     LangGraphAgent,
     Launch,
     PythonAgent,
@@ -88,7 +90,7 @@ class Tried:
     details: str | None = None
     """The end of what it printed, without the secrets in its environment."""
     python: Interpreter | None = None
-    """None for a Claude Code agent."""
+    """None for an agent that gg-eval doesn't start with one."""
 
     def as_json(self) -> dict:
         failure = self.failure and {"reason": self.failure.reason, "help": self.failure.help}
@@ -114,12 +116,16 @@ def try_agent(
     *,
     proposal: str | None = None,
     agent_on: AgentOn | None = None,
-    warn: Callable[[dict[str, str]], None] | None = None,
+    agree: str | None = None,
+    warn: Callable[[dict[str, str | None]], None] | None = None,
 ) -> Tried:
     """With `proposal`, the id of what Claude Code proposed, an agent in that, without saving anything. `warn` is given
-    what `missing_key` says of the agent, before it's asked."""
+    what `missing_key` says of the agent, before it's asked. `agree` is as for a run, and what it says is remembered for
+    both."""
     claude_codex.for_agents_of(repo)
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
+    if agree is not None and not isinstance(agent, CommandAgent | HttpAgent):
+        raise AgentError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
@@ -129,6 +135,10 @@ def try_agent(
         return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
     if agent_on:
         raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    if isinstance(agent, CommandAgent | HttpAgent):
+        home = agreed.check(agent, repo, agree)
+        ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        return _asked(agent, repo, ask, question)
     launch = agent.launch(repo)
     if warn and (missing := missing_key(repo, agent)):
         warn(missing)
@@ -159,8 +169,12 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
     seconds = time.monotonic() - began
     if answer is None:
         failure = _why(error, agent, repo, python)
-        # Its first line is gg-eval's own.
-        details = error.partition("\n")[2] or None
+        if isinstance(agent, CommandAgent | HttpAgent):
+            # Whole, as for a run: an address can answer on the line that is gg-eval's own.
+            details = error if error != failure.reason else None
+        else:
+            # Its first line is gg-eval's own.
+            details = error.partition("\n")[2] or None
         return Tried(agent.name, question, seconds, failure=failure, details=details, python=python)
     # What it was run with can be anyone's, so the names it gives are kept short and plain.
     named = [answer.ran_on] if answer.ran_on else answer.models or []

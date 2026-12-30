@@ -49,11 +49,14 @@ describe('asking an agent a question', () => {
       const state: AddHelpState = {
         ...{ status: billing === undefined ? null : { ok: true, value }, looked: { at: 'idle' } },
         ...{ saveError: null, onLook: nothing, onCancel: nothing },
-        ...{ onDismiss: nothing, onSave: nothing },
+        ...{ onDismiss: nothing, onSave: nothing, onAdded: nothing },
       };
       return said(renderToStaticMarkup(createElement(AddHelpContext, { value: state }, page)));
     };
     expect(form('python')).toContain("Runs your agent's own code on this computer");
+    expect(form('command')).toContain("Runs your agent's own code on this computer");
+    expect(form('http')).toContain("Sends your question to your agent's web address , where");
+    expect(form('http')).not.toContain('on this computer');
     expect(form('claude-code', 'plan')).toContain(
       'Uses your Claude plan. Runs your Claude Code in a copy of the project, on the newest Sonnet.',
     );
@@ -78,6 +81,10 @@ describe('asking an agent a question', () => {
       /OPENAI_API_KEY isn't set in your environment.* it won't be able to answer\./,
     );
     expect(form({})).not.toContain('OPENAI_API_KEY');
+    const sent = { type: 'http', missingKey: { provider: null, variable: 'BOT_ENTRY' } };
+    expect(form(sent)).toContain(
+      "BOT_ENTRY in a header, but that isn't set in your environment, so it won't be able to answer.",
+    );
   });
 
   it('shows the answer as text, how long it took and the models', () => {

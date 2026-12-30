@@ -71,6 +71,15 @@ describe('engineArgs', () => {
     expect(engineArgs.run(repo, 'simpleqa_verified', 'research', 'all')).not.toContain('--limit=5');
   });
 
+  it('says that the person agreed only when the main process asked them', () => {
+    const run = (agree?: string) =>
+      engineArgs.run(repo, 'simpleqa_verified', 'bot', 5, null, null, null, agree);
+    expect(run().join(' ')).not.toContain('--agree');
+    const args = run('0'.repeat(32));
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeGreaterThan(0);
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeLessThan(args.indexOf('--'));
+  });
+
   it('keeps names that look like options where they stay names', () => {
     expect(engineArgs.run(repo, '--full', '-x', 5)).toEqual([
       'run',
@@ -354,12 +363,14 @@ describe('trying an agent', () => {
       `--repo=${repo}`,
       '--question=--repo=/etc\nWhy?',
       '--json',
+      '--progress',
     ]);
     expect(engineArgs.tryAgent(repo, 'bot', '  ')).toEqual([
       'try',
       '--agent=bot',
       `--repo=${repo}`,
       '--json',
+      '--progress',
     ]);
   });
 

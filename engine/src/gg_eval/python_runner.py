@@ -43,8 +43,8 @@ import traceback
 import uuid
 
 NOBODY_THERE = "Nobody is there to continue it during an eval."
-# gg-eval takes secrets out of it before cutting it shorter.
-MOST_ERROR_CHARS = 20_000
+# gg-eval shows far less of its start, once it has taken secrets out, so half of one at this cut isn't shown.
+MOST_ERROR_CHARS = 1_000_000
 
 
 def main() -> None:
@@ -303,8 +303,12 @@ async def converse(kind: str, entry: str, engine: Engine) -> None:
                     continue
                 text, usage, models = await turn(message["text"])
                 engine.send({"type": "reply", "text": text, "usage": usage, "models": models})
-    except BaseException:
-        engine.send({"type": "error", "message": traceback.format_exc()[-MOST_ERROR_CHARS:]})
+    except BaseException as e:
+        message = traceback.format_exc()
+        if len(message) > MOST_ERROR_CHARS:
+            place = traceback.format_list(traceback.extract_tb(e.__traceback__)[-1:])
+            message = "".join([*place, *traceback.format_exception_only(type(e), e)])[:MOST_ERROR_CHARS]
+        engine.send({"type": "error", "message": message})
 
 
 async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engine: Engine):

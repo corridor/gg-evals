@@ -151,7 +151,7 @@ function sharedModels(r: RunResult): string | null {
   return [...new Set(names)].join(', ') || null;
 }
 
-const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);
+const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code', 'command', 'http']);
 
 const OUTCOME_NAMES: Record<TaskOutcomeName, string> = {
   correct: 'correct',

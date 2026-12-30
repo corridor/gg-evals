@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from gg_eval import adding
-from gg_eval.agents import LangGraphAgent, PythonAgent, load_agents, parse_agents
+from gg_eval.agents import CommandAgent, HttpAgent, LangGraphAgent, PythonAgent, load_agents, parse_agents
 from gg_eval.cli import app
 
 PROMPT = adding.prompt()
@@ -25,12 +25,13 @@ def test_the_command_prints_the_prompt():
 
 
 def test_the_example_in_the_prompt_is_a_file_that_gg_eval_reads():
-    [example] = blocks("yaml")
+    example, others = blocks("yaml")
     assert [type(a) for a in parse_agents(example)] == [PythonAgent, LangGraphAgent]
+    assert [type(a) for a in parse_agents(others)] == [CommandAgent, HttpAgent]
     assert [type(a) for a in parse_agents(adding.EXAMPLE)] == [PythonAgent]
 
 
-@pytest.mark.parametrize("model", [PythonAgent, LangGraphAgent])
+@pytest.mark.parametrize("model", [PythonAgent, LangGraphAgent, CommandAgent, HttpAgent])
 def test_the_prompt_says_every_field_that_an_agent_can_have(model):
     for name, field in model.model_fields.items():
         assert f"`{name}`" in PROMPT or name in ("name", "type")
@@ -40,7 +41,7 @@ def test_the_prompt_says_every_field_that_an_agent_can_have(model):
 def test_what_the_prompt_says_to_write_runs(tmp_path):
     """Its own example, with an agent built inside a class, asked as an eval asks."""
     [function] = blocks("python")
-    [example] = blocks("yaml")
+    example, _ = blocks("yaml")
     (tmp_path / "support").mkdir()
     (tmp_path / "support" / "bot.py").write_text(
         "class SupportBot:\n    def reply(self, question):\n        return 'You asked: ' + question\n"

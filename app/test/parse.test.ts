@@ -435,15 +435,30 @@ describe('parseFind', () => {
     expect(() => parseFind({ listed: [bad], new: [] })).toThrow(ShapeError);
   });
 
+  it('reads all of what a saved command or address runs', () => {
+    const agent = { name: 'a', type: 'command', about: 'Mine.' };
+    const listed = [{ ...agent, runs: 'node bot.js' }, { ...agent, runs: null }, agent];
+    const { listed: read } = parseFind({ listed, new: [] });
+    expect(read.map((a) => a.runs)).toEqual(['node bot.js', undefined, undefined]);
+    expect(() => parseFind({ listed: [{ ...agent, runs: ['node'] }], new: [] })).toThrow(
+      ShapeError,
+    );
+  });
+
   it("reads which key an agent's model needs and lacks", () => {
     const agent = { name: 'a', type: 'langgraph', about: null, model: null };
     const missing_key = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
     const listed = [
       { ...agent, missing_key },
       { ...agent, missing_key: null },
+      { ...agent, type: 'http', missing_key: { provider: null, variable: 'BOT_ENTRY' } },
     ];
     const found = parseFind({ listed, new: [] }).listed;
-    expect(found.map((a) => a.missingKey)).toEqual([missing_key, undefined]);
+    expect(found.map((a) => a.missingKey)).toEqual([
+      missing_key,
+      undefined,
+      { provider: null, variable: 'BOT_ENTRY' },
+    ]);
   });
 
   it('refuses the wrong shape', () => {

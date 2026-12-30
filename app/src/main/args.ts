@@ -248,14 +248,22 @@ export const engineArgs = {
     '--',
     proposalId(id),
   ],
-  tryAgent: (repo: string, agent: unknown, asked: unknown): string[] => {
+  /** `agree` is the engine's own, once the person agreed to what it says the agent does. Never the window's. */
+  tryAgent: (
+    repo: string,
+    agent: unknown,
+    asked: unknown,
+    agree: string | null = null,
+  ): string[] => {
     const ask = question(asked);
     return [
       'try',
       `--agent=${plainName(agent, 'agent')}`,
       `--repo=${absolutePath(repo)}`,
       ...(ask === null ? [] : [`--question=${ask}`]),
+      ...(agree === null ? [] : [`--agree=${agree}`]),
       '--json',
+      '--progress',
     ];
   },
   suggest: (repo: string, agent: unknown, again: unknown, model: unknown = null): string[] => {
@@ -280,6 +288,8 @@ export const engineArgs = {
     userModel: unknown = null,
     grader: unknown = null,
     how: unknown = null,
+    // From the engine, for what the person was shown and agreed to. The main process never takes it from the window.
+    agree: string | null = null,
   ): string[] => {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
@@ -296,6 +306,7 @@ export const engineArgs = {
       ...(agentModel == null ? [] : [`--agent-model=${agentModel}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
       ...(agentChecked ? ['--agent-checked'] : []),
+      ...(agree === null ? [] : [`--agree=${agree}`]),
       '--json',
       '--progress',
       '--',

@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import type { LookProgress, RunProgress } from '../shared/api';
+import { addressProblem } from '../shared/connect';
 import type { StdoutReader } from './engine';
 import { MAX_NAME } from './parse';
 
@@ -67,6 +68,25 @@ export function readProgress(
   };
 }
 
+/** What the person has to agree to before a run starts, and what tells the engine that they agreed to just that. */
+export type ToAgree = { agree: string } & (
+  | { address: string; variables: string[] }
+  | { command: string[]; folder: string }
+);
+
+const isTexts = (value: unknown, most: number): value is string[] =>
+  Array.isArray(value) && value.length <= most && value.every((v) => typeof v === 'string');
+
+function readToAgree({ agree, address, variables, command, folder }: Fields): ToAgree | null {
+  if (typeof agree !== 'string' || !/^[0-9a-f]{32}$/.test(agree)) return null;
+  if (isTexts(command, 1000) && command.length > 0 && typeof folder === 'string')
+    return { agree, command, folder };
+  if (typeof address !== 'string' || address.length > 4000 || addressProblem(address)) return null;
+  if (!isTexts(variables, 20) || !variables.every((v) => /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
+    return null;
+  return { agree, address, variables };
+}
+
 const MAX_PATH = 4096;
 
 /** An event of `propose --json --progress`, checked, or null for anything else. */
@@ -86,6 +106,8 @@ export function readLook(doc: unknown): LookProgress | null {
  */
 export class ProgressReader<T> implements StdoutReader {
   tooLong = false;
+  /** Set by a run that stopped before it started, as the person hasn't agreed to what its agent does. */
+  toAgree: ToAgree | null = null;
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
   /** Inside a line that is already too long, dropped up to its end. */
@@ -151,6 +173,10 @@ export class ProgressReader<T> implements StdoutReader {
     if (!isObject(doc)) return;
     if (doc.event === 'result') {
       this.result = text;
+      return;
+    }
+    if (doc.event === 'agree') {
+      this.toAgree = readToAgree(doc);
       return;
     }
     const progress = this.read(doc);

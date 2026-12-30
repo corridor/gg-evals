@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react';
-import type { CatalogEntry, FoundAgent, Outcome, Proposal } from '../../shared/api';
+import type { CatalogEntry, FoundAgent, Outcome } from '../../shared/api';
 import type { ComposerProps } from '../Composer';
 import { canSave } from '../finding';
 import { AddHelpContext } from '../proposal';
@@ -52,8 +52,8 @@ export interface First {
   chooseAgain: () => void;
   /** On with the agent it is about, saved first if it isn't yet. */
   goOn: () => void;
-  /** On with what Claude Code proposed, which is being saved. */
-  onAccept: (proposal: Proposal) => void;
+  /** On with what Claude Code proposed, which is being saved, or with a command or address that was. */
+  onAccept: (name: string) => void;
   start: () => void;
 }
 
@@ -118,8 +118,6 @@ export function useFirst(props: FirstProps): First {
       goOnWith(agent.name);
       if (!saved) void props.onAdd([agent.name]);
     },
-    onAccept: ({ agents }) => {
-      if (agents[0]) goOnWith(agents[0].name);
-    },
+    onAccept: goOnWith,
   };
 }

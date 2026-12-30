@@ -15,11 +15,14 @@ import type { ModelLists, Outcome, RunResult, SharePreview } from '../shared/api
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
+import { agreeQuestion } from './agent-to-add';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
+import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
 import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
+import { addOther } from './other-agents';
 import {
   parseCatalog,
   parseCheckModel,
@@ -33,7 +36,7 @@ import {
   parseSuggest,
   parseTry,
 } from './parse';
-import { ProgressReader, readLook, readProgress } from './progress';
+import { ProgressReader, readLook, readProgress, type ToAgree } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -413,6 +416,11 @@ export function registerIpc(ctx: IpcContext): void {
       shell.showItemInFolder(file);
   });
 
+  // The same, once the person has agreed to it.
+  handle(CHANNELS.addOther, (repo, agent) =>
+    inRepo(repo, (r) => addOther(r, agent, (argv) => write(r, () => argv))),
+  );
+
   handleFrom(CHANNELS.propose, (sender, repo) =>
     inRepo(repo, (r) => {
       let stopped = false;
@@ -438,17 +446,41 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
-  handle(CHANNELS.tryAgent, (repo, agent, question) =>
-    inRepo(repo, (r) =>
-      call(ctx, () => engineArgs.tryAgent(r, agent, question), {
-        parse: parseTry,
-        // The engine gives the agent 10 minutes, and says so itself.
-        timeoutMs: SUGGEST,
-        leaves: r,
-        doing: 'trying',
-        slot: sameQuestion,
-      }),
-    ),
+  handle(CHANNELS.tryAgent, (repo, agent, asked) =>
+    inRepo(repo, async (r) => {
+      for (let agree: string | null = null; ; ) {
+        const given = agree;
+        const reader = new ProgressReader(
+          () => null,
+          () => {},
+        );
+        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given), {
+          parse: parseTry,
+          reader,
+          // The engine gives the agent 10 minutes, and says so itself.
+          timeoutMs: SUGGEST,
+          leaves: r,
+          doing: 'trying',
+          slot: sameQuestion,
+        });
+        // As for a run below.
+        const { toAgree } = reader;
+        if (toAgree === null || outcome.ok || outcome.reason === 'cancelled') return outcome;
+        const question = agreeQuestion(r, toAgree, 'try');
+        if (question === null) return outcome;
+        // So that leaving or stopping it while the person is asked counts.
+        const wait: Waiting = { leaves: r, doing: 'trying', cancelled: false };
+        waiting.add(wait);
+        try {
+          const agreed = await askPerson(question);
+          if (agreed === null) return ASKING;
+          if (!agreed || wait.cancelled) return STOPPED;
+        } finally {
+          waiting.delete(wait);
+        }
+        agree = toAgree.agree;
+      }
+    }),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
@@ -605,40 +637,60 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, async (r) => {
       if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
+      const argvFor = (agree: string | null) =>
+        engineArgs.run(r, evalId, agent, tasks, userModel, grader, how, agree);
       let argv: string[];
       try {
-        argv = engineArgs.run(r, evalId, agent, tasks, userModel, grader, how);
+        argv = argvFor(null);
       } catch (err) {
         return failure(err);
       }
-      let c: EngineCall<RunResult> | Outcome<never> | null = null;
       // Validated by engineArgs.run above.
       const names = { evalId: evalId as string, agent: agent as string };
-      const reader = new ProgressReader(
-        (doc) => readProgress(doc, names),
-        (progress) => {
-          // Only the run still going is told about; a stopped one's last lines go nowhere.
-          if (c !== null && currentRun === c)
-            sendProgress(sender, CHANNELS.onRunProgress, progress);
-        },
-      );
       runCancelled = false;
-      starting = true;
-      try {
-        await ctx.ready;
-      } finally {
-        starting = false;
-      }
+      const once = async (): Promise<[Outcome<RunResult>, ToAgree | null]> => {
+        let c: EngineCall<RunResult> | Outcome<never> | null = null;
+        const reader = new ProgressReader(
+          (doc) => readProgress(doc, names),
+          (progress) => {
+            // Only the run still going is told about; a stopped one's last lines go nowhere.
+            if (c !== null && currentRun === c)
+              sendProgress(sender, CHANNELS.onRunProgress, progress);
+          },
+        );
+        c = start(ctx, argv, { parse: parseRun, reader });
+        if (!('done' in c)) return [c, null];
+        currentRun = c;
+        try {
+          const outcome = await track(c, {});
+          if (outcome.ok) logs.add(outcome.value.log);
+          return [tooOld(outcome) ?? outcome, outcome.ok ? null : reader.toAgree];
+        } finally {
+          currentRun = null;
+        }
+      };
+      const waitFor = async <T>(what: Promise<T> | undefined): Promise<T | undefined> => {
+        starting = true;
+        try {
+          return await what;
+        } finally {
+          starting = false;
+        }
+      };
+      await waitFor(ctx.ready);
       if (runCancelled) return STOPPED;
-      c = start(ctx, argv, { parse: parseRun, reader });
-      if (!('done' in c)) return c;
-      currentRun = c;
-      try {
-        const outcome = await track(c, {});
-        if (outcome.ok) logs.add(outcome.value.log);
-        return tooOld(outcome) ?? outcome;
-      } finally {
-        currentRun = null;
+      for (;;) {
+        const [outcome, toAgree] = await once();
+        if (toAgree === null || (!outcome.ok && outcome.reason === 'cancelled')) return outcome;
+        // What the engine read in gg-eval.yaml, and nothing that the window said. It runs only that: when the file has
+        // changed by then, it stops again, and the person is asked about what is there now.
+        const question = agreeQuestion(r, toAgree, 'run');
+        // The engine's own words then, which have all of it.
+        if (question === null) return outcome;
+        const agreed = await waitFor(askPerson(question));
+        if (agreed === null) return ASKING;
+        if (!agreed || runCancelled) return STOPPED;
+        argv = argvFor(toAgree.agree);
       }
     }),
   );

@@ -323,6 +323,11 @@ describe('a shared result', () => {
     ]);
     for (const html of [shareHtml(odd), JSON.stringify(odd)])
       expect(html).not.toContain('test-person');
+    const http = { ...result, agentType: 'http', agentModel: 'acme-secret-tune' };
+    expect(sharedRun(http, entry, null, repo, { repository: false }).agent).toMatchObject({
+      type: 'http',
+      model: 'a model whose name is not shared',
+    });
   });
 
   it.each([

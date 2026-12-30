@@ -15,18 +15,19 @@ from pydantic import BaseModel, ValidationError
 from gg_eval import claude_codex, models
 from gg_eval.agents import (
     LANGGRAPH_FILE,
-    MOST_REDACTED_CHARS,
     Agent,
     ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
     LangGraphAgent,
     LangGraphFile,
     cant_take_tools,
     claude_paths,
-    redact,
+    redact_part,
 )
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
-from gg_eval.find import _target
+from gg_eval.find import CODE, _target
 from gg_eval.run_on import on_a_subscription
 
 # Used when no model is named: the first whose CLI can be used. The newest Sonnet, as there is no score here that has to
@@ -164,6 +165,13 @@ def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
         if isinstance(agent, ClaudeCodeAgent):
             found = ((path.relative_to(repo).as_posix(), _text(repo, path)) for path in claude_paths(repo))
             files = {path: text for path, text in found if text is not None}
+        elif isinstance(agent, HttpAgent):
+            files = _readme(repo, repo)
+        elif isinstance(agent, CommandAgent):
+            home = repo / agent.folder
+            named = next((home / part for part in agent.command if (home / part).suffix in {*CODE, ".sh"}), None)
+            code = _with_what_it_imports(repo, named, [home]) if named else {}
+            files = dict(list(code.items())[:1]) | _readme(repo, named.parent if code and named else home) | code
         else:
             home = repo / agent.folder
             entry = agent.graph if isinstance(agent, LangGraphAgent) else agent.entry
@@ -299,7 +307,7 @@ def _ask(model: str, prompt: str) -> str:
     except claude_codex.CliError:
         raise
     except Exception as err:
-        raise SuggestError(with_reason(f"{model} didn't answer: {redact(str(err)[:MOST_REDACTED_CHARS])}")) from None
+        raise SuggestError(with_reason(f"{model} didn't answer: {redact_part(str(err), start=True)}")) from None
 
 
 def _read(kept: Path) -> _Answer | None:
