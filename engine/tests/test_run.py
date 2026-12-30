@@ -218,6 +218,93 @@ def test_claude_code_grades_when_both_are_installed(repo, clis):
     assert "Graded by claude-code/claude-sonnet-5-5." in gg_eval(repo, "--agent", "bot").output
 
 
+def says_model(name: str, **more) -> dict:
+    return {"type": "assistant", "message": {"model": name, "content": []}, **more}
+
+
+def listed(repo) -> list[tuple]:
+    """The runs as they are kept, and then as their logs alone say them."""
+    from_kept = [(r.grader, r.agent_model, r.note) for r in run_module.results(repo)]
+    for kept in (repo / ".gg-eval/results").glob("*.json"):
+        kept.unlink()
+    from_logs = [(r.grader, r.agent_model, r.note) for r in run_module.results(repo)]
+    assert from_kept == from_logs
+    return from_logs
+
+
+def test_a_result_has_the_model_that_really_ran(repo, clis):
+    result = gg_eval(repo, "--agent", "claude", "--limit", "1", "--grader", "claude-code/opus")
+    assert "Graded by claude-code/claude-opus-5-6." in result.output
+    # What it was asked for is what Claude Code was started with.
+    assert [r["model"] for r in clis.runs] == ["claude-test", "opus"]
+    [(grader, agent, _)] = listed(repo)
+    assert (grader, agent) == ("claude-code/claude-opus-5-6", "claude-test")
+
+
+def test_a_model_is_the_one_whose_message_was_the_answer(repo, clis):
+    clis.steps = lambda spec: [
+        says_model("claude-first"),
+        says_model("claude-sonnet-5-5-20260901"),
+        # A subagent's, and one that Claude Code wrote itself.
+        says_model("claude-haiku-5-5", parent_tool_use_id="t"),
+        says_model("<synthetic>"),
+    ]
+    gg_eval(repo, "--agent", "claude", "--limit", "1")
+    [(grader, agent, _)] = listed(repo)
+    # As Claude Code says it, whatever each was asked for.
+    assert (grader, agent) == ("claude-code/claude-sonnet-5-5-20260901", "claude-sonnet-5-5-20260901")
+
+
+def test_a_run_on_two_models_says_so(repo, clis):
+    def steps(spec: dict) -> list[dict]:
+        moved = spec["model"] == "sonnet" and "What is 3" in spec["prompt"]
+        return [says_model("claude-sonnet-5-7" if moved else "claude-sonnet-5-6")]
+
+    clis.steps = steps
+    gg_eval(repo, "--agent", "bot", "--grader", "claude-code/sonnet")
+    [(grader, _, note)] = listed(repo)
+    assert grader == "claude-code/claude-sonnet-5-6"
+    assert note.endswith("The grader ran on more than one model: claude-sonnet-5-6 (2), claude-sonnet-5-7 (1).")
+
+
+def test_the_user_chooses_the_model_of_an_agent_that_names_none(repo, clis):
+    with (repo / "gg-eval.yaml").open("a") as f:
+        f.write("  - {name: open, type: claude-code}\n")
+    for args, asked, ran in (([], "sonnet", "claude-sonnet-5-6"), (["opus"], "opus", "claude-opus-5-6")):
+        clis.runs.clear()
+        chosen = [f"--agent-model={name}" for name in args]
+        result = gg_eval(repo, "--agent", "open", "--limit", "1", "--grader", "mockllm/model", *chosen)
+        assert result.exit_code == 0, result.output
+        assert [r["model"] for r in clis.runs] == [asked]
+        assert run_module.results(repo)[0].agent_model == ran
+
+
+@pytest.mark.parametrize(
+    ("agent", "model", "said"),
+    [
+        ("claude", "opus", "claude runs on claude-test, as gg-eval.yaml says. Leave out --agent-model."),
+        ("bot", "opus", "bot chooses its model in its own code. Leave out --agent-model."),
+        ("open", "sonnet & calc", "'sonnet & calc' isn't the name of a model"),
+        ("open", "", "--agent-model is empty. Name a model, such as opus, or leave it out."),
+        ("claude", " ", "--agent-model is empty."),
+        ("bot", "", "--agent-model is empty."),
+    ],
+)
+def test_a_model_that_an_agent_cant_be_given_starts_nothing(repo, clis, agent, model, said):
+    with (repo / "gg-eval.yaml").open("a") as f:
+        f.write("  - {name: open, type: claude-code}\n")
+    result = gg_eval(repo, "--agent", agent, "--agent-model", model)
+    assert result.exit_code == 1 and said in result.output and clis.runs == []
+
+
+def test_an_agent_whose_model_is_empty_starts_nothing(repo, clis):
+    with (repo / "gg-eval.yaml").open("a") as f:
+        f.write('  - {name: open, type: claude-code, model: ""}\n')
+    result = gg_eval(repo, "--agent", "open")
+    assert result.exit_code == 1 and clis.runs == []
+    assert "open has an empty model in gg-eval.yaml. Name one, such as opus, or take the line out" in result.output
+
+
 def test_offers_an_api_key_when_neither_is_installed(repo):
     result = gg_eval(repo, "--agent", "bot")
     assert result.exit_code == 1

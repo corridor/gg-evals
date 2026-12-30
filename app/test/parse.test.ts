@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseCatalog,
   parseFind,
+  parseModels,
   parsePropose,
   parseResults,
   parseRun,
@@ -189,6 +190,26 @@ describe('parseResults', () => {
     expect(parseResults([])).toEqual([]);
     expect(() => parseResults([run, { ...run, when: null }])).toThrow(/results\[1\]\.when/);
     expect(() => parseResults(run)).toThrow(ShapeError);
+  });
+});
+
+describe('parseModels', () => {
+  it("keeps a provider's own names that can go on a command line, and no other", () => {
+    const names = ['openai/gpt-7', 'anthropic/x', 'openai/a b', 'openai/--x;', '--grader=x', 'x'];
+    const said = {
+      keys: { openai: names, google: [] },
+      failed: ['deepseek'],
+      clis: { codex: ['codex/gpt-7', 'codex/a/b', 'claude-code/opus'] },
+    };
+    expect(parseModels(said)).toEqual({
+      keys: { openai: ['openai/gpt-7'], google: [] },
+      failed: ['deepseek'],
+      clis: { codex: ['codex/gpt-7'] },
+    });
+    const many = Array.from({ length: 1500 }, (_, i) => `openai/m${String(i)}`);
+    expect(parseModels({ ...said, keys: { openai: many } }).keys.openai).toHaveLength(1000);
+    for (const wrong of [null, [], {}, { ...said, keys: { openai: 'gpt-7' } }])
+      expect(() => parseModels(wrong)).toThrow(ShapeError);
   });
 });
 

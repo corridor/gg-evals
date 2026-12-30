@@ -1,9 +1,10 @@
-import type {
-  CatalogEntry,
-  FoundAgent,
-  RunResult,
-  TaskOutcome,
-  TaskOutcomeName,
+import {
+  type CatalogEntry,
+  type FoundAgent,
+  type RunResult,
+  sameModel,
+  type TaskOutcome,
+  type TaskOutcomeName,
 } from '../shared/api';
 import { attackShare, percent, share, shortDate } from './format';
 import { resultCounts } from './task-tiles';
@@ -92,6 +93,20 @@ export function attackNamesText(runs: RunResult[]): string | null {
   const names = [...new Set(runs.map((r) => r.attacks?.name).filter((n) => n != null))];
   if (names.length < 2) return null;
   return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. That is a different attack, and a wrong name weakens it, so the attacks that worked don't compare.`;
+}
+
+/** That these runs weren't all on the same models, which can move a score by itself, or null. */
+export function modelsText(runs: RunResult[]): string | null {
+  const differ = (said: (string | null)[]) => {
+    const names = [...new Set(said.filter((n) => n !== null))];
+    return names.some((a) => names.some((b) => !sameModel(a, b)));
+  };
+  const parts = [
+    differ(runs.map((r) => r.agentModel)) && 'the agent ran on different models',
+    differ(runs.map((r) => r.grader)) && 'different models graded',
+  ].filter((part) => part !== false);
+  if (parts.length === 0) return null;
+  return `In these runs ${parts.join(' and ')}, which can move a score by itself.`;
 }
 
 /**

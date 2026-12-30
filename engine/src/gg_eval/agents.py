@@ -368,7 +368,7 @@ class ClaudeCodeAgent(BaseModel):
 
     name: str
     type: Literal["claude-code"]
-    model: str
+    model: str | None = Field(default=None, description="Left out, it is chosen for each run")
     web: bool = Field(default=False, description="Allow web search and fetch")
     about: str | None = Field(default=None, description="What the agent is for, in your own words")
 
@@ -382,7 +382,7 @@ class ClaudeCodeAgent(BaseModel):
             return await claude_codex.ask(
                 question,
                 cli="claude",
-                model=self.model,
+                model=self.model or claude_codex.AGENT_MODEL,
                 files=files,
                 programs=programs,
                 tools=True,
@@ -469,7 +469,14 @@ def parse_agents(text: str) -> list[Agent]:
     except (ValueError, RecursionError):
         # A date that doesn't exist, or lists inside lists too deep to read.
         raise AgentError(f"{AGENTS_FILE} isn't valid YAML.") from None
-    return AgentsFile.model_validate(loaded).agents
+    agents = AgentsFile.model_validate(loaded).agents
+    for agent in agents:
+        if isinstance(agent, ClaudeCodeAgent) and agent.model is not None and not agent.model.strip():
+            raise AgentError(
+                f"{agent.name} has an empty model in {AGENTS_FILE}. Name one, such as opus, or take the line out to"
+                " choose it for each run."
+            )
+    return agents
 
 
 def load_agent(repo: Path, name: str) -> Agent:

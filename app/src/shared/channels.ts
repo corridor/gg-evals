@@ -2,6 +2,7 @@ import type { GgEvalApi } from './api';
 
 export const CHANNELS = {
   status: 'gg-eval:status',
+  models: 'gg-eval:models',
   catalog: 'gg-eval:catalog',
   recentRepos: 'gg-eval:recent-repos',
   chooseRepo: 'gg-eval:choose-repo',

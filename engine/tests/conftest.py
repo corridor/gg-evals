@@ -27,6 +27,10 @@ class FakeClis:
         """Those signed in with an API key, not a plan."""
         self.by_settings: set[str] = set()
         """Those whose user's settings have an API key, which a run doesn't read, over the sign-in it does use."""
+        self.newest = {"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
+        """The models that Claude Code's short names mean."""
+        self.catalog: list[dict] = []
+        """What `codex debug models` has."""
         self.answer = lambda spec: "A"
         # Claude Code's lines before its result, as stream-json gives them: its messages and tool calls.
         self.steps = lambda spec: []
@@ -54,7 +58,7 @@ class FakeClis:
         if args == ["--version"]:
             return {"out": f"1.2.3 ({TITLES[name]})\n"}
         as_in_a_run = args[:2] in (["--setting-sources", "project"], ["-c", "cli_auth_credentials_store=file"])
-        if as_in_a_run and args[2] in ("auth", "login"):
+        if as_in_a_run and args[2] in ("auth", "login", "debug"):
             args = args[2:]
         by_key = name in self.by_key or (name in self.by_settings and not as_in_a_run)
         if args[-1] == "--help":
@@ -69,11 +73,14 @@ class FakeClis:
                 return {"stderr": "Not logged in\n", "code": 1}
             key = "API key configured - sk-ma***e-up\nAuthentication is checked when you send a request.\n"
             return {"stderr": key if by_key else "Logged in using ChatGPT\n"}
+        if args == ["debug", "models"]:
+            return {"out": json.dumps({"models": self.catalog}) + "\n"}
         spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
         self.runs.append(spec)
         answer = self.answer(spec)
         # Where it runs, and how it is set up, which only its first line says.
         init = {"type": "system", "subtype": "init", "cwd": seen["folder"], "apiKeySource": "x"}
+        init["model"] = self.newest.get(spec["model"], spec["model"])
         steps = [init, *_as_allowed(self.steps(spec), args)] if name == "claude" else []
         if isinstance(answer, str):
             return {"out": _lines(steps + (_claude(answer) if name == "claude" else _codex(answer)))}

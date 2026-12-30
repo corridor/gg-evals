@@ -25,6 +25,7 @@ import { RunCard } from './RunCard';
 import {
   canRunAgain,
   choiceInFolder,
+  modelsForMore,
   NEW_DRAFT,
   recentRuns,
   type SessionRun,
@@ -35,7 +36,7 @@ import {
 import { Sidebar } from './Sidebar';
 import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
-import { api, Loading } from './ui';
+import { api, failed, Loading } from './ui';
 import { useWindowBridge } from './window-bridge';
 
 export type Section = 'results' | 'agents' | 'evals' | 'run';
@@ -51,12 +52,6 @@ let nextRunId = 1;
 export const suggestKey = (repo: string, agent: string) => JSON.stringify([repo, agent]);
 
 const stopped = (outcome: Outcome<unknown>) => !outcome.ok && outcome.reason === 'cancelled';
-
-const failed = (err: unknown): Outcome<never> => ({
-  ok: false,
-  reason: 'engine',
-  error: String(err),
-});
 
 // Past this, the first call is taken to be uv installing the engine, and the window says so.
 const SETUP_HINT_MS = 2000;
@@ -442,8 +437,12 @@ export function App() {
       : entry?.couldLookAdversarial
         ? (shownResult?.grader ?? null)
         : againGrader(shownResult?.grader ?? null);
+    // The exact one that ran, for an agent whose model is chosen for each run.
+    const listedAgent = listed.find((a) => a.name === agentName) ?? null;
+    const opens = listedAgent?.type === 'claude-code' && listedAgent.model === null;
     const how: RunHow = shownRun?.how ?? {
       agentOn: shownResult?.agentOn ?? null,
+      agentModel: opens ? (shownResult?.agentModel ?? null) : null,
       runOn: shownResult?.runOn ?? null,
       agentChecked: false,
     };
@@ -461,12 +460,7 @@ export function App() {
         entry !== null &&
         clisBlock(
           status.value.clis,
-          cliNeeds(
-            entry,
-            grader,
-            listed.find((a) => a.name === agentName)?.type ?? null,
-            how.agentOn,
-          ),
+          cliNeeds(entry, grader, listedAgent?.type ?? null, how.agentOn),
         ),
       tasks,
       how,
@@ -495,6 +489,11 @@ export function App() {
             runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
             agentsOn:
               how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
+            agentModels: modelsForMore(
+              d.agentModels,
+              here ? listedAgent : null,
+              shownResult?.agentModel ?? how.agentModel ?? null,
+            ),
           }));
           compose({ agent: sameAgent, evalId });
         }}

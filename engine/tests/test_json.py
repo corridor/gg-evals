@@ -142,7 +142,7 @@ def test_suggest(repo, clis):
     suggested = printed("suggest", "bot", "--repo", str(repo))
     assert suggested == {
         "profile": "Adds numbers.",
-        "model": "claude-code/claude-sonnet-5-5",
+        "model": "claude-code/sonnet",
         "read": ["bot.py"],
         "suggestions": [
             {

@@ -40,6 +40,8 @@ export interface Draft {
   graders: Record<string, string>;
   /** What each Claude Code agent runs on; until the person chooses, its sign-in. */
   agentsOn: Record<string, AgentOn>;
+  /** The model the person chose for each Claude Code agent that names none. */
+  agentModels: Record<string, string>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
   /** The agents whose own code the person looked at, each for API keys or for this computer: see checkedKey. */
@@ -140,6 +142,10 @@ export function Composer(props: ComposerProps) {
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
+  const agentModel =
+    agent?.type === 'claude-code' && agent.model === null
+      ? (draft.agentModels[agent.name] ?? null)
+      : null;
   const agentChecked =
     agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
@@ -154,6 +160,7 @@ export function Composer(props: ComposerProps) {
   const models = {
     agent,
     agentOn,
+    agentModel,
     grader,
     customer,
     graderChosen,
@@ -202,7 +209,7 @@ export function Composer(props: ComposerProps) {
         tasks,
         published === null ? null : customer,
         grader === '' ? null : grader,
-        { agentOn, runOn, agentChecked },
+        { agentOn, agentModel, runOn, agentChecked },
       );
   };
   const latest = useRef(start);
@@ -365,8 +372,13 @@ export function Composer(props: ComposerProps) {
             )}
             {entry && (
               <ModelsSection
+                repo={props.repo}
                 entry={entry}
                 {...models}
+                onAgentModel={(model) => {
+                  if (agent)
+                    onDraft({ agentModels: { ...draft.agentModels, [agent.name]: model } });
+                }}
                 onAgentOn={(on) => {
                   if (agent) onDraft({ agentsOn: { ...draft.agentsOn, [agent.name]: on } });
                 }}
