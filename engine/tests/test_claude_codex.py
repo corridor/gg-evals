@@ -1,8 +1,10 @@
 """How Claude Code and Codex are found, run and stopped, and how their answers are read."""
 
+import errno
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -678,6 +680,81 @@ def test_more_skills_than_can_be_turned_off_is_said_before_a_run(clis, monkeypat
     with pytest.raises(CliError, match="more Codex skills than gg-eval can turn off"):
         asked(cli="codex", model="gpt-6.1-terra")
     assert clis.runs == []
+
+
+def test_codex_is_checked_too_when_no_grader_is_named(clis, monkeypatch, tmp_path):
+    clis.found = ["codex"]
+    (tmp_path / "skills" / "greet").mkdir(parents=True)
+    (tmp_path / "skills" / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path / "skills"])
+    monkeypatch.setattr(claude_codex, "MOST_SKILLS_CHARS", defaultdict(int))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "gg-eval.yaml").write_text('agents: [{name: bot, type: python, entry: "bot:answer"}]\n')
+    (repo / "bot.py").write_text("def answer(question):\n    open('asked', 'w').close()\n    return 'Paris'\n")
+    ran = []
+    monkeypatch.setattr("gg_eval.run.inspect_eval", lambda *args, **kwargs: ran.append(args) or [None])
+    result = CliRunner().invoke(app, ["run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo)])
+    assert result.exit_code == 1
+    said = " ".join(result.output.split())
+    assert "more Codex skills than gg-eval can turn off" in said and "add --grader openai/gpt-4.1" in said
+    assert ran == clis.runs == [] and not (repo / "asked").exists()
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.EMFILE])
+@pytest.mark.parametrize("call", ["listdir", "realpath"])
+def test_skills_that_cant_be_looked_for_stop_the_run(clis, monkeypatch, tmp_path, call, code):
+    clis.found = ["codex"]
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path])
+    claude_codex.for_agents_of(None)
+    where = os if call == "listdir" else os.path
+    works = getattr(where, call)
+
+    def fails(path, *args, **kwargs):
+        if os.path.basename(path) == "greet":
+            raise OSError(code, os.strerror(code), str(path))
+        return works(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(where, call, fails)
+        with pytest.raises(CliError, match=re.escape(f"greet: {os.strerror(code)}")):
+            claude_codex._without_skills()
+    assert "SKILL.md" in claude_codex._without_skills()[-1]
+
+
+def test_what_codex_cant_read_either_is_no_skill(monkeypatch, tmp_path):
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    (tmp_path / "notes.md").touch()
+    (tmp_path / "locked").mkdir()
+    if sys.platform != "win32":
+        (tmp_path / "gone").symlink_to(tmp_path / "nowhere")
+        (tmp_path / "round").symlink_to(tmp_path / "round")
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path, tmp_path / "missing"])
+    works = os.listdir
+
+    def listed(path):
+        if os.path.basename(path) == "locked":
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return works(path)
+
+    monkeypatch.setattr(os, "listdir", listed)
+    assert claude_codex._skills_of_the_user() == [(tmp_path / "greet" / "SKILL.md").resolve()]
+
+
+def test_a_skill_whose_name_codex_cant_be_told_stops_the_run(clis, monkeypatch, tmp_path):
+    clis.found = ["codex"]
+    # As Python has a name with a byte that isn't UTF-8. Not every disk takes one.
+    skill = tmp_path / "caf\udce9" / "SKILL.md"
+    monkeypatch.setattr(claude_codex, "_skills_of_the_user", lambda: [skill])
+    claude_codex.for_agents_of(None)
+    with pytest.raises(CliError, match="isn't UTF-8") as raised:
+        claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    assert "caf\\" in str(raised.value)
+    # It can be shown.
+    str(raised.value).encode()
 
 
 def test_the_most_skills_that_are_turned_off_fit_in_the_arguments(clis, monkeypatch):

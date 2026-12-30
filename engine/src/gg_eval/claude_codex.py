@@ -267,6 +267,8 @@ def first_usable(repo: Path) -> str:
     found = [key for key, cli in CLIS.items() if _find(cli)]
     for key in found:
         if _look_at_sign_in(key).signed_in is not False:
+            if key == "codex":
+                _without_skills()
             return key
     raise CliError(_signed_out(CLIS[found[0]]) if found else _missing("Claude Code or Codex"))
 
@@ -594,7 +596,17 @@ def _without_skills() -> list[str]:
     Codex adds the instructions of any skill that its prompt names with a $, whoever wrote that, and has no setting for
     not doing so. These don't depend on the prompt: a program's arguments can be seen by every user of the computer, and
     can only be so long."""
-    skills = ",".join(f"{{path={_toml(path.as_posix())},enabled=false}}" for path in _skills_of_the_user())
+    files = _skills_of_the_user()
+    for file in files:
+        try:
+            str(file).encode()
+        except UnicodeEncodeError:
+            folder = str(file.parent).encode(errors="backslashreplace").decode()
+            raise CliError(
+                f"gg-eval can't turn off the Codex skill in {folder}, which it has to, as the name isn't UTF-8."
+                " Rename the folder, or use another model."
+            ) from None
+    skills = ",".join(f"{{path={_toml(file.as_posix())},enabled=false}}" for file in files)
     own = f"skills.config=[{skills}]"
     if len(own) > MOST_SKILLS_CHARS["shell" if _in_a_shell(_find(CLIS["codex"]) or "") else sys.platform]:
         raise CliError(TOO_MANY_SKILLS)
@@ -619,24 +631,29 @@ def _skills_of_the_user() -> list[Path]:
     found: set[Path] = set()
     seen: dict[Path, int] = {}
     while left:
-        folder, depth = left.pop()
-        folder = Path(os.path.realpath(folder))
-        # As deep as Codex goes, and through links as it does, which can lead back.
-        if depth > SKILL_FOLDERS_DEEP or seen.get(folder, depth + 1) <= depth:
-            continue
+        path, depth = left.pop()
         try:
-            names = os.listdir(folder)
-        except OSError:
-            # Not there, or not for this user to read, nor for Codex.
-            continue
-        seen[folder] = depth
+            real = Path(os.path.realpath(path, strict=True))
+            if path.name == "SKILL.md":
+                found.add(real)
+                continue
+            # As deep as Codex goes, and through links as it does, which can lead back.
+            if depth > SKILL_FOLDERS_DEEP or seen.get(real, depth + 1) <= depth:
+                continue
+            names = os.listdir(real)
+        except OSError as err:
+            # Not there, not a folder, or not for this user to read, so not for Codex either.
+            if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM, errno.ELOOP):
+                continue
+            where = str(path).encode(errors="backslashreplace").decode()
+            raise CliError(
+                f"gg-eval couldn't look for Codex skills, which it has to turn off, in {where}: {err.strerror or err}."
+                " Try again, or use another model."
+            ) from None
+        seen[real] = depth
         if len(seen) > MOST_SKILL_FOLDERS:
             raise CliError(TOO_MANY_SKILLS)
-        for name in names:
-            if name == "SKILL.md":
-                found.add(Path(os.path.realpath(folder / name)))
-            elif not name.startswith(".") and os.path.isdir(folder / name):
-                left.append((folder / name, depth + 1))
+        left += [(real / name, depth + 1) for name in names if not name.startswith(".")]
     return sorted(found)
 
 
