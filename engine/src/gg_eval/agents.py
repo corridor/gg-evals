@@ -229,10 +229,10 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
 def for_an_error(text: str, env: Mapping[str, str] | None) -> str:
     """The end of what an agent wrote, fit to go in an error."""
     text = redact(text.strip()[-MOST_REDACTED_CHARS:], env)
-    if (plain := plain_lines(text)) != text:
-        # Again, as Windows prints a secret of several lines with other line ends than it has.
-        text = redact(plain, env)
-    return end_of(text, MOST_ERROR_CHARS)
+    if "\r\n" in text:
+        # Again, as it was before Windows printed each \n as \r\n, for a secret of several lines.
+        text = redact(text.replace("\r\n", "\n"), env)
+    return end_of(plain_lines(text), MOST_ERROR_CHARS)
 
 
 def _without_password(word: re.Match) -> str:

@@ -92,8 +92,8 @@ def plain(error: str) -> str:
 
 
 def plain_lines(text: str) -> str:
-    """With the ends that lines have on Windows made plain ones."""
-    return text.replace("\r\n", "\n")
+    """With the ends that lines have on Windows made plain ones. It prints one that is there already as \\r\\r\\n."""
+    return re.sub(r"(?<!\r)\r+\n", "\n", text)
 
 
 def end_of(printed: str, most: int) -> str:

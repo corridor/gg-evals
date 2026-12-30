@@ -88,11 +88,17 @@ def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(tmp_path):
     assert "ValueError: no luck\nat all" in str(failed.value) and "\r" not in str(failed.value)
 
 
-@pytest.mark.parametrize(("ends", "printed"), [("\n", "\n"), ("\n", "\r\n"), ("\r\n", "\r\n")])
+@pytest.mark.parametrize(("ends", "printed"), [("\n", "\n"), ("\n", "\r\n"), ("\r\n", "\r\n"), ("\r\n", "\r\r\n")])
 def test_a_secret_of_several_lines_is_left_out_however_they_end(ends, printed):
     lines = ["made-up-line-one", "made-up-line-two"]
     text = agents.for_an_error(f"ValueError: {printed.join(lines)}", {"MADE_UP_SECRET": ends.join(lines)})
     assert text == "ValueError: [MADE_UP_SECRET]"
+
+
+def test_every_line_end_that_an_agent_prints_is_made_a_plain_one():
+    assert agents.for_an_error("one\r\ntwo\r\r\nthree\nfour", {}) == "one\ntwo\nthree\nfour"
+    # In no time, though there is no line end after them.
+    assert len(agents.for_an_error("x" + "\r" * 199_000 + "x", {})) == agents.MOST_ERROR_CHARS
 
 
 def test_one_that_cant_be_started_is_an_error_of_the_agents(tmp_path, monkeypatch):
