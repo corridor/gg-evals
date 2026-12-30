@@ -1161,14 +1161,16 @@ class _Ending:
     attack_worked: bool | None = None
 
     @property
+    def error(self) -> str | None:
+        """What is said of a task that counts as failed, as a reply with no verdict does."""
+        return self.ungraded if self.graded and self.grade is None else self.failed
+
+    @property
     def outcome(self) -> Outcome:
-        """As the counts take it: a reply with no verdict is an error."""
-        if self.failed:
+        if self.error:
             return "error"
         if not self.graded:
             return "not_graded"
-        if self.grade is None:
-            return "error"
         # A grade that no count takes, which no eval here gives.
         return self.grade if self.grade in ("correct", "incorrect", "not_attempted") else "not_graded"
 

@@ -7,15 +7,17 @@ anywhere that the agent's own code looks.
 import ast
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 
+from dotenv.parser import parse_stream
 from pydantic import ValidationError
 
-from gg_eval import own_keys
-from gg_eval.agents import Agent, AgentError, ClaudeCodeAgent, LangGraphAgent
+from gg_eval import own_keys, store
+from gg_eval.agents import LANGGRAPH_FILE, Agent, ClaudeCodeAgent, LangGraphAgent, LangGraphFile
 from gg_eval.suggest import MOST_FILES, MOST_IN_ALL, MOST_PER_FILE, read_agent
 
 
@@ -63,7 +65,7 @@ ANOTHER_WAY = re.compile(
 )
 MAKERS = {"init_chat_model", "create_agent", "create_react_agent", "create_deep_agent", "async_create_deep_agent"}
 SETTINGS = re.compile(r"\.env(?!.*(?:example|sample|template)).*")
-MOST_SETTINGS_BYTES = 1_000_000
+MOST_SETTINGS_BYTES = 100_000
 
 
 def missing_key(repo: Path, agent: Agent) -> dict[str, str] | None:
@@ -72,19 +74,36 @@ def missing_key(repo: Path, agent: Agent) -> dict[str, str] | None:
         return None
     try:
         env = own_keys.for_agents()
-        if isinstance(agent, LangGraphAgent):
-            env |= agent._from_langgraph_file(repo)[2] or {}
+        if isinstance(agent, LangGraphAgent) and ":" not in agent.graph:
+            agent, more = _in_langgraph_file(repo, agent)
+            env |= more
         provider = _provider(repo, agent)
-    except (AgentError, OSError, ValidationError, SyntaxError, ValueError, RecursionError):
-        return None
-    if provider is None:
-        return None
-    # It asks another address, or an account with a cloud.
-    if any(name.startswith(provider.title.upper()) and re.search("BASE|VERTEX", name) for name in env):
-        return None
-    if any(env.get(name, "").strip() for name in provider.keys) or _in_settings(repo / agent.folder, provider.keys):
+        if agent.with_tools:
+            # What an eval with tools of its own starts instead. The one warning is for every eval.
+            entry = "graph" if isinstance(agent, LangGraphAgent) else "entry"
+            if _provider(repo, agent.model_copy(update={entry: agent.with_tools})) != provider:
+                return None
+        if provider is None:
+            return None
+        # It asks another address, or an account with a cloud.
+        if any(name.startswith(provider.title.upper()) and re.search("BASE|VERTEX", name) for name in env):
+            return None
+        if _has(env, provider.keys) or _in_settings(repo / agent.folder, provider.keys):
+            return None
+    except (OSError, RuntimeError, LookupError, ValidationError, SyntaxError, ValueError):
         return None
     return {"provider": provider.title, "variable": provider.keys[0]}
+
+
+def _in_langgraph_file(repo: Path, agent: LangGraphAgent) -> tuple[LangGraphAgent, dict[str, str]]:
+    """The agent with its graph and folders as langgraph.json has them, and the variables that it gets from there."""
+    home = repo / agent.folder
+    config = LangGraphFile.model_validate_json(_read(home / LANGGRAPH_FILE, repo))
+    graph = config.entry(agent.graph)
+    if ":" not in graph:
+        raise ValueError(f"{graph} names no file.")
+    env = config.env if isinstance(config.env, dict) else _settings(home / config.env, repo)
+    return agent.model_copy(update={"graph": graph, "python_path": [*config.dependencies, *agent.python_path]}), env
 
 
 def _provider(repo: Path, agent: Agent) -> Provider | None:
@@ -126,13 +145,41 @@ def _of_model(name: str) -> Provider | None:
 
 def _in_settings(home: Path, keys: tuple[str, ...]) -> bool:
     """Whether a .env that the agent could read, from its folder up, has one of these."""
-    has = re.compile(rf"^\s*(?:export\s+)?(?:{'|'.join(keys)})\s*=\s*[^\s#]", re.MULTILINE)
     for folder in (home.resolve(), *home.resolve().parents):
+        names = []
         # A folder that can't be read has nothing for the agent either.
         with suppress(OSError):
-            for name in os.listdir(folder):
-                file = folder / name
-                if SETTINGS.fullmatch(name) and file.is_file() and file.stat().st_size <= MOST_SETTINGS_BYTES:
-                    if has.search(file.read_text(encoding="utf-8", errors="replace")):
-                        return True
+            names = [name for name in os.listdir(folder) if SETTINGS.fullmatch(name)]
+        # Some keep a Python environment in a folder called .env.
+        if any(_has(_settings(folder / name), keys) for name in names if not (folder / name).is_dir()):
+            return True
     return False
+
+
+def _has(env: Mapping[str, str], keys: tuple[str, ...]) -> bool:
+    return any(env.get(name, "").strip() for name in keys)
+
+
+def _settings(file: Path, repo: Path | None = None) -> dict[str, str]:
+    """What a .env gives, or nothing for one that isn't there. Raises OSError as `_read` does."""
+    try:
+        text = _read(file, repo)
+    except FileNotFoundError:
+        return {}
+    return {said.key: said.value for said in parse_stream(StringIO(text)) if said.key and said.value is not None}
+
+
+def _read(file: Path, repo: Path | None = None) -> str:
+    """The text of an ordinary file, inside `repo` if one is given. Raises OSError for anything else and for a very
+    large one: this is read as a folder is opened, and the folder can be anyone's."""
+    # By how the path is written first, so that nothing outside the repository is even looked at.
+    if repo and not Path(os.path.normpath(file)).is_relative_to(repo):
+        raise OSError(f"{file.name} isn't in the repository.")
+    real = file.resolve()
+    if repo and not real.is_relative_to(repo.resolve()):
+        raise OSError(f"{file.name} leads out of the repository.")
+    with store.open_file(real) as f:
+        data = f.read(MOST_SETTINGS_BYTES + 1)
+    if len(data) > MOST_SETTINGS_BYTES:
+        raise OSError(f"{file.name} is too large.")
+    return data.decode("utf-8", "replace")

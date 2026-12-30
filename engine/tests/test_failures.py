@@ -188,8 +188,17 @@ def test_an_error_is_never_shown_as_python_shows_it(logged, text):
 
 def test_the_start_of_a_long_error_is_kept():
     printed = f"{FRAMES}ValueError: no luck {'x' * 5000}"
-    assert end_of(printed, 2000).startswith("ValueError: no luck xxx") and len(end_of(printed, 2000)) == 2000
+    kept = '  File "/repo/bot.py", line 3, in answer\nValueError: no luck xxx'
+    assert end_of(printed, 2000).startswith(kept) and len(end_of(printed, 2000)) == 2000
     assert end_of("x" * 5000 + FRAMES + "ValueError: odd", 2000).endswith("ValueError: odd")
+
+
+@pytest.mark.parametrize("more", [1500, 1800, 5000])
+def test_the_reason_of_a_long_error_isnt_its_last_line(more):
+    # Cut before the code of the last frame, inside it, and in the error.
+    error = f"RuntimeError: MADE_UP_API_KEY isn't set.\n{'x' * more}\nSee the docs."
+    failure = why(f"bot failed:\n{end_of(FRAMES + error, 1900)}", "bot")
+    assert failure.setup and failure.reason == "Your agent stopped with an error: MADE_UP_API_KEY isn't set."
 
 
 def test_failures_are_grouped_by_why():
@@ -213,7 +222,7 @@ def repo(tmp_path, monkeypatch, clis):
     monkeypatch.delenv("MADE_UP_API_KEY", raising=False)
     # A file for each question that it is asked.
     (tmp_path / "bot.py").write_text("""
-import os
+import glob, os, time
 def ask(q):
     n = int(q.split()[2])
     open(f"asked-{n}", "x").close()
@@ -223,13 +232,25 @@ def keyless(q):
     return os.environ["MADE_UP_API_KEY"]
 def often_keyless(q):
     return "4" if ask(q) % 3 == 0 else os.environ["MADE_UP_API_KEY"]
+def late(q):
+    # The first to get here answers only once more than the first four have been asked.
+    ask(q)
+    try:
+        open("late", "x").close()
+    except FileExistsError:
+        return os.environ["MADE_UP_API_KEY"]
+    for _ in range(200):
+        if len(glob.glob("asked-*")) > 5:
+            break
+        time.sleep(0.05)
+    return "4"
 def odd(q):
     ask(q)
     raise ValueError("odd")
 """)
     agents = [
         f"  - {{name: {name}, type: python, entry: 'bot:{name}', python: '{sys.executable}'}}\n"
-        for name in ("keyless", "often_keyless", "odd")
+        for name in ("keyless", "often_keyless", "odd", "late")
     ]
     (tmp_path / "gg-eval.yaml").write_text("agents:\n" + "".join(agents))
     return tmp_path
@@ -301,24 +322,59 @@ def test_the_next_task_waits_only_while_the_first_ones_may_all_fail(monkeypatch)
         first = FirstTasks("bot")
         for n in range(TASKS_AT_ONCE):
             assert await first.schedule_sample(n, 1) is None
-        first.tell(0, heard[0])
+        first.tell((0, 1), heard[0])
         fifth = asyncio.create_task(first.schedule_sample(TASKS_AT_ONCE, 1))
         await asyncio.sleep(0.05)
         assert fifth.done() is (heard[0] is None)
         for n, error in enumerate(heard[1:], 1):
-            first.tell(n, error)
+            first.tell((n, 1), error)
         return await asyncio.wait_for(fifth, 5) is None
 
     assert not asyncio.run(go(*[NO_KEY] * TASKS_AT_ONCE))
     assert asyncio.run(go(None, *[NO_KEY] * 3))
     assert asyncio.run(go(NO_KEY, None))
     assert asyncio.run(go(NO_KEY, NO_KEY.replace("A_KEY", "B_KEY")))
-    # What follows from a task's first error says nothing more.
-    first = FirstTasks("bot")
-    for n in range(TASKS_AT_ONCE):
-        first.tell(n, NO_KEY)
-        first.tell(n, "The customer's model gave no answer.")
-    assert first.stopped
     # One that is never heard of doesn't hold the rest for good.
     monkeypatch.setattr(first_tasks, "HOLD_S", 0.2)
     assert asyncio.run(go(NO_KEY))
+
+
+def test_only_the_first_tasks_decide_and_only_once(monkeypatch):
+    monkeypatch.setattr(first_tasks, "HOLD_S", 0.05)
+
+    async def after(heard: int) -> FirstTasks:
+        """Once so many of the first four have ended without the key, and the fifth was let in or left out."""
+        first = FirstTasks("bot")
+        for n in range(TASKS_AT_ONCE):
+            await first.schedule_sample(n, 1)
+        for n in range(heard):
+            first.tell((n, 1), NO_KEY)
+        assert (await first.schedule_sample(4, 1) is None) is (heard < TASKS_AT_ONCE)
+        return first
+
+    async def go() -> None:
+        # The wait ran out, so neither the fifth task nor the last of the first four can stop the run any more.
+        first = await after(3)
+        for n in (4, 3):
+            first.tell((n, 1), NO_KEY)
+            assert not first.stopped and await first.schedule_sample(5, 1) is None
+        # One of the first ended unheard, before any other, so a fifth was let in. It doesn't stand in for that one.
+        first = await after(0)
+        for n in (1, 2, 3, 4):
+            first.tell((n, 1), NO_KEY)
+        assert not first.stopped
+        # And once stopped, it stays so, whatever is said.
+        first = await after(4)
+        for n in (0, 4):
+            first.tell((n, 1), None)
+            first.tell((n, 1), "The customer's model gave no answer.")
+            assert first.stopped and await first.schedule_sample(5, 1)
+
+    asyncio.run(go())
+
+
+def test_a_late_answer_is_graded_after_the_wait_ran_out(repo, clis, monkeypatch):
+    monkeypatch.setattr(first_tasks, "HOLD_S", 0.05)
+    run = ran(repo, "late")
+    assert asked(repo) == len(run["tasks"]) == 12 and run["not_run"] == 0
+    assert (run["graded"], len(run["errors"])) == (1, 11)

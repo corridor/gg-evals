@@ -23,7 +23,7 @@ from gg_eval import agent_steps, store
 from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
 from gg_eval.failures import why
-from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _error_text, _plain_text, _Tally
+from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
 """Characters of any one text, such as an answer or a message, past which the rest is cut."""
@@ -130,7 +130,7 @@ def _show(
             tasks.append({**about, "input": _text(asked, MOST_QUESTION), "left_out": True})
             continue
         said = _task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS))
-        shown = {**about, **said, **_failed(s, agent_name), "left_out": False}
+        shown = {**about, **said, **_failed(ending.error, agent_name), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
@@ -318,11 +318,10 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
     }
 
 
-def _failed(s: EvalSample, agent: object) -> dict:
+def _failed(error: str | None, agent: object) -> dict:
     """Why the task failed, in plain words, and its whole error."""
-    if s.error is None:
+    if error is None:
         return {"failure": None, "error": None}
-    error = _error_text(s.error.message)
     failure = why(error, str(agent))
     return {"failure": {"reason": failure.reason, "help": failure.help}, "error": _text(error)}
 

@@ -704,8 +704,9 @@ def show(
             typer.echo(f"  Too much to show with the others. `--task {shlex.quote(name)}` shows it.\n")
             continue
         score = t["score"] or {}
-        if t["failure"]:
-            typer.echo(f"  {t['failure']['reason']}")
+        reason = t["failure"]["reason"] if t["failure"] else ""
+        if reason:
+            typer.echo(f"  {reason}")
         for name, text in (
             ("Question", t["input"]),
             ("Answer", t["answer"]),
@@ -714,7 +715,8 @@ def show(
             ("Grader", score.get("explanation") or score.get("grader_reply")),
             ("Error", t["error"]),
         ):
-            if text and text["text"].strip():
+            # An error or a grader can say no more than the reason.
+            if text and text["text"].strip() not in ("", reason):
                 more = " [cut]" if text["cut"] else ""
                 typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
         # What a Claude Code agent did, a line for each message and tool call. `--json` has all of it.

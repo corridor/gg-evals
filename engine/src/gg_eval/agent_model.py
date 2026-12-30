@@ -139,7 +139,7 @@ class AgentModel(ModelAPI):
         super().__init__(model_name)
         self.launch = launch
         self.runners: dict[str, _Runner] = {}
-        self.tell: Callable[[object, str | None], None] = lambda task, error: None
+        self.tell: Callable[[tuple[str | int, int], str | None], None] = lambda task, error: None
         """Told of each task's failure, or None for one whose agent has answered. See first_tasks.py."""
 
     async def generate(
@@ -189,7 +189,7 @@ class AgentModel(ModelAPI):
         # And the message that this call returns, which the agent sent.
         runner.seen = len(input) + 1
         if event.get("type") in ("tool_call", "reply"):
-            self.tell(store().get(RUNNER), None)
+            self._tell(None)
         match event.get("type"):
             case "tool_call":
                 *turns, calls = store().get(CALLS, [[]])
@@ -245,9 +245,14 @@ class AgentModel(ModelAPI):
         self.runners[key] = runner
         return runner
 
+    def _tell(self, error: str | None) -> None:
+        active = sample_active()
+        if active is not None and active.sample.id is not None:
+            self.tell((active.sample.id, active.epoch), error)
+
     def _fail(self, message: str) -> NoReturn:
         error = _Failed(message)
-        self.tell(store().get(RUNNER), message)
+        self._tell(message)
         # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
         # that answered wrong. So this ends the task, with the error as its outcome.
         active = sample_active()

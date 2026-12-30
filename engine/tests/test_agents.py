@@ -77,7 +77,7 @@ def answer(q):
 
 def test_the_start_of_a_long_error_is_kept(tmp_path):
     write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck ' + 'x' * 5000)\n"})
-    with pytest.raises(AgentError, match="^a failed:\nValueError: no luck xxx"):
+    with pytest.raises(AgentError, match=r'^a failed:\n  File ".*bot\.py", line 2, in answer\nValueError: no luck xxx'):
         ask(tmp_path, "bot:answer")
 
 

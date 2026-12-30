@@ -804,7 +804,14 @@ def test_a_graph_that_ends_on_a_tool_call_is_an_error(repo):
 def test_a_customer_that_gives_no_answer_is_an_error(repo, customer, why):
     result = gg_eval(repo, "with_tools", "--user-model", f"customer/{customer}", "--limit", "1")
     assert result.exit_code == 1
-    assert f"\n\nThe customer's model gave no answer: {why}" in result.output
+    said = f"The customer's model gave no answer: {why}"
+    assert f"\n\n{said}" in result.output
+    # And in the task itself, as in the run.
+    [log] = (repo / ".gg-eval/logs").glob("*.eval")
+    shown = CliRunner().invoke(app, ["show", str(log), "--repo", str(repo), "--json"])
+    [task] = json.loads(shown.stdout)["tasks"]
+    assert (task["outcome"], task["failure"]) == ("error", {"reason": said, "help": None})
+    assert task["error"]["text"] == said
 
 
 def test_a_customer_cut_short_along_the_way_is_left_as_the_eval_has_it(repo):

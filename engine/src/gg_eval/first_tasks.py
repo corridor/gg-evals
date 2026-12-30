@@ -21,39 +21,43 @@ class FirstTasks:
 
     def __init__(self, agent: str) -> None:
         self.agent = agent
-        self.started = 0
-        self.failed: dict[object, str] = {}
+        self.first: set[tuple[str | int, int]] = set()
+        """The tasks that decide it, each by its id and epoch. What is said of any other doesn't count."""
+        self.failed: dict[tuple[str | int, int], str] = {}
         """What is wrong with the agent's setup, by the task that it ended."""
-        self.fine = False
-        """Whether the agent has answered, or failed in another way or for another reason."""
+        # At most one of these is ever set, and it stays: Inspect has started the rest by then, or left them out.
+        self.stopped = False
+        self.goes_on = False
+        """Whether the agent has answered, or failed in another way or for another reason, or wasn't heard in time."""
         self.heard = anyio.Event()
 
-    def tell(self, task: object, error: str | None) -> None:
+    def tell(self, task: tuple[str | int, int], error: str | None) -> None:
         """`error` is None once the agent has answered anything. Only the first that is said of a task counts."""
-        if self.fine or task in self.failed:
+        if self.stopped or self.goes_on or task not in self.first or task in self.failed:
             return
         failure = why(error, self.agent) if error else None
         if failure and failure.setup and {*self.failed.values()} <= {failure.reason}:
             self.failed[task] = failure.reason
+            self.stopped = len(self.failed) == TASKS_AT_ONCE
         else:
-            self.fine = True
+            self.goes_on = True
         self.heard.set()
         self.heard = anyio.Event()
-
-    @property
-    def stopped(self) -> bool:
-        return not self.fine and len(self.failed) >= TASKS_AT_ONCE
 
     async def start_task(self, task: object, samples: object, epochs: int) -> str:
         return "gg-eval"
 
     async def schedule_sample(self, id: str | int, epoch: int) -> EarlyStop | None:
-        with anyio.move_on_after(HOLD_S if self.failed else math.inf):
-            while not self.fine and 0 < len(self.failed) < min(TASKS_AT_ONCE, self.started):
+        with anyio.move_on_after(HOLD_S if self.failed else math.inf) as waited:
+            while not (self.stopped or self.goes_on) and 0 < len(self.failed) < len(self.first):
                 await self.heard.wait()
         if self.stopped:
             return EarlyStop(id=id, epoch=epoch, reason=next(iter(self.failed.values())))
-        self.started += 1
+        if waited.cancelled_caught:
+            self.goes_on = True
+            self.heard.set()
+        if len(self.first) < TASKS_AT_ONCE:
+            self.first.add((id, epoch))
         return None
 
     async def complete_sample(self, id: str | int, epoch: int, scores: object) -> None:

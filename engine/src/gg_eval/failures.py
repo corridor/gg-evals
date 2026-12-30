@@ -97,23 +97,25 @@ def plain_lines(text: str) -> str:
 
 
 def end_of(printed: str, most: int) -> str:
-    """The end of what an agent printed, from no later than the start of the error that ended it."""
+    """The end of what an agent printed, from no later than the start of the error that ended it. That error comes
+    after the last place in the code that its traceback names, by which `why` finds it."""
     start = max(0, len(printed) - most)
-    raised = _raised_at(printed)
-    if raised is not None and raised < start:
-        start = raised
-    return printed[start : start + most]
+    found = _raised(printed)
+    if found is None or found[0].start() >= start:
+        return printed[start:]
+    place, raised = found
+    return f"{place[0]}\n{printed[raised:]}"[:most]
 
 
-def _raised_at(text: str) -> int | None:
-    """Where the last traceback gives its error, after its last line of code."""
+def _raised(text: str) -> tuple[re.Match, int] | None:
+    """The last place that the last traceback names, and where it gives its error, after that place's code."""
     if (after := AFTERWARDS.search(text)) and FRAME.search(text, 0, after.start()):
         text = text[: after.start()]
     frames = [*FRAME.finditer(text)]
     if not frames:
         return None
     error = re.compile(r"^\S", re.MULTILINE).search(text, frames[-1].end())
-    return error.start() if error else None
+    return (frames[-1], error.start()) if error else None
 
 
 def why(error: str, agent: str) -> Failure:
@@ -139,17 +141,18 @@ def why(error: str, agent: str) -> Failure:
 def _in_the_agent(printed: str) -> Failure:
     if "Exception Group " + TRACEBACK in printed:
         printed = IN_A_GROUP.sub("", printed)
-    at = _raised_at(printed)
-    if at is None:
+    found = _raised(printed)
+    if found is None:
         # No traceback, or only its end, as a run from before kept a long one.
         lines = [line.strip() for line in printed.splitlines() if line.strip()]
         if not lines:
             return Failure("Your agent stopped without saying why.", IN_THE_AGENT)
         raised, frame = lines[-1], ""
     else:
+        place, at = found
         after = AFTERWARDS.search(printed, at)
         raised = printed[at : after.start() if after else None].strip()
-        frame = FRAME.findall(printed, 0, at)[-1]
+        frame = place[1]
     parts = RAISED.fullmatch(raised)
     kind, message = (parts[2], parts[3] or "") if parts else ("", raised)
     if known := _known(kind, message):
