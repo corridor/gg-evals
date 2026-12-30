@@ -365,12 +365,14 @@ def test_what_a_command_started_ends_with_it(tmp_path):
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
-def test_a_command_that_prints_without_end_is_stopped_with_what_it_started(tmp_path, monkeypatch, stream):
+def test_a_command_that_prints_too_much_is_stopped_with_what_it_started(tmp_path, monkeypatch, stream):
     monkeypatch.setattr(asking, "MOST_REPLY_BYTES", 1_000_000)
-    code = f"""import os, sys
+    # A fixed amount, and an end of its own: without the limit, one that never stops fills the computer's memory.
+    code = f"""import os, sys, time
 open('pid', 'w').write(str(os.getpid()))
-while True:
-    sys.{stream}.write('a' * 10_000)
+sys.{stream}.write('a' * 3_000_000)
+sys.{stream}.flush()
+time.sleep(20)
 """
     written(tmp_path, "bot.py", code)
     starter = written(tmp_path, "start.py", "import subprocess, sys; subprocess.run([sys.executable, 'bot.py'])")
