@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 import anyio
 import yaml
@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
 from inspect_ai.util import _subprocess as inspects
 from inspect_ai.util import concurrency
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
 
 from gg_eval import asking, claude_codex, models, own_keys
 from gg_eval.asking import QUESTION, AskError
@@ -912,7 +912,11 @@ def parse_agents(text: str) -> list[Agent]:
     except (ValueError, RecursionError):
         # A date that doesn't exist, or lists inside lists too deep to read.
         raise AgentError(f"{AGENTS_FILE} isn't valid YAML.") from None
-    agents = AgentsFile.model_validate(loaded).agents
+    try:
+        agents = AgentsFile.model_validate(loaded).agents
+    except ValidationError as err:
+        wrong = "\n".join(f"  {line}" for line in dict.fromkeys(_mistake(e, loaded) for e in err.errors()))
+        raise AgentError(f"{AGENTS_FILE} has something to put right:\n\n{wrong}") from None
     for agent in agents:
         if isinstance(agent, ClaudeCodeAgent) and agent.model is not None and not agent.model.strip():
             raise AgentError(
@@ -920,6 +924,46 @@ def parse_agents(text: str) -> list[Agent]:
                 " choose it for each run."
             )
     return agents
+
+
+def _mistake(error: Mapping[str, Any], loaded: Any) -> str:
+    """What to put right in gg-eval.yaml, from one of pydantic's errors. Never with a value, which can be a key."""
+    kind, at = error["type"], error["loc"]
+    said = str(error["ctx"]["error"]).rstrip(".") if kind == "value_error" else ""
+    if len(at) < 2:
+        said = said or "the file has to have `agents:` with a list of agents under it, and nothing else"
+        return f"{said[:1].upper()}{said[1:]}."
+    agent = loaded["agents"][at[1]]
+    name = agent.get("name") if isinstance(agent, dict) else None
+    who = name if isinstance(name, str) and name.strip() and name.isprintable() else f"Agent {at[1] + 1} in the list"
+    if not isinstance(agent, dict):
+        return f"{who}: has to have fields, such as `name: my-agent`."
+    kinds = {get_args(one.model_fields["type"].annotation)[0]: one for one in get_args(get_args(Agent)[0])}
+    if len(at) == 2:
+        return f"{who}: `type` has to be one of {', '.join(kinds)}."
+    if len(at) == 3 or (said and at[3] == "headers"):
+        # These name the field themselves.
+        return f"{who}: {said}."
+    fields = kinds[at[2]].model_fields
+    # Written as Python would, so that none of it acts on a terminal.
+    field = f"`{repr(str(at[3]))[1:-1]}`"
+    if at[3] not in fields:
+        can = ", ".join(dict.fromkeys(["name", "type", *fields]))
+        return f"{who}: {field} isn't a field of a {at[2]} agent. It can have {can}."
+    if said:
+        return f"{who}: {field} {said}."
+    what = {
+        "string_type": "has to be text",
+        "list_type": "has to be a list",
+        "dict_type": "has to have names with a value for each",
+        "bool_type": "has to be true or false",
+        "bool_parsing": "has to be true or false",
+    }.get(kind)
+    if what:
+        return f"{who}: {field} {'has a part that ' if len(at) > 4 else ''}{what}."
+    about = fields[at[3]].description
+    what = "is missing" if kind == "missing" else "isn't written as it has to be"
+    return f"{who}: {field} {what}{f' ({about})' if about else ''}."
 
 
 def load_agent(repo: Path, name: str) -> Agent:

@@ -11,7 +11,6 @@ import anyio
 import psutil
 import pytest
 from inspect_ai.util._concurrency import init_concurrency
-from pydantic import ValidationError
 
 from gg_eval import agents
 from gg_eval.agents import AgentError, LangGraphAgent, PythonAgent, _interpreter, claude_files, load_agent, redact
@@ -308,14 +307,76 @@ def test_load_agent(tmp_path):
 def test_two_agents_with_one_name_are_refused(tmp_path):
     bot = "{name: bot, type: python, entry: 'bot:answer'}"
     write(tmp_path, {"gg-eval.yaml": f"agents: [{bot}, {bot}]"})
-    with pytest.raises(ValidationError, match="more than one agent is called bot"):
+    with pytest.raises(AgentError, match="More than one agent is called bot."):
         load_agent(tmp_path, "bot")
 
 
-def test_a_mistyped_field_is_refused(tmp_path):
-    write(tmp_path, {"gg-eval.yaml": "agents: [{name: c, type: claude-code, model: m, wbe: true}]"})
-    with pytest.raises(ValidationError, match="wbe"):
-        load_agent(tmp_path, "c")
+NO_LIST = "The file has to have `agents:` with a list of agents under it, and nothing else."
+NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command, http."
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        (
+            "agents: [{name: bot, type: python, function: 'bot:answer'}]",
+            [
+                "bot: `entry` is missing (module:function, taking the question and returning text).",
+                "bot: `function` isn't a field of a python agent. It can have name, type, folder, python, python_path,"
+                " about, uses_model, with_tools, entry.",
+            ],
+        ),
+        (
+            'agents: [{type: claude-code, web: made-up-value, 3: a, "\\e[1mb": made-up-value}]',
+            [
+                "Agent 1 in the list: `name` is missing.",
+                "Agent 1 in the list: `web` has to be true or false.",
+                "Agent 1 in the list: `3` isn't a field of a claude-code agent. It can have name, type, model, web,"
+                " about.",
+                "Agent 1 in the list: `\\x1b[1mb` isn't a field of a claude-code agent. It can have name, type, model,"
+                " web, about.",
+            ],
+        ),
+        (
+            "agents: [{name: bot, type: python, entry: made-up-value, folder: ../a, python_path: [1], about: [a]}]",
+            [
+                "bot: `folder` must be a folder inside the repository.",
+                "bot: `python_path` has a part that has to be text.",
+                "bot: `about` has to be text.",
+                "bot: `entry` isn't written as it has to be (module:function, taking the question and returning text).",
+            ],
+        ),
+        (
+            "agents: [{name: bot, type: python, entry: 'a:b', python_path: [..]}]",
+            ["bot: python_path must be folders inside the repository."],
+        ),
+        (
+            "agents: [{name: bot, type: command, command: node bot.js}, {name: b, type: command, command: []}]",
+            [
+                "bot: `command` has to be a list.",
+                "b: `command` has to be a list that starts with a program, such as [node, bot.js].",
+            ],
+        ),
+        (
+            "agents: [{name: bot, type: http, url: 'https://a.example.com', headers: {Authorization: made-up-value}}]",
+            [
+                "bot: the header Authorization has to name the environment variable that its key is in, such as"
+                " `Bearer {MY_API_KEY}`. A key doesn't belong in gg-eval.yaml.",
+            ],
+        ),
+        ("agents: [{name: bot, type: made-up-value}]", [NO_TYPE]),
+        ("agents: [{name: bot}]", [NO_TYPE]),
+        ("agents: [made-up-value]", ["Agent 1 in the list: has to have fields, such as `name: my-agent`."]),
+        ("agents: {bot: {type: python}}", [NO_LIST]),
+        ("agent: []", [NO_LIST]),
+        ("", [NO_LIST]),
+    ],
+)
+def test_a_mistake_in_the_file_is_told_in_plain_words(tmp_path, text, wrong):
+    write(tmp_path, {"gg-eval.yaml": text})
+    with pytest.raises(AgentError) as failed:
+        load_agent(tmp_path, "bot")
+    assert str(failed.value) == "gg-eval.yaml has something to put right:\n\n" + "\n".join(f"  {w}" for w in wrong)
 
 
 def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):

@@ -823,7 +823,7 @@ def test_an_address_is_encrypted_or_here_and_plain(url):
 )
 def test_what_gg_eval_yaml_cant_say_of_an_address(said):
     entry = {"name": "bot", "type": "http", "url": "https://agent.example.com", **said}
-    with pytest.raises(ValidationError) as failed:
+    with pytest.raises(AgentError) as failed:
         parse_agents(yaml.safe_dump({"agents": [entry]}))
     # Not even one that is where it doesn't belong.
     assert KEY not in str(failed.value).replace(f"X-{KEY}", "")
