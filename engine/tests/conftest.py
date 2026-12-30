@@ -76,6 +76,11 @@ class FakeClis:
         if args == ["debug", "models"]:
             return {"out": json.dumps({"models": self.catalog}) + "\n"}
         spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
+        if name == "claude":
+            parts = [part["text"] for part in json.loads(seen["prompt"])["message"]["content"]]
+            # Where the real one looks for its own commands and for files to read, whoever wrote the text.
+            assert len(parts[-1].strip()) <= 1
+            spec["prompt"] = "".join(parts)
         self.runs.append(spec)
         answer = self.answer(spec)
         # Where it runs, and how it is set up, which only its first line says.

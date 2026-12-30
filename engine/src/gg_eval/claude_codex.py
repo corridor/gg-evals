@@ -417,13 +417,17 @@ async def ask(
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
     _check_model(model)
     title = CLIS[cli].title
+    prompt = prompt.encode("utf-8", errors="replace").decode()
     if copy_of and (cli != "claude" or tools or web):
         raise CliError(f"{title} can't be kept to reading files.")
     if cli == "claude":
         args = _claude_reading_args(model, copy_of) if copy_of else _claude_args(model, tools, web)
     else:
-        args = _codex_args(model, tools, web)
+        args = [*_codex_args(model, tools, web), *_without_skills_of(prompt), "-"]
     env = environment(CLIS[cli], api_key=api_key)
+    if cli == "claude" and not tools:
+        # Besides what _message does. An agent's own skills can name files this way.
+        env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] = "1"
     steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
     lines: list[dict] = []
     message = None
@@ -451,7 +455,7 @@ async def ask(
             args,
             hear,
             env=env,
-            prompt=prompt,
+            prompt=json.dumps(_message(prompt)) + "\n" if cli == "claude" else prompt,
             files=files,
             programs=programs,
             some_will_do=copy_of is not None,
@@ -476,6 +480,37 @@ async def ask(
     return answer
 
 
+def _message(text: str) -> dict:
+    """What Claude Code reads as the user's message, in two parts that together are the text.
+
+    Much of the text is an eval's, an agent's or a repository's, which has no say in what is read or run. Claude Code
+    looks for its own commands, such as /help, and for files to add only in the last part. Split before its last
+    character, the text has neither there."""
+    cut = len(text.rstrip()) - 1
+    parts = [text[:cut], text[cut:]] if text[: max(cut, 0)].strip() else [text]
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": part} for part in parts]},
+        "parent_tool_use_id": None,
+    }
+
+
+def _without_skills_of(text: str) -> list[str]:
+    """Options that turn off each of the user's Codex skills that a text could name, as `$name` or `[$any](its file)`.
+
+    Codex adds the instructions of any that is named to the text, and has no setting for not doing so."""
+    off = dict.fromkeys(f"name={_toml(name)}" for name in re.findall(r"\$([\w:-]+)", text, re.ASCII))
+    for part in text.split(")"):
+        if "SKILL.md" in part and (link := re.search(r"\[\$[\w:-]+\][ \t\n\r\f]*\(", part, re.ASCII)):
+            off[f"path={_toml(part[link.end() :].strip().removeprefix('skill://'))}"] = None
+    return ["-c", f"skills.config=[{','.join(f'{{{which},enabled=false}}' for which in off)}]"] if off else []
+
+
+def _toml(text: str) -> str:
+    """The text in TOML's quotes, with whatever TOML or a shell on Windows would act on by its number."""
+    return '"' + re.sub(r"[^A-Za-z0-9_:/.-]", lambda c: f"\\U{ord(c[0]):08X}", text) + '"'
+
+
 def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     # Denied, which nothing can allow again, such as a skill's allowed-tools.
     denied = [*(() if web else ("WebFetch", "WebSearch")), *(() if agents_can_run_commands() else SHELL_TOOLS)]
@@ -483,7 +518,8 @@ def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     allowed = ["Skill", *(("WebSearch", "WebFetch") if web else ())]
     limits = ("--allowedTools", ",".join(allowed), *(("--disallowedTools", ",".join(denied)) if denied else ()))
     return [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", model),
         # It edits files only in its folder, and runs commands only in its own sandbox.
         *("--permission-mode", "acceptEdits", "--settings", _claude_settings(tools)),
         # Without the user's own settings, hooks and MCP servers, and without adding to their sessions.
@@ -495,7 +531,8 @@ def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
 def _claude_reading_args(model: str, copy_of: Path) -> list[str]:
     denied = (*SHELL_TOOLS, "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Skill")
     return [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", model),
         # Nobody is there to approve anything, such as reading a file outside its folder.
         *("--permission-mode", "default", "--settings", _claude_settings(False, copy_of)),
         *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
@@ -568,7 +605,7 @@ def _codex_args(model: str, tools: bool, web: bool) -> list[str]:
         *(() if web else ("-c", 'web_search="disabled"')),
         *(() if tools else (part for feature in CODEX_TOOLS for part in ("--disable", feature))),
         # Nobody is there to approve anything, so what the sandbox doesn't allow fails.
-        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only", "-"),
+        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only"),
     ]
 
 
@@ -805,7 +842,8 @@ def _on_path(command: str) -> str | None:
 
 def _command_line(path: str, args: list[str]) -> list[str] | str:
     if path.lower().endswith((".cmd", ".bat")):
-        # Windows runs these in a shell. No argument has a character it would act on: see MODEL and _claude_settings.
+        # Windows runs these in a shell. No argument has a character it would act on: see MODEL, _claude_settings and
+        # _toml.
         return f'"{path}" {subprocess.list2cmdline(args)}'
     return [path, *args]
 

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 import anyio
@@ -121,7 +122,8 @@ def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis, mo
     [run] = clis.runs
     at = run["args"].index("--settings") + 1
     assert [*run["args"][:at], *run["args"][at + 1 :]] == [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", CLAUDE),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", CLAUDE),
         *("--permission-mode", "acceptEdits", "--settings", "--setting-sources", "project", "--strict-mcp-config"),
         *("--no-session-persistence", "--allowedTools", "Skill", "--disallowedTools"),
         # Windows has no sandbox to run commands in.
@@ -329,6 +331,7 @@ def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_pat
         assert {*passed_on, *own[run["cli"]], "PATH"} <= set(env)
         assert not set(env) & {*kept_out, *own[other], "VIRTUAL_ENV"}
         allowed = claude_codex.PASSED_ON | CLIS[run["cli"]].passed_on
+        allowed |= {"CLAUDE_CODE_DISABLE_FILE_MENTIONS"} if run["cli"] == "claude" else set()
         if sys.platform == "win32":
             # And what cmd.exe sets by itself.
             allowed |= claude_codex.PASSED_ON_WINDOWS | {"PROMPT"}
@@ -587,6 +590,57 @@ def test_a_line_too_long_to_read_is_dropped(clis, monkeypatch):
     clis.answer = lambda spec: {"out": json.dumps({"type": "result", "result": "x" * 300_000}) + "\n"}
     with pytest.raises(CliError, match="without an answer"):
         asked()
+
+
+@pytest.mark.parametrize("how", [{}, {"tools": True}, {"copy_of": Path("/made/up")}], ids=["none", "tools", "reading"])
+def test_claude_code_gets_the_text_as_it_is_and_nothing_in_it_as_a_command(clis, how):
+    texts = ["/help", "see @/made/up/file", "/deploy @a b\r\n \n", "@a", "/", " \n", "é👍", "two\n\nlines"]
+
+    async def each() -> None:
+        for text in texts:
+            await ask(text, cli="claude", model=CLAUDE, **how)
+
+    # The fake one fails for a text that ends in a command or a file's name.
+    anyio.run(each)
+    assert [run["prompt"] for run in clis.runs] == texts
+    # An agent keeps what its own files do, which can name others.
+    assert all(("CLAUDE_CODE_DISABLE_FILE_MENTIONS" in run["env"]) != ("tools" in how) for run in clis.runs)
+
+
+@pytest.mark.parametrize(
+    ("text", "off"),
+    [
+        ("What is 2 + 2?", None),
+        ("mail me @greet or #greet, /greet", None),
+        ("$greet and $greet, it costs $5", '{name="greet",enabled=false},{name="5",enabled=false}'),
+        ("so $a_b:c-d$ holds", '{name="a_b:c-d",enabled=false}'),
+        (
+            "[$x] ( skill:///a b/SKILL.md\n)",
+            '{name="x",enabled=false},{path="/a\\U00000020b/SKILL.md",enabled=false}',
+        ),
+        (
+            '[$x](/"%é/SKILL.md)',
+            '{name="x",enabled=false},{path="/\\U00000022\\U00000025\\U000000E9/SKILL.md",enabled=false}',
+        ),
+        ("[x](/a/SKILL.md) [$x](/a/notes.md)", '{name="x",enabled=false}'),
+    ],
+)
+def test_codex_adds_no_skill_that_the_text_names(clis, text, off):
+    clis.found = ["codex"]
+    assert asked(text, cli="codex", model="gpt-6.1-terra").text == "A"
+    [run] = clis.runs
+    assert run["prompt"] == text and run["args"][-1] == "-"
+    skills = [arg for arg in run["args"] if arg.startswith("skills.")]
+    assert skills == ([f"skills.config=[{off}]"] if off else [])
+    if off:
+        assert [set(one) for one in tomllib.loads(skills[0])["skills"]["config"]][-1] <= {"name", "path", "enabled"}
+
+
+def test_looking_for_skills_in_a_long_text_is_quick():
+    for text in ("[$a](" * 200_000, "[$a](SKILL.md" * 80_000, "[$" * 500_000, "[$a]" + " " * 1_000_000):
+        began = time.monotonic()
+        claude_codex._without_skills_of(text)
+        assert time.monotonic() - began < 5
 
 
 def test_a_prompt_that_isnt_read_doesnt_stop_the_run(clis):
