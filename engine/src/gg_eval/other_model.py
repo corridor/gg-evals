@@ -40,7 +40,7 @@ MOST_NAMES = 20
 # What an agent could sign in with or be billed to besides a key, or have added to its calls.
 NOT_FOR_IT = (
     *("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
-    *("OPENAI_ADMIN_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_CUSTOM_HEADERS"),
+    *("AZURE_OPENAI_AD_TOKEN", "OPENAI_ADMIN_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_CUSTOM_HEADERS"),
 )
 
 _Name = Annotated[str, Field(max_length=200)]
@@ -120,6 +120,7 @@ class OtherModel:
             try:
                 answer = await ask_with(task.launch)(question)
                 task.check_seen()
+                task.check_answered()
             except Exception:
                 if not task.problem:
                     raise
@@ -146,6 +147,8 @@ class Serving:
     failed: str | None = None
     """Why the model didn't answer a call. The task fails then, whatever its agent made of it."""
     calls: int = 0
+    answered: int = 0
+    """How many calls there had been when the model last answered one."""
     asked_for: Counter[str] = field(default_factory=Counter)
     changed: dict[str, None] = field(default_factory=dict)
     """In the order they were first seen."""
@@ -202,8 +205,14 @@ class Serving:
         }
         server = f"http://{models.HERE}:{port}"
         openai, anthropic = dict.fromkeys(("OPENAI_BASE_URL", "OPENAI_API_BASE"), f"{server}/v1"), server
-        keys = dict.fromkeys(("OPENAI_API_KEY", "ANTHROPIC_API_KEY"), self.token)
-        return kept | direct | openai | {"ANTHROPIC_BASE_URL": anthropic, SERVER: server, TOKEN: self.token} | keys
+        keys = dict.fromkeys(("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AZURE_OPENAI_API_KEY"), self.token)
+        # Azure's libraries don't start without these. The agent's own are kept, as its calls come here all the same.
+        azure = {"AZURE_OPENAI_ENDPOINT": server, "OPENAI_API_VERSION": "2024-10-21"}
+        # And `openai.chat`, with no client made, doesn't start with a key for each and nothing to say which to use.
+        azure["OPENAI_API_TYPE"] = "openai"
+        return (
+            azure | kept | direct | openai | {"ANTHROPIC_BASE_URL": anthropic, SERVER: server, TOKEN: self.token} | keys
+        )
 
     @web.middleware
     async def _only_the_agent(self, request: web.Request, handler: Any) -> web.StreamResponse:
@@ -246,12 +255,17 @@ class Serving:
         self.changed |= dict.fromkeys(call.changed)
         try:
             output = await self._ask(get_model(self.other.name), call)
+        except asyncio.CancelledError:
+            # The agent stopped waiting, and what the call used isn't known.
+            self.used = None
+            raise
         except Exception as err:
             # Inspect has the whole request before what went wrong.
             why = redact(str(err).rpartition("\n}\n\n")[2], self.launch.env)[:MOST_ERROR_CHARS]
             self.failed = self.failed or f"{self.other.name} didn't answer the agent: {why}"
             # Not as an error that the agent's library would try again after: Inspect has tried.
             return _refused(self.failed)
+        self.answered = self.calls
         reply = output.choices[0].message
         if reply.tool_calls:
             self.replies[reply.tool_calls[0].id] = reply
@@ -296,6 +310,15 @@ class Serving:
             self.other.stop(
                 "it answered a task without any call to a model that gg-eval could see, so the answer may be another "
                 "model's."
+            )
+
+    def check_answered(self) -> None:
+        """For when the agent has said something: its task fails if the model hasn't answered since its last call began.
+        An agent can ask again when an answer is slow, or ask twice and take the first, but not go on without one."""
+        if self.calls > self.answered:
+            self.failed = self.failed or (
+                f"The agent went on without an answer to its last call to {short(self.other.name)}, as when it stops "
+                "waiting for one, so what it said may not be from the model."
             )
 
     def record(self) -> dict[str, Any]:

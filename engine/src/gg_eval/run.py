@@ -251,9 +251,9 @@ MOST_LOG_BYTES = 200_000_000
 # each task's outcome was kept, and is listed with its tasks unknown rather than read from its log again: a tau2-bench
 # run of more than about 11 tasks has a log past MOST_LOG_BYTES, and would go from the list. Format 3 adds the agent's
 # type and model and the versions, format 4 what the agent ran on and who paid, format 5 the attacks that worked, and
-# format 6 the model that the agent was put on in place of its own, which an older result is listed without. An engine
+# format 7 the model that the agent was put on in place of its own, which an older result is listed without. An engine
 # from before a format reads the log instead, as it does for any result it can't take.
-RESULT_FORMAT = 6
+RESULT_FORMAT = 7
 # Every task of BrowseComp, the largest eval here at 1,266 tasks, failing with an agent's error, cut to 2,000
 # characters, comes to about 2.6 MB. A larger result isn't kept, and its log is read instead. 4 MB, as it was before
 # each task's outcome was kept, and room for those, so that a run kept then would be kept now: BrowseComp's come to

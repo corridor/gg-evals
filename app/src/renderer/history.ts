@@ -179,14 +179,23 @@ const firstLine = (text: string): string => {
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 };
 
-const onModelName = (agent: string, model: string | null): string =>
-  `${agent} on ${model === null ? 'its own model' : shortModel(model)}`;
+/** An agent with what it is on, in full if one of those beside it has the same short name, as on another server. */
+export function onModelName(
+  agent: string,
+  model: string | null,
+  beside: (string | null)[] = [],
+): string {
+  if (model === null) return `${agent} on its own model`;
+  const short = shortModel(model);
+  const same = beside.some((m) => m !== null && m !== model && shortModel(m) === short);
+  return `${agent} on ${same ? model : short}`;
+}
 
 /** What two runs side by side are called: their agents or models when they differ, else their dates. */
 export function namesOf(a: RunResult, b: RunResult, all: RunResult[] = []): [string, string] {
   if (a.agent !== b.agent) return [a.agent, b.agent];
   const [ma, mb] = [otherModelOf(a), otherModelOf(b)];
-  if (ma !== mb) return [onModelName(a.agent, ma), onModelName(b.agent, mb)];
+  if (ma !== mb) return [onModelName(a.agent, ma, [mb]), onModelName(b.agent, mb, [ma])];
   const [da, db] = [shortDate(a.when), shortDate(b.when)];
   if (da !== db) return [`the ${da} run`, `the ${db} run`];
   return isNewer(b, a, all)

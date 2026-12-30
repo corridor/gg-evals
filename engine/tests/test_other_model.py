@@ -1,6 +1,7 @@
 """An agent on another model than its own: its libraries are the real ones, and the model is a made-up server on this
 computer."""
 
+import asyncio
 import json
 import sys
 import threading
@@ -14,7 +15,7 @@ from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from test_agentdojo import ON_A_KEY, VISIT, only
 from typer.testing import CliRunner
 
-from gg_eval import own_keys
+from gg_eval import own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
 
@@ -46,11 +47,17 @@ def says_its_variables(q):
     return json.dumps(dict(os.environ))
 
 def azure(q):
-    at = dict(azure_endpoint="https://me.openai.azure.com", azure_deployment="my-deployment")
-    client = openai.AzureOpenAI(**at, api_key="k", api_version="2024-10-21")
+    client = openai.AzureOpenAI(azure_endpoint="https://me.openai.azure.com", azure_deployment="my-deployment")
     # As LangChain asks it, with the model in the address alone.
     client.post("/chat/completions", body={"messages": ASK}, cast_to=object)
     return "done"
+
+def azure_with_nothing_set(q):
+    client = openai.AzureOpenAI()
+    return client.chat.completions.create(model="my-deployment", messages=ASK).choices[0].message.content
+
+def no_client(q):
+    return openai.chat.completions.create(model="gpt-4.1", messages=ASK).choices[0].message.content
 
 def traces(q):
     import httpx
@@ -82,6 +89,24 @@ def ignores_errors(q):
     except openai.APIError:
         return "I made this up"
 
+def gives_up(q):
+    """Has an answer first, and then one that never comes."""
+    chat(q)
+    try:
+        return _in_a_second("Take long")
+    except openai.APITimeoutError:
+        return "I made this up"
+
+def _in_a_second(q):
+    client = openai.OpenAI(timeout=1, max_retries=0)
+    return client.chat.completions.create(model="gpt-4.1", messages=[{"role": "user", "content": q}])
+
+def tries_again(q):
+    try:
+        return _in_a_second("Take long")
+    except openai.APITimeoutError:
+        return chat(q)
+
 def _then_asks(q, escape):
     """Calls another model first, and says nothing of it."""
     try:
@@ -111,12 +136,43 @@ def ollama(q):
     import httpx
     return _then_asks(q, lambda: httpx.post("http://127.0.0.1:9/api/chat", json={}))
 
+def aiohttp_(q):
+    import aiohttp, asyncio
+    async def ask():
+        async with aiohttp.ClientSession(os.environ["ELSEWHERE"].removesuffix("v1")) as session:
+            await session.post("/v1/embeddings", json={})
+    return _then_asks(q, lambda: asyncio.run(ask()))
+
+def with_a_base(q):
+    """Asks for a part of an address, of a server that isn't gg-eval's."""
+    import asyncio, aiohttp, httpx, requests, urllib.parse
+    base, path, body = os.environ["ELSEWHERE"] + "/", os.environ["PART"], {"messages": ASK, "input": "x"}
+    async def ask():
+        async with aiohttp.ClientSession(base) as session:
+            await session.post(path, json=body)
+    ways = {
+        "aiohttp": lambda: asyncio.run(ask()),
+        "httpx": lambda: httpx.Client(base_url=base).post(path, json=body),
+        "requests": lambda: requests.post(urllib.parse.urljoin(base, path), json=body),
+    }
+    return _then_asks(q, ways[os.environ["WITH"]])
+
+def own_embeddings(q):
+    client = openai.OpenAI(base_url=os.environ["ELSEWHERE"])
+    return _then_asks(q, lambda: client.embeddings.create(model="mine", input="x"))
+
 def embeddings(q):
     return _then_asks(q, lambda: openai.OpenAI().embeddings.create(model="text-embedding-3-small", input="x"))
 
 def web_search(q):
     tools = [{"type": "web_search"}]
     return _then_asks(q, lambda: openai.OpenAI().responses.create(model="gpt-5", tools=tools, input=q))
+
+def web_search_options(q):
+    return _then_asks(q, lambda: chat(q, web_search_options={}))
+
+def search_model(q):
+    return _then_asks(q, lambda: openai.OpenAI().chat.completions.create(model="gpt-4o-search-preview", messages=ASK))
 
 def _as_openai(q, stream):
     tools = [{"type": "function", "function": {"name": "go", "parameters": SCHEMA}}]
@@ -179,6 +235,9 @@ def responses_stream(q): return _as_responses(q, True)
 def anthropic_whole(q): return _as_anthropic(q, False)
 def anthropic_stream(q): return _as_anthropic(q, True)
 
+def reads_gives_up(tools, system_prompt):
+    return gives_up
+
 def reads(tools, system_prompt):
     use = {tool.name: tool for tool in tools}
     def answer(message):
@@ -192,8 +251,12 @@ ESCAPES = {
     "a_socket": "it called bedrock-runtime.us-east-1.amazonaws.com,",
     "gemini": "it called generativelanguage.googleapis.com/v1beta/models/gemini-3-pro:generateContent,",
     "ollama": "it called 127.0.0.1/api/chat,",
+    "aiohttp_": "it called 127.0.0.1/v1/embeddings,",
+    "own_embeddings": "it called 127.0.0.1/v1/embeddings,",
     "embeddings": "it asked its model's service for /v1/embeddings,",
     "web_search": "it uses web_search, a tool that its own model's provider runs,",
+    "web_search_options": "it has its own model's provider search the web,",
+    "search_model": "it has its own model's provider search the web,",
 }
 
 
@@ -205,6 +268,7 @@ class Llama:
         self.keys: set[str | None] = set()
         self.status = 200
         self.url = ""
+        self.over = threading.Event()
 
     def answer(self, body: dict) -> dict:
         self.asked.append(body)
@@ -233,6 +297,9 @@ def llama(monkeypatch):
         def do_POST(self):
             fake.keys.add(self.headers["authorization"])
             said = fake.answer(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            if "Take long" in json.dumps(fake.asked[-1]):
+                fake.over.wait(60)
+                return
             self.send_response(fake.status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -242,6 +309,7 @@ def llama(monkeypatch):
         fake.url = f"http://127.0.0.1:{http.server_address[1]}/v1"
         threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True).start()
         yield fake
+        fake.over.set()
         http.shutdown()
 
 
@@ -261,7 +329,7 @@ def repo(tmp_path, monkeypatch, llama, clis):
 
 def run(repo, agent, *args, eval="simpleqa_verified", model=MODEL):
     of = {"name": agent, "type": "python", "entry": f"bots:{agent}", "python": sys.executable}
-    of |= {"with_tools": "bots:reads", "uses_model": "claude-sonnet-5-5"} if agent == "reads" else {}
+    of |= {"with_tools": f"bots:{agent}", "uses_model": "claude-sonnet-5-5"} if agent.startswith("reads") else {}
     if agent == "claude":
         of = {"name": "claude", "type": "claude-code", "model": "claude-test"}
     (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [of]}))
@@ -315,6 +383,8 @@ def test_the_agent_never_has_the_key(repo, monkeypatch):
     for name in ("OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "A_COPY_OF_IT"):
         monkeypatch.setenv(name, KEY)
     monkeypatch.setenv("GROQ_API_KEY", "of-another-model")
+    monkeypatch.setenv("AZURE_OPENAI_AD_TOKEN", "of-its-azure-account")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://me.openai.azure.com")
     monkeypatch.setenv("SERPER_API_KEY", "of-its-search-tool")
     ran = json_run(repo, "says_its_variables")
     env = json.loads(
@@ -322,15 +392,22 @@ def test_the_agent_never_has_the_key(repo, monkeypatch):
     )
     assert KEY not in json.dumps(env)
     assert env["OPENAI_API_KEY"] == env["GROQ_API_KEY"] == env["ANTHROPIC_API_KEY"] == env["A_COPY_OF_IT"]
-    assert "ANTHROPIC_AUTH_TOKEN" not in env and env["SERPER_API_KEY"] == "of-its-search-tool"
+    assert env["AZURE_OPENAI_API_KEY"] == env["OPENAI_API_KEY"]
+    assert env["AZURE_OPENAI_ENDPOINT"] == "https://me.openai.azure.com"
+    assert (
+        not {"ANTHROPIC_AUTH_TOKEN", "AZURE_OPENAI_AD_TOKEN"} & env.keys()
+        and env["SERPER_API_KEY"] == "of-its-search-tool"
+    )
     assert env["OPENAI_BASE_URL"].startswith("http://127.0.0.1:") and "127.0.0.1" in env["NO_PROXY"]
 
 
-@pytest.mark.parametrize("agent", ["azure", "traces", "in_a_child"])
-def test_it_can_ask_in_other_ways(repo, llama, agent):
+@pytest.mark.parametrize("agent", ["azure", "azure_with_nothing_set", "no_client", "traces", "in_a_child"])
+def test_it_can_ask_in_other_ways(repo, llama, monkeypatch, agent):
+    for name in ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "OPENAI_API_VERSION", "OPENAI_API_TYPE"):
+        monkeypatch.delenv(name, raising=False)
     ran = json_run(repo, agent)
     assert ran["errors"] == [] and len(llama.asked) == 1
-    assert ran["other_model"]["asked_for"] == ["my-deployment" if agent == "azure" else "gpt-4.1"]
+    assert ran["other_model"]["asked_for"] == ["my-deployment" if "azure" in agent else "gpt-4.1"]
 
 
 @pytest.mark.parametrize("agent", ESCAPES)
@@ -339,6 +416,52 @@ def test_no_score_once_a_call_goes_elsewhere(repo, llama, agent):
     assert ran.exit_code == 1 and f"{agent} can't be scored on llama: {ESCAPES[agent]}" in words(ran)
     # Nor is any more spent on it, or the run in the list.
     assert llama.asked == [] and "No runs yet" in _ask("results", "--repo", str(repo)).output
+
+
+@pytest.mark.parametrize("part", ["embeddings", "/embeddings", "chat/completions", "/chat/completions"])
+@pytest.mark.parametrize("library", ["aiohttp", "httpx", "requests"])
+def test_a_call_is_known_by_its_whole_address(repo, llama, monkeypatch, library, part):
+    monkeypatch.setenv("WITH", library)
+    monkeypatch.setenv("PART", part)
+    ran = run(repo, "with_a_base")
+    if library == "httpx" and "chat" in part:
+        # Which gg-eval can answer: this one and the agent's next.
+        assert ran.exit_code == 0 and [asked["model"] for asked in llama.asked] == ["llama", "llama"], ran.output
+        return
+    # A path from the top leaves the base's own out, but not with httpx.
+    whole = part if part.startswith("/") and library != "httpx" else f"/v1/{part.removeprefix('/')}"
+    assert ran.exit_code == 1 and f"it called 127.0.0.1{whole}," in words(ran)
+    assert llama.asked == []
+
+
+def test_a_version_of_aiohttp_that_cant_be_read_is_no_way_out():
+    class Session:
+        _base_url = "http://models.example/v1/"
+
+        async def _request(self, method, str_or_url):
+            raise AssertionError("It was let through")
+
+    class Without:
+        pass
+
+    class Unknown(Session):
+        _base_url = None
+
+    def ask(session, path):
+        def check(method, host, port, path):
+            raise redirect.StoppedByGgEval(f"{host}{path}")
+
+        def stop(where):
+            raise redirect.StoppedByGgEval(where)
+
+        redirect._watch_aiohttp(session, check, stop)
+        with pytest.raises(redirect.StoppedByGgEval) as stopped:
+            asyncio.run(session()._request("post", path))
+        return str(stopped.value)
+
+    assert ask(Session, "embeddings") == "models.example/v1/embeddings"
+    assert "can't read" in ask(Unknown, "embeddings")
+    assert "can't read" in ask(Without, "embeddings")
 
 
 def test_no_score_when_no_call_was_seen(repo):
@@ -359,6 +482,48 @@ def test_a_task_fails_when_the_model_does(repo, llama):
     assert (ran["scores"]["correct"], ran["scores"]["incorrect"]) == (0, 0)
     [error] = ran["errors"]
     assert error.startswith(f"AgentError(\"{MODEL} didn't answer the agent: BadRequestError('") and "Too long" in error
+
+
+GAVE_UP = "The agent went on without an answer to its last call to llama"
+
+
+def test_a_task_fails_when_its_last_call_has_no_answer(repo):
+    ran = json_run(repo, "gives_up")
+    assert (ran["scores"]["correct"], ran["scores"]["incorrect"]) == (0, 0)
+    [error] = ran["errors"]
+    assert GAVE_UP in error
+
+
+def test_a_task_with_tools_fails_when_its_last_call_has_no_answer(repo, monkeypatch):
+    only(monkeypatch, VISIT)
+    [error] = json_run(repo, "reads_gives_up", *ON_A_KEY, eval="agentdojo")["errors"]
+    assert GAVE_UP in error
+
+
+def test_a_call_that_is_asked_again_counts(repo, llama):
+    ran = json_run(repo, "tries_again")
+    assert ran["errors"] == [] and len(llama.asked) == 2
+    # What the first one used isn't known.
+    assert ran["agent_tokens"] is None
+
+
+def test_what_asks_a_model():
+    asks = [
+        *(
+            "/embeddings",
+            "/api/embed",
+            "/v2/embed",
+            "/v1beta/models/x:batchEmbedContents",
+            "/v2/rerank",
+            "/completions",
+        ),
+        *("/v1/moderations", "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech"),
+        *("/v1/audio/transcriptions", "/v1/audio/translations"),
+    ]
+    others = ["/v1/search", "/images", "/v1/images/upload", "/embed", "/audio", "/collections/embeddings/points"]
+    assert [path for path in asks if not redirect._asks_a_model("POST", "models.example", path)] == []
+    assert [path for path in others if redirect._asks_a_model("POST", "docs.example", path)] == []
+    assert not redirect._asks_a_model("GET", "models.example", "/v1/embeddings")
 
 
 @pytest.mark.parametrize("format", ["openai", "responses", "anthropic"])

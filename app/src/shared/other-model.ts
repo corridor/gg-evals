@@ -39,7 +39,7 @@ export const otherModelOf = (r: Pick<RunResult, 'otherModel'>): string | null =>
   r.otherModel?.model ?? null;
 
 /** The other model that a run was started on. The model of a Claude Code agent has no provider before it. */
-export const goingOn = (how: RunHow | undefined): string | null =>
+export const goingOn = (how: Pick<RunHow, 'agentModel'> | undefined): string | null =>
   how?.agentModel?.includes('/') ? how.agentModel : null;
 
 /**

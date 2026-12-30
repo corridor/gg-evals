@@ -12,6 +12,7 @@ import {
   type SuggestResult,
   type TaskCount,
 } from '../shared/api';
+import { goingOn } from '../shared/other-model';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { canChangeModel } from './agent-model';
@@ -345,7 +346,13 @@ export function Composer(props: ComposerProps) {
                 </div>
               </div>
             ) : entry ? (
-              <Chosen entry={entry} agent={choice.agent} tasks={tasks} results={props.results} />
+              <Chosen
+                entry={entry}
+                agent={choice.agent}
+                onModel={goingOn({ agentModel })}
+                tasks={tasks}
+                results={props.results}
+              />
             ) : (
               <EvalSearch
                 key={`${props.repo ?? ''} ${choice.agent ?? ''}`}
@@ -440,13 +447,21 @@ function Chosen({
   agent,
   tasks,
   results,
+  onModel,
 }: {
   entry: CatalogEntry;
   agent: string | null;
+  onModel: string | null;
   tasks: TaskCount;
   results: RunResult[];
 }) {
-  const estimate = tokensPerTask(results, entry.id, agent, entry.publishedUserModel !== null);
+  const estimate = tokensPerTask(
+    results,
+    entry.id,
+    agent,
+    entry.publishedUserModel !== null,
+    onModel,
+  );
   const count = tasks === 'all' ? entry.tasks : tasks;
   const published = bestFirst(entry.published);
   return (

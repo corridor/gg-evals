@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { type CatalogEntry, FIRST_LOOK, type Outcome, type RunResult } from '../shared/api';
-import { shortModel } from '../shared/other-model';
 import type { Section } from './App';
 import { CompareView } from './CompareView';
 import { folderName, percent, percentText, scoreText, share, shortDate } from './format';
@@ -14,6 +13,7 @@ import {
   movedText,
   noScoreShort,
   noScoreText,
+  onModelName,
   type Pair,
   pairKey,
   pairsOf,
@@ -355,7 +355,13 @@ function PairHistory(
                 const top = o.runs[0];
                 return {
                   value: top?.log ?? o.agent,
-                  label: o.onModel ? `${o.agent} on ${shortModel(o.onModel)}` : o.agent,
+                  label: o.onModel
+                    ? onModelName(
+                        o.agent,
+                        o.onModel,
+                        [pair, ...others].map((p) => p.onModel),
+                      )
+                    : o.agent,
                   hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
                 };
               })}

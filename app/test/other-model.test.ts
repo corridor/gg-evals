@@ -7,12 +7,14 @@ import { sharedRun, shareHtml } from '../src/main/share';
 import { agentModelGroups, canChangeModel, otherModelRow } from '../src/renderer/agent-model';
 import { tokensPerTask } from '../src/renderer/evals';
 import { namesOf, pairsOf, partnerOf } from '../src/renderer/history';
+import { NEW_DRAFT } from '../src/renderer/recent';
 import type { RunResult, Status } from '../src/shared/api';
 import { agentOnProblem, goingOn, otherModelText, shortModel } from '../src/shared/other-model';
 
 vi.stubGlobal('window', { ggEval: {} });
 const { ModelsSection } = await import('../src/renderer/ModelsSection');
 const { RunCard } = await import('../src/renderer/RunCard');
+const { Composer } = await import('../src/renderer/Composer');
 const { ResultsView } = await import('../src/renderer/ResultsView');
 const { AgentsView } = await import('../src/renderer/AgentsView');
 const { CompareView } = await import('../src/renderer/CompareView');
@@ -173,6 +175,27 @@ describe('the choice', () => {
       /Agent claude-sonnet-5-6 on your Anthropic API key This isn't your agent's usual score\./,
     );
   });
+
+  it('goes by the runs on the same model for its tokens', () => {
+    const card = (agentModel: string) =>
+      text(
+        shown(Composer, {
+          repo: '/repo',
+          recent: [],
+          agents: [{ name: 'research', type: 'langgraph', model: null }],
+          catalog: {
+            ok: true,
+            value: [{ ...entry, needs: [], licenses: ['MIT'] }],
+          },
+          choice: { agent: 'research', evalId: entry.id },
+          draft: { ...NEW_DRAFT, agentModels: { research: agentModel } },
+          results: [other],
+          status: { ok: true, value: status },
+        }),
+      );
+    expect(card(CLAUDE)).toContain('about 150 tokens');
+    expect(card('')).toContain('tokens unknown');
+  });
 });
 
 describe('a run on another model', () => {
@@ -193,10 +216,23 @@ describe('a run on another model', () => {
     ]);
     expect(partnerOf([own(9), ...runs], '/own-9')).toBe('/own-7');
     expect(partnerOf(runs, other.log)).toBe('/own-7');
-    expect(tokensPerTask([other], 'simpleqa_verified', 'research')).toBeNull();
+    const estimate = (from: RunResult[], onModel: string | null) =>
+      tokensPerTask(from, 'simpleqa_verified', 'research', false, onModel)?.when;
+    expect(estimate([other], null)).toBeUndefined();
+    expect(estimate(runs, null)).toBe(own(7).when);
+    expect(estimate(runs, CLAUDE)).toBe(other.when);
+    expect(estimate(runs, 'openai/gpt-4.1')).toBeUndefined();
     expect(namesOf(other, own(7))).toEqual([
       'research on claude-sonnet-5-6',
       'research on its own model',
+    ]);
+    const on = (model: string): RunResult => ({
+      ...other,
+      otherModel: { model, askedFor: ['gpt-4.1'], changed: [] },
+    });
+    expect(namesOf(on('openai-api/my-a/llama'), on('openai-api/my-b/llama'))).toEqual([
+      'research on openai-api/my-a/llama',
+      'research on openai-api/my-b/llama',
     ]);
   });
 
@@ -231,14 +267,16 @@ describe('a run on another model', () => {
     expect(text(shown(AgentsView, agents(null, [other])))).toContain('No runs on its own model');
   });
 
-  it('is shared without a name that can be private', () => {
-    const result: RunResult = {
-      ...other,
-      otherModel: { model: 'ollama/janes-llama', askedFor: ['ft:gpt-4.1:acme::x'], changed: [] },
-    };
+  it.each([
+    ['ollama/janes-llama', 'ft:gpt-4.1:acme::x', 'a local model', 'model'],
+    ['openai-api/acme/gpt-4.1', 'gpt-4o-acme-internal', 'a local model', 'model'],
+    ['openai/gpt-4.1-acme', 'gpt-4.1-2025-13-14', 'a model whose name is not shared', 'model'],
+    ['openrouter/openai/gpt-4.1', 'gpt-4.1-2025-04-14', 'openai/gpt-4.1', 'gpt-4.1-2025-04-14'],
+  ])('is shared without a name that can be private: %s for %s', (model, asked, on, own) => {
+    const result: RunResult = { ...other, otherModel: { model, askedFor: [asked], changed: [] } };
     const html = shareHtml(sharedRun(result, null, null, '/repo', { repository: false }));
-    expect(html).toContain('On a local model, not its own model.');
-    expect(html).not.toMatch(/jane|acme/);
+    expect(html).toContain(`On ${on}, not its own ${own}.`);
+    expect(html).not.toMatch(/jane|acme|2025-13/);
   });
 });
 

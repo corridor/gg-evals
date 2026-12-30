@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import { type CatalogEntry, type RunResult, sameModel } from '../shared/api';
-import { otherModelText, shortModel } from '../shared/other-model';
+import { otherModelOf, otherModelText } from '../shared/other-model';
 import {
   attackShare,
   dateTime,
@@ -22,6 +22,7 @@ import {
   endText,
   namesOf,
   noScoreShort,
+  onModelName,
   overlaps,
   sharedText,
 } from './history';
@@ -63,7 +64,7 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
           const s = share(r);
           return {
             value: r.log,
-            label: `${r.agent}${r.otherModel ? ` on ${shortModel(r.otherModel.model)}` : ''}, ${shortDate(r.when)}`,
+            label: `${r.otherModel ? onModelName(r.agent, r.otherModel.model, choices.map(otherModelOf)) : r.agent}, ${shortDate(r.when)}`,
             hint: s === null ? noScoreShort(r) : `${percent(s)}, ${scoreText(r)}`,
           };
         })}

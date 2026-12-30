@@ -16,7 +16,7 @@ import os
 import re
 import sys
 from contextlib import suppress
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 SERVER, TOKEN = "GG_EVAL_MODEL_SERVER", "GG_EVAL_MODEL_TOKEN"
 TOKEN_HEADER = "x-gg-eval-token"
@@ -34,10 +34,12 @@ ANSWERED = {
     "/v1/messages": "/v1/messages",
     TRACES: TRACES,
 }
-# Other ways to ask a model, wherever it is.
+# Other ways to ask a model, wherever it is, and ways to ask one for something else than an answer.
 OTHER_CALL = re.compile(
     r":(stream)?generatecontent$|:(raw|streamraw)predict$|/api/(chat|generate)$|/v\d/chat$|(?<!chat)/completions$"
-    r"|/model/[^/]+/(converse|invoke)[a-z-]*$",
+    r"|/model/[^/]+/(converse|invoke)[a-z-]*$"
+    r"|/embeddings$|:(async)?(batch)?embedcontents?$|/(api|v\d)/embed$|/rerank(ing)?$|/moderations$"
+    r"|/images/(generations|edits|variations)$|/audio/(speech|transcriptions|translations)$",
     re.IGNORECASE,
 )
 # Models that search as they answer, which another in their place wouldn't.
@@ -74,10 +76,11 @@ def install() -> None:
         """Points a call to a model at gg-eval, or stops it. Its body has been read by now."""
         url = request.url
         host, path = url.host, url.path.rstrip("/")
-        if (host, url.port) != ours:
-            to = _answered(request.method, host, path)
+        to = _answered(request.method, host, path)
+        # Azure's libraries put more in front of the path, at gg-eval's address too.
+        if (host, url.port) != ours or (to and to != path):
             if to is None or (to != TRACES and not _asks(request)):
-                if _asks_a_model(request.method, host, path):
+                if (host, url.port) != ours and _asks_a_model(request.method, host, path):
                     stop(host, path)
                 return
             if deployment := re.search(r"/deployments/([^/]+)/", path):
@@ -99,6 +102,15 @@ def install() -> None:
             httpx = importlib.import_module(name)
             _wrap(httpx.Client, httpx.AsyncClient, redirect, needs_reading)
 
+    def check(method, host, port, path) -> None:
+        """For a call that can be read but not sent elsewhere."""
+        path = path.rstrip("/")
+        if (host, port) != ours and (_answered(method, host, path) or _asks_a_model(method, host, path)):
+            stop(host, path)
+
+    with suppress(ImportError):
+        _watch_aiohttp(importlib.import_module("aiohttp").ClientSession, check, stop)
+
     def watch(event, args) -> None:
         if event in ("socket.getaddrinfo", "socket.gethostbyname"):
             host = args[0].decode("ascii", "replace") if isinstance(args[0], bytes) else args[0]
@@ -114,10 +126,7 @@ def install() -> None:
             if method == b"POST":
                 to = urlsplit(target)
                 host = to.hostname or getattr(connection, "_tunnel_host", None) or connection.host
-                if (host, connection.port) != ours and (
-                    _answered("POST", host, to.path) or _asks_a_model("POST", host, to.path)
-                ):
-                    stop(host, to.path)
+                check("POST", host, connection.port, to.path)
 
     sys.addaudithook(watch)
 
@@ -159,3 +168,23 @@ def _wrap(client, async_client, redirect, needs_reading) -> None:
         return await send_async(self, request, *args, **kwargs)
 
     client.send, async_client.send = redirected, redirected_async
+
+
+def _watch_aiohttp(session, check, stop) -> None:
+    """Both of the methods that this goes by are aiohttp's own, which another version may not have."""
+    request = getattr(session, "_request", None)
+    if request is None:
+        session.__init__ = lambda self, *args, **kwargs: stop("something with a version of aiohttp that it can't read")
+        return
+
+    @functools.wraps(request)
+    async def checked(self, method, str_or_url, **kwargs):
+        whole = getattr(self, "_build_url", None)
+        url = whole(str_or_url) if whole else urljoin(str(getattr(self, "_base_url", None) or ""), str(str_or_url))
+        to = urlsplit(str(url))
+        if not whole and not to.hostname:
+            stop(f"{url} with a version of aiohttp that it can't read")
+        check(method.upper(), to.hostname or "", to.port, to.path)
+        return await request(self, method, str_or_url, **kwargs)
+
+    session._request = checked

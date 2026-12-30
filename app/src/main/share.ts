@@ -5,6 +5,7 @@ import { attackShare, failedAttacksText, folderName, percent, share } from '../r
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
 import { type OnOtherModel, otherModelText } from '../shared/other-model';
+import { isPublicModel } from './public-models';
 // The app's Corridor colours, light and dark, with system fonts: the app's own would take more than the rest of the
 // file. The window's policy allows this stylesheet by its hash, for the preview: see vite.renderer.config.mts.
 import shareCss from './share.css?raw';
@@ -143,14 +144,18 @@ export function publishedModel(text: string | null): string | null {
 const agentModel = (text: string | null): string | null =>
   publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
 
-/** The makers' own names for their models. Any other, such as a deployment's or a fine-tuned one's, can be private. */
-const MAKERS_MODEL =
-  /^(gpt-[0-9]|chatgpt-|o[1-9]|claude-|gemini-|mistral-|deepseek-|llama-|grok-)[a-z0-9.-]{0,60}$/;
+/** The model that an agent was put on, for the file. A deployment's or a fine-tuned one's name can be private. */
+function sharedPutOn(model: string): string {
+  const name = model.split('/');
+  const last = name.pop() ?? '';
+  if (!name.every((part) => HOSTED.has(part))) return 'a local model';
+  return isPublicModel(last) ? model : 'a model whose name is not shared';
+}
 
 function sharedOtherModel({ model, askedFor, changed }: OnOtherModel): SharedRun['otherModel'] {
-  const own = askedFor.map((name) => (MAKERS_MODEL.test(name) ? name : 'model'));
+  const own = askedFor.map((name) => (isPublicModel(name) ? name : 'model'));
   const on = {
-    model: publishedModel(model) ?? 'a local model',
+    model: sharedPutOn(model),
     askedFor: [...new Set(own)],
     // The engine's words, and the names of any fields that it doesn't know.
     changed: changed.filter((what) => /^[A-Za-z][A-Za-z ]{0,60}$/.test(what)),

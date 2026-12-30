@@ -6,6 +6,7 @@ it reads the messages of each format. An answer has no reasoning in it, which In
 """
 
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -70,10 +71,18 @@ NAMES = {
 DEFAULTS: dict[str, Any] = {"n": 1, "truncation": "disabled", "logprobs": False, "top_logprobs": 0}
 
 
+# What has the provider search as the model answers: a field that does so even when it is empty, and the models that
+# always do.
+SEARCH_FIELDS = ("web_search_options", "search_parameters")
+SEARCHES = re.compile(r"-search-(preview|api)|:online$")
+
+
 def _call(body: dict[str, Any], messages: list[ChatMessage]) -> Call:
+    if any(body.get(name) is not None for name in SEARCH_FIELDS) or SEARCHES.search(str(body["model"])):
+        raise CantPassOn("it has its own model's provider search the web")
     if (body.get("n") or 1) != 1:
         raise CantPassOn("it asks for several answers at once")
-    for name in ("previous_response_id", "conversation", "prompt", "container", "mcp_servers"):
+    for name in ("previous_response_id", "conversation", "prompt", "container", "mcp_servers", "plugins"):
         if body.get(name):
             raise CantPassOn(f"it uses {name}, which its own model's provider keeps for it")
     if body.get("background"):

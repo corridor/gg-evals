@@ -8,8 +8,8 @@ import {
   type RunResult,
   type TaskCount,
 } from '../shared/api';
-import { canChangeModel } from './agent-model';
 import type { RunChoice, Section } from './App';
+import { canChangeModel } from './agent-model';
 import type { Draft } from './Composer';
 import { hasGrader } from './grader';
 import type { Progress } from './progress';

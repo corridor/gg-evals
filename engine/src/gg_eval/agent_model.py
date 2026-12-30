@@ -195,8 +195,11 @@ class AgentModel(ModelAPI):
             self._fail(f"{self.model_name} took longer than {TURN_TIMEOUT_S} seconds to answer.")
         except (anyio.IncompleteRead, anyio.BrokenResourceError, anyio.DelimiterNotFound, ValueError):
             self._fail(f"{self.model_name} stopped:\n{runner.printed()}")
-        if runner.on and runner.on.problem:
-            self._fail(runner.on.problem)
+        if runner.on:
+            if event.get("type") == "reply":
+                runner.on.check_answered()
+            if runner.on.problem:
+                self._fail(runner.on.problem)
         # And the message that this call returns, which the agent sent.
         runner.seen = len(input) + 1
         runner.acted |= event.get("type") in ("tool_call", "reply")
