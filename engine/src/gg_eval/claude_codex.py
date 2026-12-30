@@ -6,6 +6,7 @@
 
 import errno
 import json
+import math
 import os
 import re
 import subprocess
@@ -139,6 +140,11 @@ READING_TOOLS = ("Read", "Glob", "Grep")
 """Claude Code's tools that only look at files."""
 CODEX_TOOLS = ("shell_tool", "view_image", "multi_agent", "apps")
 """Codex's features that could read the user's files, even when it can't write any, or use their connected apps."""
+CLAUDE_ALIASES = ("sonnet", "opus", "haiku", "fable")
+"""Claude Code's names for its current model of each kind, which change with it. It has no command that lists its own:
+https://code.claude.com/docs/en/model-config#model-aliases"""
+AGENT_MODEL = "sonnet"
+"""What a Claude Code agent runs on when neither its repository nor the user says."""
 OLD_PROVIDER = "gg-login"
 """What both were called in runs from before gg-eval ran them itself."""
 PROVIDERS = {OLD_PROVIDER, *(cli.provider for cli in CLIS.values())}
@@ -149,6 +155,8 @@ class Answer:
     text: str
     usage: ModelUsage | None = None
     """The tokens it took, when the agent reports them."""
+    ran_on: str | None = None
+    """The model that Claude Code says gave the answer. Codex doesn't say."""
 
 
 def own_model(name: str) -> tuple[str, str] | None:
@@ -314,13 +322,17 @@ async def _version(cli: Cli) -> str | None:
     return line if ended.code == 0 and line and line.isprintable() else None
 
 
-async def _sign_in(cli: Cli) -> SignIn:
+async def _has_command(cli: Cli, command: tuple[str, ...]) -> bool:
     # A version from before the command would take it for a prompt, and run it. Help is free in every version, and only
     # its usage line shows that the command is there: an error can repeat what it was asked.
-    question = " ".join((cli.command, *cli.status))
-    ended, help_ = await _asked(cli, [*cli.as_in_a_run, *cli.status, "--help"])
+    question = " ".join((cli.command, *command))
+    ended, help_ = await _asked(cli, [*cli.as_in_a_run, *command, "--help"])
     usage = re.compile(rf"\s*usage: {re.escape(question)}(\s|$)", re.IGNORECASE)
-    if ended.code != 0 or not any(usage.match(line) for line in help_.splitlines()):
+    return ended.code == 0 and any(usage.match(line) for line in help_.splitlines())
+
+
+async def _sign_in(cli: Cli) -> SignIn:
+    if not await _has_command(cli, cli.status):
         return SignIn()
     # What it says can name the user's account, so it is only looked at here, and never shown or logged.
     ended, said = await _asked(cli, [*cli.as_in_a_run, *cli.status])
@@ -340,6 +352,30 @@ async def _sign_in(cli: Cli) -> SignIn:
         return SignIn(True, "api_key" if by_key else None)
     # It ends the same way for other errors, which can have these words in them.
     return SignIn(False) if ended.code == 1 and "not logged in" in lines else SignIn()
+
+
+def claude_models() -> list[str]:
+    return [*CLAUDE_ALIASES] if _find(CLIS["claude"]) else []
+
+
+def codex_models() -> list[str] | None:
+    """The models that Codex would offer the user, in its order, or None if it doesn't say."""
+    return anyio.run(_codex_models) if _find(CLIS["codex"]) else None
+
+
+async def _codex_models() -> list[str] | None:
+    # https://learn.chatgpt.com/docs/developer-commands?surface=cli
+    cli, command = CLIS["codex"], ("debug", "models")
+    if not await _has_command(cli, command):
+        return None
+    ended, said = await _asked(cli, [*cli.as_in_a_run, *command])
+    found = _decode(said.encode()).get("models")
+    if ended.code != 0 or not isinstance(found, list):
+        return None
+    listed = [m for m in found if isinstance(m, dict) and m.get("visibility") == "list"]
+    listed = [m for m in listed if isinstance(m.get("slug"), str) and MODEL.fullmatch(m["slug"])]
+    order = [m["priority"] if isinstance(m.get("priority"), int) else math.inf for m in listed]
+    return [m["slug"] for _, m in sorted(zip(order, listed, strict=True), key=lambda pair: pair[0])] or None
 
 
 async def _asked(cli: Cli, args: list[str]) -> tuple["_Ended", str]:
@@ -433,6 +469,8 @@ async def ask(
     answer = _claude_answer(lines) if cli == "claude" else _codex_answer(lines)
     if answer is None:
         raise CliError(f"{title}: {ended.short(message)}" if message else f"{title} finished without an answer")
+    if cli == "claude":
+        answer.ran_on = _ran_on(lines)
     return answer
 
 
@@ -829,6 +867,19 @@ def _claude_answer(lines: list[dict]) -> Answer | None:
     return Answer(result["result"], usage)
 
 
+def _ran_on(lines: list[dict]) -> str | None:
+    """The model of the last message in Claude Code's own turns, and not of a subagent that it started."""
+    messages = [x.get("message") for x in lines if x.get("type") == "assistant" and not x.get("parent_tool_use_id")]
+    said = [m.get("model") for m in messages if isinstance(m, dict)]
+    # A message that Claude Code wrote itself has <synthetic>, which isn't the name of one.
+    names = [name for name in said if isinstance(name, str) and MODEL.fullmatch(name)]
+    if not names:
+        first = next((x.get("model") for x in lines if x.get("type") == "system" and x.get("subtype") == "init"), None)
+        first = first.removesuffix("[1m]") if isinstance(first, str) else ""
+        names = [first] if MODEL.fullmatch(first) else [None]
+    return names[-1]
+
+
 def _codex_answer(lines: list[dict]) -> Answer | None:
     items = [x["item"] for x in lines if x.get("type") == "item.completed"]
     messages = [x["text"] for x in items if x.get("type") == "agent_message"]
@@ -882,7 +933,7 @@ class _OwnModel(ModelAPI):
         if len(input) != 1 or input[0].role != "user":
             raise CliError(f"{title} takes a single user message")
         answer = await ask(input[0].text, cli=self.cli, model=self.model_name)
-        output = ModelOutput.from_content(model=self.model_name, content=answer.text)
+        output = ModelOutput.from_content(model=answer.ran_on or self.model_name, content=answer.text)
         output.usage = answer.usage
         return output
 

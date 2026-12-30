@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   AGENT_ON,
   type AgentOn,
+  agentModelProblem,
   customerModelProblem,
   graderModelProblem,
   MAX_TASKS,
@@ -109,13 +110,20 @@ export function runHow(value: unknown): RunHow {
   if (value === null || value === undefined) return RUN_HOW;
   if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
   const o = value as Record<string, unknown>;
-  const { agentOn = null, runOn = null, agentChecked = false } = o;
+  const { agentOn = null, agentModel = null, runOn = null, agentChecked = false } = o;
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
+  if (agentModel !== null) {
+    if (typeof agentModel !== 'string')
+      throw new InvalidArgument("The agent's model is not a name.");
+    const problem = agentModelProblem(agentModel);
+    if (problem) throw new InvalidArgument(problem);
+  }
   if (runOn !== null && !RUN_ON.includes(runOn as RunOn))
     throw new InvalidArgument("The eval can't run on that.");
   return {
     agentOn: agentOn as AgentOn | null,
+    ...(agentModel === null ? {} : { agentModel }),
     runOn: runOn as RunOn | null,
     agentChecked: flag(agentChecked),
   };
@@ -163,6 +171,11 @@ export const engineArgs = {
   // With the repository that is open, if any, so that the engine doesn't take a CLI in it for the person's own.
   status: (repo: string | null = null): string[] => [
     'status',
+    ...(repo === null ? [] : [`--repo=${absolutePath(repo)}`]),
+    '--json',
+  ],
+  models: (repo: string | null = null): string[] => [
+    'models',
     ...(repo === null ? [] : [`--repo=${absolutePath(repo)}`]),
     '--json',
   ],
@@ -221,7 +234,7 @@ export const engineArgs = {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
-    const { agentOn, runOn, agentChecked } = runHow(how);
+    const { agentOn, agentModel, runOn, agentChecked } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -230,6 +243,7 @@ export const engineArgs = {
       ...(customer === null ? [] : [`--user-model=${customer}`]),
       ...(grading === null ? [] : [`--grader=${grading}`]),
       ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
+      ...(agentModel == null ? [] : [`--agent-model=${agentModel}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
       ...(agentChecked ? ['--agent-checked'] : []),
       ...(agree === null ? [] : [`--agree=${agree}`]),

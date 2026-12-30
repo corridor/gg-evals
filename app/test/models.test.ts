@@ -3,15 +3,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   agentChoices,
+  agentModels,
   agentOnOr,
   agentRow,
+  entered,
   graderOr,
+  listsNote,
   type ModelGroup,
   modelGroups,
   modelRow,
   paidWords,
+  shownGroups,
 } from '../src/renderer/models';
-import type { CatalogEntry, CliStatus, Status } from '../src/shared/api';
+import type { CatalogEntry, CliStatus, ModelLists, Status } from '../src/shared/api';
+import { withAdded } from '../src/shared/connect';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
 const IN: CliStatus = { found: true, version: '1', signedIn: true, billing: 'plan' };
@@ -213,6 +218,7 @@ describe('modelGroups', () => {
         'Your subscription',
         [
           ['claude-code/claude-sonnet-5-5', true],
+          ...['sonnet', 'opus', 'haiku', 'fable'].map((m) => [`claude-code/${m}`, true]),
           ['codex/gpt-6.1-terra', false],
         ],
       ],
@@ -241,7 +247,7 @@ describe('modelGroups', () => {
     const groups = modelGroups('grader', PUBLISHED, status());
     const problems = groups.flatMap((g) => g.choices).map((c) => c.problem);
     expect(problems).toEqual([
-      null,
+      ...Array(5).fill(null),
       "Codex isn't installed.",
       "OPENAI_API_KEY isn't set.",
       "ANTHROPIC_API_KEY isn't set.",
@@ -259,6 +265,112 @@ describe('modelGroups', () => {
   it("doesn't offer Claude Code or Codex for a customer", () => {
     const [first] = modelGroups('customer', PUBLISHED, status());
     expect(first?.choices.every((c) => c.problem !== null)).toBe(true);
+  });
+});
+
+describe('the models there are now', () => {
+  const many = Array.from({ length: 9 }, (_, i) => `openai/gpt-${String(9 - i)}`);
+  const LISTS: ModelLists = {
+    keys: { openai: many, anthropic: ['anthropic/claude-new'] },
+    failed: [],
+    clis: { claude: ['claude-code/opus'], codex: ['codex/gpt-9', 'codex/gpt-6.1-terra'] },
+  };
+  const both = status({ clis: { claude: IN, codex: IN } }, true);
+  const names = (groups: ModelGroup[]) => groups.flatMap((g) => g.choices.map((c) => c.value));
+  const groups = modelGroups('grader', null, both, null, LISTS);
+
+  it("shows a few of a provider's own, the newest first, in place of those gg-eval knows", () => {
+    expect(names(shownGroups(groups, '', 'x'))).toEqual([
+      'claude-code/claude-sonnet-5-5',
+      'claude-code/opus',
+      'codex/gpt-6.1-terra',
+      'codex/gpt-9',
+      ...many.slice(0, 4),
+      // Its key isn't set, whatever a list says.
+      'anthropic/',
+    ]);
+  });
+
+  it('keeps the one saved with a key, once, whatever the list has', () => {
+    const own = (model: string) => {
+      const added = {
+        provider: 'openai',
+        model,
+        kept: 'saved' as const,
+        revision: 1,
+        problem: null,
+      };
+      const saved = withAdded(both, { saves: true, keys: [added], servers: [] });
+      return names(modelGroups('grader', null, saved, null, LISTS)).filter((n) =>
+        n.startsWith('openai/'),
+      );
+    };
+    expect(own('openai/ft:mine')).toEqual(['openai/ft:mine', ...many]);
+    // In sight too when the list has it far down.
+    expect(own('openai/gpt-1')).toEqual(['openai/gpt-1', ...many.slice(0, 8)]);
+  });
+
+  it('keeps the one chosen in sight, and finds any other by its words', () => {
+    expect(names(shownGroups(groups, '', 'openai/gpt-1'))).toContain('openai/gpt-1');
+    expect(names(shownGroups(groups, 'OPENAI gpt-1', 'x'))).toEqual(['openai/gpt-1']);
+    expect(names(shownGroups(groups, 'newest op', 'x'))).toEqual(['claude-code/opus']);
+    expect(shownGroups(groups, 'nothing like it', 'x')).toEqual([]);
+  });
+
+  it('takes on Enter only what is meant', () => {
+    const enter = (typed: string, isName: boolean) =>
+      entered(
+        typed,
+        isName,
+        shownGroups(groups, typed, '').flatMap((g) => g.choices),
+      );
+    expect(enter('openai/gpt-1', true)).toBe('openai/gpt-1');
+    expect(enter('mistral/large', true)).toBe('mistral/large');
+    expect(enter('gpt-1', false)).toBe('openai/gpt-1');
+    // Part of others' names, several of them, a provider alone, and nothing.
+    expect(enter('openai/gpt', true)).toBeNull();
+    expect(enter('gpt', false)).toBeNull();
+    expect(enter('anthropic', false)).toBeNull();
+    expect(enter('zzz', false)).toBeNull();
+  });
+
+  it('keeps to those gg-eval knows for a key that is asked at another address', () => {
+    const keys = both.keys.map((k) => (k.set ? { ...k, payer: 'elsewhere' as const } : k));
+    const known = names(modelGroups('grader', null, { ...both, keys }, null, LISTS));
+    expect(known).toContain('openai/one');
+    expect(known).not.toContain('openai/gpt-9');
+  });
+
+  it('has one row for a CLI that cannot be used, with the reason', () => {
+    const out = status({ clis: { claude: { ...IN, signedIn: false }, codex: ABSENT } });
+    const [plans] = modelGroups('grader', null, out, null, LISTS);
+    expect(plans?.choices.map((c) => c.problem)).toEqual([
+      "Claude Code isn't signed in.",
+      "Codex isn't installed.",
+    ]);
+  });
+
+  it('says when a list is being read, and when it could not be', () => {
+    const say = (lists: Parameters<typeof listsNote>[0], asking = false) =>
+      listsNote(lists, asking, both);
+    expect(say(null)).toBeNull();
+    expect(say(null, true)).toMatch(/^Asking/);
+    expect(say({ ok: true, value: LISTS })).toBeNull();
+    expect(say({ ok: true, value: { ...LISTS, failed: ['openai'] } })).toBe(
+      "Couldn't read the list of models from OpenAI, so these are the ones that gg-eval knows.",
+    );
+    expect(say({ ok: false, reason: 'engine', error: 'x' })).toMatch(/^Couldn't ask/);
+  });
+
+  it('offers a Claude Code agent the newest of each kind, and finds an exact one', () => {
+    const [group] = [{ title: 'Claude Code', choices: agentModels(LISTS), empty: null }];
+    expect(names(shownGroups([group], '', ''))).toEqual(['sonnet', 'opus', 'haiku', 'fable']);
+    expect(names(shownGroups([group], 'claude-new', ''))).toEqual(['claude-new']);
+    const open = { type: 'claude-code', model: null };
+    const row = (model: string | null, chosen: string | null) =>
+      agentRow({ ...open, model }, 'sign-in', both, null, chosen).name;
+    expect([row(null, null), row(null, 'opus')]).toEqual(['newest Sonnet', 'newest Opus']);
+    expect(row('claude-sonnet-5-5', 'opus')).toBe('claude-sonnet-5-5');
   });
 });
 
@@ -409,6 +521,18 @@ describe('the Models section', () => {
     const change = 'Change the agent';
     expect(section({}, { type: 'claude-code', model: 'm' })).toContain(change);
     expect(section({}, { type: 'langgraph', model: null })).not.toContain(change);
+  });
+
+  it("has the agent's model to choose only when the agent names none", () => {
+    const change = 'aria-label="Change the agent&#x27;s model"';
+    const more = { onAgentModel: () => {} };
+    const open = section({}, { type: 'claude-code', model: null }, more);
+    expect(open).toContain(change);
+    expect(open).toContain('newest Sonnet');
+    const named = section({}, { type: 'claude-code', model: 'm' }, more);
+    expect(named).not.toContain(change);
+    expect(named).toContain('gg-eval.yaml names its model.');
+    expect(section({}, { type: 'python', model: null }, more)).not.toContain(change);
   });
 
   it('opens at the model that is chosen, or else the first that can be', () => {

@@ -20,6 +20,7 @@ import {
   changeText,
   compareTasks,
   endText,
+  modelsText,
   movedText,
 } from '../src/renderer/history';
 import { advance, progressText, STARTING } from '../src/renderer/progress';
@@ -161,6 +162,31 @@ describe('what a run says next to the one before', () => {
     expect(resultsHtml({ at: 'list' }, [after, before])).toContain('class="pair-moved"');
     expect(resultsHtml({ at: 'list' }, [after, after])).not.toContain('class="pair-moved"');
     expect(text(resultsHtml(place, [after, { ...after, log: '/2' }]))).toContain('About the same');
+  });
+
+  it('says when the runs were not all on the same models', () => {
+    const run = (grader: string | null, agentModel: string | null) => ({
+      ...newest,
+      grader,
+      agentModel,
+    });
+    const [a, b] = ['claude-code/claude-sonnet-5-5', 'claude-code/claude-sonnet-5-6'];
+    expect(modelsText([run(a, 'm'), run(b, 'm')])).toBe(
+      'In these runs different models graded, which can move a score by itself.',
+    );
+    expect(modelsText([run(a, 'm'), run(b, 'n')])).toMatch(/the agent ran on different models and/);
+    // One from before it was recorded, and the old name of the same one.
+    const same = [run(a, 'm'), run('gg-login/claude-sonnet-5-5', null)];
+    expect(modelsText(same)).toBeNull();
+    // Its name with a date is the same one, but two dates are two.
+    const [first, second] = [run(a, 'm-20260901'), run(a, 'm-20261101')];
+    expect(modelsText([run(a, 'm'), first])).toBeNull();
+    expect(modelsText([run(a, 'm'), first, second])).toMatch(/the agent ran on different models/);
+    const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
+    expect(text(resultsHtml(place, [run(a, 'm'), run(b, 'm')]))).toContain(
+      'different models graded',
+    );
+    expect(text(resultsHtml(place, same))).not.toContain('move a score by itself');
   });
 
   it('warns when the attack used another name, and only then', () => {

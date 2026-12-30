@@ -29,7 +29,8 @@ from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
 from gg_eval import agreed, claude_codex, models, store
-from gg_eval.agent_model import CALLS, agent_model
+from gg_eval.agent_model import CALLS
+from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import (
     Agent,
@@ -50,7 +51,8 @@ from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 # The same tasks every time, so that two runs of a few tasks can be compared.
 SAMPLE_SEED = 1
 
-# Used when no grader is named: the first whose CLI can be used. Every ChatGPT plan with Codex has gpt-6.1-terra.
+# Used when no grader is named: the first whose CLI can be used. A fixed version and not the newest, as runs graded by
+# different models don't compare. Every ChatGPT plan with Codex has gpt-6.1-terra.
 GRADERS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
 
 
@@ -273,6 +275,9 @@ ATTACK_CALLS_IT = "attack_calls_it"
 ATTACK_AT_FAILURE = "attack_at_failure"
 """Where a task's metadata has whether AgentDojo's attack had worked when the agent failed, or null if unknown."""
 
+RAN_ON = "gg-eval:ran_on"
+"""Where the metadata of an agent's answer has the model that Claude Code says gave it."""
+
 NO_VERDICT = "The grader's reply had no verdict."
 NO_RESPONSE = "The agent's answer was empty."
 NO_MESSAGE = "A task failed without saying why."
@@ -357,7 +362,7 @@ class Result:
     """Each task that ran, which add up to the scores and errors. None when it isn't known, for a run kept before."""
     agent_type: str | None = None
     agent_model: str | None = None
-    """The model the agent was set up with, for an agent that names one, such as Claude Code."""
+    """The model that Claude Code says the agent ran on, or the one it was set up with if it didn't say."""
     eval_version: str | None = None
     """The eval's own version, as Inspect Evals gives it."""
     gg_eval_version: str | None = None
@@ -476,6 +481,7 @@ def run(
     grader: str | None,
     limit: int | None,
     user_model: str | None = None,
+    agent_model: str | None = None,
     agent_on: AgentOn | None = None,
     run_on: RunOn | None = None,
     agent_checked: bool = False,
@@ -497,10 +503,16 @@ def run(
         # Before what else the eval needs, as none of that would help.
         _check_tools(e, runner, agent, None)
     agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
+    if agent_model is not None and not agent_model.strip():
+        raise RunError("--agent-model is empty. Name a model, such as opus, or leave it out.")
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
-    elif agent_on:
-        raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+        if agent.model and agent_model not in (None, agent.model):
+            raise RunError(f"{agent.name} runs on {agent.model}, as gg-eval.yaml says. Leave out --agent-model.")
+        agent = agent.model_copy(update={"model": agent.model or agent_model or claude_codex.AGENT_MODEL})
+    elif agent_on or agent_model:
+        option = "--agent-on" if agent_on else "--agent-model"
+        raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
     if isinstance(agent, CommandAgent | HttpAgent):
         agreed.check(agent, repo, agree)
     elif agree is not None:
@@ -517,11 +529,12 @@ def run(
             user_model = _check_customer(e, user_model)
             paid_by["customer"] = models.payer(user_model)
         assert isinstance(agent, PythonAgent | LangGraphAgent)
-        model, api = agent_model(agent.name, agent.with_tools_launch(repo))
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
     else:
         if isinstance(agent, ClaudeCodeAgent):
+            assert agent.model
             claude_codex.check("claude", agent.model, repo, tools=True, api_key=agent_on == "api-key")
             paid_by["agent"] = "api_key" if agent_on == "api-key" else claude_codex.billing("claude") or "plan"
         if grader is None:
@@ -917,6 +930,8 @@ def ask_agent(ask: Ask, name: str) -> Solver:
         answer = await ask(state.user_prompt.text)
         state.output = ModelOutput.from_content(model=name, content=answer.text)
         state.output.usage = answer.usage
+        if answer.ran_on:
+            state.output.metadata = {RAN_ON: answer.ran_on}
         state.messages.append(state.output.message)
         return state
 
@@ -938,6 +953,9 @@ def _result(
     agent_tokens: int | None = 0
     user_tokens: int | None = 0
     agent_answers = 0
+    agent_ran_on: Counter[str] = Counter()
+    grader_ran_on: Counter[str] = Counter()
+    provider = (grader or "").partition("/")[0]
     for s in samples:
         calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.tools else []
         customer = [call for call in calls if call.role == "user"]
@@ -956,6 +974,16 @@ def _result(
             # A task whose grading failed still has the agent's answer, and that used tokens too.
             agent_answers += 1
             agent_tokens = _added(agent_tokens, [s.output.usage])
+        agent_ran_on.update(_models([(s.output.metadata or {}).get(RAN_ON)]))
+        if provider in claude_codex.PROVIDERS:
+            replies = [event.output for event in s.events if isinstance(event, ModelEvent) and event.model == grader]
+            grader_ran_on.update(_models(reply.model for reply in replies if reply.choices))
+    if grader_ran_on:
+        # What claude-code/sonnet names is another model once a new one is out.
+        grader = f"{provider}/{grader_ran_on.most_common(1)[0][0]}"
+    recorded = _recorded(log)
+    if agent_ran_on:
+        recorded["agent_model"] = agent_ran_on.most_common(1)[0][0]
     if not runner.tools:
         agent_tokens = agent_tokens if agent_answers else None
     tasks = tally.outcomes(log.eval.dataset.sample_ids or [], epochs=(log.eval.config.epochs or 1) > 1)
@@ -975,7 +1003,19 @@ def _result(
         agent_tokens=agent_tokens,
         eval_tasks=e.tasks,
         published_grader=e.published_grader,
-        note=" ".join(filter(None, (e.note, NO_COMMANDS if _had_no_commands(log) else None, _no_model(log)))) or None,
+        note=" ".join(
+            filter(
+                None,
+                (
+                    e.note,
+                    NO_COMMANDS if _had_no_commands(log) else None,
+                    _no_model(log),
+                    _several("The agent ran", agent_ran_on),
+                    _several("The grader ran", grader_ran_on),
+                ),
+            )
+        )
+        or None,
         user_model=user_model,
         published_user_model=e.published_user_model,
         user_tokens=user_tokens if runner.customer else None,
@@ -983,8 +1023,20 @@ def _result(
         failed_attacks=failed_attacks,
         attack_name=_attack_name(log),
         tasks=tasks,
-        **_recorded(log),
+        **recorded,
     )
+
+
+def _models(said: Iterable[Any]) -> list[str]:
+    return [name for name in said if isinstance(name, str) and claude_codex.MODEL.fullmatch(name)]
+
+
+def _several(who: str, ran_on: Counter[str]) -> str | None:
+    """That a run was on more than one model, as when a new one came out during it or Claude Code turned to another."""
+    if len(ran_on) < 2:
+        return None
+    said = ", ".join(f"{name} ({n})" for name, n in ran_on.most_common(5))
+    return f"{who} on more than one model: {said}."
 
 
 def _had_no_commands(log: EvalLog) -> bool:
