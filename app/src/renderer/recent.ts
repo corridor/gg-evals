@@ -1,6 +1,7 @@
 import {
   type CatalogEntry,
   CLAUDE_NAMES,
+  cliOf,
   customerModelProblem,
   DEFAULT_TASKS,
   type FoundAgent,
@@ -129,7 +130,11 @@ export function canRunAgain(o: {
   }
   // The engine refuses a customer it can't use, so the run would only fail.
   if (o.entry.publishedUserModel !== null)
-    return o.userModel !== null && customerModelProblem(o.userModel) === null;
+    return (
+      o.userModel !== null &&
+      customerModelProblem(o.userModel) === null &&
+      !(o.entry.customerHasTools && cliOf(o.userModel) !== null)
+    );
   return true;
 }
 

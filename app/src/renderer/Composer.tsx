@@ -202,7 +202,7 @@ export function Composer(props: ComposerProps) {
   else if (runOn !== null && agentOn === null && !agentChecked)
     waiting = 'Check what the agent uses';
   else if (rows?.grader?.problem) waiting = 'The grader needs a look';
-  else if (rows?.customer?.problem) waiting = 'The customer model needs a look';
+  else if (rows?.customer?.problem) waiting = 'Choose who plays the customer';
   const canStart = waiting === null && !running;
 
   const start = () => {
@@ -364,6 +364,7 @@ export function Composer(props: ComposerProps) {
                 agent={choice.agent}
                 suggestions={props.suggestions}
                 asking={props.asking}
+                status={known}
                 reader={reader}
                 onSuggest={(again) => {
                   if (choice.agent !== null)
@@ -405,6 +406,9 @@ export function Composer(props: ComposerProps) {
                 onConnect={() => {
                   props.onGuideAsked(true);
                   setAsks((n) => n + 1);
+                }}
+                onAnother={() => {
+                  onChoice({ evalId: null });
                 }}
                 onCustomer={(model) => {
                   onDraft({ customers: { ...draft.customers, [entry.id]: model } });

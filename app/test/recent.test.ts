@@ -109,7 +109,10 @@ describe('running a shown run again', () => {
   });
 
   it("can't with a customer model the engine would refuse", () => {
-    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(true);
+    const tools = { ...retail, customerHasTools: true };
+    expect(canRunAgain({ ...ok, entry: tools, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'codex/gpt-6.1-terra' })).toBe(false);
     expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
   });
 

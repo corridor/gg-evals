@@ -659,6 +659,7 @@ export function App() {
             }}
             results={saved}
             agent={agent}
+            status={status?.ok ? status.value : null}
           />
         )}
         {section === 'agents' && (

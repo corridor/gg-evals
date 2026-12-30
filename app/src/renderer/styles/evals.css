@@ -160,6 +160,11 @@
   -webkit-line-clamp: 3;
 }
 
+.eval-card .eval-need,
+.eval-detail > .eval-need {
+  margin: -6px 0 14px;
+}
+
 .eval-card-published {
   margin-top: auto;
   color: var(--ink-3);
