@@ -123,6 +123,9 @@ export interface Flag {
   side: 'left' | 'right';
 }
 
+/** Between two names in a row: a space, and the 7px from each one's mark, which the widths leave out. */
+const NAME_GAP = 0.04;
+
 /**
  * Where the names of published scores go under their marks, so that no two overlap and no line down to a name crosses
  * another. `widths` are the names' widths as parts of the line. A mark with no room in `rows` gets no name.
@@ -170,7 +173,7 @@ function flagsSplitAt(
     for (let row = 0; row < rows; row++) {
       const clear = placed.every(
         (p) =>
-          (p.row !== row || flag.to < p.from || flag.from > p.to) &&
+          (p.row !== row || flag.to + NAME_GAP < p.from || flag.from > p.to + NAME_GAP) &&
           (p.row >= row || flag.x <= p.from || flag.x >= p.to) &&
           (p.row <= row || p.x <= flag.from || p.x >= flag.to),
       );

@@ -504,8 +504,7 @@ button.blank:active {
   padding: 10px;
 }
 
-.model-group + .model-group,
-.model-typed {
+.model-group + .model-group {
   margin-top: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
@@ -587,7 +586,20 @@ button.blank:active {
 }
 
 .model-typed {
-  padding: 10px 8px 4px;
+  padding: 4px 8px 6px;
+}
+
+.model-typed-row input {
+  min-width: 0;
+}
+
+.model-lists:not(:empty) {
+  padding: 0 8px 8px;
+}
+
+.model-pickers {
+  display: flex;
+  gap: 6px;
 }
 
 .model-typed label {

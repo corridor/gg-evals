@@ -1,5 +1,6 @@
 import {
   type CatalogEntry,
+  CLAUDE_NAMES,
   customerModelProblem,
   DEFAULT_TASKS,
   graderModelProblem,
@@ -19,7 +20,7 @@ export interface SessionRun {
   id: number;
   evalId: string;
   agent: string;
-  /** The model it is set up with, for an agent that names one. */
+  /** The model that a Claude Code agent was started with. Its result has the exact one. */
   agentModel: string | null;
   tasks: TaskCount;
   userModel: string | null;
@@ -135,9 +136,31 @@ export const NEW_DRAFT: Draft = {
   customers: {},
   graders: {},
   agentsOn: {},
+  agentModels: {},
   runsOn: {},
   agentsChecked: {},
 };
+
+/** The model that a run starts its agent with, or null for an agent that chooses in its own code. */
+export const agentSetUpOn = (
+  agent: { type: string; model: string | null } | null,
+  how: RunHow,
+): string | null =>
+  agent?.type === 'claude-code' ? (agent.model ?? how.agentModel ?? CLAUDE_NAMES[0]) : null;
+
+/**
+ * The agents' chosen models for more tasks of a run: for its agent, when it names none itself, the one that `ran`, or no
+ * choice when the run doesn't say. What was chosen since was for another run.
+ */
+export function modelsForMore(
+  chosen: Draft['agentModels'],
+  agent: { name: string; type: string; model: string | null } | null,
+  ran: string | null,
+): Draft['agentModels'] {
+  if (agent?.type !== 'claude-code' || agent.model !== null) return chosen;
+  const { [agent.name]: _, ...others } = chosen;
+  return ran === null ? others : { ...others, [agent.name]: ran };
+}
 
 /** What the composer keeps when a folder is opened. */
 export function choiceInFolder(

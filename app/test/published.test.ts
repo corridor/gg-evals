@@ -237,6 +237,19 @@ describe('placeFlags', () => {
     expect(placeFlags([0.862, 0.816, 0.614], [0.3, 0.14, 0.25], 4)).toHaveLength(3);
   });
 
+  it('leaves room between two names in a row, as BrowseComp needs in a narrow window', () => {
+    // OpenAI o1 and Deep Research, whose names would end where the other starts.
+    expect(placeFlags([0.099, 0.515], [0.175, 0.2375], 4).map((f) => f.row)).toEqual([0, 0]);
+    const [o1, research] = [0.099, 0.515];
+    const top = placeFlags(
+      [0.904, 0.844, research, o1, 0.019, 0.006],
+      [0.2, 0.15, 0.2375, 0.175, 0.3, 0.14],
+      4,
+    );
+    const [r, o] = [top.find((f) => f.index === 2), top.find((f) => f.index === 3)];
+    expect(r?.side === 'left' && o?.side === 'right' && r.row === o.row).toBe(false);
+  });
+
   it('leaves a mark without a name when the rows are full', () => {
     expect(placeFlags(scores, widths, 2).length).toBeLessThan(6);
   });

@@ -228,7 +228,8 @@
 .field-name svg {
   width: 12px;
   height: 12px;
-  margin-left: 4px;
+  /* Takes no room, so that it never goes to a line of its own. */
+  margin: 0 -16px 0 4px;
   vertical-align: -1px;
   color: var(--ink-3);
   opacity: 0;

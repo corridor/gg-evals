@@ -7,6 +7,7 @@ import {
   likelyText,
   modelNames,
   modelOf,
+  modelsOf,
   percent,
   rangeLabel,
   rangeSays,
@@ -132,6 +133,10 @@ describe('the model a run used', () => {
     expect(modelOf({ agentModel: null, agentModels: ['gpt-4.1'] })).toBe('gpt-4.1');
     expect(modelOf({ agentModel: 'claude-sonnet-5-5' })).toBe('claude-sonnet-5-5');
     expect(modelOf({ agentModel: null })).toBeNull();
+    // Never both from the engine, and never two answers here.
+    expect(modelsOf({ agentModel: 'claude-sonnet-5-5', agentModels: ['x'] })).toEqual([
+      'claude-sonnet-5-5',
+    ]);
     expect(modelNames(['a', 'b'])).toBe('a and b');
     expect(modelNames(['a', 'b', 'c'])).toBe('a and 2 more');
     expect([withModel('bot', 'gpt-4.1'), withModel('bot', null)]).toEqual(['bot (gpt-4.1)', 'bot']);

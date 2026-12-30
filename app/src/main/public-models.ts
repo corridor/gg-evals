@@ -1,15 +1,11 @@
+import { CLAUDE_NAMES } from '../shared/api';
+
 // From the OpenAI and Anthropic SDKs' own lists of models and Inspect's list of Google's. A model that isn't here yet
 // is only left unnamed in a shared result.
 const KNOWN = new Set(
   `
-  claude-3-haiku claude-3-opus claude-3-haiku-latest claude-3-opus-latest
-  claude-3-5-haiku claude-3-5-sonnet claude-3-5-haiku-latest claude-3-5-sonnet-latest
-  claude-3-7-sonnet claude-3-7-sonnet-latest
-  claude-haiku-4-5 claude-haiku-5-5
-  claude-sonnet-4 claude-sonnet-4-5 claude-sonnet-4-6 claude-sonnet-5 claude-sonnet-5-5 claude-sonnet-5-6
-  claude-opus-4 claude-opus-4-1 claude-opus-4-5 claude-opus-4-6 claude-opus-4-7 claude-opus-4-8
-  claude-opus-5 claude-opus-5-5 claude-opus-5-6
-  claude-fable-5 claude-fable-5-1 claude-fable-5-2 claude-mythos-5 claude-mythos-5-1 claude-mythos-5-2
+  claude-3-haiku-latest claude-3-opus-latest claude-3-5-haiku-latest claude-3-5-sonnet-latest claude-3-7-sonnet-latest
+  claude-mythos-5 claude-mythos-5-1 claude-mythos-5-2
 
   gpt-3.5-turbo gpt-3.5-turbo-0125 gpt-3.5-turbo-1106 gpt-3.5-turbo-16k
   gpt-4 gpt-4-0613 gpt-4-0125-preview gpt-4-1106-preview gpt-4-32k gpt-4-turbo gpt-4-turbo-preview
@@ -38,9 +34,14 @@ const KNOWN = new Set(
     .split(/\s+/),
 );
 
+/** Claude's names by their shape, so that a new release is named too: claude-sonnet-5-6, claude-3-7-sonnet. */
+const CLAUDE =
+  /^claude-(?:(?:opus|sonnet|haiku|fable)-\d{1,2}(?:-\d{1,2})?|\d(?:-\d)?-(?:opus|sonnet|haiku))$/;
+const isKnown = (name: string): boolean => KNOWN.has(name) || CLAUDE.test(name);
+
 /** Whether a model is surely a public one: a known name, alone or with a release's date as its provider writes it. */
 export function isPublicModel(name: string): boolean {
-  if (KNOWN.has(name)) return true;
+  if (isKnown(name) || CLAUDE_NAMES.some((n) => n === name)) return true;
   const dated = name.startsWith('claude-')
     ? /^(.+)-(\d{4})(\d\d)(\d\d)$/.exec(name)
     : /^(.+)-(\d{4})-(\d\d)-(\d\d)$/.exec(name);
@@ -49,7 +50,7 @@ export function isPublicModel(name: string): boolean {
   const day = parts.join('-');
   const read = new Date(`${day}T00:00:00Z`);
   return (
-    KNOWN.has(model) &&
+    isKnown(model) &&
     day > '2023' &&
     !Number.isNaN(read.getTime()) &&
     read.toISOString().startsWith(day)

@@ -6,6 +6,7 @@ import {
   isDefaultGrader,
   newName,
   type Status,
+  sameModel,
 } from '../shared/api';
 import { setUp } from './cli-setup';
 import { connectedAny } from './models';
@@ -15,7 +16,7 @@ import { connectedAny } from './models';
  * own choice, which is never the published one: that one needs an API key.
  */
 export function graderNote(grader: string | null, published: string | null): string | null {
-  if (published === null || grader === published) return null;
+  if (published === null || sameGrader(grader, published)) return null;
   return `Published results were graded by ${published}, yours by ${grader ?? 'another model'}, so the scores may not compare.`;
 }
 
@@ -76,4 +77,4 @@ export function againGrader(grader: string | null): string | null {
 
 /** Whether two runs had the same grader, by whichever name each has it. */
 export const sameGrader = (a: string | null, b: string | null): boolean =>
-  (a === null ? null : newName(a)) === (b === null ? null : newName(b));
+  a === null || b === null ? a === b : sameModel(a, b);

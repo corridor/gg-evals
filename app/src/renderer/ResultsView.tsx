@@ -20,6 +20,7 @@ import {
   attackNamesText,
   changeText,
   compareFrom,
+  modelsText,
   movedText,
   noScoreShort,
   type Pair,
@@ -215,6 +216,7 @@ function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: Catalog
   const picked = stillThere(checked, pair.runs);
   const published = comparable(entry);
   const names = attackNamesText(pair.runs);
+  const models = modelsText(pair.runs);
   const [newest, before] = pair.runs;
   if (!newest) return null;
   const here: ResultsPlace = { at: 'pair', agent: pair.agent, evalId: pair.evalId };
@@ -260,6 +262,7 @@ function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: Catalog
           <h2 className="history-title">Every run</h2>
           <p className="history-say">{sayChange(newest, before)}</p>
           {names && <p className="history-caution">{names}</p>}
+          {models && <p className="history-caution">{models}</p>}
           <HistoryChart runs={pair.runs} published={published} picked={picked} />
 
           <h3 className="history-list-title">

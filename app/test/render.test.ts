@@ -273,10 +273,22 @@ describe('RunCard', () => {
     expect(text(card(null, { ...tau2, agentModel: 'claude-sonnet-5-5' }))).toContain(
       'support on claude-sonnet-5-5',
     );
+    // What Claude Code said when a run was on two.
+    const note =
+      'The agent ran on more than one model: claude-sonnet-5-6 (2), claude-sonnet-5-7 (1).';
+    expect(text(card(null, { ...tau2, agentModel: 'claude-sonnet-5-6', note }))).toContain(note);
     // While it runs, once the agent has said it.
     expect(text(card(going(), null))).toContain('support , model not known yet');
     const said = going({ ...task(2, 1), agentModels: ['gpt-4.1'] } as RunProgress);
     expect(text(card(said, null))).toContain('support on gpt-4.1');
+  });
+
+  it('says that the published scores had another grader only when it was another', () => {
+    const publishedGrader = 'openai/gpt-4.1-2025-04-14';
+    const graded = (grader: string) =>
+      text(card(null, { ...tau2, publishedUserModel: null, grader, publishedGrader }));
+    expect(graded('openai/o3')).toContain(publishedGrader);
+    expect(graded('openai/gpt-4.1')).not.toContain(publishedGrader);
   });
 
   it('looks the same just finished as it does later, read from its log', () => {
@@ -375,6 +387,32 @@ describe('CompareView', () => {
       "The ranges overlap, so these runs can't tell support and billing apart.",
     );
     expect(shown).toMatch(/Tasks graded 5 5/);
+  });
+
+  it("says when one agent's two runs were on different models", () => {
+    const [a, b] = [
+      { ...tau2, agentModel: 'claude-sonnet-5-5' },
+      { ...tau2, agentModel: 'claude-sonnet-5-6', log: '/repo/.gg-eval/logs/y.eval' },
+    ];
+    expect(compare(a, b)).toContain(
+      'The agent ran on claude-sonnet-5-5 in one and claude-sonnet-5-6 in the other.',
+    );
+    expect(compare(a, { ...b, agent: 'billing' })).not.toContain('The agent ran on');
+    expect(compare(a, { ...b, agentModel: null })).not.toContain('The agent ran on');
+    expect(compare(a, { ...b, agentModel: 'claude-sonnet-5-5-20260901' })).not.toContain(
+      'The agent ran on',
+    );
+    const called = (r: RunResult, agentModels: string[]) => ({
+      ...r,
+      agentModel: null,
+      agentModels,
+    });
+    expect(compare(called(a, ['gpt-4.1']), called(b, ['gpt-4.1', 'o3']))).toContain(
+      'The agent ran on gpt-4.1 in one and gpt-4.1, o3 in the other.',
+    );
+    const played = (userModel: string) => compare({ ...a, userModel }, { ...a, userModel: 'x/m' });
+    expect(played('x/m-20260901')).not.toContain('Different models played the customer');
+    expect(played('x/n')).toContain('Different models played the customer');
   });
 
   it('names two runs of one agent by their dates', () => {
@@ -975,6 +1013,7 @@ describe("the Run card's Start and the menu bar's", () => {
           customers: {},
           graders: {},
           agentsOn: {},
+          agentModels: {},
           runsOn: {},
           agentsChecked: {},
         },

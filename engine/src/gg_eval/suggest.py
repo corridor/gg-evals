@@ -29,8 +29,9 @@ from gg_eval.dotenv_keys import with_reason
 from gg_eval.find import _target
 from gg_eval.run_on import on_a_subscription
 
-# Used when no model is named: the first whose CLI can be used.
-MODELS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
+# Used when no model is named: the first whose CLI can be used. The newest Sonnet, as there is no score here that has to
+# compare with an older one.
+MODELS = {"claude": "claude-code/sonnet", "codex": "codex/gpt-6.1-terra"}
 
 # How much of the repository a model is shown, in characters. An agent's own file comes first and whole if it fits.
 MOST_PER_FILE = 20_000

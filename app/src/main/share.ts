@@ -5,6 +5,7 @@ import {
   attackShare,
   failedAttacksText,
   folderName,
+  modelsOf,
   percent,
   share,
   withModel,
@@ -144,19 +145,10 @@ export function publishedModel(text: string | null): string | null {
     : null;
 }
 
-/** The model an agent was set up with: a hosted one, or one Claude Code names alone, such as claude-sonnet-5-5. */
-const agentModel = (text: string | null): string | null =>
-  publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
-
 /** The models an agent used, for the file. A name that isn't surely public is left out, and said to be. */
 function sharedModels(r: RunResult): string | null {
-  if (r.agentModels)
-    return [
-      ...new Set(
-        r.agentModels.map((m) => (isPublicModel(m) ? m : 'a model whose name is not shared')),
-      ),
-    ].join(', ');
-  return r.agentModel === null ? null : (agentModel(r.agentModel) ?? 'a local model');
+  const names = modelsOf(r).map((m) => (isPublicModel(m) ? m : 'a model whose name is not shared'));
+  return [...new Set(names)].join(', ') || null;
 }
 
 const AGENT_TYPES = new Set(['python', 'langgraph', 'claude-code']);

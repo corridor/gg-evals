@@ -107,7 +107,7 @@ def test_the_models_an_agent_says_it_called_are_in_the_progress_and_the_result(r
     ran = gg_eval(repo, "--json", "--progress")
     assert ran.exit_code == 0, ran.output
     _, *tasks, result = events(ran.stdout)
-    assert result["agent_models"] == names
+    assert (result["agent_model"], result["agent_models"]) == (None, names)
     assert tasks[-1].get("agent_models") == names
     # The same when it is read again.
     listed = CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"])

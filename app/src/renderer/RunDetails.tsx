@@ -1,6 +1,7 @@
 import type { CatalogEntry, Payer, RunResult } from '../shared/api';
 import { Differs } from './Differs';
-import { dateTime, tokensText } from './format';
+import { dateTime, modelsOf, tokensText } from './format';
+import { sameGrader } from './grader';
 import { ChevronIcon } from './icons';
 import { paidWords } from './models';
 import { RunTasks } from './RunTasks';
@@ -71,9 +72,10 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
 }
 
 function Facts({ result: r }: { result: RunResult }) {
-  const models = r.agentModels?.join(', ') ?? r.agentModel;
-  const grader = r.grader !== null && r.publishedGrader !== r.grader ? r.publishedGrader : null;
-  const customer = r.publishedUserModel !== r.userModel ? r.publishedUserModel : null;
+  const models = modelsOf(r).join(', ');
+  const grader =
+    r.grader !== null && !sameGrader(r.publishedGrader, r.grader) ? r.publishedGrader : null;
+  const customer = sameGrader(r.publishedUserModel, r.userModel) ? null : r.publishedUserModel;
   return (
     <div className="run-facts">
       <p className="breakdown">
@@ -104,7 +106,7 @@ function Facts({ result: r }: { result: RunResult }) {
         )}
         <dt>Agent model</dt>
         <dd>
-          {models === null ? (
+          {models === '' ? (
             <span className="muted">Not known: a run has it when the agent reports it</span>
           ) : (
             <code>

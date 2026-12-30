@@ -33,9 +33,13 @@ export function modelNames(models: string[] | null | undefined): string | null {
   return `${first} and ${models?.length === 2 ? second : `${String((models?.length ?? 0) - 1)} more`}`;
 }
 
-/** The model a run's agent used: those it said it called, or the one it was set up with. Null when not known. */
-export const modelOf = (r: Pick<RunResult, 'agentModel' | 'agentModels'>): string | null =>
-  modelNames(r.agentModels) ?? r.agentModel;
+type AgentRan = Pick<RunResult, 'agentModel' | 'agentModels'>;
+
+/** The models a run's agent used: the one Claude Code ran on, or those its own code said it called. Empty when not known. */
+export const modelsOf = (r: AgentRan): string[] =>
+  r.agentModel === null ? (r.agentModels ?? []) : [r.agentModel];
+
+export const modelOf = (r: AgentRan): string | null => modelNames(modelsOf(r));
 
 /** "support (gpt-4.1)", or the name alone when its model isn't known. */
 export const withModel = (agent: string, model: string | null): string =>
