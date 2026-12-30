@@ -22,6 +22,7 @@ STOPPED = "Your agent stopped with an error: "
 TRACEBACK = "Traceback (most recent call last):"
 FRAME = re.compile(r'^ *File "(.*)", line \d+.*$', re.MULTILINE)
 RAISED = re.compile(r"((?:\w+\.)*)(\w+)(?:: (.*))?", re.DOTALL)
+CUT = " … [cut]"
 # What Python prints while it ends, after the error that ended it.
 AFTERWARDS = re.compile(r"^Exception ignored ", re.MULTILINE)
 # How the errors inside an exception group are set off.
@@ -114,8 +115,14 @@ def end_of(printed: str, most: int) -> str:
     found = _raised(printed)
     if found is None or found[0].start() >= start:
         return printed[start:]
-    place, raised = found
-    return f"{place[0]}\n{printed[raised:]}"[:most]
+    error = last_error(printed) or ""
+    return error if len(error) <= most else f"{error[: most - len(CUT)]}{CUT}"
+
+
+def last_error(printed: str) -> str | None:
+    """The error of the last traceback, after the last place in the code that it names."""
+    found = _raised(printed)
+    return f"{found[0][0]}\n{printed[found[1] :]}" if found else None
 
 
 def _raised(text: str) -> tuple[re.Match, int] | None:

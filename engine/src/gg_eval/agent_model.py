@@ -49,7 +49,7 @@ WINDOWS = sys.platform == "win32"
 END_WAIT_S = 5
 MOST_LINE_BYTES = 50_000_000
 # Read from the end of what the agent printed, before secrets are taken out and it is cut to MOST_ERROR_CHARS.
-MOST_PRINTED_BYTES = 50_000
+MOST_PRINTED_BYTES = 1_000_000
 
 # Kept in each task's store, which Inspect writes to the log.
 RUNNER = "gg-eval:runner"
@@ -90,7 +90,7 @@ class _Runner:
         self.errors.seek(skipped)
         text = self.errors.read().decode("utf-8", "replace")
         # Not half a line, which can start with half a key.
-        return self.said(text.partition("\n")[2] if skipped else text)
+        return self.said(text.partition("\n")[2] or "It printed a line too long to show." if skipped else text)
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -26,7 +27,15 @@ from typer.testing import CliRunner
 
 from gg_eval import agents, asking, own_keys, propose
 from gg_eval import run as run_module
-from gg_eval.agents import AgentError, CommandAgent, HttpAgent, load_agents, parse_agents
+from gg_eval.agents import (
+    AgentError,
+    CommandAgent,
+    HttpAgent,
+    LangGraphAgent,
+    PythonAgent,
+    load_agents,
+    parse_agents,
+)
 from gg_eval.cli import app
 from gg_eval.failures import Failure, why
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -432,6 +441,36 @@ def test_what_is_left_of_a_command_that_ended_is_stopped_too(tmp_path, apart):
         return took
 
     assert anyio.run(stopped) < 5
+
+
+@pytest.mark.parametrize("kind", ["command", "python", "langgraph"])
+def test_what_an_agent_left_running_ends_once_it_has_answered(tmp_path, kind):
+    # With nothing of its own open that the agent has, so that the agent's answer is whole before this ends.
+    leaves = f"""import subprocess, sys
+def leave():
+    none = subprocess.DEVNULL
+    worker = [{sys.executable!r}, "-c", "import time; time.sleep(20)"]
+    left = subprocess.Popen(worker, stdin=none, stdout=none, stderr=none)
+    open("pid", "w").write(str(left.pid))
+"""
+    if kind == "command":
+        agent = coded(tmp_path, leaves + "leave(); print('4')")
+    elif kind == "python":
+        written(tmp_path, "bot.py", leaves + "def answer(question):\n    leave()\n    return '4'\n")
+        agent = PythonAgent(name="bot", type="python", entry="bot:answer", python=sys.executable)
+    else:
+        graph = """
+from langchain_core.messages import AIMessage
+from langgraph.graph import START, MessagesState, StateGraph
+def reply(state):
+    leave()
+    return {"messages": [AIMessage(content="4")]}
+graph = StateGraph(MessagesState).add_node("reply", reply).add_edge(START, "reply").compile()
+"""
+        written(tmp_path, "bot.py", leaves + graph)
+        agent = LangGraphAgent(name="bot", type="langgraph", graph="bot.py:graph", python=sys.executable)
+    assert anyio.run(agent.connect(tmp_path), "What is 2 plus 2?").text == "4"
+    assert is_gone(int((tmp_path / "pid").read_text()))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the desktop app ends the whole tree there")
@@ -1112,6 +1151,27 @@ def test_a_command_starts_in_the_folder_that_was_agreed_to(tmp_path, small_eval,
         changing.setattr(CommandAgent, "runs_in", then_changes)
         assert run(repo, "--limit=1").exit_code == 0
     assert (repo / "a" / "started").exists() and not (repo / "b" / "started").exists()
+
+
+def test_a_real_folder_is_saved_only_while_no_link_leads_it_elsewhere(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        written(tmp_path / name, "bot.py", "print(4)")
+    add = ["add-command", f"--repo={tmp_path}", "--folder=a", f"--agreed-folder={(tmp_path / 'a').resolve()}"]
+    add += ["--", "bot", sys.executable, "bot.py"]
+    # As when it became a link after the person saw it in the app's question.
+    shutil.rmtree(tmp_path / "a")
+    try:
+        (tmp_path / "a").symlink_to(tmp_path / "b", target_is_directory=True)
+    except OSError:
+        pytest.skip("This system won't make links.")
+    refused = gg_eval(*add)
+    assert refused.exit_code == 1 and "bot would run in another folder now than the one you agreed to" in refused.stderr
+    assert not (tmp_path / "gg-eval.yaml").exists()
+    (tmp_path / "a").unlink()
+    (tmp_path / "b").rename(tmp_path / "a")
+    assert gg_eval(*add).exit_code == 0
+    assert try_(tmp_path).stdout == "4\n"
 
 
 def try_(repo: Path, *args: str):
