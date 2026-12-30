@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { type FoundAgent, MAX_QUESTION, type Outcome, type Tried } from '../shared/api';
+import { claudeUses } from './models';
+import { AddHelpContext } from './proposal';
 import { api, Failure, Message } from './ui';
 
 /** Asks a saved agent one question, so that the person sees it work before they run an eval on it. */
 export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
+  const { status } = useContext(AddHelpContext);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [outcome, setOutcome] = useState<Outcome<Tried> | null>(null);
@@ -67,7 +70,7 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
       </form>
       <p className="add-note" id="try-note">
         {agent.type === 'claude-code'
-          ? 'This runs your Claude Code in a copy of the project, and uses your Claude plan.'
+          ? `This runs your Claude Code in a copy of the project, and uses ${claudeUses(status)}.`
           : "This runs your agent's own code on this computer, with the models and tools it uses, which can cost money."}
       </p>
       {asking && (

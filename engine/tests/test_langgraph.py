@@ -100,6 +100,8 @@ def test_found_python_agent_runs(repo):
         ("class Bot:\n    def build(self, config):\n        return builder.compile()\n", "Bot.build"),
         ("class Bot:\n    @property\n    def app(self):\n        return builder.compile()\n", "Bot.app"),
         ("class Bots:\n    lead = builder.compile()\n", "Bots.lead"),
+        ("class Bot:\n    def __init__(self):\n        self.__app = builder.compile()\n", "Bot._Bot__app"),
+        ("class Bot:\n    def __build(self):\n        return builder.compile()\n", "Bot._Bot__build"),
     ],
 )
 def test_a_found_agent_in_a_class_runs(repo, code, graph):

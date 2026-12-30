@@ -11,7 +11,7 @@ import warnings
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from itertools import takewhile
+from itertools import chain, takewhile
 
 GRAPH, BUILDER = "graph", "builder"
 
@@ -216,11 +216,13 @@ class _Guards(ast.NodeTransformer):
 
 
 class _Reader:
-    def __init__(self, tree: ast.Module, look: Look = _nowhere, *, flat: bool = False) -> None:
+    def __init__(
+        self, tree: ast.Module, look: Look = _nowhere, starts: dict[str, list[ast.stmt]] | None = None
+    ) -> None:
         self.tree = tree
         self.look = look
-        self.flat = flat
-        """Whether a class has been laid open in it. See `_laid_open`."""
+        self.starts = starts
+        """What making each class runs, when the file's classes have been laid open in it. See `_laid_open`."""
         # What each function of the file returns, when that is a graph.
         self.factories: dict[_Function, Made] = {}
         guards = _Guards(_imports(_own(tree.body)))
@@ -339,7 +341,7 @@ class _Reader:
         cant_run = [OutOfReach(f.made.line, f"{f.name} {f.made.cant_run}", False) for f in agents if f.made.cant_run]
         # Nor can a StateGraph be run that nothing adds a node to, and one file is all that is read.
         agents = [f for f in agents if not f.made.cant_run and not (f.made.empty and f.made.kind == BUILDER)]
-        if not agents and not self.flat:
+        if not agents and self.starts is None:
             agents = self._in_classes()
         elif agents:
             self._describe(agents)
@@ -351,43 +353,55 @@ class _Reader:
         # the ones a function starts with when it is the agent. Without them the agent can't have loaded before. A file
         # that sees to its own package or to where Python looks may have, so its imports aren't counted.
         sees_to_itself = any(_sets_up_imports(node) for node in ast.walk(self.tree))
+        starts = self.starts or {}
+        later = {id(node) for start in starts.values() for node in start}
+        packages, imports = _imported([node for node in self.tree.body if id(node) not in later])
         for agent in agents:
             function = self._function(agent.name)
             first = takewhile(
                 lambda node: isinstance(node, ast.Import | ast.ImportFrom | ast.Expr), function.body if function else []
             )
-            packages, agent.imports = _imported([*self.tree.body, *first])
-            agent.packages = 0 if sees_to_itself else packages
-            agent.asks_a_person = self._asks_a_person(agent.name)
+            more, named = _imported([*starts.get(agent.name.partition(".")[0], ()), *first])
+            agent.imports = imports | named
+            agent.packages = 0 if sees_to_itself else max(packages, more)
+            agent.asks_a_person = self.asks_a_person
 
     def _in_classes(self) -> list[InCode]:
         """The graphs that a class of the file gives once it's made, when that takes no arguments."""
-        found = []
+        # All of them in one more reading of the file, and not one each.
+        body, starts = [*self.body], {}
         for node in self.body:
-            if isinstance(node, ast.ClassDef) and self.scope(node.name) is node and (body := self._laid_open(node)):
-                for agent in _Reader(ast.Module(body, []), self.look, flat=True).read().agents:
-                    names = [name for name in (agent.name, *agent.also) if name.startswith(IN_CLASS)]
-                    own = [f"{node.name}.{name.removeprefix(IN_CLASS)}" for name in names]
-                    if own:
-                        found.append(replace(agent, name=own[0], also=own[1:]))
+            if isinstance(node, ast.ClassDef) and self.scope(node.name) is node and (open_ := self._laid_open(node)):
+                members, starts[node.name] = open_
+                body += members
+        if not starts:
+            return []
+        body += chain.from_iterable(starts.values())
+        found = []
+        for agent in _Reader(ast.Module(body, []), self.look, starts=starts).read().agents:
+            # `Bot.graph`, and not a name of the file or, as `Bot.__init__.graph`, of what only runs as it's made.
+            if own := [name for name in (agent.name, *agent.also) if name.count(".") == 1]:
+                found.append(replace(agent, name=own[0], also=own[1:]))
         return found
 
-    def _laid_open(self, node: ast.ClassDef) -> list[ast.stmt] | None:
-        """The file as if the class's methods were functions of it, and it ended with what making one runs. What the
-        class keeps in `self.graph` is then in a variable of that name. None when it can't be made without arguments,
-        or the code doesn't show that."""
+    def _laid_open(self, node: ast.ClassDef) -> tuple[list[ast.stmt], list[ast.stmt]] | None:
+        """What the class has, as if it were the file's own: its methods are functions called `Bot.method`, and what it
+        keeps in `self.graph` is in a variable `Bot.graph`. And what making one runs, to come after the rest of the
+        file. None when it can't be made without arguments, or the code doesn't show that."""
         if node.decorator_list or node.keywords or any(getattr(base, "id", "") != "object" for base in node.bases):
             return None
-        methods = [copy.deepcopy(m) for m in node.body if isinstance(m, _FUNCTIONS)]
+        inside = [_Private(node.name).visit(copy.deepcopy(n)) for n in node.body]
+        methods = [n for n in inside if isinstance(n, _FUNCTIONS)]
         start = next((m for m in methods if m.name == "__init__"), None)
         if any(m.name == "__new__" for m in methods) or (start and start.decorator_list):
             return None
+        prefix = f"{node.name}."
         for method in methods:
             first = [*method.args.posonlyargs, *method.args.args][:1]
             if first and not any(getattr(d, "id", "") == "staticmethod" for d in method.decorator_list):
                 (method.args.posonlyargs or method.args.args).pop(0)
-                _Kept(first[0].arg).visit(method)
-            method.name = IN_CLASS + method.name
+                _Prefixed(prefix, me=first[0].arg).visit(method)
+            method.name = prefix + method.name
         begins: list[ast.stmt] = []
         if start:
             if _needs_arguments(start):
@@ -395,17 +409,24 @@ class _Reader:
             given = [*start.args.posonlyargs, *start.args.args]
             defaults = dict(zip(reversed(given), reversed(start.args.defaults), strict=False))
             defaults |= {a: d for a, d in zip(start.args.kwonlyargs, start.args.kw_defaults, strict=True) if d}
-            begins = [ast.Assign([ast.Name(a.arg, ast.Store())], d, lineno=start.lineno) for a, d in defaults.items()]
-            begins += start.body
+            local = f"{start.name}."
+            begins = [
+                ast.Assign([ast.Name(local + a.arg, ast.Store())], d, lineno=start.lineno) for a, d in defaults.items()
+            ]
+            # Its own names are kept apart from the file's, and from those of other classes.
+            arguments = {a.arg for a in ast.walk(start.args) if isinstance(a, ast.arg)}
+            own = _Prefixed(local, arguments | _given_names(start.body))
+            begins += [own.visit(n) for n in start.body]
             # It runs once the whole file has, so after every function in it is there.
             end = max(n.end_lineno or 0 for n in self.tree.body)
             for statement in begins:
                 ast.increment_lineno(statement, end)
-        rest = [copy.deepcopy(n) for n in node.body if not isinstance(n, _FUNCTIONS)]
-        own = {name for n in _own(rest) for name, _ in _bindings(n)}
-        return [*self.body, *(_Kept(own=own).visit(n) for n in rest), *(m for m in methods if m is not start), *begins]
+        rest = [n for n in inside if not isinstance(n, _FUNCTIONS)]
+        kept = _Prefixed(prefix, _given_names(rest))
+        return [*(kept.visit(n) for n in rest), *(m for m in methods if m is not start)], begins
 
-    def _asks_a_person(self, name: str) -> bool:
+    @cached_property
+    def asks_a_person(self) -> bool:
         """Whether this file, or what it imports for one of its graphs, may stop to ask a person."""
         if _asks(self.body, self.imported):
             return True
@@ -434,7 +455,7 @@ class _Reader:
                 return graphs[0].cant_run
         if made and made.cant_run:
             return made.cant_run
-        return ASKS_A_PERSON if self._asks_a_person(name) else ""
+        return ASKS_A_PERSON if self.asks_a_person else ""
 
     def _behind(self, name: str) -> list[str]:
         """What the file imports that the value of a variable is made from, through its other variables."""
@@ -594,25 +615,94 @@ class _Reader:
         return None
 
 
-IN_CLASS = "self."
-"""How the names of a class that is laid open start, which no name of a file can."""
+def _given_names(nodes: Iterable[ast.AST]) -> set[str]:
+    """The names that code gives a value to and that are its own, as a class's body or a function has them."""
+    nodes = list(_own(nodes))
+    outer = {name for n in nodes if isinstance(n, ast.Global) for name in n.names}
+    # `import a.b` gives `a`, which can't be called anything else without it meaning `a.b`.
+    outer |= {
+        a.name.partition(".")[0]
+        for n in nodes
+        if isinstance(n, ast.Import)
+        for a in n.names
+        if "." in a.name and not a.asname
+    }
+    # What it keeps in `self` has a dot by now.
+    return {name for n in nodes for name, _ in _bindings(n) if "." not in name} - outer
 
 
-class _Kept(ast.NodeTransformer):
-    """Makes `self.graph` a plain name, whatever a method calls its first argument. And `graph` the same one, for the
-    names that the class's own body gives a value."""
+class _Private(ast.NodeTransformer):
+    """Gives the private names in a class, such as `self.__graph`, the ones that Python does: `_Bot__graph`."""
 
-    def __init__(self, me: str = "", own: Collection[str] = ()) -> None:
+    def __init__(self, of: str) -> None:
+        self.of = of.lstrip("_")
+
+    def _name(self, name: str) -> str:
+        return f"_{self.of}{name}" if self.of and name.startswith("__") and not name.endswith("__") else name
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        node.id = self._name(node.id)
+        return node
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        node.attr = self._name(node.attr)
+        return self.generic_visit(node)
+
+    def visit_arg(self, node: ast.arg) -> ast.AST:
+        node.arg = self._name(node.arg)
+        return self.generic_visit(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+        # What is in it is private to that one.
+        node.name = self._name(node.name)
+        return node
+
+    def visit_FunctionDef(self, node: _Function) -> ast.AST:
+        node.name = self._name(node.name)
+        return self.generic_visit(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+
+class _Prefixed(ast.NodeTransformer):
+    """Puts a prefix, with a dot that no name of a file can have, before some names. And makes `self.graph` such a name,
+    when `me` is what a method calls its first argument."""
+
+    def __init__(self, prefix: str, names: Collection[str] = (), me: str = "") -> None:
+        self.prefix = prefix
+        self.names = names
         self.me = me
-        self.own = own
 
-    def visit_Name(self, node: ast.Name) -> ast.expr:
-        return ast.copy_location(ast.Name(IN_CLASS + node.id, node.ctx), node) if node.id in self.own else node
+    def _name(self, name: str) -> str:
+        return self.prefix + name if name in self.names else name
 
-    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        node.id = self._name(node.id)
+        return node
+
+    def visit_arg(self, node: ast.arg) -> ast.AST:
+        node.arg = self._name(node.arg)
+        return self.generic_visit(node)
+
+    def visit_alias(self, node: ast.alias) -> ast.AST:
+        if (called := node.asname or node.name) in self.names:
+            node.asname = self.prefix + called
+        return node
+
+    def visit_FunctionDef(self, node: _Function) -> ast.AST:
+        node.name = self._name(node.name)
+        return self.generic_visit(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+        node.name = self._name(node.name)
+        return self.generic_visit(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         self.generic_visit(node)
-        if isinstance(node.value, ast.Name) and node.value.id == self.me:
-            return ast.copy_location(ast.Name(IN_CLASS + node.attr, node.ctx), node)
+        if self.me and isinstance(node.value, ast.Name) and node.value.id == self.me:
+            return ast.copy_location(ast.Name(self.prefix + node.attr, node.ctx), node)
         return node
 
 

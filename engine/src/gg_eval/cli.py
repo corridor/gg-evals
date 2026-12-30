@@ -280,7 +280,8 @@ def propose(
 ) -> None:
     """Have your own Claude Code look for an agent and say how to add it. It can only read, and nothing is saved.
 
-    This sends code from your repository to Claude, on your subscription. A key written in the code would go with it.
+    This sends code from your repository to Claude, as Claude Code is signed in: on your plan, or on an API key, which
+    costs money. A key written in the code would go with it.
     """
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.claude_codex import CliError
@@ -289,7 +290,8 @@ def propose(
 
     if not as_json:
         typer.echo(
-            "Sending code from this repository to Claude, on your subscription. A key written in the code goes too.",
+            "Sending code from this repository to Claude, as Claude Code is signed in: on your plan, or on an API key,"
+            " which costs money. A key written in the code goes too.",
             err=True,
         )
     try:

@@ -26,12 +26,17 @@ const none: FindResult = {
 };
 const some = { ...none, found: [{ name: 'other', type: 'langgraph', about: null, model: null }] };
 
-const status = (claude: boolean, codex: boolean, signedIn = true): AddHelpState['status'] => {
+const status = (
+  claude: boolean,
+  codex: boolean,
+  signedIn = true,
+  billing: Status['clis']['claude']['billing'] = 'plan',
+): AddHelpState['status'] => {
   const one = (found: boolean): Status['clis']['claude'] => ({
     found,
     version: null,
     signedIn,
-    billing: null,
+    billing,
   });
   const clis = { claude: one(claude), codex: one(codex) };
   return { ok: true, value: { version: '1', clis, agentKeyProblem: null, keys: [], local: [] } };
@@ -118,6 +123,20 @@ describe('where no agent was found', () => {
       expect(shown).not.toContain('Have Claude Code');
     // Not held back while it isn't known.
     for (const shown of both({ status: null })) expect(shown).toContain('Have Claude Code find it');
+  });
+
+  it('says that it costs money where Claude Code is on a key, or may be', () => {
+    for (const shown of both({ status: status(true, true, true, 'api_key') })) {
+      expect(shown).toContain(
+        'uses the API key that Claude Code is signed in with, which costs money.',
+      );
+      expect(shown).not.toContain('plan');
+    }
+    for (const unknown of [null, status(true, true, true, null)])
+      for (const shown of both({ status: unknown }))
+        expect(shown).toContain(
+          'uses what Claude Code is signed in with: your plan, or an API key, which costs money.',
+        );
   });
 
   it('can be stopped while Claude Code looks', () => {

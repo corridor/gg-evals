@@ -7,6 +7,7 @@ import {
   DEFAULT_GRADERS,
   graderModelProblem,
   type KeyProvider,
+  type Outcome,
   type Payer,
   type RunOn,
   type Status,
@@ -92,6 +93,16 @@ export function cliPays(cli: CliName, status: Status): string {
   const { billing } = status.clis[cli];
   if (billing === 'api_key') return `the API key that ${CLI_NAMES[cli]} is signed in with`;
   return billing === 'plan' ? PLANS[cli] : `${PLANS[cli]}, if that is how it is signed in`;
+}
+
+/** What Claude Code runs on, to say before it is started for the person: a key costs money, and a plan doesn't. */
+export function claudeUses(status: Outcome<Status> | null): string {
+  const known = status?.ok ? status.value : null;
+  const billing = known?.clis.claude.billing ?? null;
+  if (known === null || billing === null)
+    return 'what Claude Code is signed in with: your plan, or an API key, which costs money';
+  const pays = cliPays('claude', known);
+  return billing === 'api_key' ? `${pays}, which costs money` : pays;
 }
 
 function cliProblem(cli: CliName, status: Status): string | null {

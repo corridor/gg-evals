@@ -1,5 +1,6 @@
 import pytest
 
+from gg_eval import find_python
 from gg_eval.find_python import File, cant_answer, defines, read
 
 MADE_BY_BUILD = [("build", "LangGraph")]
@@ -513,6 +514,24 @@ def test_whether_a_file_has_a_name(code, name, there):
             "builder = None",
             ["Flow.app"],
         ),
+        # A private name is one that Python changes.
+        ("class Bot:\n    def __init__(self):\n        self.__graph = create_deep_agent()", ["Bot._Bot__graph"]),
+        ("class _Bot:\n    def __make(self):\n        return create_deep_agent()", ["_Bot._Bot__make"]),
+        ("class Bot:\n    __graph = create_deep_agent()", ["Bot._Bot__graph"]),
+        ("class __:\n    __graph = create_deep_agent()", ["__.__graph"]),
+        # The file's own function, which Python would look for as `_Bot__make`.
+        (
+            "def __make():\n    return create_deep_agent()\nclass Bot:\n    def go(self):\n        return __make()",
+            ["__make"],
+        ),
+        ("def __m(x):\n    return create_deep_agent()\nclass Bot:\n    def go(self):\n        return __m(1)", []),
+        # What one class calls something is nothing to another.
+        (
+            "class A:\n    def __init__(self):\n        made = create_deep_agent()\n        self.a = made\n"
+            "class B:\n    def __init__(self, made=None):\n        self.b = made\n"
+            "class C:\n    def __init__(self):\n        self.c = made",
+            ["A.a"],
+        ),
         # An argument that hides a graph of the file.
         ("lead = create_deep_agent\nclass Bot:\n    def __init__(self, lead=None):\n        self.lead = lead", []),
         # The file's own agent is the way to it.
@@ -523,6 +542,30 @@ def test_whether_a_file_has_a_name(code, name, there):
 )
 def test_finds_what_a_class_gives_when_nothing_needs_arguments(code, names):
     assert [name for name, _ in found("from deepagents import create_deep_agent\n" + code)[0]] == names
+
+
+def test_a_file_with_many_classes_is_read_no_more_often(monkeypatch):
+    done = []
+    for name in ("_Reader", "_asks"):
+        was = getattr(find_python, name)
+        monkeypatch.setattr(find_python, name, lambda *a, was=was, name=name, **k: done.append(name) or was(*a, **k))
+
+    def reads(classes: int) -> list[str]:
+        done.clear()
+        lines = (f"class C{n}:\n    def __init__(self):\n        self.a = create_deep_agent()" for n in range(classes))
+        [agents, _] = found("from deepagents import create_deep_agent\n" + "\n".join(lines))
+        assert len(agents) == classes
+        return [*done]
+
+    assert reads(30) == reads(2)
+
+
+def test_only_the_imports_that_making_a_class_runs_count_for_it():
+    code = "from deepagents import create_deep_agent\n"
+    for name, level in (("A", "."), ("B", "...")):
+        code += f"class {name}:\n    def __init__(self):\n        from {level}x import y\n"
+        code += "        self.a = create_deep_agent()\n"
+    assert {a.name: a.packages for a in read(code.encode()).agents} == {"A.a": 1, "B.a": 3}
 
 
 def project(**files: str) -> dict[str, File]:

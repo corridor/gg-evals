@@ -59,7 +59,7 @@ def bot(tmp_path: Path, code: str, **more: str) -> dict:
 
 
 def test_an_agent_is_asked_and_its_answer_told(tmp_path):
-    said = bot(tmp_path, "return q.upper()", python=sys.executable)
+    said = bot(tmp_path, "import time; time.sleep(0.2)\nreturn q.upper()", python=sys.executable)
     assert said["question"] == QUESTION and said["answer"] == QUESTION.upper()
     assert said["ok"] is True and (said["reason"], said["said"], said["details"], said["models"]) == (
         None,
@@ -67,7 +67,7 @@ def test_an_agent_is_asked_and_its_answer_told(tmp_path):
         None,
         [],
     )
-    assert 0 < said["seconds"] < 60
+    assert 0.2 <= said["seconds"] < 60
     version = ".".join(map(str, sys.version_info[:3]))
     assert said["python"] == {"path": sys.executable, "version": version, "from": "settings"}
     assert tried(tmp_path, "--agent", "bot", "--question=-héllo")["answer"] == "-HÉLLO"
@@ -101,6 +101,12 @@ def test_a_graph_says_which_models_answered(tmp_path):
 @pytest.mark.parametrize(
     ("code", "reason", "words"),
     [
+        # The part before the last dot is there, or Python would have said that it isn't.
+        (
+            "raise ModuleNotFoundError(\"No module named 'google.genai'\")",
+            "package",
+            "Python has google, but couldn't find google.genai in it.",
+        ),
         ("import tavily_made_up.search", "package", "needs the Python package tavily_made_up, which isn't installed"),
         (
             "raise ImportError('Please run `pip install made-up-search`')",
@@ -165,6 +171,19 @@ def test_a_python_that_cannot_be_started_is_named(tmp_path):
     said = bot(tmp_path, "return q", python="./gone/python")
     assert said["reason"] == "python" and "gg-eval couldn't start the Python" in said["said"]
     assert said["python"]["version"] is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for Python")
+def test_the_python_is_asked_its_version_where_the_agent_runs(tmp_path):
+    # As pyenv does, it says by its folder which Python it is.
+    shim, log = tmp_path / "shim", tmp_path / "log"
+    shim.write_text(f'#!/bin/sh\npwd -P >> "{log}"\nexec "{sys.executable}" "$@"\n')
+    shim.chmod(0o755)
+    repo = write(tmp_path / "repo", {"apps/x/bot.py": "def answer(q):\n    return q\n"})
+    entry = {"name": "bot", "type": "python", "entry": "bot:answer", "folder": "apps/x", "python": str(shim)}
+    write(repo, {"gg-eval.yaml": json.dumps({"agents": [entry]})})
+    assert tried(repo, "--agent", "bot")["ok"] is True
+    assert log.read_text().splitlines() == [str((repo / "apps/x").resolve())] * 2
 
 
 def test_an_agent_that_takes_too_long_is_stopped(tmp_path, monkeypatch):
@@ -238,10 +257,12 @@ def test_a_proposal_is_tried_without_saving_anything(tmp_path, clis):
 
     result = gg_eval("try", repo, "--agent", "other", "--proposal", proposal["id"])
     assert result.exit_code == 1 and "No agent called other was proposed." in result.stderr
-    result = gg_eval("try", repo, "--agent", "support", "--proposal", "0" * 64)
-    assert result.exit_code == 1 and "isn't here any more" in result.stderr
     # It can still be saved, just as it was shown, and is then the same agent.
     assert gg_eval("accept", repo, proposal["id"]).exit_code == 0
+    # An id that isn't the proposal's, such as one that a script left empty, never runs the saved agent instead.
+    for id_ in ("0" * 64, "", " "):
+        result = gg_eval("try", repo, "--agent", "support", f"--proposal={id_}")
+        assert result.exit_code == 1 and result.stdout == "" and "isn't here any more" in result.stderr
     assert tried(repo, "--agent", "support", "--question", "hi ")["answer"] == said["answer"]
 
 

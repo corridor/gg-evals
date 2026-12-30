@@ -121,15 +121,9 @@ def find_agents(repo: Path) -> Found:
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
-    look = _Imports(repo)
-    code = False
-
-    def wanted(name: str) -> bool:
-        nonlocal code
-        code = code or os.path.splitext(name)[1].lower() in CODE
-        return _may_have_agents(name)
-
-    files = list(own_files(repo, found.skipped, wanted))
+    everything = list(own_files(repo, found.skipped, lambda name: _may_have_agents(name) or _is_code(name)))
+    files = [path for path in everything if _may_have_agents(path.name)]
+    look = _Imports(repo, files)
 
     for path in (f for f in files if f.name == LANGGRAPH_FILE):
         folder = path.parent.relative_to(repo)
@@ -200,7 +194,7 @@ def find_agents(repo: Path) -> Found:
         )
         found.new.append(agent)
         found.about[agent.name] = f"Claude Code, on {agent.model}"
-        if code:
+        if any(_is_code(path.name) for path in everything):
             # A folder of instructions alone is an agent made of them.
             found.unsure[agent.name] = (
                 "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on"
@@ -218,14 +212,18 @@ def aside(path: Path) -> str:
 
 
 class _Imports:
-    """Finds the repository's files that others of them import. Each is read once."""
+    """Finds the repository's files that others of them import. Each is read once, and only those that are looked
+    through for agents: not what is ignored, a test or installed."""
 
-    def __init__(self, repo: Path) -> None:
+    def __init__(self, repo: Path, files: list[Path]) -> None:
         self.repo = repo.resolve()
+        self.own = {self.repo / file.relative_to(repo) for file in files}
         self.files: dict[tuple[Path, Path], find_python.File] = {}
 
     def file(self, path: Path, home: Path) -> find_python.File | None:
-        """A file of a project that runs in `home`."""
+        """A file, by where it is without links, of a project that runs in `home`."""
+        if path not in self.own:
+            return None
         home = home.resolve()
         if (path, home) not in self.files:
             try:
@@ -534,6 +532,10 @@ def save_agents(repo: Path, listed: list[Agent], added: list[Agent]) -> None:
 
 def _may_have_agents(name: str) -> bool:
     return name == LANGGRAPH_FILE or (name.endswith(".py") and not _is_test(name))
+
+
+def _is_code(name: str) -> bool:
+    return os.path.splitext(name)[1].lower() in CODE and not _is_test(name)
 
 
 def own_files(repo: Path, skipped: list[str], wanted: Callable[[str], bool]) -> Iterator[Path]:

@@ -832,6 +832,10 @@ def test_a_state_in_another_file_puts_a_graph_in_code_out_of_reach(tmp_path):
 def test_claude_code_is_sure_only_where_there_is_no_code(tmp_path):
     write(tmp_path, {"CLAUDE.md": "Answer in verse.", "notes.txt": "x", "tests/test_a.py": ""})
     assert find_agents(tmp_path).unsure == {}
+    # Nor do an ignored file and a test make it a project.
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\nrun.sh.py\n", "made/a.js": "", "run.sh.py": "", "test_bot.py": ""})
+    assert find_agents(tmp_path).unsure == {}
     write(tmp_path, {"app/Main.swift": ""})
     found = find_agents(tmp_path)
     assert [a.name for a in found.new] == ["claude-code"] and "working on the code" in found.unsure["claude-code"]
@@ -861,3 +865,21 @@ def test_an_agent_in_a_class_is_called_after_the_class(tmp_path):
     assert found.about == {"Support": "Deep Agents, Support.build in bot.py"}
     add_agents(tmp_path, ["Support"])
     assert find_agents(tmp_path).new == []
+
+
+@pytest.mark.parametrize(
+    "state", ["made/state.py", "tests/state.py", "env/state.py", "flow/test_state.py", "flow/conftest.py"]
+)
+def test_what_is_not_looked_through_is_not_followed_either(tmp_path, state):
+    module = state.removesuffix(".py").replace("/", ".")
+    flow = FLOW.format(f"from {module} import State")
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\n", "env/pyvenv.cfg": "", "flow/graph.py": flow, state: STATE})
+    # So its state isn't known, which is nothing against it.
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["graph"] and found.unsure == {}
+    write(tmp_path, {"langgraph.json": graphs(agent="flow/graph.py:graph")})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["agent"] and found.unsure == {}
+    write(tmp_path, {"flow/graph.py": FLOW.format("from flow.state import State"), "flow/state.py": STATE})
+    assert find_agents(tmp_path).unsure == {"agent": LACKS}

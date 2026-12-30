@@ -150,7 +150,7 @@ def test_it_says_that_keys_in_the_code_are_sent_too(repo, clis, help_):
     told = gg_eval("propose", repo, *(["--help"] if help_ else []))
     # CI has colours in it, and the help is in a box.
     text = " ".join(click.unstyle(told.output).replace("\u2502", " ").split())
-    assert "code from " in text and "to Claude, on your subscription" in text
+    assert "code from " in text and "to Claude, as Claude Code is signed in: on your plan, or on an API key" in text
     assert "A key written in the code" in text
 
 

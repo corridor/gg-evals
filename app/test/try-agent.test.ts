@@ -1,13 +1,16 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { AddHelpState } from '../src/renderer/proposal';
 import type { Tried } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
 let TryAgent: typeof import('../src/renderer/TryAgent').TryAgent;
+let AddHelpContext: typeof import('../src/renderer/proposal').AddHelpContext;
 let TriedView: typeof import('../src/renderer/TryAgent').TriedView;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
+  ({ AddHelpContext } = await import('../src/renderer/proposal'));
   ({ TryAgent, TriedView } = await import('../src/renderer/TryAgent'));
 });
 
@@ -30,12 +33,31 @@ const view = (more: Partial<Tried>) =>
 
 describe('asking an agent a question', () => {
   it('says first what it runs and what that uses', () => {
-    const form = (type: string) => {
+    const form = (type: string, billing?: 'plan' | 'api_key' | null) => {
       const agent = { name: 'bot', type, about: null, model: null };
-      return said(renderToStaticMarkup(createElement(TryAgent, { repo: '/x', agent })));
+      const page = createElement(TryAgent, { repo: '/x', agent });
+      const cli = { found: true, version: null, signedIn: true, billing: billing ?? null };
+      const value = {
+        ...{ version: '1', clis: { claude: cli, codex: cli }, agentKeyProblem: null },
+        ...{ keys: [], local: [] },
+      };
+      const nothing = () => {};
+      const state: AddHelpState = {
+        ...{ status: billing === undefined ? null : { ok: true, value }, looked: { at: 'idle' } },
+        ...{ saveError: null, onLook: nothing, onCancel: nothing },
+        ...{ onDismiss: nothing, onSave: nothing },
+      };
+      return said(renderToStaticMarkup(createElement(AddHelpContext, { value: state }, page)));
     };
     expect(form('python')).toContain("runs your agent's own code on this computer");
-    expect(form('claude-code')).toContain('uses your Claude plan');
+    expect(form('claude-code', 'plan')).toContain('and uses your Claude plan.');
+    const onKey = form('claude-code', 'api_key');
+    expect(onKey).toContain('the API key that Claude Code is signed in with, which costs money.');
+    expect(onKey).not.toContain('plan');
+    for (const billing of [undefined, null])
+      expect(form('claude-code', billing)).toContain(
+        'what Claude Code is signed in with: your plan, or an API key, which costs money.',
+      );
   });
 
   it('shows the answer as text, how long it took and the models', () => {

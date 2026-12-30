@@ -111,7 +111,7 @@ def try_agent(
 ) -> Tried:
     """With `proposal`, the id of what Claude Code proposed, an agent in that, without saving anything."""
     claude_codex.for_agents_of(repo)
-    agent, new_file = _proposed(repo, name, proposal) if proposal else (load_agent(repo, name), None)
+    agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
@@ -122,7 +122,7 @@ def try_agent(
     if agent_on:
         raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     launch = agent.launch(repo)
-    if proposal:
+    if proposal is not None:
         # Python would keep what it compiled next to the project's own code.
         launch = replace(launch, new_file=new_file, env={**(launch.env or {}), "PYTHONDONTWRITEBYTECODE": "1"})
     return _asked(agent, repo, ask_launched(agent.name, launch), question, _interpreter(agent, repo, launch))
@@ -177,6 +177,8 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch
             capture_output=True,
             text=True,
             timeout=VERSION_TIMEOUT_S,
+            # As the agent is run: pyenv and others choose a Python by the folder it's started in.
+            cwd=launch.folder,
             env=launch.environment(),
         ).stdout.strip()
         version = said if re.fullmatch(r"\d+\.\d+\.\d+", said) else None
@@ -265,6 +267,11 @@ def _about_python(text: str, agent: Agent, repo: Path, python: Interpreter) -> t
     if missing and any((folder / top).is_dir() or (folder / f"{top}.py").is_file() for folder in _above(home, repo)):
         said = f"Python couldn't import {missing[1]}, which looks like the project's own code. Check `folder` and"
         return "other", f"{said} `python_path` in {AGENTS_FILE}, which say where it's imported from."
+    if missing and not install and "." in missing[1]:
+        # Python looks for `google` first, and would have said so if that weren't there.
+        said = f"Python has {missing[1].rpartition('.')[0]}, but couldn't find {missing[1]} in it. The package that has"
+        said += " that may not be installed, or be another version, in the Python that gg-eval ran it with,"
+        return "package", f"{said} {python}. {python.why()}"
     package = install[1] if install else top
     said = f"It needs the Python package {package}, which isn't installed in the Python that gg-eval ran it with,"
     return "package", f"{said} {python}. {python.why()}"

@@ -93,7 +93,7 @@ In Python code, it finds an agent that is kept in a variable at the top of a fil
 
 ### gg-eval.yaml
 
-Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. An agent that gg-eval can't find, such as one made with another framework, has to be added. The app and `gg-eval propose` can have your Claude Code look for it. That sends code from your repository to Claude, on your subscription, and a key written in the code would go with it. Claude Code can only read, and nothing is saved until you accept what it proposes. Or give the prompt from `gg-eval prompt` to any coding agent, or write it by hand:
+Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. An agent that gg-eval can't find, such as one made with another framework, has to be added. The app and `gg-eval propose` can have your Claude Code look for it. That sends code from your repository to Claude, as Claude Code is signed in: on your plan, or on an API key, which costs money. A key written in the code would go with it. Claude Code can only read, and nothing is saved until you accept what it proposes. Or give the prompt from `gg-eval prompt` to any coding agent, or write it by hand:
 
 ```yaml
 agents:
