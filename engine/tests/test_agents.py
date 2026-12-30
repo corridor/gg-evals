@@ -313,6 +313,9 @@ def test_two_agents_with_one_name_are_refused(tmp_path):
 
 
 NO_LIST = "The file has to have `agents:` with a list of agents under it, and nothing else."
+NOT_A_LIST = "`agents` has to be a list, with each agent as `- name: my-agent` and its other fields."
+KEY, OTHER_KEY = "sk-made-up-0123456789", "made-up-value-of-another-form"
+GRAPH = LangGraphAgent.model_fields["graph"].description
 NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command, http."
 
 
@@ -334,7 +337,7 @@ NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command,
                 "Agent 1 in the list: `web` has to be true or false.",
                 "Agent 1 in the list: `3` isn't a field of a claude-code agent. It can have name, type, model, web,"
                 " about.",
-                "Agent 1 in the list: `\\x1b[1mb` isn't a field of a claude-code agent. It can have name, type, model,"
+                "Agent 1 in the list: its field 4 isn't a field of a claude-code agent. It can have name, type, model,"
                 " web, about.",
             ],
         ),
@@ -342,7 +345,7 @@ NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command,
             "agents: [{name: bot, type: python, entry: made-up-value, folder: ../a, python_path: [1], about: [a]}]",
             [
                 "bot: `folder` must be a folder inside the repository.",
-                "bot: `python_path` has a part that has to be text.",
+                "bot: part 1 of `python_path` has to be text.",
                 "bot: `about` has to be text.",
                 "bot: `entry` isn't written as it has to be (module:function, taking the question and returning text).",
             ],
@@ -368,16 +371,77 @@ NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command,
         ("agents: [{name: bot, type: made-up-value}]", [NO_TYPE]),
         ("agents: [{name: bot}]", [NO_TYPE]),
         ("agents: [made-up-value]", ["Agent 1 in the list: has to have fields, such as `name: my-agent`."]),
-        ("agents: {bot: {type: python}}", [NO_LIST]),
+        ("agents: {bot: {type: python}}", [NOT_A_LIST]),
+        ("agents: !!set {bot: null}", [NOT_A_LIST]),
+        # A name that could be a key isn't shown, nor is a field's.
+        (
+            f"agents: [{{name: bot, type: claude-code}}, {{name: {KEY}}}]",
+            [NO_TYPE.replace("bot", "Agent 2 in the list")],
+        ),
+        (f"agents: [{{name: {OTHER_KEY}}}]", [NO_TYPE.replace("bot", "Agent 1 in the list")]),
+        (
+            f"agents: [{', '.join(f'{{name: {name}, type: claude-code}}' for name in (KEY, 'a', 'b', 'b', KEY, 'a'))}]",
+            ["More than one agent is called a, b, and agents 1 and 5 in the list have the same name."],
+        ),
+        (
+            f"agents: [{{name: bot, type: claude-code, {KEY}: 1}}]",
+            ["bot: its field 3 isn't a field of a claude-code agent. It can have name, type, model, web, about."],
+        ),
+        (
+            f"agents: [{{name: bot, type: http, url: 'https://a.example.com', headers: {{{KEY}: '{{a}}'}}}}]",
+            ["bot: one of `headers` has a name that looks like a key."],
+        ),
+        (
+            "agents: [{name: bot, type: command, command: !!set {1: null}}]",
+            ["bot: part 1 of `command` has to be text."],
+        ),
+        # Each mistake has its own line, also where two are alike.
+        (
+            "agents: [{name: bot, type: langgraph}, {name: bot, type: langgraph}]",
+            [f"bot (agent {n} in the list): `graph` is missing ({GRAPH})." for n in (1, 2)],
+        ),
+        (
+            "agents: [{name: bot, type: command, command: [node, 1, a, 2]}]",
+            ["bot: part 2 of `command` has to be text.", "bot: part 4 of `command` has to be text."],
+        ),
+        (
+            "agents: [{name: bot, type: http, url: 'https://a.example.com', answer: a,"
+            " headers: {A: b, 3: 4, 2026-01-01: a},"
+            " body: {q: '{question}', dict: {list: [a, 2026-01-01], b: 2026-01-01}}}]",
+            [
+                "bot: part 2.1.2 of `body` has to be something that JSON has, so a date goes in quotes.",
+                "bot: part 2.2 of `body` has to be something that JSON has, so a date goes in quotes.",
+                "bot: the name of part 2 of `headers` has to be text.",
+                "bot: part 2 of `headers` has to be text.",
+                "bot: the name of part 3 of `headers` has to be text.",
+            ],
+        ),
         ("agent: []", [NO_LIST]),
         ("", [NO_LIST]),
     ],
 )
-def test_a_mistake_in_the_file_is_told_in_plain_words(tmp_path, text, wrong):
+def test_a_mistake_in_the_file_is_told_in_plain_words(tmp_path, monkeypatch, text, wrong):
+    monkeypatch.setenv("BOT_KEY", OTHER_KEY)
     write(tmp_path, {"gg-eval.yaml": text})
     with pytest.raises(AgentError) as failed:
         load_agent(tmp_path, "bot")
     assert str(failed.value) == "gg-eval.yaml has something to put right:\n\n" + "\n".join(f"  {w}" for w in wrong)
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        ("agents:\n  - headers: a: KEY", "line 2, column 15: mapping values are not allowed here"),
+        ("agents: [{name: KEY", "line 1, column 38: expected ',' or '}', but got '<stream end>'"),
+        ("agents: *KEY", "line 1, column 9"),
+        ("agents: !KEY a", "line 1, column 9"),
+    ],
+)
+def test_a_file_that_isnt_yaml_is_told_of_without_what_is_in_it(tmp_path, text, wrong):
+    write(tmp_path, {"gg-eval.yaml": text.replace("KEY", KEY)})
+    with pytest.raises(AgentError) as failed:
+        load_agent(tmp_path, "bot")
+    assert str(failed.value) == f"gg-eval.yaml isn't valid YAML at {wrong}."
 
 
 def test_secrets_are_taken_out_of_what_an_agent_wrote(monkeypatch):
