@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from gg_eval import claude_codex
-from gg_eval.agents import Agent, AgentError, ClaudeCodeAgent, CommandAgent, HttpAgent
+from gg_eval.agents import Agent, AgentError, ClaudeCodeAgent, CommandAgent, HttpAgent, home_of
 from gg_eval.suggest import cache_folder
 
 CANT_REMEMBER = (
@@ -76,12 +76,14 @@ class _Folders:
     """The folders that an agent's code is in, as they are now."""
 
     def __init__(self, agent: Agent, repo: Path, home: Path | None) -> None:
-        """`home` is what `runs_in` gave for a command."""
+        """`home` is what `runs_in` gave for a command. Fails if the agent's folder isn't there: it could be made
+        after the question, which wouldn't have named it."""
+        runs_there = not isinstance(agent, HttpAgent | ClaudeCodeAgent)
         # A command starts there whatever its link leads to since.
-        self._given = repo, home or repo / getattr(agent, "folder", ".")
+        self._given = repo, home or (home_of(agent, repo) if runs_there else repo)
         self.repo, self.home = self._real()
         # A command can't be set to run outside.
-        self.outside = None if self.home.is_relative_to(self.repo) or not self.home.is_dir() else self.home
+        self.outside = None if self.home.is_relative_to(self.repo) else self.home
         self.which = self._which()
         self.lasting = all(made is not None for *_, made in self.which)
         """Whether the system says enough of them to tell them from others that take their place later."""
@@ -123,11 +125,13 @@ def check(agent: Agent, repo: Path, agree: str | None, *, agree_folder: bool = F
     if agree_folder:
         _keep(_folder(at), at)
     own = _own(agent, at) if isinstance(agent, CommandAgent | HttpAgent) else None
+    # An address has nothing to do with the folder.
+    own_is_for = at if isinstance(agent, CommandAgent) else None
     # A command is asked about with its folder, or alone when that was agreed to.
     could = [[own, at.code], [own]] if own else [[at.code]]
     now = next((these for these in could if _asked(own, at.code if at.code in these else None) == agree), [])
     for one in now:
-        _keep(one, at)
+        _keep(one, own_is_for if one == own else at)
     if at.code in now:
         _keep(_folder(at), at)
     ask_folder = not ((agree_folder and not at.outside) or at.code in now or folder_agreed(at))
@@ -142,8 +146,7 @@ def check(agent: Agent, repo: Path, agree: str | None, *, agree_folder: bool = F
     needed = isinstance(agent, CommandAgent) or (
         isinstance(agent, HttpAgent) and (not agent.is_here or bool(agent.variables))
     )
-    lasting = at if isinstance(agent, CommandAgent) else None
-    if own not in now and (agree is not None or (needed and not _kept(own, lasting))):
+    if own not in now and (agree is not None or (needed and not _kept(own, own_is_for))):
         # A command says what it runs, so it needs no second yes for the folder. When it asks, it asks for both.
         raise NotAgreed(agent, at, own=True, folder=isinstance(agent, CommandAgent) and ask_folder)
     return Agreed(home, at.check)

@@ -8,7 +8,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
 from importlib.metadata import version
@@ -40,7 +40,6 @@ from gg_eval.agents import (
     HttpAgent,
     LangGraphAgent,
     PythonAgent,
-    ask_launched,
     cant_take_tools,
     load_agent,
 )
@@ -559,7 +558,7 @@ def run(
             user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
         assert isinstance(agent, PythonAgent | LangGraphAgent)
-        model, api = as_a_model(agent.name, replace(agent.with_tools_launch(repo), still=still))
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo, still))
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
@@ -605,7 +604,7 @@ def run(
         elif isinstance(agent, HttpAgent):
             ask = agent.connect(repo)
         else:
-            ask = ask_launched(agent.name, replace(agent.launch(repo), still=still))
+            ask = agent.connect(repo, still)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")

@@ -141,14 +141,12 @@ def try_agent(
     if isinstance(agent, CommandAgent | HttpAgent):
         ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
         return _asked(agent, repo, ask, question)
-    launch = replace(agent.launch(repo), still=now.still)
+    launch = agent.launch(repo, now.still)
     if warn and (missing := missing_key(repo, agent)):
         warn(missing)
     if proposal is not None:
         # Python would keep what it compiled next to the project's own code.
         launch = replace(launch, new_file=new_file, env={**(launch.env or {}), "PYTHONDONTWRITEBYTECODE": "1"})
-    # _interpreter starts the folder's own Python.
-    now.still()
     return _asked(agent, repo, ask_launched(agent.name, launch), question, _interpreter(agent, repo, launch))
 
 
@@ -203,8 +201,7 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch
             text=True,
             timeout=VERSION_TIMEOUT_S,
             # As the agent is run: pyenv and others choose a Python by the folder it's started in.
-            cwd=launch.folder,
-            env=environment,
+            **launch.there(),
         ).stdout.strip()
         version = said if re.fullmatch(r"\d+\.\d+\.\d+", said) else None
     if agent.python:

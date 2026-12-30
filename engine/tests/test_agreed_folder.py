@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +16,7 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
-from gg_eval import agreed, asking, claude_codex, cli, trying
+from gg_eval import agreed, asking, claude_codex, cli
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, ClaudeCodeAgent, CommandAgent, HttpAgent, PythonAgent
 from gg_eval.cli import app
@@ -319,6 +320,20 @@ def replaced(monkeypatch) -> list[bool]:
     return later
 
 
+@pytest.fixture
+def pythons(repo, monkeypatch) -> list[object]:
+    """What is started there to find an agent's Python, or to ask it for its version."""
+    run, seen = subprocess.run, []
+
+    def recorded(command, **more):
+        if more.get("cwd") and Path(more["cwd"]).resolve().is_relative_to(repo.resolve()):
+            seen.append(command)
+        return run(command, **more)
+
+    monkeypatch.setattr(subprocess, "run", recorded)
+    return seen
+
+
 @pytest.mark.parametrize("agent", ["bot", "graph", "command"])
 def test_a_run_stops_when_its_folder_is_replaced_while_it_goes_on(repo, small_eval, monkeypatch, replaced, agent):
     samples = [Sample(input=f"What is {n} plus 2?", target="4", id=n) for n in range(1, 7)]
@@ -342,9 +357,16 @@ def test_a_run_stops_when_its_folder_is_replaced_while_it_goes_on(repo, small_ev
 
 @pytest.mark.parametrize("how", ["run", "try"])
 @pytest.mark.parametrize("agent", ["bot", "graph", "command", "claude"])
+@pytest.mark.parametrize("names_python", [True, False])
 def test_nothing_starts_in_a_folder_that_was_replaced_since_the_yes(
-    repo, small_eval, monkeypatch, replaced, how, agent
+    repo, small_eval, monkeypatch, replaced, pythons, how, agent, names_python
 ):
+    if not names_python:
+        # Its Python is then looked for in PATH, which a graph can bring.
+        graph = {"graphs": {"graph": "graph.py:graph"}, "env": {"PATH": os.path.dirname(sys.executable)}}
+        (repo / "langgraph.json").write_text(json.dumps(graph), encoding="utf-8")
+        agents = [PYTHON | {"python": None}, LANGGRAPH | {"python": None, "graph": "graph"}, COMMAND, CLAUDE]
+        (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": agents}), encoding="utf-8")
     if agent == "claude" and sys.platform == "win32":
         pytest.skip("Claude Code can't run commands there")
     event = asked(how, repo, agent)
@@ -357,12 +379,9 @@ def test_nothing_starts_in_a_folder_that_was_replaced_since_the_yes(
             replaced.append(True)
 
     monkeypatch.setattr(agreed, "check", then_replaced)
-    # That Python can be the folder's own.
-    versions = []
-    monkeypatch.setattr(trying, "_interpreter", lambda *args: versions.append(args))
     said = gg_eval(how, repo, agent, f"--agree={event['agree']}")
     assert said.exit_code == 1 and "isn't the folder that you agreed to any more" in said.stderr
-    assert not started(repo) and small_eval.runs == [] and versions == []
+    assert not started(repo) and small_eval.runs == [] and pythons == []
 
 
 def test_the_same_number_on_another_disk_is_another_folder(repo, monkeypatch):
@@ -393,6 +412,15 @@ def test_a_folder_that_doesnt_say_when_it_was_made_is_asked_about_each_time(repo
     agreed.keep(command, repo, command.runs_in(repo))
     assert refused(BOT_AGENT, repo) and refused(command, repo)
     assert not (own_cache / "gg-eval" / "agreed").exists()
+
+
+def test_an_address_is_remembered_whatever_the_folder_says(repo, monkeypatch):
+    monkeypatch.setattr(agreed, "_made", lambda *folder: None)
+    address = HttpAgent.model_validate(HTTP)
+    said = refused(address, repo)
+    assert said and "remembered" not in said.shown
+    agreed.check(address, repo, said.shown["agree"])
+    assert not refused(address, repo)
 
 
 def test_a_wrong_code_is_refused_even_where_nothing_would_be_asked(repo, monkeypatch):
@@ -453,6 +481,22 @@ def test_a_folder_outside_that_an_agent_runs_in_is_named_and_agreed_to_as_well(r
     now = asked("try", repo, "linked")
     assert now["also_from"] == str(other.resolve())
     assert asked("try", repo, "linked", f"--agree={event['agree']}") == now and not started(other)
+
+
+@pytest.mark.parametrize("how", ["run", "try"])
+def test_a_folder_that_isnt_there_is_an_error_and_not_a_question(repo, tmp_path, small_eval, how):
+    outside = tmp_path / "outside"
+    link_to(outside, repo / "link")
+    agents = [PYTHON | {"folder": "link"}, LANGGRAPH | {"folder": "gone"}]
+    (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": agents}), encoding="utf-8")
+    for agent, folder in (("bot", "link"), ("graph", "gone")):
+        for args in ([], ["--json", "--progress"], ["--agree-folder"]):
+            said = gg_eval(how, repo, agent, *args)
+            assert said.exit_code == 1 and said.stdout == ""
+            assert said.stderr == f"{agent} is set to run in {folder}, which isn't a folder in {repo.resolve()}.\n"
+    assert refused(BOT_AGENT, repo)
+    project(outside)
+    assert asked(how, repo, "bot", "--agree-folder")["also_from"] == str(outside.resolve())
 
 
 def test_a_link_that_leads_elsewhere_since_the_yes_starts_nothing(repo, tmp_path, monkeypatch):
