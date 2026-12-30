@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { LookProgress, RunProgress } from '../shared/api';
 import { addressProblem } from '../shared/connect';
 import type { StdoutReader } from './engine';
-import { MAX_NAME } from './parse';
+import { MAX_NAME, ShapeError } from './parse';
 
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
 const MAX_COUNT = 10_000_000;
@@ -97,6 +97,15 @@ function readToAgree(doc: Fields): ToAgree | null {
   if (!isTexts(variables, 20) || !variables.every((v) => /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
     return null;
   return { agree, address, variables };
+}
+
+/** What `agreement --json` says that a run would ask, or null for nothing. */
+export function parseAgreement(doc: unknown): ToAgree | null {
+  if (!isObject(doc) || doc.asks === undefined) throw new ShapeError('asks is missing');
+  if (doc.asks === null) return null;
+  const asks = isObject(doc.asks) ? readToAgree(doc.asks) : null;
+  if (asks === null) throw new ShapeError('asks should be what there is to agree to');
+  return asks;
 }
 
 /** An event of `propose --json --progress`, checked, or null for anything else. */

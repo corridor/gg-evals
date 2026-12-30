@@ -22,11 +22,10 @@ class NotAgreed(Exception):
     """`own` is whether the agent's command or address is still to be agreed to, and `folder` whether its folder is."""
 
     def __init__(self, agent: Agent, repo: Path, home: Path | None, *, own: bool, folder: bool) -> None:
-        asked = ([_own(agent, repo, home)] if own else []) + ([_folder(repo)] if folder else [])
         real = str(repo.resolve())
         self.shown = (_shown(agent, repo, home) if own else {}) | ({"code_from": real} if folder else {})
         """What a person has to see before they agree, and what says that they agreed to exactly that."""
-        self.shown["agree"] = _code(asked)
+        self.shown["agree"] = _asked(agent, _own(agent, repo, home) if own else None, _folder(repo) if folder else None)
         runs = f"runs code from {_plain(repo.resolve().name or real)} on this computer"
         if not own:
             self.question = f"Running this agent {runs}.\n\n  {_plain(real)}\n\ngg-eval asks once for each folder. "
@@ -62,9 +61,9 @@ def check(agent: Agent, repo: Path, agree: str | None, *, agree_folder: bool = F
     if agree_folder:
         _keep(folder)
     own = _own(agent, repo, home) if isinstance(agent, CommandAgent | HttpAgent) else None
-    # What was asked can have been both, or the one that was left.
-    could = [one for one in (own, folder) if one]
-    now = next((these for these in (could, *([one] for one in could)) if _code(these) == agree), [])
+    # A command is asked about with its folder, or alone when that was agreed to.
+    could = [[own, folder], [own]] if own else [[folder]]
+    now = next((these for these in could if _asked(agent, own, folder if folder in these else None) == agree), [])
     for one in now:
         _keep(one)
     ask_folder = not (agree_folder or folder in now or folder_agreed(repo))
@@ -80,6 +79,14 @@ def check(agent: Agent, repo: Path, agree: str | None, *, agree_folder: bool = F
         # A command says what it runs, so it needs no second yes for the folder. When it asks, it asks for both.
         raise NotAgreed(agent, repo, home, own=True, folder=isinstance(agent, CommandAgent) and ask_folder)
     return home
+
+
+def asks(agent: Agent, repo: Path) -> NotAgreed | None:
+    """What a run would stop for. Starts nothing, and remembers nothing."""
+    try:
+        check(agent, repo, None)
+    except NotAgreed as err:
+        return err
 
 
 def keep(agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> None:
@@ -103,6 +110,15 @@ def _shown(agent: Agent, repo: Path, home: Path | None) -> dict[str, Any]:
         return {"command": agent.command, "folder": home.relative_to(repo.resolve()).as_posix()}
     assert isinstance(agent, HttpAgent)
     return {"address": agent.address, "variables": agent.variables}
+
+
+def _asked(agent: Agent, own: str | None, folder: str | None) -> str:
+    """What says that a person agreed to one question. A yes to the folder is kept for all of its agents, but the answer
+    is only to the question about this one, so it's asked again when gg-eval.yaml has another under the name by then."""
+    if own:
+        return _code([own, folder])
+    # Not the model, which a run can choose.
+    return _code([folder, agent.model_dump(mode="json", exclude={"model", "about"})])
 
 
 def _own(agent: Agent, repo: Path, home: Path | None) -> str:

@@ -88,17 +88,19 @@ export interface RunHow {
   runOn: RunOn | null;
   /** Whether the person looked at what an agent that chooses its own model uses, for such an eval. */
   agentChecked: boolean;
-  /** Set only by `folderAgreed`. */
-  folderAgreed?: boolean;
 }
 
 export const RUN_HOW: RunHow = { agentOn: null, runOn: null, agentChecked: false };
 
-/**
- * For a button next to words that say that running runs the agent's code on this computer, and the folder's whole path:
- * the click is then the person's yes, and no dialog asks for it. A command or an address is still asked about.
- */
-export const folderAgreed = (how: RunHow): RunHow => ({ ...how, folderAgreed: true });
+/** A question about a folder's code, for the page to show whole. */
+export interface FolderToAgree {
+  /** "Running this agent runs code from my-project on this computer." */
+  message: string;
+  /** The folder's whole path. */
+  folder: string;
+  /** Good for one run on this agent. */
+  token: string;
+}
 
 export interface CatalogEntry {
   id: string;
@@ -529,8 +531,14 @@ export interface GgEvalApi extends ConnectApi {
     model: string | null,
   ): Promise<Outcome<SuggestResult>>;
   /**
+   * What a page says next to a button that starts a run, for its click to be the person's yes to running the folder's
+   * code. Null when there is nothing to ask, or when it's about a command or an address, which only a dialog asks.
+   */
+  folderToAgree(repo: string, agent: string): Promise<Outcome<FolderToAgree | null>>;
+  /**
    * `userModel` plays the customer in evals that have one; null for the others. `grader` grades the answers in evals
-   * without one; null for the engine's own choice, the person's Claude Code or Codex.
+   * without one; null for the engine's own choice, the person's Claude Code or Codex. `clicked` is the token of what
+   * `folderToAgree` gave and the page shows. Without one that still holds, a dialog asks.
    */
   run(
     repo: string,
@@ -540,6 +548,7 @@ export interface GgEvalApi extends ConnectApi {
     userModel: string | null,
     grader: string | null,
     how: RunHow,
+    clicked?: string | null,
   ): Promise<Outcome<RunResult>>;
   /** Calls `listener` as the running eval's tasks end. Returns a function that stops it. */
   onRunProgress(listener: (progress: RunProgress) => void): () => void;

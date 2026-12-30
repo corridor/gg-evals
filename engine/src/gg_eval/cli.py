@@ -658,6 +658,26 @@ def try_(
 
 
 @app.command()
+def agreement(
+    agent: Annotated[str, typer.Argument(metavar="AGENT", help="The agent's name in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+    as_json: Json = False,
+) -> None:
+    """Show what `run` and `try` would ask you to agree to before they start one of your agents. Starts nothing."""
+    from gg_eval import agreed
+    from gg_eval.agents import AgentError, load_agent
+
+    try:
+        asks = agreed.asks(load_agent(repo.resolve(), agent), repo.resolve())
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        return _print_json({"asks": asks and asks.shown})
+    typer.echo(str(asks) if asks else f"Nothing: {agent} needs no agreement, or you agreed before.")
+
+
+@app.command()
 def suggest(
     agent: Annotated[str, typer.Argument(metavar="AGENT", help="The agent's name in gg-eval.yaml.")],
     repo: Repo = Path("."),

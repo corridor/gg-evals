@@ -13,13 +13,7 @@ import {
   shownFor,
 } from '../src/renderer/recent';
 import { NOT_TIMED } from '../src/renderer/time-left';
-import {
-  type CatalogEntry,
-  DEFAULT_TASKS,
-  folderAgreed,
-  RUN_HOW,
-  type RunResult,
-} from '../src/shared/api';
+import { type CatalogEntry, DEFAULT_TASKS, RUN_HOW, type RunResult } from '../src/shared/api';
 
 const result = (log: string, when: string): RunResult =>
   ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
@@ -162,9 +156,6 @@ describe('running again', () => {
     const how = { agentOn: null, runOn: 'api-key' as const, agentChecked: true };
     const run = { ...session(1, '2026-12-29', null), agentId: 'a', how };
     expect(howAgain(run, [{ name: 'research', id: 'a' }])).toEqual(how);
-    // The folder can be another by now, so the engine looks.
-    const clicked = { ...run, how: folderAgreed(how) };
-    expect(howAgain(clicked, [{ name: 'research', id: 'a' }])).toEqual(how);
     const not = { ...how, agentChecked: false };
     // Another agent under the name, the same one under another name, and one whose id isn't known.
     expect(howAgain(run, [{ name: 'research', id: 'b' }])).toEqual(not);

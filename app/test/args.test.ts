@@ -10,7 +10,7 @@ import {
   taskCount,
   taskKey,
 } from '../src/main/args';
-import { folderAgreed, RUN_HOW } from '../src/shared/api';
+import { RUN_HOW } from '../src/shared/api';
 
 const repo = '/Users/me/code/my repo';
 
@@ -184,6 +184,13 @@ describe('engineArgs', () => {
     );
   });
 
+  it('has no way to agree to a folder unseen, whatever the window says', () => {
+    const how = { ...RUN_HOW, folderAgreed: true, agreeFolder: true };
+    const argv = engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
+    expect(argv.filter((a) => a.startsWith('--agree'))).toEqual([]);
+    expect(engineArgs.agreement(repo, '--json').slice(-2)).toEqual(['--', '--json']);
+  });
+
   it('says what a run is to be kept to only when told, and takes nothing else', () => {
     const run = (how: unknown) =>
       engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
@@ -195,8 +202,6 @@ describe('engineArgs', () => {
     const kept = run({ agentOn: null, runOn: 'local', agentChecked: true });
     expect(kept).toContain('--run-on=local');
     expect(kept).toContain('--agent-checked');
-    expect(kept).not.toContain('--agree-folder');
-    expect(run(folderAgreed(RUN_HOW))).toContain('--agree-folder');
     for (const bad of [
       'api-key',
       { agentOn: 'plan' },
@@ -207,7 +212,6 @@ describe('engineArgs', () => {
       { agentOn: ['api-key'] },
       { runOn: 'subscription' },
       { agentChecked: 'yes' },
-      { folderAgreed: 'yes' },
       7,
     ])
       expect(() => run(bad)).toThrow(InvalidArgument);

@@ -18,6 +18,7 @@ export const CHANNELS = {
   tryAgent: 'gg-eval:try-agent',
   cancelTry: 'gg-eval:cancel-try',
   suggest: 'gg-eval:suggest',
+  folderToAgree: 'gg-eval:folder-to-agree',
   run: 'gg-eval:run',
   results: 'gg-eval:results',
   showRun: 'gg-eval:show-run',

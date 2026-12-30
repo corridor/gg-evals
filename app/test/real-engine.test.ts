@@ -7,7 +7,7 @@ import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
 import { splitCommand } from '../src/main/engine-command';
 import { parseFind, parseRun, parseSuggest, parseTry } from '../src/main/parse';
-import { ProgressReader } from '../src/main/progress';
+import { ProgressReader, parseAgreement } from '../src/main/progress';
 
 // Loading it would download Electron where it isn't installed, as in CI.
 vi.mock('electron', () => {
@@ -138,6 +138,7 @@ describe.runIf(command)('the real engine', () => {
     const stopped = await callEngine(engine, engineArgs.tryAgent(repo, '-echo', 'Hi?'), first).done;
     expect(stopped.ok).toBe(false);
     const { toAgree } = reader;
+    expect(await ask(engineArgs.agreement(repo, '-echo'), parseAgreement)).toEqual(toAgree);
     expect(toAgree).toEqual({
       agree: toAgree?.agree,
       codeFrom: fs.realpathSync.native(repo),
@@ -145,6 +146,7 @@ describe.runIf(command)('the real engine', () => {
     const agree = toAgree?.agree ?? null;
     const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?', agree), parseTry);
     expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
+    expect(await ask(engineArgs.agreement(repo, '-echo'), parseAgreement)).toBeNull();
     const { listed, found } = await ask(engineArgs.find(repo), parseFind);
     expect(listed.map((a) => a.name)).toEqual(['research', '-echo', '-b', 'c']);
     for (const a of found)

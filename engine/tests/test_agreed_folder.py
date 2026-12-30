@@ -114,6 +114,47 @@ def test_nothing_in_a_folder_runs_before_the_user_agrees_and_then_it_isnt_asked_
             assert gg_eval(again, repo, other).exit_code == 0
 
 
+def test_what_a_run_would_ask_is_known_before_it(repo, small_eval):
+    def agreement(agent: str) -> dict | None:
+        said = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "--json", "--", agent])
+        assert said.exit_code == 0 and not started(repo), said.output
+        return json.loads(said.stdout)["asks"]
+
+    for agent in ("bot", "graph", "command", "http", "claude"):
+        if agent != "claude" or sys.platform != "win32":
+            # Asking doesn't agree to it.
+            assert {"event": "agree", **(agreement(agent) or {})} == asked("run", repo, agent)
+    in_words = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "bot"]).stdout
+    assert "Running this agent runs code from my-project on this computer." in in_words
+    shown = agreement("bot")
+    assert shown and gg_eval("run", repo, "bot", f"--agree={shown['agree']}").exit_code == 0
+    (repo / "started").unlink()
+    assert agreement("bot") is None and agreement("graph") is None
+    unknown = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "nobody"])
+    assert unknown.exit_code == 1 and "nobody" in unknown.stderr
+
+
+def test_an_answer_is_only_to_the_question_that_was_shown(repo, tmp_path):
+    shown = agreed.asks(BOT_AGENT, repo)
+    assert shown
+    agree = shown.shown["agree"]
+    # Another agent under the name, a command, and another folder in its place.
+    assert refused(BOT_AGENT.model_copy(update={"entry": "bot:other"}), repo, agree)
+    command = refused(CommandAgent.model_validate(COMMAND | {"name": "bot"}), repo, agree)
+    assert command and command.shown["code_from"] == str(repo.resolve())
+    repo.rename(tmp_path / "old")
+    project(repo)
+    assert refused(BOT_AGENT, repo, agree)
+    assert not agreed.folder_agreed(repo) and not agreed.folder_agreed(tmp_path / "old")
+
+
+def test_the_model_chosen_for_a_run_doesnt_change_the_question(repo, monkeypatch):
+    monkeypatch.setattr(claude_codex, "PLATFORM", "darwin")
+    claude = ClaudeCodeAgent.model_validate(CLAUDE)
+    shown = agreed.asks(claude, repo)
+    assert shown and not refused(claude.model_copy(update={"model": "opus"}), repo, shown.shown["agree"])
+
+
 @pytest.mark.parametrize("how", ["run", "try"])
 def test_a_script_agrees_with_an_option(repo, small_eval, how):
     assert gg_eval(how, repo, "bot", "--json", "--agree-folder").exit_code == 0

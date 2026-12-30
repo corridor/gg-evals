@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseRun } from '../src/main/parse';
-import { ProgressReader, readLook, readProgress } from '../src/main/progress';
+import { ProgressReader, parseAgreement, readLook, readProgress } from '../src/main/progress';
 import type { RunProgress } from '../src/shared/api';
 
 const run = { evalId: 'simpleqa_verified', agent: 'research' };
@@ -170,6 +170,15 @@ describe('ProgressReader', () => {
       { command },
     ])
       expect(kept(bad)).toBeNull();
+  });
+
+  it('reads what a run would ask, and refuses what it cannot read', () => {
+    const codeFrom = path.resolve('my-project');
+    const agree = 'ab'.repeat(16);
+    expect(parseAgreement({ asks: null })).toBeNull();
+    expect(parseAgreement({ asks: { agree, code_from: codeFrom } })).toEqual({ agree, codeFrom });
+    for (const bad of [null, {}, { asks: {} }, { asks: { agree, code_from: 'here' } }, { asks: 1 }])
+      expect(() => parseAgreement(bad)).toThrow(/asks/);
   });
 
   it('drops a line longer than its limit, and reads the lines after it', () => {

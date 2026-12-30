@@ -83,12 +83,19 @@ export function agreeQuestion(repo: string, what: ToAgree, why: 'run' | 'try'): 
   }
 }
 
-/** What the person is asked before the first run or question that runs a folder's code. The engine says which folder. */
-function folderQuestion(folder: string): Question {
+/** The question about a folder's code in the page's words, which are the dialog's. The engine says which folder. */
+export const folderWords = (folder: string): { message: string; folder: string } => ({
+  message: `${runsCode(folder)}.`,
+  folder: shownPath(folder),
+});
+
+/** What the person is asked before the first run or question that runs a folder's code. */
+function folderQuestion(codeFrom: string): Question {
+  const { message, folder } = folderWords(codeFrom);
   return {
-    message: `${runsCode(folder)}.`,
+    message,
     detail:
-      `${shownPath(folder)}\n\nThat code can have your own rights and environment, so only agree if you trust what is ` +
+      `${folder}\n\nThat code can have your own rights and environment, so only agree if you trust what is ` +
       'in this folder. gg-eval asks once for each folder.',
     yes: 'Run It',
   };

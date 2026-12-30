@@ -38,7 +38,8 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
-// FAKE_AGREE: a file with what `run` and `try` stop for until its `agree` is given as --agree, as the real engine says it
+// FAKE_AGREE: a file with what `run` and `try` stop for until its `agree` is given as --agree, as the real engine says it,
+// and what `agreement` says of them
 // FAKE_NO_KEY=1: the agents' code uses OpenAI and has no key for it: `find` says so, and a run's first tasks all fail
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -109,7 +110,6 @@ function stopToAgree(progress) {
   if (!env.FAKE_AGREE) return;
   const toAgree = JSON.parse(fs.readFileSync(env.FAKE_AGREE, 'utf8'));
   if (option('agree') === toAgree.agree) return;
-  if (args.includes('--agree-folder') && !toAgree.command && !toAgree.address) return;
   if (progress) printLine({ event: 'agree', ...toAgree });
   process.stderr.write(`If you agree, add --agree ${toAgree.agree}\n`);
   process.exit(1);
@@ -1428,6 +1428,10 @@ async function answer() {
       const said = env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL;
       return tell ? printLine({ event: 'result', ...said }) : print(said);
     }
+    case 'agreement':
+      return print({
+        asks: env.FAKE_AGREE ? JSON.parse(fs.readFileSync(env.FAKE_AGREE, 'utf8')) : null,
+      });
     case 'try': {
       const tell = options.includes('--progress');
       stopToAgree(tell);
