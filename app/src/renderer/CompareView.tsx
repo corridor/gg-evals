@@ -237,8 +237,7 @@ function Who({ run, name, side = 'a' }: { run: RunResult; name: string; side?: '
   return (
     <span className={`compare-who ${side}`}>
       <span className="compare-swatch" aria-hidden="true" />
-      {name}
-      <span className="muted">{run.agent === name ? shortDate(run.when) : run.agent}</span>
+      {name} <span className="muted">{run.agent === name ? shortDate(run.when) : run.agent}</span>
     </span>
   );
 }
