@@ -4,10 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { FirstScreen } from '../src/renderer/first/FirstScreen';
 import {
   firstRun,
-  isFirst,
   likelyAgents,
   type Moment,
   momentOf,
+  runScreen,
   starterEval,
 } from '../src/renderer/first/moments';
 import type { FirstProps } from '../src/renderer/first/use-first';
@@ -18,6 +18,7 @@ import type {
   FindResult,
   FoundAgent,
   Outcome,
+  Proposal,
   RunResult,
   Status,
 } from '../src/shared/api';
@@ -51,62 +52,93 @@ const status = (signedIn: boolean): Status => {
   } as Status;
 };
 
+const broken = { ok: false as const, reason: 'engine' as const, error: 'It broke.' };
 const bot = agent('bot');
 const maybe = agent('maybe', { sure: false });
 
-it('is only for someone who has yet to run anything', () => {
-  const none = { results: ok([]), listed: 0, ranHere: false, chosen: null, left: false };
+describe('which screen it is', () => {
+  const none = {
+    repo: '/x',
+    results: ok([]),
+    listed: 0,
+    ranHere: false,
+    chosen: null,
+    every: false,
+  };
   const runs = ok([{}] as RunResult[]);
-  expect(isFirst(none)).toBe(true);
-  expect(isFirst({ ...none, listed: 1 })).toBe(true);
-  expect(isFirst({ ...none, listed: 1, results: runs })).toBe(false);
-  expect(isFirst({ ...none, listed: 1, ranHere: true })).toBe(false);
-  // With saved agents, the usual screen isn't held back until the runs are read.
-  expect(isFirst({ ...none, listed: 1, results: null })).toBe(false);
-  expect(isFirst({ ...none, listed: 1, left: true })).toBe(false);
+
+  it('is the first only for someone who has yet to run anything', () => {
+    expect(runScreen({ ...none, repo: null, results: null })).toBe('first');
+    expect(runScreen(none)).toBe('first');
+    expect(runScreen({ ...none, listed: 1 })).toBe('first');
+    expect(runScreen({ ...none, listed: 1, results: runs })).toBe('every');
+    expect(runScreen({ ...none, listed: 1, ranHere: true })).toBe('every');
+    expect(runScreen({ ...none, listed: 1, every: true })).toBe('every');
+  });
+
+  it("isn't decided before the runs are read, as another would take its place", () => {
+    for (const listed of [0, 1]) expect(runScreen({ ...none, listed, results: null })).toBe('wait');
+  });
+
+  it('is the one with every choice for an eval that takes them, once there is an agent', () => {
+    const customer = entry('customer', { publishedUserModel: 'x/y' });
+    const attack = entry('attack', { couldLookAdversarial: 'It attacks.' });
+    const web = entry('web', { needs: ['web'] });
+    expect(runScreen({ ...none, listed: 1, chosen: web })).toBe('first');
+    expect(runScreen({ ...none, listed: 1, chosen: customer })).toBe('every');
+    expect(runScreen({ ...none, listed: 1, chosen: attack })).toBe('every');
+    expect(runScreen({ ...none, listed: 0, chosen: customer })).toBe('first');
+  });
 });
 
-it('sends an eval that takes more choices to the screen that has them, once there is an agent', () => {
-  const none = { results: ok([]), listed: 1, ranHere: false, chosen: null, left: false };
-  const customer = entry('customer', { publishedUserModel: 'x/y' });
-  expect(isFirst({ ...none, chosen: entry('web', { needs: ['web'] as never }) })).toBe(true);
-  expect(isFirst({ ...none, chosen: customer })).toBe(false);
-  expect(isFirst({ ...none, chosen: customer, listed: 0 })).toBe(true);
-  expect(
-    isFirst({ ...none, chosen: entry('attack', { couldLookAdversarial: 'It attacks.' }) }),
-  ).toBe(false);
-});
-
-it('goes from the folder to the agent, and from there to the run', () => {
+describe('where the person is', () => {
   const at = (more: Partial<Parameters<typeof momentOf>[0]>) =>
     momentOf({
-      ...{ starting: false, repo: '/x', found: foundWith({}), finding: null, looked: 'idle' },
-      ...{ agent: null, kept: null, choosing: false, ...more },
+      ...{ starting: false, repo: '/x', found: foundWith({}), finding: null },
+      ...{ looked: { at: 'idle' }, chosen: null, agent: null, choosing: false, ...more },
     });
   const found = foundWith({ found: [bot] });
-  expect(at({ repo: null, found: null })).toBe('folder');
-  expect(at({ found: null, finding: 'open' })).toBe('reading');
-  expect(at({})).toBe('none');
-  expect(at({ found })).toBe('unsure');
-  expect(at({ found, looked: 'done' })).toBe('helped');
-  expect(at({ found, agent: bot })).toBe('found');
   const listed = foundWith({ listed: [bot] });
-  expect(at({ found: listed, agent: bot })).toBe('ready');
-  expect(at({ found: listed, agent: bot, choosing: true })).toBe('found');
-});
+  const proposal = { agents: [bot] } as Proposal;
 
-it('is ready only once the folder was read again with the saved agent in it', () => {
-  const at = (found: Outcome<FindResult>, finding: 'saved' | null) =>
-    momentOf({
-      ...{ starting: false, repo: '/x', found, finding, looked: 'idle' },
-      ...{ agent: bot, kept: bot, choosing: false },
-    });
-  const broken = { ok: false as const, reason: 'engine' as const, error: 'It broke.' };
-  expect(at(foundWith({ found: [bot] }), 'saved')).toBe('saved');
-  expect(at(broken, null)).toBe('unlisted');
-  expect(at(broken, 'saved')).toBe('saved');
-  expect(at(foundWith({}), null)).toBe('unlisted');
-  expect(at(foundWith({ listed: [bot] }), null)).toBe('ready');
+  it('goes from the folder to the agent, and from there to the run', () => {
+    expect(at({ repo: null, found: null })).toBe('folder');
+    expect(at({ found: null, finding: 'open' })).toBe('reading');
+    expect(at({})).toBe('none');
+    expect(at({ found })).toBe('unsure');
+    expect(at({ found, looked: { at: 'looking' } })).toBe('helped');
+    expect(at({ found, looked: { at: 'done', outcome: ok(proposal) } })).toBe('helped');
+    expect(at({ found, agent: bot })).toBe('found');
+    expect(at({ found: listed, agent: bot })).toBe('ready');
+    expect(at({ found: listed, agent: bot, choosing: true })).toBe('found');
+  });
+
+  it('is ready only once the folder was read again with the chosen agent saved in it', () => {
+    const chosen = { chosen: 'bot', agent: bot };
+    expect(at({ ...chosen, found })).toBe('found');
+    expect(at({ ...chosen, found, finding: 'saved' })).toBe('saved');
+    expect(at({ ...chosen, found: broken })).toBe('unlisted');
+    expect(at({ ...chosen, found: broken, finding: 'again' })).toBe('saved');
+    expect(at({ ...chosen, found: listed })).toBe('ready');
+    // One from Claude Code isn't among those found, and another that is saved doesn't stand in for it.
+    const other = { found: foundWith({ listed: [agent('other')] }), agent: agent('other') };
+    expect(at({ ...other, chosen: 'bot', finding: 'saved' })).toBe('saved');
+  });
+
+  it('is ready with a saved agent chosen while another is being saved', () => {
+    const outcome = ok({ agents: [agent('other')] } as Proposal);
+    expect(
+      at({ found: listed, chosen: 'bot', agent: bot, looked: { at: 'saving', outcome } }),
+    ).toBe('ready');
+  });
+
+  it('has the agents to choose from after a look that failed or found nothing', () => {
+    for (const outcome of [broken, ok({ agents: [] as FoundAgent[] } as Proposal)]) {
+      const looked = { at: 'done' as const, outcome };
+      expect(at({ found, looked })).toBe('unsure');
+      expect(at({ found, looked, chosen: 'bot', agent: bot, choosing: true })).toBe('found');
+    }
+  });
 });
 
 it('is about a saved agent before one that was found, and never one that may not be theirs', () => {
@@ -118,7 +150,7 @@ it('runs an eval that needs nothing more', () => {
   const plain = entry('plain');
   const others = [
     entry('tools', { kind: 'tools' }),
-    entry('docker', { needs: ['docker'] as never }),
+    entry('docker', { needs: ['docker'] }),
     entry('attack', { couldLookAdversarial: 'It attacks.' }),
     entry('broken', { cantRun: 'It is gone.' }),
     entry('customer', { publishedUserModel: 'x/y' }),
@@ -146,7 +178,7 @@ describe('the screen', () => {
       ...{ onSuggest: nothing, status: ok(status(true)), checking: false, onCheck: nothing },
       ...{ onPoll: soon, onConnected: soon, guideAsked: false, onGuideAsked: nothing },
       ...{ running: false, onShowRunning: nothing, onStart: nothing, onCanStart: nothing },
-      ...{ onEveryChoice: nothing, kept: null, ...more },
+      ...{ onEveryChoice: nothing, adding: null, ...more },
     };
     const state: AddHelpState = {
       ...{ status: ok(status(true)), looked, saveError: null, onLook: nothing },
@@ -211,7 +243,7 @@ describe('the screen', () => {
 
   it('keeps the eval that was chosen, from the folder to the run', () => {
     const chosen = {
-      catalog: ok([entry('q'), entry('web', { needs: ['web'] as never })]),
+      catalog: ok([entry('q'), entry('web', { needs: ['web'] })]),
       choice: { agent: null, evalId: 'web' },
     };
     for (const more of [{ repo: null, found: null }, { found: foundWith({ found: [bot] }) }, ready])
@@ -219,13 +251,36 @@ describe('the screen', () => {
     expect(screen({ ...chosen, ...ready })).not.toContain('Eval q');
   });
 
+  const chosen = { choice: { agent: 'bot', evalId: null } };
+
   it("can't start before the saved agent is read, and offers to read it again when that fails", () => {
-    const wait = screen({ found: foundWith({ found: [bot] }), kept: bot, finding: 'saved' });
+    const wait = screen({ ...chosen, found: foundWith({ found: [bot] }), finding: 'saved' });
     expect(main(wait)).toHaveLength(0);
-    const broken = { ok: false as const, reason: 'engine' as const, error: 'It broke.' };
-    const lost = screen({ found: broken, kept: bot });
+    const lost = screen({ ...chosen, found: broken });
     expect(lost).toContain('It broke.');
     expect(main(lost)).toHaveLength(1);
+  });
+
+  it('saves an agent once at a time, and again if it failed or it was not kept', () => {
+    const save = (outcome: Outcome<null> | null) =>
+      screen({
+        ...{ ...chosen, found: foundWith({ found: [bot] }) },
+        adding: { names: ['bot'], outcome },
+      });
+    expect(main(save(null))[0]).toContain('disabled');
+    expect(save(broken)).toContain('It broke.');
+    expect(main(save(broken))[0]).not.toContain('disabled');
+    expect(save(ok(null))).toContain('bot was saved, but');
+    expect(main(save(ok(null)))[0]).not.toContain('disabled');
+  });
+
+  it('has a way to a grader when none of the connected models is one by itself', () => {
+    const key = { provider: 'openrouter', set: true, problem: null, models: [] };
+    const some = { ...status(false), keys: [key] } as unknown as Status;
+    const html = screen({ ...ready, status: ok(some) });
+    expect(main(html)).toHaveLength(1);
+    expect(main(html)[0]).not.toContain('disabled');
+    expect(html).not.toContain('Connect a model');
   });
 
   it('shows how to connect a model when that was asked for', () => {

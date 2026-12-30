@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CatalogEntry,
   FindResult,
-  FoundAgent,
   Outcome,
   RunHow,
   RunResult,
@@ -17,7 +16,7 @@ import { EvalsView } from './EvalsView';
 import { askedFor, moreTasks } from './evals';
 import type { FindReason } from './finding';
 import { FirstScreen } from './first/FirstScreen';
-import { isFirst, isListed } from './first/moments';
+import { runScreen as screenFor } from './first/moments';
 import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
@@ -40,7 +39,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
-import { meant } from './saving';
+import { type Adding, meant } from './saving';
 import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { earlierTime, NOT_TIMED, timed } from './time-left';
@@ -95,11 +94,10 @@ export function App() {
   // A folder just taken off the list: chosen from Open Recent and no longer there, or removed by the person.
   const [gone, setGone] = useState<{ folder: string; missing: boolean } | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
-  // Whether the person went on from the first screen to the one with every choice.
-  const [leftFirst, setLeftFirst] = useState(false);
+  // Whether the Run screen of the open folder is the one with every choice, whatever its runs.
+  const [every, setEvery] = useState(false);
   const firstNow = useRef(true);
-  // The agent just saved in the open folder, until the folder is read with it.
-  const [kept, setKept] = useState<FoundAgent | null>(null);
+  const [adding, setAdding] = useState<Adding | null>(null);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
   choiceNow.current = choice;
@@ -183,7 +181,6 @@ export function App() {
       if (openFolder.current !== folder || finds.current !== mine || stopped(outcome)) return;
       setFound(outcome);
       setFinding(null);
-      setKept((agent) => (agent && isListed(outcome, agent.name) ? null : agent));
     });
   }, []);
 
@@ -206,7 +203,7 @@ export function App() {
     setPlace({ at: 'list' });
     setAgentOpen(null);
     setGone(null);
-    if (left !== folder) setKept(null);
+    if (left !== folder) setAdding(null);
     return left;
   }, []);
 
@@ -217,7 +214,7 @@ export function App() {
       const now = choiceInFolder(left, folder, choiceNow.current, draftNow.current, first);
       setChoice(now.choice);
       setDraft(now.draft);
-      if (left !== folder && now.choice.evalId === null) setLeftFirst(false);
+      if (left !== folder && now.choice.evalId === null) setEvery(false);
       if (left !== folder) void look(folder);
       find(folder, 'open');
       loadResults(folder);
@@ -232,7 +229,7 @@ export function App() {
     setFinding(null);
     setChoice({ agent: null, evalId: null });
     setDraft(NEW_DRAFT);
-    setLeftFirst(false);
+    setEvery(false);
     setSection('run');
     void look(null);
   };
@@ -290,14 +287,16 @@ export function App() {
   // With one agent there is nothing to choose.
   const agent = chosen ?? (listed.length === 1 ? (listed[0]?.name ?? null) : null);
   const running = runs.find((r) => r.outcome === null) ?? null;
-  const first = isFirst({
-    results,
-    listed: listed.length,
+  const screen = screenFor({
+    ...{ repo, results, listed: listed.length, every },
     ranHere: runs.some((r) => r.repo === repo),
     chosen: (catalog?.ok && catalog.value.find((e) => e.id === choice.evalId)) || null,
-    left: leftFirst,
   });
-  firstNow.current = first;
+  firstNow.current = screen !== 'every';
+  // Once it was up, it stays, whatever is chosen on it.
+  useEffect(() => {
+    if (screen === 'every') setEvery(true);
+  }, [screen]);
 
   const startRun = (
     evalId: string,
@@ -348,25 +347,18 @@ export function App() {
 
   const addAgents = async (names: string[]) => {
     if (!repo) return null;
-    const outcome = await api.add(repo, meant(names, found?.ok ? found.value.found : []));
+    const mine: Adding = { names, outcome: null };
+    setAdding(mine);
+    const outcome = await api
+      .add(repo, meant(names, found?.ok ? found.value.found : []))
+      .catch(failed);
+    // Unless another was begun, or another folder opened.
+    setAdding((now) => (now === mine ? { names, outcome } : now));
     if (openFolder.current === repo) {
-      if (outcome.ok) {
-        const all = found?.ok ? found.value.found : [];
-        setKept(all.find((a) => a.name === names[0]) ?? null);
-        find(repo, 'saved');
-      }
+      if (outcome.ok) find(repo, 'saved');
       // The engine may have refused as the list is from before a change.
       else if (outcome.reason === 'engine') find(repo, 'again');
     }
-    return outcome;
-  };
-
-  /** Saves the agent that the first run is for. */
-  const saveChosen = async (names: string[]) => {
-    const outcome = await addAgents(names);
-    // Another folder may have been opened since.
-    if (outcome?.ok && openFolder.current === repo)
-      setChoice((c) => ({ ...c, agent: names[0] ?? null }));
     return outcome;
   };
 
@@ -374,7 +366,7 @@ export function App() {
     if (!repo) return null;
     const outcome = await api.remove(repo, [name]).catch(failed);
     if (outcome.ok && openFolder.current === repo) {
-      setKept((agent) => (agent?.name === name ? null : agent));
+      setAdding(null);
       // Off the list at once, and among those found once they are looked for again.
       setFound((f) =>
         f?.ok
@@ -387,10 +379,8 @@ export function App() {
   };
 
   const addHelp = useProposal(repo, status, finding !== null, {
-    onSaved: (folder, proposal) => {
-      if (openFolder.current !== folder) return;
-      setKept(proposal.agents[0] ?? null);
-      find(folder, 'saved');
+    onSaved: (folder) => {
+      if (openFolder.current === folder) find(folder, 'saved');
     },
     onFailed: () => void checkStatus(true),
   });
@@ -422,10 +412,10 @@ export function App() {
 
   /**
    * To the Run screen, with what is already decided filled in. It is the one with every choice, as the first has no place
-   * for most of them, unless `every` is false.
+   * for most of them, unless `all` is false.
    */
-  const compose = (next: Partial<RunChoice>, every = true) => {
-    if (every) setLeftFirst(true);
+  const compose = (next: Partial<RunChoice>, all = true) => {
+    if (all) setEvery(true);
     setChoice((c) => ({ ...c, ...next }));
     setShown(null);
     setSection('run');
@@ -615,35 +605,17 @@ export function App() {
         onStart: startRun,
         onCanStart,
       };
-      if (first)
-        return (
-          <FirstScreen
-            key={repo ?? ''}
-            {...props}
-            // One not listed yet too, which the other screen has no place for.
-            choice={choice}
-            kept={kept}
-            onAdd={saveChosen}
-            onEveryChoice={(name) => {
-              compose({ agent: name, evalId: null });
-            }}
-          />
-        );
-      // What is chosen here stays here, though the answer that there are no runs may still be to come.
+      if (screen === 'every') return <Composer {...props} />;
       return (
-        <Composer
+        <FirstScreen
+          key={repo ?? ''}
           {...props}
-          onChoice={(next) => {
-            setLeftFirst(true);
-            props.onChoice(next);
-          }}
-          onDraft={(next) => {
-            setLeftFirst(true);
-            props.onDraft(next);
-          }}
-          onSuggest={(...asked) => {
-            setLeftFirst(true);
-            suggest(...asked);
+          starting={starting || screen === 'wait'}
+          // One not saved yet too, which the other screen has no place for.
+          choice={choice}
+          adding={adding}
+          onEveryChoice={(name, evalId) => {
+            compose({ agent: name, evalId });
           }}
         />
       );

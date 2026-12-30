@@ -10,7 +10,7 @@ import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
 import { missingKeyText } from '../ModelsSection';
 import type { ModelRow } from '../models';
 import { NothingSure } from '../NothingSure';
-import { AddHelpContext } from '../proposal';
+import { AddHelpContext, afterFinding } from '../proposal';
 import { comparable } from '../published';
 import { Failure, formatCount, Whole } from '../ui';
 import { type FirstRun, tasksOf } from './moments';
@@ -32,8 +32,8 @@ export function Unsure({ first }: { first: First }) {
   const { looked } = useContext(AddHelpContext);
   if (repo === null || !found?.ok) return null;
   const { help } = found.value;
-  // With what Claude Code says, or while it looks, the others are out of the way.
-  const idle = looked.at === 'idle' || (looked.at === 'done' && !looked.outcome.ok);
+  // With what Claude Code proposes, or while it looks, the others are out of the way.
+  const idle = afterFinding(looked).at === 'idle';
   const any = found.value.found.length + found.value.listed.length > 0;
   return (
     <div className="setup">
@@ -45,7 +45,7 @@ export function Unsure({ first }: { first: First }) {
           help={help}
           others={any}
           onChoose={onChooseRepo}
-          onSaved={first.onProposalSaved}
+          onAccept={first.onAccept}
         />
       )}
       {idle && first.others.length > 0 && (
@@ -153,7 +153,7 @@ export function NotThisOne({ first }: { first: First }) {
           <Others first={first} />
         </details>
       )}
-      <MissingAgent repo={repo} help={found.value.help} onSaved={first.onProposalSaved} />
+      <MissingAgent repo={repo} help={found.value.help} onAccept={first.onAccept} />
     </div>
   );
 }
@@ -206,11 +206,11 @@ const onAccount = ({ name, pays, problem }: ModelRow): string =>
   problem ?? `${name}${pays ? `, on ${pays}` : ''}`;
 
 /** What comes between saving the agent and the run: the folder is read again, for what the agent runs on and lacks. */
-export function Unlisted({ first: { moment, agent, props } }: { first: First }) {
+export function Unlisted({ first: { moment, name, props } }: { first: First }) {
   if (moment === 'saved')
     return (
       <div role="status">
-        <p>Saved. Checking what it runs on and which keys it needs…</p>
+        <p>Checking what it runs on and which keys it needs…</p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
     );
@@ -218,13 +218,9 @@ export function Unlisted({ first: { moment, agent, props } }: { first: First }) 
   return (
     <>
       <h3>
-        Couldn&apos;t read <Whole>{agent?.name ?? ''}</Whole> after saving it
+        Couldn&apos;t read <Whole>{name ?? ''}</Whole>
       </h3>
-      {found && !found.ok ? (
-        <Failure outcome={found} />
-      ) : (
-        <p>It isn&apos;t among the agents in gg-eval.yaml.</p>
-      )}
+      {found && !found.ok && <Failure outcome={found} />}
       <div className="setup-actions">
         <button type="button" className="go" onClick={props.onFindAgain}>
           Try again
@@ -253,7 +249,7 @@ export const Guide = ({ first: { props } }: { first: First }) =>
 
 /** Connecting a model, where the first run has none to grade it. */
 export const Connect = ({ first: { props, run } }: { first: First }) =>
-  run?.blocked && props.status && !props.guideAsked ? (
+  run?.connect && props.status && !props.guideAsked ? (
     <div className="first-connect">
       <ConnectModel
         status={props.status}
@@ -274,12 +270,12 @@ export function tasksText(tasks: TaskCount, entry: CatalogEntry | null): string 
 }
 
 /** Where things are now, in a line for a screen reader. */
-export function momentText({ moment, agent, saving, options, run }: First): string {
-  const name = agent?.name ?? '';
+export function momentText({ moment, name: known, saving, options, run }: First): string {
+  const name = known ?? '';
   if (saving) return `Saving ${name}`;
   if (moment === 'found')
     return options.length > 1 ? `Found ${formatCount(options.length)} agents` : `Found ${name}`;
-  if (moment === 'unlisted') return `Couldn't read ${name} after saving it`;
+  if (moment === 'unlisted') return `Couldn't read ${name}`;
   if (moment === 'unsure') return 'Nothing sure was found';
   if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;
   return '';

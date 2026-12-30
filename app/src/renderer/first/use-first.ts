@@ -3,6 +3,7 @@ import type { CatalogEntry, FoundAgent, Outcome, Proposal } from '../../shared/a
 import type { ComposerProps } from '../Composer';
 import { canSave } from '../finding';
 import { AddHelpContext } from '../proposal';
+import type { Adding } from '../saving';
 import { useStart } from '../use-start';
 import {
   type FirstRun,
@@ -14,19 +15,21 @@ import {
   starterEval,
 } from './moments';
 
+/** Its choice has the agent that the person said it is from when they say so, before it is saved. */
 export interface FirstProps extends ComposerProps {
-  /** To the screen with every choice, for this agent. */
-  onEveryChoice: (agent: string) => void;
-  /** The agent just saved, until the folder is read with it. */
-  kept: FoundAgent | null;
+  /** The last save of agents in the open folder, under way or done. */
+  adding: Adding | null;
+  /** To the screen with every choice, for this agent and eval. */
+  onEveryChoice: (agent: string, evalId: string | null) => void;
 }
 
 /** Where the person is on the way to a first run, and what takes them on. */
 export interface First {
   props: FirstProps;
   moment: Moment;
-  /** The agent it is about: the one picked, or the likeliest. */
+  /** The agent it is about: the one chosen, or the likeliest. */
   agent: FoundAgent | null;
+  name: string | null;
   saved: boolean;
   /** The agents to choose from: the likely ones, and with them one picked from the others. */
   options: FoundAgent[];
@@ -40,6 +43,8 @@ export interface First {
   saving: boolean;
   /** Why it couldn't be saved. */
   problem: Outcome<null> | null;
+  /** Whether it was saved, and yet isn't in gg-eval.yaml. */
+  notKept: boolean;
   canSave: boolean;
   canStart: boolean;
   pick: (name: string) => void;
@@ -47,55 +52,44 @@ export interface First {
   chooseAgain: () => void;
   /** On with the agent it is about, saved first if it isn't yet. */
   goOn: () => void;
-  /** On with what Claude Code proposed, once that is saved. */
-  onProposalSaved: (proposal: Proposal) => void;
+  /** On with what Claude Code proposed, which is being saved. */
+  onAccept: (proposal: Proposal) => void;
   start: () => void;
 }
 
 export function useFirst(props: FirstProps): First {
-  const { repo, found, finding, catalog, status, kept } = props;
+  const { repo, found, finding, catalog, status, adding, onChoice } = props;
   const { looked } = useContext(AddHelpContext);
-  const [picked, setPicked] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<Outcome<null> | null>(null);
 
   const result = found?.ok ? found.value : null;
   const likely = result ? likelyAgents(result) : [];
-  const every = [...(result?.listed ?? []), ...(result?.found ?? []), ...(kept ? [kept] : [])];
-  const byName = (name: string | null) => every.find((a) => a.name === name) ?? null;
-  const agent =
-    byName(picked) ?? byName(props.choice.agent) ?? result?.listed[0] ?? kept ?? likely[0] ?? null;
-  const saved = agent !== null && (agent.name === kept?.name || isListed(found, agent.name));
+  const every = result ? [...result.listed, ...result.found] : [];
+  const chosen = every.find((a) => a.name === props.choice.agent) ?? null;
+  const about = chosen ?? likely[0] ?? null;
+  const moment = momentOf({
+    ...{ starting: props.starting, repo, found, finding, looked, agent: about, choosing },
+    chosen: props.choice.agent,
+  });
+  // One that Claude Code proposed isn't among those found until the folder is read again.
+  const read = moment === 'saved' || moment === 'unlisted';
+  const agent = read ? chosen : about;
+  const name = read ? props.choice.agent : (agent?.name ?? null);
+  const saved = name !== null && (read || isListed(found, name));
   const options = agent && !likely.some((a) => a.name === agent.name) ? [agent, ...likely] : likely;
+  const mine = adding && !saved && name !== null && adding.names.includes(name) ? adding : null;
+  const saving =
+    mine !== null && (mine.outcome === null || (mine.outcome.ok && finding === 'saved'));
 
   const entries = catalog?.ok ? catalog.value : [];
-  const chosen = entries.find((e) => e.id === props.choice.evalId && e.cantRun === null) ?? null;
-  const entry = chosen ?? starterEval(entries);
+  const chosenEval =
+    entries.find((e) => e.id === props.choice.evalId && e.cantRun === null) ?? null;
+  const entry = chosenEval ?? starterEval(entries);
   const run =
     agent && entry && firstRun(agent, entry, status?.ok ? status.value : null, props.draft.tasks);
-  const moment = momentOf({
-    ...{ starting: props.starting, repo, found, finding, looked: looked.at, agent, kept },
-    choosing,
-  });
-
-  const goOnWith = (name: string) => {
-    setPicked(name);
+  const goOnWith = (next: string) => {
+    onChoice({ agent: next });
     setChoosing(false);
-  };
-  const goOn = async () => {
-    if (!agent || saving) return;
-    setProblem(null);
-    if (saved) {
-      goOnWith(agent.name);
-      props.onChoice({ agent: agent.name });
-      return;
-    }
-    setSaving(true);
-    const outcome = await props.onAdd([agent.name]);
-    setSaving(false);
-    if (outcome?.ok) goOnWith(agent.name);
-    else setProblem(outcome);
   };
 
   const canStart = moment === 'ready' && run !== null && !run.blocked && !props.running;
@@ -106,37 +100,26 @@ export function useFirst(props: FirstProps): First {
   useStart(canStart, start, props.onCanStart);
 
   return {
-    ...{
-      props,
-      moment,
-      agent,
-      saved,
-      options,
-      chosen,
-      entry,
-      run,
-      saving,
-      problem,
-      canStart,
-      start,
-    },
+    ...{ props, moment, agent, name, saved, options, entry, run, saving, canStart, start },
+    chosen: chosenEval,
     others: (result?.found ?? []).filter((a) => !options.some((o) => o.name === a.name)),
+    problem: mine?.outcome && !mine.outcome.ok ? mine.outcome : null,
+    notKept: mine?.outcome?.ok === true && finding === null,
     canSave: !saving && canSave(finding),
-    pick: (name) => {
-      setPicked(name);
-      setProblem(null);
+    pick: (next) => {
+      onChoice({ agent: next });
       setChoosing(true);
     },
     chooseAgain: () => {
-      setProblem(null);
       setChoosing(true);
     },
-    goOn: () => void goOn(),
-    onProposalSaved: (proposal) => {
-      const name = proposal.agents[0]?.name;
-      if (name === undefined) return;
-      goOnWith(name);
-      props.onChoice({ agent: name });
+    goOn: () => {
+      if (!agent || saving) return;
+      goOnWith(agent.name);
+      if (!saved) void props.onAdd([agent.name]);
+    },
+    onAccept: ({ agents }) => {
+      if (agents[0]) goOnWith(agents[0].name);
     },
   };
 }

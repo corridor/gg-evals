@@ -12,27 +12,30 @@ import type {
 import { DEFAULT_TASKS } from '../../shared/api';
 import { setUp } from '../cli-setup';
 import type { FindReason } from '../finding';
-import { cliNeeds, clisBlock } from '../grader';
+import { cliNeeds, clisBlock, connectNeeded } from '../grader';
 import { type ModelRows, modelRows } from '../ModelsSection';
 import { agentOnOr, firstChoice, modelRow } from '../models';
-import type { Looked } from '../proposal';
+import { afterFinding, type Looked } from '../proposal';
 
 /**
- * Whether the person has yet to run anything here. Someone with runs gets the screen they know, and so does anyone who
- * asked for all the choices, or chose an eval that needs more of them, once there is an agent.
+ * Which Run screen to show: the first, until the person has run anything here, or the one with every choice, also for
+ * someone who asked for that, or chose an eval that needs more of them, once there is an agent. It waits for the folder's
+ * runs to be read, so that neither takes the other's place under the person.
  */
-export function isFirst(o: {
+export function runScreen(o: {
+  repo: string | null;
   results: Outcome<RunResult[]> | null;
   listed: number;
   ranHere: boolean;
   /** The eval that the person chose. */
   chosen: CatalogEntry | null;
-  left: boolean;
-}): boolean {
-  if (o.results?.ok && o.results.value.length > 0) return false;
-  if (o.listed === 0) return true;
-  // Saved agents, and it isn't known yet that there are no runs: they come back more often than not.
-  return o.results?.ok === true && !o.ranHere && !o.left && (!o.chosen || fitsFirst(o.chosen));
+  every: boolean;
+}): 'wait' | 'first' | 'every' {
+  if (o.repo !== null && o.results === null) return 'wait';
+  if (o.results?.ok && o.results.value.length > 0) return 'every';
+  if (o.listed === 0) return 'first';
+  const fits = o.chosen === null || fitsFirst(o.chosen);
+  return o.results?.ok && !o.ranHere && !o.every && fits ? 'first' : 'every';
 }
 
 /** The agents that the first run is likely for: those saved, then those that gg-eval is sure of. */
@@ -50,9 +53,9 @@ export type Moment =
   | 'unsure'
   | 'helped'
   | 'found'
-  /** Saved, and being read again: what it runs on and lacks is known after that. */
+  /** The folder is read again with the agent saved: what it runs on and lacks is known after that. */
   | 'saved'
-  /** Saved, but reading it again failed, or it wasn't there. */
+  /** That failed. */
   | 'unlisted'
   | 'ready';
 
@@ -65,26 +68,29 @@ export function momentOf(o: {
   repo: string | null;
   found: Outcome<FindResult> | null;
   finding: FindReason | null;
-  looked: Looked['at'];
+  looked: Looked;
+  /** The agent that the person said it is, by its name, saved or not. */
+  chosen: string | null;
+  /** The agent it is about: that one, or the likeliest. */
   agent: FoundAgent | null;
-  /** The agent just saved, until the folder is read with it. */
-  kept: FoundAgent | null;
   /** Whether the person went back to choose another agent. */
   choosing: boolean;
 }): Moment {
+  const { found, finding, chosen, agent, choosing } = o;
   if (o.starting) return 'starting';
   if (o.repo === null) return 'folder';
-  const idle = o.looked === 'idle';
-  if (o.agent && !o.choosing && idle) {
-    if (isListed(o.found, o.agent.name)) return 'ready';
-    if (o.agent.name === o.kept?.name) return o.finding ? 'saved' : 'unlisted';
+  if (found === null) return 'reading';
+  if (chosen !== null && !choosing && isListed(found, chosen)) return 'ready';
+  // A look that failed or found nothing is said beside the agents, which are still there to choose from.
+  if (afterFinding(o.looked).at !== 'idle') return 'helped';
+  if (chosen !== null && !choosing) {
+    if (finding === 'saved' || (finding && !found.ok)) return 'saved';
+    if (!found.ok) return 'unlisted';
   }
-  if (o.found === null) return 'reading';
-  if (!o.found.ok) return o.finding ? 'reading' : 'unread';
-  if (!idle) return 'helped';
-  if (o.agent) return 'found';
-  if (o.found.value.found.length > 0) return 'unsure';
-  return o.finding ? 'reading' : 'none';
+  if (!found.ok) return finding ? 'reading' : 'unread';
+  if (agent) return !choosing && isListed(found, agent.name) ? 'ready' : 'found';
+  if (found.value.found.length > 0) return 'unsure';
+  return finding ? 'reading' : 'none';
 }
 
 /** Whether the third step says all there is to choose for an eval: with a customer, say, it doesn't. */
@@ -108,8 +114,10 @@ export interface FirstRun {
   grader: string | null;
   how: RunHow;
   rows: ModelRows;
-  /** Whether a model has to be connected before it can start, and which CLIs in particular. */
+  /** Whether something about its models is in the way. */
   blocked: boolean;
+  /** Whether that takes connecting one, or else choosing one, and which CLIs in particular. */
+  connect: boolean;
   missing: CliName[];
 }
 
@@ -137,14 +145,15 @@ export function firstRun(
   });
   const needs = cliNeeds(entry, grader, agent.type, agentOn);
   const clis = status?.clis;
+  const problem = Boolean(rows.agent?.problem ?? rows.grader?.problem);
   return {
     entry,
     tasks: tasksOf(entry, tasks),
     grader,
     how: { agentOn, agentModel: null, runOn: null, agentChecked: false },
     rows,
-    blocked:
-      !clis || clisBlock(clis, needs) || Boolean(rows.agent?.problem ?? rows.grader?.problem),
+    blocked: !clis || clisBlock(clis, needs) || problem,
+    connect: status !== null && connectNeeded(status, needs, problem),
     missing: clis && needs ? needs.clis.filter((c) => !setUp(clis, [c])) : [],
   };
 }

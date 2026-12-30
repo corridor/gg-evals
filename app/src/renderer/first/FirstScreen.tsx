@@ -40,8 +40,8 @@ export function FirstScreen(props: FirstProps) {
 }
 
 function Sentence({ first }: { first: First }) {
-  const { moment, agent, saved, chosen, run, saving, props } = first;
-  const known = moment === 'found' || stepOf(moment) === 3 ? agent : null;
+  const { moment, saved, chosen, run, saving, props } = first;
+  const known = moment === 'found' || stepOf(moment) === 3 ? first.name : null;
   const ready = moment === 'ready' ? run : null;
   const evalName = (ready?.entry ?? chosen)?.title ?? '';
   return (
@@ -61,28 +61,28 @@ function Sentence({ first }: { first: First }) {
           <button
             type="button"
             className="blank filled"
-            title={known.name}
-            aria-label={`Agent: ${known.name}. Choose another`}
+            title={known}
+            aria-label={`Agent: ${known}. Choose another`}
             disabled={saving}
             onClick={first.chooseAgain}
           >
-            <span className="picker-label">{known.name}</span>
+            <span className="picker-label">{known}</span>
             <ChevronIcon />
           </button>
         ) : (
-          <span className={`blank${known ? ' first-maybe' : ''}`} title={known?.name}>
-            <span className="picker-label">{known?.name ?? 'your agent'}</span>
+          <span className={`blank${known ? ' first-maybe' : ''}`} title={known ?? undefined}>
+            <span className="picker-label">{known ?? 'your agent'}</span>
           </span>
         )
       }
       evalName={
-        ready && agent ? (
+        ready && known ? (
           <button
             type="button"
             className="blank filled"
             aria-label={`Eval: ${evalName}. Choose another`}
             onClick={() => {
-              props.onEveryChoice(agent.name);
+              props.onEveryChoice(known, null);
             }}
           >
             <span className="picker-label">{evalName}</span>
@@ -104,7 +104,7 @@ function Sentence({ first }: { first: First }) {
           <span className="first-later">an eval</span>
         )
       }
-      names={{ agent: known?.name ?? '', evalName }}
+      names={{ agent: known ?? '', evalName }}
     />
   );
 }
@@ -150,7 +150,7 @@ const stepOf = (moment: Moment): 2 | 3 =>
   moment === 'ready' || moment === 'saved' || moment === 'unlisted' ? 3 : 2;
 
 function Steps({ first }: { first: First }) {
-  const { moment, agent, saved, entry, saving, problem, props } = first;
+  const { moment, agent, name, saved, entry, saving, problem, props } = first;
   const { tasks } = props.draft;
   const { looked } = useContext(AddHelpContext);
   const repo = folderName(props.repo ?? '');
@@ -186,14 +186,14 @@ function Steps({ first }: { first: First }) {
         now={now}
         title={one ? 'Is this it?' : 'Which is your agent?'}
         got={
-          agent && (
-            <>
-              <strong>{agent.name}</strong>
+          <>
+            <strong>{name}</strong>
+            {agent && (
               <span className="muted">
                 <Whole>{whatIs(agent, saved)}</Whole>
               </span>
-            </>
-          )
+            )}
+          </>
         }
         change={change('the agent', first.chooseAgain)}
       >
@@ -201,6 +201,11 @@ function Steps({ first }: { first: First }) {
           <>
             <AgentOptions first={first} />
             {problem && !problem.ok && <Failure outcome={problem} />}
+            {first.notKept && (
+              <p className="model-problem" role="status">
+                {name} was saved, but it isn&apos;t in gg-eval.yaml now. Save it again to go on.
+              </p>
+            )}
             <div className="setup-actions">
               <button
                 type="button"
@@ -244,7 +249,7 @@ function Run({ first }: { first: First }) {
       type="button"
       className="pill"
       onClick={() => {
-        props.onEveryChoice(agent.name);
+        props.onEveryChoice(agent.name, null);
       }}
     >
       {run ? 'Another eval' : 'Choose an eval'}
@@ -270,10 +275,22 @@ function Run({ first }: { first: First }) {
       <RunAbout run={run} agent={agent} />
       <Connect first={first} />
       <div className="setup-actions">
-        <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
-          Start
-          <ArrowIcon />
-        </button>
+        {run.blocked && !run.connect && props.status ? (
+          <button
+            type="button"
+            className="go"
+            onClick={() => {
+              props.onEveryChoice(agent.name, run.entry.id);
+            }}
+          >
+            {run.rows.agent?.problem ? 'Choose its model' : 'Choose a grader'}
+          </button>
+        ) : (
+          <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
+            Start
+            <ArrowIcon />
+          </button>
+        )}
         {another}
         {props.running && (
           <button type="button" className="text-button" onClick={props.onShowRunning}>
