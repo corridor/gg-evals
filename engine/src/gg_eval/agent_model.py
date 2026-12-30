@@ -56,6 +56,8 @@ RUNNER = "gg-eval:runner"
 # Each turn's tool calls, as the agent made them, each {"function": name, "arguments": dict}: those that the eval turned
 # down as well, and with arguments that the eval's tools can't change since.
 CALLS = "gg-eval:calls"
+AGENT_MODELS = "gg-eval:agent-models"
+"""Where an answer's metadata has the models that the agent called for it, or None if it didn't say."""
 
 
 @dataclass
@@ -199,6 +201,7 @@ class AgentModel(ModelAPI):
             case "reply":
                 output = ModelOutput.from_content(model=self.model_name, content=event["text"])
                 output.usage = reported_usage(event["usage"])
+                output.metadata = {AGENT_MODELS: event["models"]}
                 return output
             case _:
                 message = event.get("message")

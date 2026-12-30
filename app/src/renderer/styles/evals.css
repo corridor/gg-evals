@@ -307,13 +307,19 @@
   --who: minmax(0, 1fr);
   --plot: minmax(0, 1fr);
   --score: 50px;
-
-  margin: 12px -12px 0;
 }
 
-.eval-detail .published-caption,
-.eval-detail .published-note {
-  padding: 0 12px;
+/* The panel has no room for 25% and 75%. */
+.eval-detail .field-axis .field-plot span:nth-child(even) {
+  display: none;
+}
+
+.eval-detail .result-part {
+  margin-top: 24px;
+}
+
+.eval-detail .result-part > h2 {
+  font-size: 20px;
 }
 
 /* By the window, not the space: a container would hold the panel that lies over the cards, and scroll it away. */

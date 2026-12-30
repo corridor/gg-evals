@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STARTING } from '../src/renderer/progress';
 import {
+  agentSetUpOn,
   canRunAgain,
   choiceInFolder,
   howAgain,
@@ -11,6 +12,7 @@ import {
   shownAfter,
   shownFor,
 } from '../src/renderer/recent';
+import { NOT_TIMED } from '../src/renderer/time-left';
 import { type CatalogEntry, DEFAULT_TASKS, RUN_HOW, type RunResult } from '../src/shared/api';
 
 const result = (log: string, when: string): RunResult =>
@@ -20,6 +22,7 @@ const session = (id: number, startedAt: string, outcome: SessionRun['outcome']):
   id,
   evalId: 'simple',
   agent: 'research',
+  agentModel: null,
   tasks: 5,
   userModel: null,
   grader: null,
@@ -30,6 +33,8 @@ const session = (id: number, startedAt: string, outcome: SessionRun['outcome']):
   outcome,
   progress: STARTING,
   tiles: [],
+  timing: NOT_TIMED,
+  expected: null,
 });
 
 describe('recentRuns', () => {
@@ -209,6 +214,19 @@ describe('opening a saved run', () => {
     });
     expect(shownFor('/c.eval', [here])).toEqual({ id: 3 });
     expect(shownFor('/d.eval', [here])).toEqual({ log: '/d.eval' });
+  });
+});
+
+describe('agentSetUpOn', () => {
+  const how = { agentOn: null, runOn: null, agentChecked: false };
+
+  it('is what the run starts a Claude Code agent with, and null for one that chooses in its code', () => {
+    const open = { type: 'claude-code', model: null };
+    expect(agentSetUpOn({ ...open, model: 'claude-opus-5-6' }, how)).toBe('claude-opus-5-6');
+    expect(agentSetUpOn(open, { ...how, agentModel: 'opus' })).toBe('opus');
+    expect(agentSetUpOn(open, how)).toBe('sonnet');
+    expect(agentSetUpOn({ type: 'langgraph', model: null }, how)).toBeNull();
+    expect(agentSetUpOn(null, how)).toBeNull();
   });
 });
 

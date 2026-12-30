@@ -26,6 +26,7 @@ describe('graderNote', () => {
     expect(graderNote(null, PUBLISHED)).toMatch(/may not compare/);
     expect(graderNote('claude-code/claude-sonnet-5-5', PUBLISHED)).toMatch(/may not compare/);
     expect(graderNote(PUBLISHED, PUBLISHED)).toBeNull();
+    expect(graderNote('openai/gpt-4.1', PUBLISHED)).toBeNull();
     expect(graderNote(null, null)).toBeNull();
   });
 });

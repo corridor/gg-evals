@@ -2,7 +2,7 @@ import { type CSSProperties, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { rangeLabel, share } from './format';
 import { PublishedCard } from './PublishedScores';
-import { at, band, groupMarks, type MarkGroup, publishedPercent, reach } from './published';
+import { at, band, dotAt, groupMarks, type MarkGroup, publishedPercent, reach } from './published';
 
 /** Where a hover card for marks at `low` to `high` sits: it opens away from the nearer end, so it isn't cut off. */
 function cardPlace(low: number, high: number): CSSProperties {
@@ -66,7 +66,7 @@ export function RangeBar({ result, before, published = [], still = false }: Prop
               // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed for the eval, and names can repeat.
               key={i}
               className={`published-tick${shown?.members.includes(i) ? ' active' : ''}`}
-              style={{ left: at(s.score) }}
+              style={{ left: dotAt(s.score, 4) }}
             />
           ))}
           {(still ? [] : groups).map((g, gi) => (

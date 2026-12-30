@@ -239,6 +239,8 @@ def test_a_result_has_the_model_that_really_ran(repo, clis):
     assert [r["model"] for r in clis.runs] == ["claude-test", "opus"]
     [(grader, agent, _)] = listed(repo)
     assert (grader, agent) == ("claude-code/claude-opus-5-6", "claude-test")
+    # The other way to say it is for agents that choose in their own code.
+    assert run_module.results(repo)[0].agent_models is None
 
 
 def test_a_model_is_the_one_whose_message_was_the_answer(repo, clis):

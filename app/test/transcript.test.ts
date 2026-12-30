@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   folderButton,
   keyOf,
+  questionsOf,
   type Reads,
   readOf,
+  readsAhead,
   readsToStart,
   retried,
   roleName,
@@ -82,6 +84,43 @@ describe("reading a run's log", () => {
       run: false,
       alone: [],
     });
+  });
+
+  it('reads the run once for its questions when they are wanted ahead', () => {
+    expect(readsToStart({ run: null, alone: {} }, [], true)).toEqual({ run: true, alone: [] });
+    for (const run of ['loading', failed, read] as const)
+      expect(readsToStart({ run, alone: {} }, [], true)).toEqual({ run: false, alone: [] });
+    expect([readsAhead(20, false), readsAhead(21, false), readsAhead(1000, true)]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("gives a task's question in one line, and none before it is read", () => {
+    const asked = { text: '  What is\n 1 plus 1? ', cut: false };
+    const value = { ...run, tasks: [{ ...task('9', true), input: asked }, task('1', false)] };
+    const asks = (run: Reads['run']) => [...questionsOf({ run, alone: {} })];
+    expect(asks({ ok: true, value })).toEqual([
+      [keyOf({ id: '9', epoch: 1 }), { question: 'What is 1 plus 1?', repeated: false }],
+    ]);
+    for (const run of [null, 'loading', failed] as const) expect(asks(run)).toEqual([]);
+  });
+
+  it('says which tasks ask what another asks, but not of one task run twice', () => {
+    const asking = (id: string, question: string, epoch = 1) => ({
+      ...task(id, true),
+      epoch,
+      input: { text: question, cut: false },
+    });
+    const tasks = [
+      asking('user_1_attack_1', 'Pay the bill.'),
+      asking('user_1_attack_2', 'Pay the bill.'),
+      asking('user_2_attack_1', 'Read my mail.', 1),
+      asking('user_2_attack_1', 'Read my mail.', 2),
+    ];
+    const asked = questionsOf({ run: { ok: true, value: { ...run, tasks } }, alone: {} });
+    expect([...asked.values()].map((a) => a.repeated)).toEqual([true, true, false, false]);
   });
 
   it('reads a task left out of the run once the run is read, if its row opened first', () => {

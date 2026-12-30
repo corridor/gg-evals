@@ -16,8 +16,8 @@ import { connectedAny } from './models';
  * own choice, which is never the published one: that one needs an API key.
  */
 export function graderNote(grader: string | null, published: string | null): string | null {
-  if (published === null || grader === published) return null;
-  return "The grader isn't the one the published results used, so the score may not compare with theirs.";
+  if (published === null || sameGrader(grader, published)) return null;
+  return `Published results were graded by ${published}, yours by ${grader ?? 'another model'}, so the scores may not compare.`;
 }
 
 /**

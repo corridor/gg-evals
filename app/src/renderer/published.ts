@@ -103,16 +103,14 @@ export function sourceHost(url: string): string {
 /** A place on a line from 0 to 100%. */
 export const at = (fraction: number): string => `${String(clamp(fraction) * 100)}%`;
 
+/** The place of a dot of this radius, in pixels, kept whole on the line at 0 and 100%. */
+export const dotAt = (fraction: number, radius: number): string =>
+  `clamp(${String(radius)}px, ${at(fraction)}, 100% - ${String(radius)}px)`;
+
 export const band = ([low, high]: [number, number]): { left: string; width: string } => ({
   left: at(low),
   width: at(high - low),
 });
-
-/** Where a score goes in a best-first list: before the first that isn't above it. */
-export function placeAmong(sorted: PublishedScore[], score: number): number {
-  const below = sorted.findIndex((s) => s.score <= score);
-  return below === -1 ? sorted.length : below;
-}
 
 /** How many of the scores are inside a range. */
 export const countWithin = (scores: PublishedScore[], [low, high]: [number, number]): number =>
@@ -124,6 +122,9 @@ export interface Flag {
   row: number;
   side: 'left' | 'right';
 }
+
+/** Between two names in a row: a space, and the 7px from each one's mark, which the widths leave out. */
+const NAME_GAP = 0.04;
 
 /**
  * Where the names of published scores go under their marks, so that no two overlap and no line down to a name crosses
@@ -172,7 +173,7 @@ function flagsSplitAt(
     for (let row = 0; row < rows; row++) {
       const clear = placed.every(
         (p) =>
-          (p.row !== row || flag.to < p.from || flag.from > p.to) &&
+          (p.row !== row || flag.to + NAME_GAP < p.from || flag.from > p.to + NAME_GAP) &&
           (p.row >= row || flag.x <= p.from || flag.x >= p.to) &&
           (p.row <= row || p.x <= flag.from || p.x >= flag.to),
       );

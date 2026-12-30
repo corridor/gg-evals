@@ -13,7 +13,7 @@ from gg_eval import first_tasks
 from gg_eval import run as run_module
 from gg_eval.cli import app
 from gg_eval.failures import IN_THE_AGENT, MOST_FAILURES, end_of, grouped, plain, why
-from gg_eval.first_tasks import AT_ONCE, FirstTasks
+from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks
 
 FRAMES = """Traceback (most recent call last):
   File "/gg_eval/python_runner.py", line 80, in main
@@ -249,11 +249,12 @@ def asked(repo) -> int:
 
 def test_a_run_stops_once_its_first_tasks_all_lack_the_same_key(repo, clis):
     run = ran(repo, "keyless")
-    assert asked(repo) == len(run["errors"]) == len(run["tasks"]) == AT_ONCE
-    assert (run["graded"], run["not_run"]) == (0, 12 - AT_ONCE)
+    assert asked(repo) == len(run["errors"]) == len(run["tasks"]) == TASKS_AT_ONCE
+    assert (run["graded"], run["not_run"]) == (0, 12 - TASKS_AT_ONCE)
     [failure] = run["failures"]
     assert failure["reason"] == "Your agent stopped with an error: MADE_UP_API_KEY isn't set."
-    assert failure["tasks"] == AT_ONCE and "Traceback" in failure["error"] and "AgentError" not in failure["error"]
+    assert failure["tasks"] == TASKS_AT_ONCE
+    assert "Traceback" in failure["error"] and "AgentError" not in failure["error"]
     assert clis.runs == []
     # Kept as it was, and the same when its log is read instead.
     assert json.loads(gg_eval(repo, "results", "--json").stdout) == [run]
@@ -298,23 +299,23 @@ def test_the_next_task_waits_only_while_the_first_ones_may_all_fail(monkeypatch)
     async def go(*heard: str | None) -> bool:
         """Whether a fifth task is started, once the first four have ended so."""
         first = FirstTasks("bot")
-        for n in range(AT_ONCE):
+        for n in range(TASKS_AT_ONCE):
             assert await first.schedule_sample(n, 1) is None
         first.tell(0, heard[0])
-        fifth = asyncio.create_task(first.schedule_sample(AT_ONCE, 1))
+        fifth = asyncio.create_task(first.schedule_sample(TASKS_AT_ONCE, 1))
         await asyncio.sleep(0.05)
         assert fifth.done() is (heard[0] is None)
         for n, error in enumerate(heard[1:], 1):
             first.tell(n, error)
         return await asyncio.wait_for(fifth, 5) is None
 
-    assert not asyncio.run(go(*[NO_KEY] * AT_ONCE))
+    assert not asyncio.run(go(*[NO_KEY] * TASKS_AT_ONCE))
     assert asyncio.run(go(None, *[NO_KEY] * 3))
     assert asyncio.run(go(NO_KEY, None))
     assert asyncio.run(go(NO_KEY, NO_KEY.replace("A_KEY", "B_KEY")))
     # What follows from a task's first error says nothing more.
     first = FirstTasks("bot")
-    for n in range(AT_ONCE):
+    for n in range(TASKS_AT_ONCE):
         first.tell(n, NO_KEY)
         first.tell(n, "The customer's model gave no answer.")
     assert first.stopped

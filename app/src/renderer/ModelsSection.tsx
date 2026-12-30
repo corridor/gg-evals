@@ -25,7 +25,7 @@ import {
   modelGroups,
   modelRow,
 } from './models';
-import { api, failed } from './ui';
+import { api, failed, Whole } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
 export interface ModelRows {
@@ -215,7 +215,7 @@ export function ModelsSection(props: ModelsProps) {
         <Row
           label="Grader"
           row={rows.grader}
-          note={note}
+          note={note && <Whole>{note}</Whole>}
           offer={offer('grader', entry.publishedGrader, props.onGrader)}
         >
           {status && (

@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LogText, RunResult, RunTranscript, TaskOutcome, TaskTranscript } from '../shared/api';
+import { HowItWorks } from './HowItWorks';
 import { endText } from './history';
 import { ChevronIcon } from './icons';
 import {
+  type Asked,
   FIRST_TASKS,
   keyOf,
   type Loaded,
+  questionsOf,
   type Reads,
   readOf,
+  readsAhead,
   readsToStart,
   retried,
   roleName,
@@ -16,22 +20,13 @@ import {
   taskKeyOf,
   tokensLine,
 } from './transcript';
-import { api, Failure, formatCount } from './ui';
+import { api, Failure, formatCount, Whole } from './ui';
 
-/**
- * Each task of a run, opening to what it asked, what the agent answered and how it was graded, read from the run's
- * log the first time one opens. Everything from the log is model output, so it is shown as plain text only.
- */
-export function RunTasks({ result, repo }: { result: RunResult; repo: string }) {
-  const tasks = result.tasks ?? [];
-  const log = result.log;
-  const [all, setAll] = useState(false);
+/** What has been read of a run's log, for the rows that are `open`, and for every question when `ahead`. */
+function useReads(repo: string, log: string, tasks: TaskOutcome[], open: string[], ahead: boolean) {
   const [reads, setReads] = useState<Reads>({ run: null, alone: {} });
-  // The rows that are open, which are the only ones whose tasks are in the page.
-  const [open, setOpen] = useState<string[]>([]);
-
   useEffect(() => {
-    const start = readsToStart(reads, open);
+    const start = readsToStart(reads, open, ahead);
     if (start.run) {
       setReads((r) => ({ ...r, run: 'loading' }));
       void api.showRun(repo, log, null).then((outcome) => {
@@ -46,22 +41,66 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
         setReads((r) => ({ ...r, alone: { ...r.alone, [k]: outcome } }));
       });
     }
-  }, [reads, open, repo, log, tasks]);
-
-  if (tasks.length === 0) return null;
-  const shown = all ? tasks : tasks.slice(0, FIRST_TASKS);
+  }, [reads, open, ahead, repo, log, tasks]);
   const again = (k: string) => {
     setReads((r) => retried(r, k));
   };
+  return { reads, again };
+}
+
+const NONE: never[] = [];
+
+/** Each task's question by its key, once it is read, for a list of a run's tasks. */
+export function useQuestions(
+  repo: string,
+  result: RunResult,
+  questions: boolean,
+): Map<string, Asked> {
+  const tasks = result.tasks ?? NONE;
+  const ahead = tasks.length > 0 && readsAhead(tasks.length, questions);
+  const { reads } = useReads(repo, result.log, tasks, NONE, ahead);
+  return useMemo(() => questionsOf(reads), [reads]);
+}
+
+/**
+ * Each task of a run by its question, opening to what it asked, what the agent answered and how it was graded, read
+ * from the run's log. Everything from the log is model output, so it is shown as plain text only.
+ */
+export function RunTasks({
+  result,
+  repo,
+  questions = false,
+}: {
+  result: RunResult;
+  repo: string;
+  /** Whether the eval's tasks are plain questions, whose logs are small. */
+  questions?: boolean;
+}) {
+  const tasks = result.tasks ?? NONE;
+  const [all, setAll] = useState(false);
+  // The rows that are open, which are the only ones whose tasks are in the page.
+  const [open, setOpen] = useState<string[]>([]);
+  const ahead = readsAhead(tasks.length, questions);
+  const { reads, again } = useReads(repo, result.log, tasks, open, ahead && tasks.length > 0);
+
+  const asked = useMemo(() => questionsOf(reads), [reads]);
+
+  if (tasks.length === 0) return null;
+  const shown = all ? tasks : tasks.slice(0, FIRST_TASKS);
 
   return (
     <section className="run-tasks" aria-labelledby="run-tasks-title">
       <h2 id="run-tasks-title" className="run-tasks-title">
         Tasks
       </h2>
+      <p className="muted run-tasks-about">
+        Each one is a question or a job your agent was given. Open one to see{' '}
+        {result.graded > 0 ? 'its answer and grade' : 'what happened'}. <HowItWorks />
+      </p>
       <ul className="task-rows">
-        {shown.map((t) => {
+        {shown.map((t, i) => {
           const k = keyOf(t);
+          const known = asked.get(k);
           return (
             <li key={k} className="task-item">
               <details
@@ -76,7 +115,9 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
                 }}
               >
                 <summary>
-                  <code className="task-id">{t.id}</code>
+                  <span className="task-name">
+                    {known ? <Asks asked={known} id={t.id} /> : `Task ${formatCount(i + 1)}`}
+                  </span>
                   {t.epoch !== null && <span className="muted">epoch {t.epoch}</span>}
                   <span className={`outcome ${t.outcome}`}>{endText(t)}</span>
                   <ChevronIcon />
@@ -112,6 +153,22 @@ export function RunTasks({ result, repo }: { result: RunResult; repo: string }) 
         </button>
       )}
     </section>
+  );
+}
+
+export const TaskId = ({ id }: { id: string }) => (
+  <code>
+    <Whole>{id}</Whole>
+  </code>
+);
+
+/** A task by its question, and by its id too when another asks the same. */
+export function Asks({ asked, id }: { asked: Asked; id: string }) {
+  return (
+    <>
+      {asked.question}
+      {asked.repeated && <TaskId id={id} />}
+    </>
   );
 }
 
@@ -160,6 +217,10 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
         <dt>Question</dt>
         <dd>
           <Plain text={t.input} label={`Question, task ${t.id}`} none="The log has no question." />
+        </dd>
+        <dt>Id in the eval</dt>
+        <dd>
+          <code>{t.id}</code>
         </dd>
         <dt>Agent&apos;s answer</dt>
         <dd>

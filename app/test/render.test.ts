@@ -1,11 +1,13 @@
-import { createElement } from 'react';
+import { createElement, isValidElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sharedRun } from '../src/main/share';
 import type { Draft } from '../src/renderer/Composer';
 import { advance, STARTING } from '../src/renderer/progress';
+import type { ResultsPlace } from '../src/renderer/ResultsView';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
 import { countsOf, nextTiles } from '../src/renderer/task-tiles';
+import { NOT_TIMED } from '../src/renderer/time-left';
 import {
   type CatalogEntry,
   RUN_HOW,
@@ -17,6 +19,7 @@ import {
 } from '../src/shared/api';
 
 // The page's modules reach for the preload's API when they load.
+let HowDialog: typeof import('../src/renderer/HowItWorks').HowDialog;
 let RunDetails: typeof import('../src/renderer/RunDetails').RunDetails;
 let RunCard: typeof import('../src/renderer/RunCard').RunCard;
 let Sidebar: typeof import('../src/renderer/Sidebar').Sidebar;
@@ -29,11 +32,15 @@ let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let checkedKey: typeof import('../src/renderer/Composer').checkedKey;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
+let Asks: typeof import('../src/renderer/RunTasks').Asks;
+let EvalDetail: typeof import('../src/renderer/EvalsView').EvalDetail;
+let HowButton: typeof import('../src/renderer/HowItWorks').HowButton;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
 let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
 let shareControls: typeof import('../src/renderer/ShareDialog').shareControls;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
+  ({ HowButton, HowDialog } = await import('../src/renderer/HowItWorks'));
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
@@ -43,7 +50,8 @@ beforeAll(async () => {
   ({ Composer, menuStart, checkedKey } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
-  ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
+  ({ EvalDetail } = await import('../src/renderer/EvalsView'));
+  ({ Asks, Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
   ({ ShareDialog, shareControls } = await import('../src/renderer/ShareDialog'));
 });
 
@@ -128,7 +136,7 @@ describe('RunDetails', () => {
     expect(shown).not.toMatch(/\bnull\b|undefined|NaN/);
     expect(shown).toContain('Checked by the eval itself');
     expect(shown).toContain('Customer model anthropic/claude-haiku-5-5');
-    expect(shown).toContain('Published customer openai/gpt-4.1-2025-04-14');
+    expect(shown).toContain('Published results Their customer openai/gpt-4.1-2025-04-14');
     expect(shown).toContain('customer 209,365');
     expect(shown).toContain('for the customer');
     expect(shown).not.toContain('Grader');
@@ -157,6 +165,32 @@ const NO_KEY = {
 };
 const KEYLESS = "Traceback (most recent call last): KeyError: 'OPENAI_API_KEY'";
 
+/** What opens "How an eval works" in what is drawn, if anything does. */
+const howOpener = (node: ReactNode): (() => void) | undefined => {
+  if (Array.isArray(node)) return node.map(howOpener).find((found) => found !== undefined);
+  if (!isValidElement<{ children?: ReactNode; onOpen?: () => void }>(node)) return undefined;
+  return node.type === HowButton ? node.props.onOpen : howOpener(node.props.children);
+};
+
+/** A run's card with the words pressed while its tasks load, which React renders again with the state it sets. */
+function HowPressed({ loading, loaded }: { loading: SessionRun; loaded: SessionRun }) {
+  const [run, setRun] = useState(loading);
+  const shown = RunCard({
+    run,
+    result: null,
+    entry,
+    openRepo: '/repo',
+    onAgain: null,
+    onMore: () => {},
+    onOther: () => {},
+  });
+  if (run === loading) {
+    howOpener(shown)?.();
+    setRun(loaded);
+  }
+  return shown;
+}
+
 describe('RunCard', () => {
   const card = (run: SessionRun | null, result: RunResult | null, of = entry) =>
     renderToStaticMarkup(
@@ -175,6 +209,7 @@ describe('RunCard', () => {
       id: 1,
       evalId: 'tau2_retail',
       agent: 'support',
+      agentModel: null,
       tasks: 8,
       userModel: null,
       grader: null,
@@ -185,6 +220,8 @@ describe('RunCard', () => {
       outcome: null,
       progress: STARTING,
       tiles: [],
+      timing: NOT_TIMED,
+      expected: null,
     };
     for (const event of events) {
       run.progress = advance(run.progress, event);
@@ -223,11 +260,76 @@ describe('RunCard', () => {
     const html = card(null, tau2);
     const shown = text(html);
     expect(shown).toContain('3 of 5 correct');
-    expect(shown).toContain('likely 23% to 88%. 2 of 2 published scores are inside that range.');
-    // 60% goes after both published scores.
-    expect(shown.indexOf('GPT-5 ')).toBeLessThan(shown.indexOf('support 3 of 5 correct'));
+    expect(shown).toContain('On all 114 tasks it would likely score 23% to 88%. More tasks narrow');
+    // The run, and then, apart from it, what others published.
+    const [yours, published] = shown.split('Published results Others');
+    expect(yours).toContain('Your run first look: fewer than 20 tasks support 3 of 5 correct');
+    expect(yours).not.toContain('GPT-5 ');
+    expect(published).toContain("2 of 2 are inside your run's range");
+    expect(published).not.toContain('support');
     expect(shown).toContain('Run 20 tasks');
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
+  });
+
+  it('names the model the agent used, or says that it is not known', () => {
+    const models = ['gpt-4.1', 'gpt-4.1-mini'];
+    const shown = text(card(null, { ...tau2, agentModels: models }));
+    expect(shown).toContain('support on gpt-4.1 and gpt-4.1-mini');
+    expect(shown).toContain('support (gpt-4.1 and gpt-4.1-mini) 3 of 5 correct');
+    expect(shown).toContain('Agent model gpt-4.1, gpt-4.1-mini');
+    expect(text(card(null, tau2))).toContain('support , model not known 3 of 5 correct');
+    expect(text(card(null, { ...tau2, agentModel: 'claude-sonnet-5-5' }))).toContain(
+      'support on claude-sonnet-5-5',
+    );
+    // What Claude Code said when a run was on two.
+    const note =
+      'The agent ran on more than one model: claude-sonnet-5-6 (2), claude-sonnet-5-7 (1).';
+    expect(text(card(null, { ...tau2, agentModel: 'claude-sonnet-5-6', note }))).toContain(note);
+    // While it runs, once the agent has said it.
+    expect(text(card(going(), null))).toContain('support , model not known yet');
+    const said = going({ ...task(2, 1), agentModels: ['gpt-4.1'] } as RunProgress);
+    expect(text(card(said, null))).toContain('support on gpt-4.1');
+  });
+
+  it('says that the published scores had another grader only when it was another', () => {
+    const publishedGrader = 'openai/gpt-4.1-2025-04-14';
+    const graded = (grader: string) =>
+      text(card(null, { ...tau2, publishedUserModel: null, grader, publishedGrader }));
+    expect(graded('openai/o3')).toContain(publishedGrader);
+    expect(graded('openai/gpt-4.1')).not.toContain(publishedGrader);
+  });
+
+  it('looks the same just finished as it does later, read from its log', () => {
+    const result: RunResult = {
+      ...tau2,
+      seconds: 113,
+      tasks: ['correct', 'incorrect', 'correct', 'correct', 'incorrect'].map((outcome, i) => ({
+        id: String(i),
+        outcome: outcome as 'correct' | 'incorrect',
+        epoch: null,
+      })),
+    };
+    const run = going(task(2, 1));
+    run.outcome = { ok: true, value: result };
+    // It took longer here than the run did: the engine had to start.
+    run.finishedAt = run.startedAt + 200_000;
+    const aside = (html: string) => html.replace(/<p class="visually-hidden".*?<\/p>/s, '');
+    expect(aside(card(run, result))).toBe(aside(card(null, result)));
+    expect(card(null, result)).toContain('<span class="nowrap">took 1\u00a0min\u00a053\u00a0s');
+  });
+
+  it('keeps "How an eval works" open when the tasks it was opened over have loaded', () => {
+    const html = renderToStaticMarkup(
+      createElement(HowPressed, { loading: going(), loaded: going({ event: 'start', tasks: 8 }) }),
+    );
+    expect(text(html)).not.toContain("Loading the eval's tasks");
+    expect(html).toContain('id="how-title"');
+  });
+
+  it('says the time left, and that it is not known before it can be', () => {
+    expect(text(card(going(), null))).toContain('time left not known until 4 tasks are done');
+    const run = { ...going(), expected: 300 };
+    expect(text(card(run, null))).toContain('about 5 min left, going by an earlier run');
   });
 
   it('says there is no score, and why, when every task failed', () => {
@@ -275,11 +377,14 @@ describe('RunCard', () => {
       publishedGrader: 'openai/gpt-4.1-2025-04-14',
       note: 'Compare with care.',
       errors: [KEYLESS],
+      tasks: [{ id: '1', epoch: null, outcome: 'error' }],
     };
     const only = [
-      "The grader isn't the one",
-      'Published grader',
-      'Published customer',
+      'Published results Others',
+      'Published results were graded by',
+      'Published results Their grader',
+      'Their customer',
+      'Open one to see its answer and grade.',
       'Claude-Sonnet-4.5',
       'Compare with care.',
       'How a run here differs',
@@ -295,11 +400,6 @@ describe('RunCard', () => {
     const more = /Run \d+ tasks/;
     expect(text(card(null, graded))).toMatch(more);
     expect(text(card(null, { ...graded, graded: 0, likely: null }))).not.toMatch(more);
-    const run = { ...going(), grader: 'claude-code/claude-sonnet-5-5' };
-    const other = { ...entry, publishedGrader: 'openai/gpt-4.1-2025-04-14' };
-    expect(text(card(run, null, other))).toContain(only[0]);
-    run.outcome = { ok: false, reason: 'cancelled', error: 'Stopped.' };
-    expect(text(card(run, null, other))).not.toContain(only[0]);
   });
 
   it('says how far a stopped run got, and gives no score', () => {
@@ -325,9 +425,19 @@ describe('CompareView', () => {
           onBack: () => {},
           backLabel: 'Every run',
           onOpenRun: () => {},
+          repo: '/repo',
         }),
       ),
     );
+
+  it('says what the two bars are, with their numbers, and which model each run used', () => {
+    const b = { ...tau2, agent: 'billing', agentModels: ['gpt-4.1'], log: '/repo/y.eval' };
+    const shown = compare(tau2, b);
+    expect(shown).toContain(
+      'On all 114 tasks, support would likely score 23% to 88% and billing 23% to 88%: the two bars.',
+    );
+    expect(shown).toContain('Agent model not known gpt-4.1');
+  });
 
   it('names two agents and says when their ranges overlap', () => {
     const shown = compare(tau2, { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' });
@@ -350,6 +460,14 @@ describe('CompareView', () => {
     expect(compare(a, { ...b, agentModel: null })).not.toContain('The agent ran on');
     expect(compare(a, { ...b, agentModel: 'claude-sonnet-5-5-20260901' })).not.toContain(
       'The agent ran on',
+    );
+    const called = (r: RunResult, agentModels: string[]) => ({
+      ...r,
+      agentModel: null,
+      agentModels,
+    });
+    expect(compare(called(a, ['gpt-4.1']), called(b, ['gpt-4.1', 'o3']))).toContain(
+      'The agent ran on gpt-4.1 in one and gpt-4.1, o3 in the other.',
     );
     const played = (userModel: string) => compare({ ...a, userModel }, { ...a, userModel: 'x/m' });
     expect(played('x/m-20260901')).not.toContain('Different models played the customer');
@@ -508,30 +626,39 @@ describe('Sidebar', () => {
 });
 
 describe('findings from the review of the screens for results', () => {
-  // The text of each button, to tell a button from a sentence.
-  const pairButtons = (agents: string[]) =>
+  const pair: ResultsPlace = { at: 'pair', agent: 'support', evalId: 'tau2_retail' };
+  const pairPage = (value: RunResult[], place: ResultsPlace = pair) =>
     renderToStaticMarkup(
       createElement(ResultsView, {
         repo: '/repo',
-        results: { ok: true, value: [tau2] },
-        agents,
+        results: { ok: true, value },
+        agents: ['support'],
         catalog: [entry],
-        place: { at: 'pair', agent: 'support', evalId: 'tau2_retail' },
+        place,
         onPlace: () => {},
         onReload: () => {},
         onChoose: () => {},
         onSection: () => {},
         onCompose: () => {},
         onOpenRun: () => {},
+        runCard: (result) => `the card of ${result.log}`,
       }),
-    )
-      .split('<button')
-      .slice(1)
-      .map((part) => text(`<x${part.split('</button>')[0]}`).trim());
+    );
 
-  it('offers Run it again only for an agent that is still saved', () => {
-    expect(pairButtons(['support'])).toContain('Run it again');
-    expect(pairButtons(['research'])).not.toContain('Run it again');
+  it('names the model of each run in the list, with its range in numbers', () => {
+    const rows = (r: RunResult) => text(pairPage([r], { at: 'list' }));
+    expect(rows({ ...tau2, agentModels: ['gpt-4.1'] })).toContain('support gpt-4.1 Dec 20');
+    expect(rows(tau2)).toContain('support model not known Dec 20');
+    expect(rows(tau2)).toContain('3 of 5 correct, likely 23% to 88%');
+  });
+
+  it('opens an agent on an eval as the card of its newest run', () => {
+    expect(pairPage([tau2])).toContain(`the card of ${tau2.log}`);
+    expect(pairPage([tau2])).not.toContain('Every run');
+    const older = { ...tau2, when: '2026-12-18T10:00:00+00:00', log: '/repo/older.eval' };
+    const two = text(pairPage([older, tau2]));
+    expect(two).toContain(`the card of ${tau2.log} Every run`);
+    expect(two).toContain('Choose two runs to compare');
   });
 
   it('draws the overlap in each lane, where the ranges are', () => {
@@ -545,6 +672,7 @@ describe('findings from the review of the screens for results', () => {
         onBack: () => {},
         backLabel: 'Every run',
         onOpenRun: () => {},
+        repo: '/repo',
       }),
     );
     expect(html.match(/<span class="lane-plot"><span class="lane-overlap"/g)?.length).toBe(2);
@@ -633,6 +761,7 @@ describe('findings from the review of the screens for results', () => {
       id: 9,
       evalId: 'tau2_retail',
       agent: 'support',
+      agentModel: null,
       tasks: 3,
       userModel: null,
       grader: null,
@@ -643,6 +772,8 @@ describe('findings from the review of the screens for results', () => {
       outcome: null,
       progress: { ...STARTING, tasks: 3, done: 3, errors: 1 },
       tiles: [],
+      timing: NOT_TIMED,
+      expected: null,
     };
     const failed: RunResult = { ...tau2, scores: [], graded: 0, likely: null, errors: ['timeout'] };
     run.outcome = { ok: true, value: failed };
@@ -664,6 +795,47 @@ describe('findings from the review of the screens for results', () => {
   });
 });
 
+describe('How an eval works', () => {
+  it('has the steps in order, and is opened from where a task is first said', () => {
+    const shown = text(renderToStaticMarkup(createElement(HowDialog, { onClose: () => {} })));
+    const steps = ['Task', 'Answer', 'Grade', 'Score', 'Range'].map((s) => shown.indexOf(` ${s} `));
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(steps).not.toContain(-1);
+    const tasks: RunResult['tasks'] = [{ id: '1', outcome: 'correct', epoch: null }];
+    const details = renderToStaticMarkup(
+      createElement(RunDetails, { result: { ...tau2, tasks }, repo: '/repo' }),
+    );
+    expect(text(details)).toContain('Open one to see its answer and grade. How an eval works');
+  });
+});
+
+describe('a task by its question', () => {
+  it('has its id too when another task asks the same', () => {
+    const named = (repeated: boolean) =>
+      renderToStaticMarkup(
+        createElement(Asks, { asked: { question: 'Pay the bill.', repeated }, id: '17' }),
+      );
+    expect(named(true)).toBe('Pay the bill.<code>17</code>');
+    expect(named(false)).toBe('Pay the bill.');
+  });
+});
+
+describe("an eval's panel", () => {
+  it('says when a newer run than the one it shows has no score', () => {
+    const panel = (runs: RunResult[]) =>
+      text(
+        renderToStaticMarkup(
+          createElement(EvalDetail, { entry, runs, onRun: () => {}, onClose: () => {} }),
+        ),
+      );
+    const none: RunResult = { ...tau2, scores: [], graded: 0, likely: null, errors: ['timeout'] };
+    expect(panel([none, tau2])).toContain('Your newest run with a score');
+    expect(panel([tau2, none])).toContain('Your newest run ');
+    expect(panel([tau2, none])).not.toContain('with a score');
+    expect(panel([none])).not.toContain('Your newest run');
+  });
+});
+
 describe('CompareView task by task', () => {
   const page = (a: RunResult, b: RunResult) =>
     text(
@@ -677,6 +849,7 @@ describe('CompareView task by task', () => {
           onBack: () => {},
           backLabel: 'Every run',
           onOpenRun: () => {},
+          repo: '/repo',
         }),
       ),
     );
@@ -716,6 +889,7 @@ describe('CompareView task by task', () => {
         onBack: () => {},
         backLabel: 'Every run',
         onOpenRun: () => {},
+        repo: '/repo',
       }),
     );
     expect(text(html)).toContain('There are no tasks recorded for billing');
@@ -882,6 +1056,7 @@ describe("the Run card's Start and the menu bar's", () => {
     clis: string[];
     agent?: string | null;
     models?: Partial<Status>;
+    results?: RunResult[];
     draft?: Partial<Draft>;
   }) =>
     renderToStaticMarkup(
@@ -915,7 +1090,7 @@ describe("the Run card's Start and the menu bar's", () => {
           ...o.draft,
         },
         onDraft: () => {},
-        results: [],
+        results: o.results ?? [],
         suggestions: null,
         asking: false,
         onSuggest: () => {},
@@ -941,6 +1116,16 @@ describe("the Run card's Start and the menu bar's", () => {
     const start = () => {};
     expect(menuStart(true, start)).toBe(start);
     expect(menuStart(false, start)).toBeNull();
+  });
+
+  it('says what a task is, and how long the run may take once an earlier one can tell', () => {
+    const clis = ['claude'];
+    const first = text(card({ evalId: 'simpleqa_verified', clis }));
+    expect(first).toContain('questions for your agent. How an eval works');
+    expect(first).toContain('5 of them take not known yet a first run will say');
+    const results = [{ ...tau2, evalId: 'simpleqa_verified', seconds: 300 }];
+    const again = text(card({ evalId: 'simpleqa_verified', clis, results }));
+    expect(again).toMatch(/5 of them take about 5 min by your run of 5 on Dec 20/);
   });
 
   it("doesn't wait for Claude Code or Codex for a run that needs neither", () => {
@@ -1009,7 +1194,7 @@ describe('the grader on the run card', () => {
         createElement(RunCard, {
           run: null,
           result,
-          entry: null,
+          entry,
           openRepo: '/repo',
           onAgain: () => {},
           onMore: () => {},
@@ -1027,12 +1212,14 @@ describe('the grader on the run card', () => {
   };
 
   it("says in a line when the grader isn't the published one", () => {
-    expect(card(qa)).toContain("The grader isn't the one the published results used");
+    expect(card(qa)).toContain(
+      'graded by openai/gpt-4.1-2025-04-14, yours by claude-code/claude-sonnet-5-5, so the scores may',
+    );
   });
 
   it('says nothing with the published grader, or for an eval that checks the work itself', () => {
-    expect(card({ ...qa, grader: 'openai/gpt-4.1-2025-04-14' })).not.toContain("The grader isn't");
-    expect(card(tau2)).not.toContain("The grader isn't");
+    expect(card({ ...qa, grader: 'openai/gpt-4.1-2025-04-14' })).not.toContain('were graded by');
+    expect(card(tau2)).not.toContain('were graded by');
   });
 });
 
@@ -1046,14 +1233,15 @@ describe("a run's tasks", () => {
     })),
   });
 
-  it('lists each task as a disclosure that opens to it, read when it first opens', () => {
+  it('lists each task as a disclosure that opens to it, by its place until its question is read', () => {
     const html = renderToStaticMarkup(
       createElement(RunDetails, { result: withTasks(3), repo: '/repo' }),
     );
     expect(text(html)).toContain('Tasks');
     expect(html.match(/<details class="task-row">/g)).toHaveLength(3);
     expect(html.match(/<summary>/g)).toHaveLength(3);
-    expect(text(html)).toContain('task-1 wrong');
+    expect(text(html)).toContain('Task 2 wrong');
+    expect(html).not.toContain('task-1');
     // A closed row's task isn't in the page: a run of a thousand tasks would put each in it.
     expect(text(html)).not.toContain("Reading the run's log…");
     expect(html).not.toContain('task-body');

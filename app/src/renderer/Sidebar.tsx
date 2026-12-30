@@ -4,7 +4,17 @@ import type { Section } from './App';
 import { ConnectDialog } from './ConnectModel';
 import { connectedText, readyNames } from './connect';
 import { FolderMenu } from './FolderMenu';
-import { failedToo, folderName, percentText, scoreText, share, shortDate } from './format';
+import {
+  failedToo,
+  folderName,
+  modelNames,
+  modelOf,
+  percentText,
+  rangeSays,
+  scoreText,
+  share,
+  shortDate,
+} from './format';
 import { noScoreText } from './history';
 import {
   AgentsIcon,
@@ -105,6 +115,7 @@ export function Sidebar(props: Props) {
                   <button
                     type="button"
                     className={`recent-run${current ? ' active' : ''}`}
+                    title={recentTitle(r)}
                     aria-current={current ? 'page' : undefined}
                     onClick={() => {
                       onOpenRun(r.open);
@@ -169,6 +180,15 @@ export function Sidebar(props: Props) {
       </div>
     </aside>
   );
+}
+
+/** Its agent and model, and what its small bar says, which have no room there. */
+function recentTitle({ agent, result, run }: RecentRun): string {
+  const model = result
+    ? modelOf(result)
+    : (run?.agentModel ?? modelNames(run?.progress.agentModels));
+  const says = result?.likely && rangeSays(result.likely, result.graded, result.evalTasks);
+  return [`${agent}, ${model ?? 'model not known'}`, says].filter(Boolean).join('\n');
 }
 
 function RecentScore({ run }: { run: RecentRun }) {

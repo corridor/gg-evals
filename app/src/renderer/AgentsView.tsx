@@ -7,6 +7,7 @@ import { agentGroups, foundText, toSaveAll } from './agent-groups';
 import { kindName } from './evals';
 import { canSave, type FindReason, refreshText } from './finding';
 import { failedToo, folderName, listOf, percentText, share } from './format';
+import { RangeKey } from './HowItWorks';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
@@ -479,23 +480,26 @@ function AgentPage(
           <p>No runs yet.</p>
         </div>
       ) : (
-        <ul className="sheet pair-rows">
-          {pairs.map((p) => {
-            const entry = catalog.find((e) => e.id === p.evalId);
-            return (
-              <li key={p.evalId}>
-                <PairRow
-                  pair={p}
-                  name={entry?.title ?? p.evalId}
-                  published={comparable(entry)}
-                  onOpen={() => {
-                    props.onOpenPair(agent.name, p.evalId);
-                  }}
-                />
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <RangeKey before />
+          <ul className="sheet pair-rows">
+            {pairs.map((p) => {
+              const entry = catalog.find((e) => e.id === p.evalId);
+              return (
+                <li key={p.evalId}>
+                  <PairRow
+                    pair={p}
+                    name={entry?.title ?? p.evalId}
+                    published={comparable(entry)}
+                    onOpen={() => {
+                      props.onOpenPair(agent.name, p.evalId);
+                    }}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </section>
   );

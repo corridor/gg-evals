@@ -10,7 +10,7 @@ from inspect_ai.util import EarlyStop
 
 from gg_eval.failures import why
 
-AT_ONCE = 4
+TASKS_AT_ONCE = 4
 """The tasks that a run has going at once, and so how many have to fail before the rest aren't started."""
 HOLD_S = 60
 """How long the next task may wait to hear how the first ones end. One can end without its agent being asked."""
@@ -42,14 +42,14 @@ class FirstTasks:
 
     @property
     def stopped(self) -> bool:
-        return not self.fine and len(self.failed) >= AT_ONCE
+        return not self.fine and len(self.failed) >= TASKS_AT_ONCE
 
     async def start_task(self, task: object, samples: object, epochs: int) -> str:
         return "gg-eval"
 
     async def schedule_sample(self, id: str | int, epoch: int) -> EarlyStop | None:
         with anyio.move_on_after(HOLD_S if self.failed else math.inf):
-            while not self.fine and 0 < len(self.failed) < min(AT_ONCE, self.started):
+            while not self.fine and 0 < len(self.failed) < min(TASKS_AT_ONCE, self.started):
                 await self.heard.wait()
         if self.stopped:
             return EarlyStop(id=id, epoch=epoch, reason=next(iter(self.failed.values())))

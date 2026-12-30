@@ -262,7 +262,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
         if code != 0:
             raise AgentError(f"{agent.name} failed:\n{for_an_error(printed, launch.env)}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
-        return Answer(answer["text"], reported_usage(answer["usage"]))
+        return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
 
     return ask
 
