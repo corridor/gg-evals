@@ -154,7 +154,9 @@ function Facts({ result: r }: { result: RunResult }) {
           <>
             <dt>Customer model</dt>
             <dd>
-              <code>{r.userModel}</code>
+              <code>
+                <Whole>{r.userModel}</Whole>
+              </code>
               <Paid by={r.paidBy.customer} model={r.userModel} />
             </dd>
           </>
@@ -190,7 +192,9 @@ function Facts({ result: r }: { result: RunResult }) {
               <>
                 <dt>Their grader</dt>
                 <dd>
-                  <code>{grader}</code>
+                  <code>
+                    <Whole>{grader}</Whole>
+                  </code>
                   <span className="muted"> Choose it before Start to compare with them.</span>
                 </dd>
               </>
@@ -199,7 +203,9 @@ function Facts({ result: r }: { result: RunResult }) {
               <>
                 <dt>Their customer</dt>
                 <dd>
-                  <code>{customer}</code>
+                  <code>
+                    <Whole>{customer}</Whole>
+                  </code>
                   <span className="muted"> Choose it before Start to compare with them.</span>
                 </dd>
               </>
@@ -233,7 +239,10 @@ function Failures({ result: { errors, failures } }: { result: RunResult }) {
         {failures.map((f) => (
           <div className="failure" key={`${f.reason} ${f.error}`}>
             <p>
-              <strong>{f.reason}</strong>
+              <strong>
+                {f.reason}
+                {failures.length > 1 && !f.reason.endsWith('.') && '.'}
+              </strong>
               {failures.length > 1 && ` ${tasksText(f.tasks)}.`}
             </p>
             {f.help && <p>{f.help}</p>}

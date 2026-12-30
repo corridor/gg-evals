@@ -1,3 +1,7 @@
+.evals-view {
+  max-width: none;
+}
+
 .evals-head {
   display: flex;
   flex-wrap: wrap;
@@ -55,6 +59,11 @@
 .search-field input::placeholder {
   color: var(--ink-3);
   opacity: 1;
+}
+
+/* Blue otherwise, which nothing else here is unless it is yours. */
+.search-field input::-webkit-search-cancel-button {
+  filter: grayscale(1);
 }
 
 .evals-filters {
@@ -193,7 +202,7 @@
   align-items: center;
   gap: 7px;
   height: 34px;
-  margin-right: -8px;
+  margin-right: -14px;
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
@@ -301,6 +310,7 @@
   border-radius: 14px;
   background: var(--sunken);
   color: var(--ink-2);
+  text-wrap: pretty;
 }
 
 .eval-detail .field {

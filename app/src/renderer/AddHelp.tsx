@@ -5,7 +5,7 @@ import { folderName } from './format';
 import { ChevronIcon } from './icons';
 import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
-import { CopyButton, Failure, LinkButton } from './ui';
+import { CopyButton, Failure, formatCount, LinkButton, Whole } from './ui';
 
 interface Props {
   repo: string;
@@ -31,7 +31,9 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
   if (looked.at === 'looking')
     return (
       <div className="add-help" role="status">
-        <h2>Claude Code is looking through {name}</h2>
+        <h2>
+          Claude Code is looking through <Whole>{name}</Whole>
+        </h2>
         <p>It can take a few minutes. It only reads, and you see what it finds first.</p>
         {looked.progress && looked.progress.opened > 0 && (
           <p className="add-note look-progress">{lookText(looked.progress)}</p>
@@ -51,7 +53,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
     return (
       <div className="add-help" role="status">
         <h2>
-          Claude Code found no {others ? 'other ' : ''}agent in {name}
+          Claude Code found no {others ? 'other ' : ''}agent in <Whole>{name}</Whole>
         </h2>
         <p>
           {proposal.reason}
@@ -117,7 +119,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
 }
 
 const lookText = ({ file, opened }: LookProgress): string =>
-  `${String(opened)} ${opened === 1 ? 'file' : 'files'} opened${file === null ? '' : `, now ${file}`}`;
+  `${formatCount(opened)} ${opened === 1 ? 'file' : 'files'} opened${file === null ? '' : `, now ${file}`}`;
 
 function Ways({
   name,

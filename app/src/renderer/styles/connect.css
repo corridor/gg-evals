@@ -76,7 +76,7 @@
   flex-direction: column;
   gap: 1px;
   padding: 11px 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: var(--sheet);
   text-align: left;
@@ -87,7 +87,7 @@
 
 .connect-way:hover {
   background: var(--hover);
-  border-color: var(--line-strong);
+  border-color: var(--ink-3);
 }
 
 .connect-way[aria-expanded="true"] {
@@ -142,7 +142,7 @@
   align-items: center;
   height: 32px;
   padding: 0 13px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--sheet);
   color: var(--ink-2);
@@ -150,7 +150,7 @@
 }
 
 .connect-providers label:hover {
-  border-color: var(--line-strong);
+  border-color: var(--ink-3);
   color: var(--ink);
 }
 

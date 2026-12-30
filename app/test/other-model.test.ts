@@ -111,7 +111,8 @@ describe('what is said of a run on another model', () => {
     const how = { agentOn: null, runOn: null, agentChecked: false, agentModel: CLAUDE };
     expect(agentSetUpOn({ type: 'langgraph', model: null }, how)).toBe('claude-sonnet-5-6');
     expect(text(shown(RunCard, { run: null, result: other, entry, openRepo: '/repo' }))).toMatch(
-      new RegExp(`research on claude-sonnet-5-6 .*Agent model ${CLAUDE} `),
+      // The space is where a long name may break.
+      /research on claude-sonnet-5-6 .*Agent model anthropic\/ claude-sonnet-5-6 /,
     );
     // Two on different models, as one is on its own.
     expect(agentsDiffer(other, { ...own(7), agentModels: ['gpt-4.1'] })).toBe(true);
