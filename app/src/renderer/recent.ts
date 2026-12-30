@@ -9,11 +9,12 @@ import {
   type Outcome,
   type RunHow,
   type RunResult,
+  type Status,
   type TaskCount,
 } from '../shared/api';
 import type { RunChoice, Section } from './App';
 import type { Draft } from './Composer';
-import { hasGrader } from './grader';
+import { cliNeeds, clisBlock, hasGrader } from './grader';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
 import type { Timing } from './time-left';
@@ -115,12 +116,16 @@ export function canRunAgain(o: {
   here: boolean;
   sameAgent: boolean;
   running: boolean;
-  clisDown: boolean;
+  /** Claude Code and Codex as they are, or null when that isn't known. */
+  clis: Status['clis'] | null;
+  agentType: string | null;
   tasks: TaskCount;
   how: RunHow;
 }): boolean {
-  if (!o.here || !o.sameAgent || o.running || o.clisDown || o.tasks === 0) return false;
+  if (!o.here || !o.sameAgent || o.running || o.tasks === 0) return false;
   if (o.entry === null || o.entry.cantRun !== null) return false;
+  const needs = cliNeeds(o.entry, o.grader, o.agentType, o.how.agentOn, o.userModel);
+  if (o.clis !== null && clisBlock(o.clis, needs)) return false;
   if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
   // A run that is kept doesn't say that the person confirmed what its agent is on, so they are asked again.
   if (o.entry.couldLookAdversarial !== null) {

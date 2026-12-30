@@ -20,6 +20,7 @@ from gg_eval import agent_model, claude_codex
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, parse_agents
 from gg_eval.cli import app
+from gg_eval.customer import ClaudeCodeCustomer
 
 # What the customer says, a line a turn, by the name of the model that plays it. After its lines it says it's done.
 SCRIPTS = {
@@ -686,6 +687,61 @@ def test_only_one_customers_failure_is_that_tasks(repo, clis):
     clis.answer = answer
     run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "2")
     assert run["scores"] == {"correct": 1, "incorrect": 0} and len(run["errors"]) == 1
+
+
+def test_a_customer_on_two_models_is_the_one_that_it_mostly_was(repo, clis):
+    says_next = says("Hi, I need a sum.", "Please add 2 and 3.", "Yes, those.", "###STOP###")
+
+    def answer(spec):
+        text = says_next(spec)
+        clis.newest["haiku"] = "claude-haiku-5-4" if text == "Hi, I need a sum." else "claude-haiku-5-5"
+        return text
+
+    clis.answer = answer
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["user_model"] == "claude-code/claude-haiku-5-5"
+    assert "The customer ran on more than one model: claude-haiku-5-5 (3), claude-haiku-5-4 (1)." in run["note"]
+
+
+def test_a_customer_ends_when_its_agent_cant_be_ended(repo, clis, monkeypatch):
+    left = []
+    end = agent_model.AgentModel.end
+
+    async def fails(self, state):
+        await end(self, state)
+        raise OSError("The agent's pipe broke")
+
+    async def looked_at(self, state):
+        left.extend(self.talks.values())
+        await ended(self, state)
+
+    ended = ClaudeCodeCustomer.end
+    monkeypatch.setattr(agent_model.AgentModel, "end", fails)
+    monkeypatch.setattr(ClaudeCodeCustomer, "end", looked_at)
+    clis.answer = says("Please add 2 and 3.", "###STOP###")
+    run = json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert run["scores"] == {"correct": 1, "incorrect": 0}
+    # gg-eval's own ending would end it as well, but only after every other task.
+    assert len(left) == 1 and left[0].running.done()
+
+
+def test_a_customer_is_stopped_when_its_task_is_cancelled_in_its_turn(repo, clis, monkeypatch):
+    from functools import partial
+
+    from gg_eval.claude_codex import Conversation
+
+    ended = []
+    end = Conversation.end
+
+    async def looked_at(self):
+        await end(self)
+        ended.append(alive(clis.runs[0]["pid"]))
+
+    monkeypatch.setattr(Conversation, "end", looked_at)
+    monkeypatch.setattr(run_module, "inspect_eval", partial(run_module.inspect_eval, time_limit=3))
+    clis.answer = lambda spec: {"hang": True}
+    json_run(repo, "with_tools", "--user-model", "claude-code/haiku", "--limit", "1")
+    assert ended == [False]
 
 
 def gone(pid: int) -> bool:

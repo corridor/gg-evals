@@ -543,14 +543,16 @@ def run(
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
-        ends = [api.end]
+        customer = None
         if user_model and claude_codex.own_model(user_model):
             roles["user"], customer = customer_model(user_model)
-            ends.append(customer.end)
 
         async def cleanup(state: TaskState) -> None:
-            for end in ends:
-                await end(state)
+            try:
+                await api.end(state)
+            finally:
+                if customer:
+                    await customer.end(state)
 
         solver_ = None
     else:
@@ -1039,7 +1041,7 @@ def _result(
             replies = [event.output for event in s.events if isinstance(event, ModelEvent) and event.model == grader]
             grader_ran_on.update(_models(reply.model for reply in replies if reply.choices))
         if customers_provider in claude_codex.PROVIDERS:
-            customer_ran_on.update({*_models(call.output.model for call in customer if call.output.choices)})
+            customer_ran_on.update(_models(call.output.model for call in customer if call.output.choices))
     if customer_ran_on:
         user_model = f"{customers_provider}/{customer_ran_on.most_common(1)[0][0]}"
     if grader_ran_on:

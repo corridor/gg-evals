@@ -156,7 +156,7 @@ export function Composer(props: ComposerProps) {
   const needs =
     entry === null
       ? { any: true, clis: [] }
-      : cliNeeds(entry, grader || null, agent?.type ?? null, agentOn);
+      : cliNeeds(entry, grader || null, agent?.type ?? null, agentOn, customer);
   const clis = status?.ok ? status.value.clis : null;
   const missing = clis === null || !needs ? [] : needs.clis.filter((c) => !setUp(clis, [c]));
   const graderChosen = entry !== null && Boolean(draft.graders[entry.id]);
