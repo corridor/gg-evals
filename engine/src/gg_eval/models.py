@@ -23,11 +23,6 @@ be on this computer, whoever pays for it."""
 
 HERE = "127.0.0.1"
 OLLAMA_PORT = 11434
-# Where programs that serve models as OpenAI does listen unless told otherwise, and what to call one that doesn't say
-# which it is: vLLM and oMLX both use 8000, and more than llama.cpp use 8080. Another can be named by its port.
-OTHER_SERVERS = {1234: "LM Studio", 8000: "Server on port 8000", 8080: "Server on port 8080"}
-OWNERS = {"omlx": "oMLX", "vllm": "vLLM", "llamacpp": "llama.cpp"}
-"""Which program a server is, by whom it says its models are owned by."""
 LOOK_TIMEOUT_S = 0.5
 REACH_TIMEOUT_S = 10
 MOST_BYTES = 1_000_000
@@ -59,6 +54,36 @@ AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
 """What Inspect signs in to Anthropic with before the API key. Whose it is can't be told, so it counts as a plan's."""
 OTHER_KEYS = {"google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "grok": ("XAI_API_KEY",), "meta": ("MODEL_API_KEY",)}
 """Where Inspect looks for a provider's key besides PROVIDER_API_KEY."""
+
+
+@dataclass(frozen=True)
+class Program:
+    """One that serves models as OpenAI does, and where it listens unless told otherwise."""
+
+    name: str
+    port: int
+    says: str | None = None
+    """Whom it says its models are owned by, if that names it. One without is known by its port, if that's its alone."""
+
+
+# Each port is from the program's own documentation or code. Not here: GPT4All, which lists other services' models with
+# nothing that tells them apart; text-generation-webui, as its port 5000 is AirPlay's on a Mac; and what is there to
+# pass questions on, such as LiteLLM.
+PROGRAMS = (
+    Program("LM Studio", 1234),
+    Program("Jan", 1337),
+    Program("llama.cpp", 9931, "llamacpp"),
+    Program("llama.cpp", 8080, "llamacpp"),  # Its older versions, and its containers.
+    Program("llamafile", 8080),
+    Program("LocalAI", 8080, "localai"),
+    Program("mlx-lm", 8080),
+    Program("vLLM", 8000, "vllm"),
+    Program("SGLang", 30000, "sglang"),
+    Program("KoboldCpp", 5001, "koboldcpp"),
+    Program("Docker Model Runner", 12434, "docker"),
+)
+ELSEWHERE = "remote"
+"""Whom Jan says a model is owned by that it passes questions on to, at another service."""
 
 
 @dataclass(frozen=True)
@@ -189,9 +214,10 @@ def keys() -> list[dict]:
 
 def local_servers() -> list[dict]:
     """The servers of models that answer on this computer. No other computer is asked."""
-    with ThreadPoolExecutor(max_workers=len(OTHER_SERVERS) + 1) as pool:
+    ports = dict.fromkeys(program.port for program in PROGRAMS)
+    with ThreadPoolExecutor(max_workers=len(ports) + 1) as pool:
         ollama = pool.submit(_ollama)
-        others = {port: pool.submit(_look, port) for port in OTHER_SERVERS}
+        others = {port: pool.submit(_look, port) for port in ports}
     found = []
     if (there := ollama.result()) is not None:
         found.append(
@@ -207,7 +233,7 @@ def local_servers() -> list[dict]:
         if (there := asked.result()) is not None:
             found.append(
                 {
-                    "name": there.program or OTHER_SERVERS[port],
+                    "name": _called(port, there.owners),
                     "address": f"{HERE}:{port}",
                     "models": [f"openai-api/local-{port}/{name}" for name in there.models],
                     "problem": f"It {_wants_key(port)}" if there.needs_key else None,
@@ -215,6 +241,14 @@ def local_servers() -> list[dict]:
                 }
             )
     return found
+
+
+def _called(port: int, owners: set[str]) -> str:
+    said = {next((p.name for p in PROGRAMS if p.says == owner), None) for owner in owners}
+    if len(said) == 1 and (name := said.pop()):
+        return name
+    at_port = [p for p in PROGRAMS if p.port == port]
+    return at_port[0].name if len(at_port) == 1 and at_port[0].says is None else f"Server on port {port}"
 
 
 def _wants_key(port: int) -> str:
@@ -264,8 +298,8 @@ class _Server:
     """One that lists its models as OpenAI does, or would with its key."""
 
     models: list[str]
-    program: str | None
-    """Which it is, if that can be told."""
+    owners: set[str]
+    """Whom it says they are owned by, which can be the program itself."""
     needs_key: bool = False
 
 
@@ -274,17 +308,13 @@ def _look(port: int) -> _Server | None:
     if not isinstance(said, dict):
         return None
     if status == 401 and "error" in said:
-        # Anything can be on these ports, but this is how OpenAI refuses. Without a key, only oMLX says what it is, by
-        # what is in its health.
-        _, health = _ask(port, "/health")
-        return _Server([], "oMLX" if isinstance(health, dict) and "engine_pool" in health else None, needs_key=True)
+        # Anything can be on these ports, but this is how OpenAI refuses.
+        return _Server([], set(), needs_key=True)
     models = said.get("data")
     if status != 200 or not isinstance(models, list):
         return None
-    listed = [m for m in models[:MOST_MODELS] if isinstance(m, dict)]
-    owners = {str(m.get("owned_by")) for m in listed}
-    program = OWNERS.get(owners.pop()) if len(owners) == 1 else None
-    return _Server([m["id"] for m in listed if _is_name(m.get("id"))], program)
+    here = [m for m in models[:MOST_MODELS] if isinstance(m, dict) and m.get("owned_by") != ELSEWHERE]
+    return _Server([m["id"] for m in here if _is_name(m.get("id"))], {str(m.get("owned_by")) for m in here})
 
 
 def _is_name(value: object) -> bool:
@@ -451,7 +481,7 @@ def prepare(name: str) -> None:
         if there is None:
             raise ModelError(f"Nothing that serves models as OpenAI does answers at {HERE}:{port}.")
         if there.needs_key:
-            raise ModelError(f"{there.program or 'The server'} at {HERE}:{port} {_wants_key(port)}")
+            raise ModelError(f"The server at {HERE}:{port} {_wants_key(port)}")
         if server[2] not in there.models:
             raise ModelError(f"The server at {HERE}:{port} doesn't have {server[2]}. It has: {some(there.models)}.")
         # Inspect reads these by the name of the service. Only this one's, and it needs some key.

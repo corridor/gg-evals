@@ -42,7 +42,7 @@ export interface ConnectProps {
 const WAY_WORDS: Record<Way, { title: string; about: string }> = {
   cli: { title: 'Claude Code or Codex', about: 'On the subscription you already have' },
   key: { title: 'API key', about: 'OpenAI, Anthropic, Google and others' },
-  local: { title: 'Local model', about: 'Ollama, LM Studio, oMLX, vLLM or llama.cpp' },
+  local: { title: 'Local model', about: 'Ollama, LM Studio and others' },
   server: { title: 'Other server', about: "Anything that works like OpenAI's API" },
 };
 
@@ -172,7 +172,7 @@ export function ConnectModel(props: ConnectProps) {
           {open.way === 'local' && (
             <LocalHelp
               status={status.value}
-              onAddKey={(start) => {
+              onAdd={(start) => {
                 ways.current?.querySelector<HTMLElement>('[data-way="server"]')?.focus();
                 show({ way: 'server', change: null, start });
               }}
@@ -591,32 +591,14 @@ const PROGRAMS = [
     how: 'Load a model, then start its server under Developer.',
     command: null,
   },
-  {
-    name: 'oMLX',
-    href: 'https://github.com/jundot/omlx',
-    how: 'Start it on its usual port, 8000.',
-    command: null,
-  },
-  {
-    name: 'vLLM',
-    href: 'https://docs.vllm.ai',
-    how: 'Start it on its usual port, 8000.',
-    command: null,
-  },
-  {
-    name: 'llama.cpp',
-    href: 'https://github.com/ggml-org/llama.cpp',
-    how: 'Start llama-server on its usual port, 8080.',
-    command: null,
-  },
 ];
 
 export function LocalHelp({
   status,
-  onAddKey,
+  onAdd,
 }: {
   status: Status;
-  onAddKey: (server: LocalServer) => void;
+  onAdd: (server?: LocalServer) => void;
 }) {
   const found = localFound(status);
   return (
@@ -625,12 +607,12 @@ export function LocalHelp({
         {found && <p className="connect-note">{found}</p>}
         {lockedServers(status).map((s) => (
           <p key={s.address} className="connect-note">
-            {s.name} is running at {s.address}, but wants its API key.{' '}
+            {s.name} is running, but wants its API key.{' '}
             <button
               type="button"
               className="text-button"
               onClick={() => {
-                onAddKey(s);
+                onAdd(s);
               }}
             >
               Add its key
@@ -656,7 +638,20 @@ export function LocalHelp({
           </div>
         ))}
       </dl>
-      <p className="connect-note">For one on another port, use Other server.</p>
+      <p className="connect-note">
+        Other programs that work like OpenAI's API show up too, such as Jan, vLLM and llama.cpp, if
+        they're on their usual port. If yours doesn't,{' '}
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            onAdd();
+          }}
+        >
+          add its address
+        </button>
+        .
+      </p>
     </>
   );
 }

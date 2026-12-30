@@ -528,7 +528,7 @@ export function modelGroups(
       empty:
         locked.length > 0
           ? `${locked.map((s) => s.name).join(' and ')} is running, but wants its API key. Add it under Connect a model, Local model.`
-          : 'No Ollama, LM Studio, oMLX, vLLM or llama.cpp with a model was found running.',
+          : 'No program with a model, such as Ollama or LM Studio, was found running.',
     },
   ];
   return groups.filter((g) => g.choices.length > 0 || g.empty !== null);

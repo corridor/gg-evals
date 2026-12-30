@@ -1031,21 +1031,23 @@ describe('ConnectModel', () => {
   it('says which server here wants its key, and starts the form for it with its address', async () => {
     const { LocalHelp, ServerForm } = await import('../src/renderer/ConnectModel');
     const locked = {
-      ...{ name: 'oMLX', address: '127.0.0.1:8000', models: [] },
+      ...{ name: 'Server on port 8000', address: '127.0.0.1:8000', models: [] },
       ...{ problem: 'It wants its API key.', needsKey: true as const },
     };
     const value = { ...NO_MODELS, version: '1', clis: usable(), local: [locked] };
     const help = text(
-      renderToStaticMarkup(createElement(LocalHelp, { status: value, onAddKey: () => {} })),
+      renderToStaticMarkup(createElement(LocalHelp, { status: value, onAdd: () => {} })),
     );
-    expect(help).toContain('oMLX is running at 127.0.0.1:8000, but wants its API key.');
+    expect(help).toContain('Server on port 8000 is running, but wants its API key.');
     expect(help).toContain('Add its key');
+    // For a program that isn't found.
+    expect(help).toContain("If yours doesn't, add its address");
     expect(help).not.toContain('Start one of these');
     const onSaved = () => Promise.resolve();
     const form = renderToStaticMarkup(
       createElement(ServerForm, { server: null, start: locked, onSaved }),
     );
-    expect(form).toContain('value="oMLX"');
+    expect(form).toContain('value="Server on port 8000"');
     expect(form).toContain('value="http://127.0.0.1:8000/v1"');
   });
 

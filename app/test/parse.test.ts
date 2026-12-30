@@ -258,7 +258,13 @@ describe('parseStatus', () => {
       ],
       local: [
         { name: 'Ollama', address: '127.0.0.1:11434', models: ['ollama/qwen4:8b'], problem: null },
-        { name: 'oMLX', address: '127.0.0.1:8000', models: [], problem: 'Why.', needs_key: true },
+        {
+          name: 'Server on port 8000',
+          address: '127.0.0.1:8000',
+          models: [],
+          problem: 'Why.',
+          needs_key: true,
+        },
       ],
     });
     expect(status.clis.claude.billing).toBe('api_key');

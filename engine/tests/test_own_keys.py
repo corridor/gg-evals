@@ -991,7 +991,7 @@ def test_a_check_asks_no_one_when_it_cant_tell_who_that_is(clis, monkeypatch, bo
 
 def test_a_model_can_be_named_by_its_path(repo, clis, monkeypatch, box):
     box.models = {"data": [{"id": "/models/llama"}]}
-    monkeypatch.setattr(models, "OTHER_SERVERS", {box.port: "vLLM"})
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", box.port),))
     [found] = models.local_servers()
     assert found["models"] == [f"openai-api/local-{box.port}//models/llama"]
     for name in (f"openai-api/local-{box.port}//models/llama", "openai-api/my-box//models/llama"):
@@ -1072,7 +1072,7 @@ def send(*args: str, line: str | bytes | None, **more) -> subprocess.CompletedPr
     """The command as the desktop app starts it, without what the tests put in the place of the real things."""
     env = {**os.environ, "HOME": os.getcwd(), "USERPROFILE": os.getcwd()}
     said = line.encode() if isinstance(line, str) else line
-    start = "from gg_eval import cli, models; models.OLLAMA_PORT = 9; models.OTHER_SERVERS = {}; cli.start()"
+    start = "from gg_eval import cli, models; models.OLLAMA_PORT = 9; models.PROGRAMS = (); cli.start()"
     command = [sys.executable, "-c", start, "--keys-on-stdin", *args]
     return subprocess.run(command, input=said, capture_output=True, env=env, timeout=120, **more)
 

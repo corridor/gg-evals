@@ -334,29 +334,29 @@ describe('an eval that could look adversarial', () => {
 });
 
 describe('what is found on this computer', () => {
-  const omlx = {
-    ...{ name: 'oMLX', address: '127.0.0.1:8000', models: [] },
+  const locked = {
+    ...{ name: 'Server on port 8000', address: '127.0.0.1:8000', models: [] },
     ...{ problem: 'It wants its API key.', needsKey: true as const },
   };
   const added = (address: string, here = true) => {
     const servers = [server({ address, here })];
-    return lockedServers(status({ local: [omlx], added: { saves: true, keys: [], servers } }));
+    return lockedServers(status({ local: [locked], added: { saves: true, keys: [], servers } }));
   };
 
   it('has a server want its key until it was added with it', () => {
-    expect(lockedServers(status({ local: [OLLAMA, omlx] }))).toEqual([omlx]);
+    expect(lockedServers(status({ local: [OLLAMA, locked] }))).toEqual([locked]);
     expect(added('http://127.0.0.1:8000/v1')).toEqual([]);
     expect(added('http://localhost:8000/v1')).toEqual([]);
-    expect(added('http://127.0.0.1:8001/v1')).toEqual([omlx]);
-    expect(added('https://models.example.com:8000/v1', false)).toEqual([omlx]);
+    expect(added('http://127.0.0.1:8001/v1')).toEqual([locked]);
+    expect(added('https://models.example.com:8000/v1', false)).toEqual([locked]);
   });
 
   it("doesn't say of one that wants its key that it has no model", () => {
     const empty = { ...OLLAMA, models: [] };
-    expect(localFound(status({ local: [omlx] }))).toBe('');
+    expect(localFound(status({ local: [locked] }))).toBe('');
     expect(localFound(status())).toMatch(/^Start one of these/);
-    expect(localFound(status({ local: [OLLAMA, omlx] }))).toMatch(/^Found Ollama running/);
-    expect(localFound(status({ local: [empty, omlx] }))).toBe(
+    expect(localFound(status({ local: [OLLAMA, locked] }))).toMatch(/^Found Ollama running/);
+    expect(localFound(status({ local: [empty, locked] }))).toBe(
       'Ollama is running, but has no model that can grade yet.',
     );
   });
