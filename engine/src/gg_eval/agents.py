@@ -5,7 +5,9 @@ import os
 import posixpath
 import re
 import shutil
+import subprocess
 import sys
+import sysconfig
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -28,6 +30,9 @@ from gg_eval.failures import end_of, plain_lines
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
+# What the runner needs.
+OLDEST_PYTHON = (3, 9)
+PYTHON_TIMEOUT_S = 20
 TASK_TIMEOUT_S = 600
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
@@ -56,7 +61,9 @@ class _RunsInPython(BaseModel):
 
     name: str
     folder: str = Field(default=".", description="Where in the repository the agent runs. Other paths start there")
-    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the nearest .venv")
+    python: str | None = Field(
+        default=None, description="The interpreter to use. Defaults to the nearest .venv, or else your own python3"
+    )
     python_path: list[str] = Field(
         default=[], description="More folders to import from, after those that Python has already"
     )
@@ -203,6 +210,9 @@ def _launch(
         raise AgentError(f"{agent.name} has {file} in with_tools, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     _forget_own_environment()
+    path = _users_path(repo)
+    if path is not None:
+        env = {"PATH": path} | (env or {})
     return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
 
 
@@ -328,15 +338,52 @@ def _forget_own_environment() -> None:
             del os.environ[name]
 
 
+def _users_path(repo: Path) -> str | None:
+    """PATH without the folder of gg-eval's own Python environment, which `uv run` puts first, so that `python` is the
+    user's own. With it when that environment is in the repository, as it is the user's then."""
+    path = os.environ.get("PATH")
+    if path is None or sys.prefix == sys.base_prefix or _leads_inside(Path(sys.prefix), repo):
+        return path
+    own = os.path.realpath(sysconfig.get_path("scripts"))
+    return os.pathsep.join(part for part in path.split(os.pathsep) if not part or os.path.realpath(part) != own)
+
+
 def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
     home = repo / agent.folder
+    path = _users_path(repo)
     if agent.python:
-        return str(home / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
+        if len(Path(agent.python).parts) > 1:
+            return str(home / agent.python)
+        # Windows would look for it in gg-eval's own PATH, whatever the agent gets.
+        return shutil.which(agent.python, path=path) or agent.python
     if own := nearest_python(home, repo):
         return str(own)
-    if found := shutil.which("python3") or shutil.which("python"):
-        return found
-    raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
+    for name in ("python3", "python"):
+        if (found := shutil.which(name, path=path)) and _runs_agents(found, home, path):
+            return found
+    # Enough for an agent that needs no packages.
+    return sys.executable
+
+
+def _runs_agents(python: str, home: Path, path: str | None) -> bool:
+    """Whether it starts, as the one that Windows has for opening its Store doesn't, and isn't too old."""
+    env = own_keys.for_agents() | ({} if path is None else {"PATH": path})
+
+    def said(*command: str) -> str | None:
+        try:
+            ran = subprocess.run(
+                command, cwd=home, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=PYTHON_TIMEOUT_S
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return os.fsdecode(ran.stdout).strip() if ran.returncode == 0 else None
+
+    if sys.platform == "darwin" and os.path.dirname(python) == "/usr/bin":
+        # Without Apple's developer tools, starting it opens a window that offers to install them. This doesn't.
+        tools = said("/usr/bin/xcode-select", "-p")
+        if not tools or not os.path.exists(os.path.join(tools, "usr/bin/python3")):
+            return False
+    return said(python, "-I", "-c", f"import sys; print(sys.version_info >= {OLDEST_PYTHON})") == "True"
 
 
 def nearest_python(home: Path, repo: Path) -> Path | None:

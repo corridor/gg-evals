@@ -1,6 +1,10 @@
 import asyncio
+import os
+import subprocess
 import sys
+import sysconfig
 import time
+import venv
 from pathlib import Path
 
 import anyio
@@ -10,7 +14,7 @@ from inspect_ai.util._concurrency import init_concurrency
 from pydantic import ValidationError
 
 from gg_eval import agents
-from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent, redact
+from gg_eval.agents import AgentError, PythonAgent, _interpreter, claude_files, load_agent, redact
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -21,8 +25,8 @@ def write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def ask(repo: Path, entry: str, question: str = "héllo") -> str:
-    agent = PythonAgent(name="a", type="python", entry=entry, python=sys.executable)
+def ask(repo: Path, entry: str, question: str = "héllo", python: str | None = sys.executable) -> str:
+    agent = PythonAgent(name="a", type="python", entry=entry, python=python)
 
     async def once() -> str:
         return (await agent.connect(repo)(question)).text
@@ -183,6 +187,45 @@ def test_an_agent_is_not_told_to_use_gg_evals_own_environment(tmp_path, monkeypa
     for name in names.split():
         monkeypatch.setenv(name, str(tmp_path))
     assert ask(tmp_path, "bot:answer", names) == f"VIRTUAL_ENV={tmp_path} UV_PROJECT_ENVIRONMENT={tmp_path}"
+
+
+def pythons(repo: Path, monkeypatch, theirs: Path, python: str | None = None) -> list[str]:
+    """The environment that an agent runs in and the `python` that it finds, with gg-eval's own first on PATH, where
+    `uv run` puts it, and then this folder."""
+    monkeypatch.setenv("PATH", os.pathsep.join([sysconfig.get_path("scripts"), str(theirs)]))
+    code = "import shutil, sys\ndef answer(q):\n    return f'{sys.prefix}|{shutil.which(\"python\")}'\n"
+    write(repo, {"bot.py": code})
+    return ask(repo, "bot:answer", python=python).split("|")
+
+
+@pytest.mark.parametrize("python", [None, "python"])
+def test_an_agent_runs_on_the_users_own_python(tmp_path, monkeypatch, python):
+    venv.create(tmp_path / "theirs", symlinks=sys.platform != "win32")
+    theirs = tmp_path / "theirs" / ("Scripts" if sys.platform == "win32" else "bin")
+    prefix, child = pythons(tmp_path, monkeypatch, theirs, python)
+    assert Path(prefix).samefile(tmp_path / "theirs")
+    assert Path(child).parent == theirs
+
+
+def test_gg_evals_own_python_is_the_last_resort(tmp_path, monkeypatch):
+    # One that only says how to get Python, and one that is too old.
+    for name, does in {"python3": "exit 9", "python": "echo False"}.items():
+        file = tmp_path / (f"{name}.bat" if sys.platform == "win32" else name)
+        file.write_text(f"@{does}\n" if sys.platform == "win32" else f"#!/bin/sh\n{does}\n")
+        file.chmod(0o755)
+    prefix, child = pythons(tmp_path, monkeypatch, tmp_path)
+    assert Path(prefix).samefile(sys.prefix)
+    assert Path(child).parent == tmp_path
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a python3 that opens a window")
+def test_apples_python_is_not_started_without_its_developer_tools(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("DEVELOPER_DIR", str(tmp_path))
+    run, started = subprocess.run, []
+    monkeypatch.setattr(subprocess, "run", lambda command, **how: started.append(command[0]) or run(command, **how))
+    assert _interpreter(PythonAgent(name="a", type="python", entry="bot:answer"), tmp_path) == sys.executable
+    assert started == ["/usr/bin/xcode-select"]
 
 
 def test_python_agent_that_raises(tmp_path):
