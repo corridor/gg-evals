@@ -14,7 +14,7 @@ from inspect_ai.util._concurrency import init_concurrency
 from pydantic import ValidationError
 
 from gg_eval import agents
-from gg_eval.agents import AgentError, PythonAgent, _interpreter, claude_files, load_agent, redact
+from gg_eval.agents import AgentError, LangGraphAgent, PythonAgent, _interpreter, claude_files, load_agent, redact
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -189,44 +189,86 @@ def test_an_agent_is_not_told_to_use_gg_evals_own_environment(tmp_path, monkeypa
     assert ask(tmp_path, "bot:answer", names) == f"VIRTUAL_ENV={tmp_path} UV_PROJECT_ENVIRONMENT={tmp_path}"
 
 
-def pythons(repo: Path, monkeypatch, theirs: Path, python: str | None = None) -> list[str]:
+def pythons(repo: Path, monkeypatch, *theirs: Path, python: str | None = None) -> list[str]:
     """The environment that an agent runs in and the `python` that it finds, with gg-eval's own first on PATH, where
-    `uv run` puts it, and then this folder."""
-    monkeypatch.setenv("PATH", os.pathsep.join([sysconfig.get_path("scripts"), str(theirs)]))
+    `uv run` puts it, and then these folders."""
+    monkeypatch.setenv("PATH", os.pathsep.join([sysconfig.get_path("scripts"), *map(str, theirs)]))
     code = "import shutil, sys\ndef answer(q):\n    return f'{sys.prefix}|{shutil.which(\"python\")}'\n"
     write(repo, {"bot.py": code})
     return ask(repo, "bot:answer", python=python).split("|")
 
 
+def a_python(folder: Path) -> Path:
+    venv.create(folder, symlinks=sys.platform != "win32")
+    return folder / ("Scripts" if sys.platform == "win32" else "bin")
+
+
+def unusable(folder: Path, python3: str = "exit 9", python: str = "echo False") -> Path:
+    """Without others given, one that only says how to get Python, and one that is too old."""
+    folder.mkdir()
+    for name, does in {"python3": python3, "python": python}.items():
+        file = folder / (f"{name}.bat" if sys.platform == "win32" else name)
+        file.write_text(f"@{does}\n" if sys.platform == "win32" else f"#!/bin/sh\n{does}\n")
+        file.chmod(0o755)
+    return folder
+
+
+@pytest.fixture
+def started(monkeypatch) -> list[str]:
+    """The programs started to see whether they can run an agent."""
+    run, programs = subprocess.run, []
+    monkeypatch.setattr(subprocess, "run", lambda command, **how: programs.append(command[0]) or run(command, **how))
+    return programs
+
+
 @pytest.mark.parametrize("python", [None, "python"])
 def test_an_agent_runs_on_the_users_own_python(tmp_path, monkeypatch, python):
-    venv.create(tmp_path / "theirs", symlinks=sys.platform != "win32")
-    theirs = tmp_path / "theirs" / ("Scripts" if sys.platform == "win32" else "bin")
-    prefix, child = pythons(tmp_path, monkeypatch, theirs, python)
+    theirs = a_python(tmp_path / "theirs")
+    prefix, child = pythons(tmp_path, monkeypatch, theirs, python=python)
     assert Path(prefix).samefile(tmp_path / "theirs")
     assert Path(child).parent == theirs
 
 
+def test_one_that_cannot_run_an_agent_is_passed_over(tmp_path, monkeypatch, started):
+    bad, theirs = unusable(tmp_path / "bad"), a_python(tmp_path / "theirs")
+    prefix, _ = pythons(tmp_path, monkeypatch, bad, bad, theirs)
+    assert Path(prefix).samefile(tmp_path / "theirs")
+    assert [Path(program).parent for program in started] == [bad, bad, theirs]
+
+
 def test_gg_evals_own_python_is_the_last_resort(tmp_path, monkeypatch):
-    theirs = tmp_path / "theirs"
-    theirs.mkdir()
-    # One that only says how to get Python, and one that is too old.
-    for name, does in {"python3": "exit 9", "python": "echo False"}.items():
-        file = theirs / (f"{name}.bat" if sys.platform == "win32" else name)
-        file.write_text(f"@{does}\n" if sys.platform == "win32" else f"#!/bin/sh\n{does}\n")
-        file.chmod(0o755)
-    prefix, child = pythons(tmp_path, monkeypatch, theirs)
+    bad = unusable(tmp_path / "bad")
+    prefix, child = pythons(tmp_path, monkeypatch, bad)
     assert Path(prefix).samefile(sys.prefix)
-    assert Path(child).parent == theirs
+    assert Path(child).parent == bad
+
+
+def test_pythons_that_hang_are_given_up_on_together(tmp_path, monkeypatch, started):
+    monkeypatch.setattr(agents, "PYTHON_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(agents, "PYTHONS_TIMEOUT_S", 1)
+    hangs = r"%SystemRoot%\System32\ping -n 5 127.0.0.1 >nul" if sys.platform == "win32" else "exec /bin/sleep 5"
+    prefix, _ = pythons(tmp_path, monkeypatch, *(unusable(tmp_path / name, hangs, hangs) for name in "abc"))
+    assert Path(prefix).samefile(sys.prefix)
+    assert 1 <= len(started) <= 2
+
+
+@pytest.mark.parametrize("python", [None, "python"])
+def test_a_graphs_own_path_decides_its_python(tmp_path, monkeypatch, python):
+    bad, theirs = unusable(tmp_path / "bad"), a_python(tmp_path / "theirs")
+    monkeypatch.setenv("PATH", sysconfig.get_path("scripts"))
+    env = f"PATH=${{PATH}}{os.pathsep}{theirs}{os.pathsep}{bad}\n"
+    write(tmp_path, {"langgraph.json": '{"graphs": {"a": "bot.py:graph"}, "env": ".env"}', ".env": env})
+    agent = LangGraphAgent(name="a", type="langgraph", graph="a", with_tools="bot:make", python=python)
+    launch = agent.with_tools_launch(tmp_path)
+    assert Path(launch.command[0]).parent == theirs
+    assert launch.environment()["PATH"].endswith(f"{theirs}{os.pathsep}{bad}")
+    assert sysconfig.get_path("scripts") not in launch.environment()["PATH"]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a python3 that opens a window")
-def test_apples_python_is_not_started_without_its_developer_tools(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", "/usr/bin")
-    monkeypatch.setenv("DEVELOPER_DIR", str(tmp_path))
-    run, started = subprocess.run, []
-    monkeypatch.setattr(subprocess, "run", lambda command, **how: started.append(command[0]) or run(command, **how))
-    assert _interpreter(PythonAgent(name="a", type="python", entry="bot:answer"), tmp_path) == sys.executable
+def test_apples_python_is_not_started_without_its_developer_tools(tmp_path, started):
+    env = {"PATH": "/usr/bin", "DEVELOPER_DIR": str(tmp_path)}
+    assert _interpreter(PythonAgent(name="a", type="python", entry="bot:answer"), tmp_path, env) == sys.executable
     assert started == ["/usr/bin/xcode-select"]
 
 
