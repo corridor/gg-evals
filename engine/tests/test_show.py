@@ -203,7 +203,8 @@ def test_a_large_run_leaves_out_what_doesnt_fit(repo, clis, monkeypatch):
     monkeypatch.setattr(show_module, "MOST_CHARS", 1)
     tasks = shown(repo, log)["tasks"]
     assert tasks[0]["left_out"] is False
-    assert tasks[1] == {"id": "3", "epoch": 1, "outcome": "correct", "left_out": True}
+    asked = {"text": "What is 3 plus 3?", "cut": False}
+    assert tasks[1] == {"id": "3", "epoch": 1, "outcome": "correct", "input": asked, "left_out": True}
     # Asked for alone, a task left out is shown.
     assert shown(repo, log, "--task", "3")["tasks"][0]["left_out"] is False
     monkeypatch.setattr(show_module, "MOST_TASK_CHARS", 1)

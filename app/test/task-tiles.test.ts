@@ -5,6 +5,7 @@ import {
   countsOf,
   nextTiles,
   resultCounts,
+  resultTiles,
   type Tile,
   tileColumns,
   total,
@@ -116,6 +117,22 @@ describe('resultCounts', () => {
     });
     // Watched here as well, it isn't counted twice.
     expect(total(resultCounts(result, 3))).toBe(3);
+  });
+});
+
+describe('resultTiles', () => {
+  const task = (id: string, outcome: string) => ({ id, outcome, epoch: null });
+
+  it('are in the order of the tasks, whichever ended first', () => {
+    const result = {
+      scores: [{ name: 'correct', count: 1 }],
+      errors: ['timeout'],
+      tasks: [task('1', 'error'), task('2', 'correct'), task('3', 'not_graded')],
+    } as unknown as RunResult;
+    expect(resultTiles(result, resultCounts(result))).toEqual(['failed', 'correct', 'ungraded']);
+    // Kept before each task's outcome was, it has only its counts.
+    const counted = { ...result, tasks: null };
+    expect(resultTiles(counted, resultCounts(counted))).toEqual(['correct', 'failed']);
   });
 });
 

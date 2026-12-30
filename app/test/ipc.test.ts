@@ -562,7 +562,7 @@ describe('sharing a run', () => {
     if (!preview.ok) throw new Error(preview.error);
     const { html, fileName } = preview.value as { html: string; fileName: string };
     expect(html.startsWith('<!doctype html>')).toBe(true);
-    expect(html).toContain(`<h1>${run.agent} on `);
+    expect(html).toContain(`<h1>${run.agent} (`);
     expect(fileName).toMatch(new RegExp(`^${run.agent}-[a-z0-9_]+-\\d{4}-\\d{2}-\\d{2}\\.html$`));
     // Nothing of where it ran, or of what the tasks said.
     expect(html).not.toContain(dir);

@@ -157,6 +157,8 @@ class Answer:
     """The tokens it took, when the agent reports them."""
     ran_on: str | None = None
     """The model that Claude Code says gave the answer. Codex doesn't say."""
+    models: list[str] | None = None
+    """The models that an agent called in its own code, when it reports every one. Never with `ran_on`."""
 
 
 def own_model(name: str) -> tuple[str, str] | None:

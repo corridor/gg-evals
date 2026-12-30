@@ -80,7 +80,7 @@ export function HistoryChart({ runs, published, picked }: Props) {
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where names can repeat.
               key={i}
               className="history-tick"
-              style={{ bottom: up(p.score) } satisfies CSSProperties}
+              style={{ bottom: `clamp(4px, ${up(p.score)}, 100% - 4px)` } satisfies CSSProperties}
               title={`${p.who} ${publishedText(p)}`}
             />
           ))}
