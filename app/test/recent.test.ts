@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { checkedKey } from '../src/renderer/Composer';
 import { STARTING } from '../src/renderer/progress';
 import {
   agentSetUpOn,
@@ -7,6 +8,7 @@ import {
   howAgain,
   isShown,
   modelsForMore,
+  NEW_DRAFT,
   recentRuns,
   type SessionRun,
   shownAfter,
@@ -14,6 +16,11 @@ import {
 } from '../src/renderer/recent';
 import { NOT_TIMED } from '../src/renderer/time-left';
 import { type CatalogEntry, DEFAULT_TASKS, RUN_HOW, type RunResult } from '../src/shared/api';
+
+// The page's modules reach for the preload's API when they load.
+vi.hoisted(() => {
+  (globalThis as { window?: unknown }).window = { ggEval: {} };
+});
 
 const result = (log: string, when: string): RunResult =>
   ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
@@ -195,10 +202,41 @@ describe('opening another folder', () => {
     expect(choiceInFolder('/a', '/a', choice, draft, false)).toEqual({ choice, draft });
   });
 
-  it('keeps all but the agent on the way to a first run', () => {
-    const kept = { choice: { ...choice, agent: null }, draft };
-    expect(choiceInFolder(null, '/b', choice, draft, true)).toEqual(kept);
-    expect(choiceInFolder('/a', '/b', choice, draft, true)).toEqual(kept);
+  it('keeps the eval, and what was chosen for it alone, on the way to a first run', () => {
+    const graders = { retail: 'openai/custom', other: 'openai/other' };
+    const kept = {
+      choice: { agent: null, evalId: 'retail' },
+      draft: { ...NEW_DRAFT, tasks: 'all', graders: { retail: 'openai/custom' } },
+    };
+    const now = { ...draft, graders };
+    expect(choiceInFolder(null, '/b', choice, now, true)).toEqual(kept);
+    expect(choiceInFolder('/a', '/b', choice, now, true)).toEqual(kept);
+    const without = { choice: { agent: null, evalId: null }, draft: NEW_DRAFT };
+    expect(choiceInFolder('/a', '/b', { ...choice, evalId: null }, now, true)).toEqual(without);
+  });
+
+  it('never takes what was confirmed or chosen of an agent to another folder, nor back', () => {
+    // An agent there can have the same name and id, as an id doesn't tell the folder.
+    const agent = { name: 'support', id: 'same' };
+    for (const on of ['api-key', 'local'] as const) {
+      const confirmed = {
+        ...draft,
+        agentsOn: { support: 'api-key' as const },
+        agentModels: { support: 'claude-opus-5-5' },
+        runsOn: { retail: on },
+        agentsChecked: { [checkedKey('/a', agent, on)]: true },
+      };
+      for (const first of [true, false]) {
+        const b = choiceInFolder('/a', '/b', choice, confirmed, first);
+        const back = choiceInFolder('/b', '/a', b.choice, b.draft, first);
+        for (const { draft: there } of [b, back]) {
+          expect(there.agentsChecked).toEqual({});
+          expect(there.runsOn).toEqual({});
+          expect(there.agentsOn).toEqual({});
+          expect(there.agentModels).toEqual({});
+        }
+      }
+    }
   });
 });
 

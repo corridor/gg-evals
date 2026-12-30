@@ -135,6 +135,10 @@
   overflow-wrap: anywhere;
 }
 
+.first-guide {
+  margin-bottom: 16px;
+}
+
 .first-connect {
   margin-top: 20px;
   padding: 16px 18px;

@@ -13,7 +13,7 @@ import type { ModelRow } from '../models';
 import { NothingSure } from '../NothingSure';
 import { AddHelpContext } from '../proposal';
 import { comparable } from '../published';
-import { Failure, formatCount } from '../ui';
+import { Failure, formatCount, Whole } from '../ui';
 import { type FirstRun, tasksOf } from './moments';
 import type { First } from './use-first';
 
@@ -148,7 +148,7 @@ export function NotThisOne({ first }: { first: First }) {
       {first.others.length > 0 && (
         <details className="disclosure">
           <summary className="pill">
-            {String(first.others.length)} more that may not be yours
+            {formatCount(first.others.length)} more that may not be yours
             <ChevronIcon />
           </summary>
           <Others first={first} />
@@ -215,7 +215,9 @@ export function Unlisted({ first: { moment, agent, props } }: { first: First }) 
   const { found } = props;
   return (
     <>
-      <h3>Couldn&apos;t read {agent?.name} after saving it</h3>
+      <h3>
+        Couldn&apos;t read <Whole>{agent?.name ?? ''}</Whole> after saving it
+      </h3>
       {found && !found.ok ? (
         <Failure outcome={found} />
       ) : (
@@ -274,7 +276,7 @@ export function momentText({ moment, agent, saving, options, run }: First): stri
   const name = agent?.name ?? '';
   if (saving) return `Saving ${name}`;
   if (moment === 'found')
-    return options.length > 1 ? `Found ${String(options.length)} agents` : `Found ${name}`;
+    return options.length > 1 ? `Found ${formatCount(options.length)} agents` : `Found ${name}`;
   if (moment === 'unlisted') return `Couldn't read ${name} after saving it`;
   if (moment === 'unsure') return 'Nothing sure was found';
   if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;

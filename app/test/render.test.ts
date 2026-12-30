@@ -1154,21 +1154,24 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(text(html)).toContain('No model is connected yet.');
   });
 
-  it('takes what was confirmed of an agent for that agent alone, whatever its name', () => {
-    const on = 'local' as const;
-    const ticked = (id: string) =>
+  it('takes what was confirmed of an agent for that agent in that folder alone, whatever its name', () => {
+    const ticked = (id: string, folder = '/repo', on: 'local' | 'api-key' = 'local') =>
       /<input type="checkbox"[^>]* checked=""/.test(
         card({
           evalId: 'attack',
           clis: [],
           draft: {
             runsOn: { attack: on },
-            agentsChecked: { [checkedKey({ name: 'support', id }, on)]: true },
+            agentsChecked: { [checkedKey(folder, { name: 'support', id }, on)]: true },
           },
         }),
       );
     expect(ticked('now')).toBe(true);
     expect(ticked('before')).toBe(false);
+    expect(ticked('now', '/repo', 'api-key')).toBe(true);
+    // The same agent, by its name and id, in another folder.
+    expect(ticked('now', '/other')).toBe(false);
+    expect(ticked('now', '/other', 'api-key')).toBe(false);
   });
 
   it('holds Start while one is needed and neither is ready', () => {

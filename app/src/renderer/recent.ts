@@ -183,10 +183,17 @@ export function choiceInFolder(
   first: boolean,
 ): { choice: RunChoice; draft: Draft } {
   if (left === folder) return { choice, draft };
-  if (first) return { choice: { ...choice, agent: null }, draft };
+  const { evalId } = choice;
+  if (!first || evalId === null) return { choice: { agent: null, evalId: null }, draft: NEW_DRAFT };
+  // By name, so that nothing about an agent goes along: what was confirmed of one is for the folder it is in.
+  const grader = draft.graders[evalId];
   return {
-    choice: { agent: null, evalId: null },
-    draft: NEW_DRAFT,
+    choice: { agent: null, evalId },
+    draft: {
+      ...NEW_DRAFT,
+      tasks: draft.tasks,
+      graders: grader === undefined ? {} : { [evalId]: grader },
+    },
   };
 }
 

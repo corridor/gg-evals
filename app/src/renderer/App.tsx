@@ -217,7 +217,7 @@ export function App() {
       const now = choiceInFolder(left, folder, choiceNow.current, draftNow.current, first);
       setChoice(now.choice);
       setDraft(now.draft);
-      if (left !== folder && !first) setLeftFirst(false);
+      if (left !== folder && now.choice.evalId === null) setLeftFirst(false);
       if (left !== folder) void look(folder);
       find(folder, 'open');
       loadResults(folder);

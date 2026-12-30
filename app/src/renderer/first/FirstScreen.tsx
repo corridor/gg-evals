@@ -4,7 +4,7 @@ import { folderName } from '../format';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
-import { Failure } from '../ui';
+import { Failure, Whole } from '../ui';
 import type { Moment } from './moments';
 import {
   AgentOptions,
@@ -189,7 +189,9 @@ function Steps({ first }: { first: First }) {
           agent && (
             <>
               <strong>{agent.name}</strong>
-              <span className="muted">{whatIs(agent, saved)}</span>
+              <span className="muted">
+                <Whole>{whatIs(agent, saved)}</Whole>
+              </span>
             </>
           )
         }
