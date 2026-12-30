@@ -5,7 +5,6 @@ import { AgentGroups, AgentWhere } from '../AgentGroups';
 import { AgentSetup } from '../AgentSetup';
 import { agentGroups } from '../agent-groups';
 import { ConnectModel } from '../ConnectModel';
-import { refreshText } from '../finding';
 import { folderName, rangeText } from '../format';
 import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
 import { missingKeyText } from '../ModelsSection';
@@ -190,10 +189,13 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
             <dd>{onAccount(rows.grader)}</dd>
           </div>
         )}
+        {entry.needs.length > 0 && (
+          <div>
+            <dt>Needs</dt>
+            <dd>{entry.needs.join(', ')}</dd>
+          </div>
+        )}
       </dl>
-      {entry.needs.length > 0 && (
-        <p className="add-note">Needs an agent with: {entry.needs.join(', ')}.</p>
-      )}
       {agent.missingKey && <p className="model-problem">{missingKeyText(agent.missingKey)}</p>}
       {entry.note && <p className="add-note">{entry.note}</p>}
     </>
@@ -208,7 +210,7 @@ export function Unlisted({ first: { moment, agent, props } }: { first: First }) 
   if (moment === 'saved')
     return (
       <div role="status">
-        <p>{refreshText('saved')}</p>
+        <p>Saved. Checking what it runs on and which keys it needs…</p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
     );
