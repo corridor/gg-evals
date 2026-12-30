@@ -2,6 +2,7 @@ import errno
 import json
 import os
 import sys
+import time
 import tokenize
 from io import BytesIO, StringIO
 from itertools import product
@@ -591,6 +592,13 @@ def test_the_likeliest_files_come_first_in_what_is_asked(repo, clis):
     assert first + "\n".join(f'"{path}"' for path in likely) + "\n\nIts files:\n" in prompt
     # All of them are still listed.
     assert '"a_first.py"' in prompt.partition("Its files:\n")[2]
+
+
+def test_a_file_with_many_blank_lines_is_gone_through_once():
+    start = time.process_time()
+    assert likeliest({"made.py": b"\n" * 40_000, "bot.py": b"\n" * 40_000 + b"\timport openai"}) == ["bot.py"]
+    # It takes a few milliseconds. Starting over at each line took 3 seconds for each.
+    assert time.process_time() - start < 1
 
 
 def test_progress_says_which_files_are_opened(repo, clis):

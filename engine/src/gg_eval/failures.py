@@ -189,7 +189,10 @@ def _known(kind: str, message: str) -> Failure | None:
             setup=True,
         )
     if kind in ("ImportError", "ModuleNotFoundError"):
-        python = "the Python that your agent runs in, or set `python` in gg-eval.yaml to one that has it"
+        python = (
+            "your project's .venv or, without one, your own Python (3.9 or newer), or set `python` in gg-eval.yaml to"
+            " one that has it"
+        )
         if package := PACKAGE.search(message):
             return Failure(
                 f"{STOPPED}the Python package {package[1]} isn't installed.",

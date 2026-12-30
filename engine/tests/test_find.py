@@ -2,12 +2,14 @@ import contextlib
 import json
 import os
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from gg_eval import find, find_python
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
 from gg_eval.find import OutOfReach, Place, _target, add_agents, by_hand, find_agents, identity, remove_agents
@@ -430,9 +432,9 @@ agents:
 def test_the_nearest_environment_runs_the_agent(tmp_path):
     agent = LangGraphAgent(name="a", type="langgraph", graph="agent", folder="apps/support")
     write(tmp_path, {".venv/bin/python": "", "apps/support/langgraph.json": "{}"})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / ".venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / ".venv/bin/python")
     write(tmp_path, {"apps/support/.venv/bin/python": ""})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / "apps/support/.venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / "apps/support/.venv/bin/python")
 
 
 def test_commands(tmp_path):
@@ -741,6 +743,26 @@ EARLY += (
             "pkg/bot.py:agent",
             [],
         ),
+        # One that the agent comes out of does too, in a class or not.
+        (
+            {
+                "pkg/__init__.py": "",
+                "pkg/bot.py": "from deepagents import create_deep_agent\nclass Bot:\n    def __init__(self):\n"
+                "        self.graph = self.make()\n    def make(self):\n        from .models import model\n"
+                "        return create_deep_agent(model)\n",
+            },
+            "pkg.bot:Bot.graph",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make()\n"}, "pkg.bot:agent", []),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "def main():\n    return make()\n"}, "pkg.bot:main", []),
+        # Unless something else may be the agent.
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make() if __package__ else None\n"},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": EARLY + "agent = make()\n"}, "pkg/bot.py:agent", []),
         # A function that may hand back an agent before it gets to its import.
         ({"pkg/__init__.py": "", "pkg/bot.py": EARLY}, "pkg/bot.py:make", []),
         # A package of the same name in `src` isn't this one, which Python finds first.
@@ -1082,11 +1104,67 @@ STATE = "class State(TypedDict):\n    topic: str\n"
             },
             {"agent": ASKS},
         ),
+        # A folder that langgraph.json says to import from as well.
+        (
+            {
+                "langgraph.json": json.dumps({"graphs": {"agent": "flow.py:graph"}, "dependencies": [".", "./shared"]}),
+                "flow.py": FLOW.format("from state import State"),
+                "shared/state.py": STATE.replace("TypedDict", "Base") + "from base import Base\n",
+                "shared/base.py": STATE.replace("State", "Base"),
+            },
+            {"agent": LACKS},
+        ),
     ],
 )
 def test_says_which_finds_it_is_not_sure_of(tmp_path, files, unsure):
     found = find_agents(write(tmp_path, files))
     assert (len(found.new), found.unsure) == (1, unsure)
+
+
+def test_only_the_graphs_of_langgraph_json_import_from_its_folders(tmp_path):
+    config = json.dumps({"graphs": {"one": "one.py:graph"}, "dependencies": ["./shared"]})
+    flow = FLOW.format("from parts import State")
+    write(tmp_path, {"langgraph.json": config, "one.py": flow, "two.py": flow, "shared/state.py": STATE})
+    write(tmp_path, {"parts.py": "from state import State\n"})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["one", "graph"] and found.unsure == {"one": LACKS}
+
+
+def readings(monkeypatch) -> list[int]:
+    """How much is held of what was read, in files, each time that another file is."""
+    held, there, was = [], weakref.WeakSet(), find_python._Reader
+
+    def reader(*args, **more):
+        made = was(*args, **more)
+        there.add(made)
+        held.append(len(there))
+        return made
+
+    monkeypatch.setattr(find_python, "_Reader", reader)
+    return held
+
+
+def test_only_so_much_of_what_is_imported_is_kept_at_once(tmp_path, monkeypatch):
+    steps = "".join(f"def step_{n}(state):\n    return state\n" for n in range(50))
+    files = {f"steps_{n}.py": steps for n in range(12)}
+    imports = "".join(f"from steps_{n} import step_1 as step_{n}\n" for n in range(12))
+    write(tmp_path, files | {f"flow_{n}.py": f"{imports}{DEEP_AGENT}" for n in range(3)})
+    monkeypatch.setattr(find, "MOST_KEPT", 3 * len(steps))
+    held = readings(monkeypatch)
+    assert len(find_agents(tmp_path).new) == 3
+    # The file of the agent, the 3 kept and the one that is read next. Each is read once, not again for each agent.
+    assert max(held) <= 5 and len(held) == 12 + 3
+
+
+def test_a_class_made_from_itself_across_files_that_are_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(find, "MOST_KEPT", 0)
+    write(
+        tmp_path, {"flow.py": FLOW.format("from a import State"), "a.py": "from b import Base\nclass State(Base): ..."}
+    )
+    write(tmp_path, {"b.py": "from a import State\nclass Base(State): ..."})
+    held = readings(monkeypatch)
+    assert [a.name for a in find_agents(tmp_path).new] == ["graph"]
+    assert len(held) < 50
 
 
 def test_tells_why_an_agent_may_not_be_the_one(tmp_path):

@@ -6,7 +6,7 @@
 // FAKE_ENGINE_ARGV: a file to write the arguments it got to, as JSON
 // FAKE_ENGINE_LOG: a file to add a line to, with the arguments as JSON, each time it starts
 // FAKE_ENGINE_PIDS: with hang, a file to write its own and its child's process ids to
-// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
+// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it. `propose` goes on to its end
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
 // FAKE_ENGINE_DELAY_MS: how long `suggest` takes, and `run` before its first task, as the dataset loads (default 0)
 // FAKE_ENGINE_TASK_MS: how long each task of `run` takes (default 0)
@@ -1375,6 +1375,7 @@ async function answer() {
     case 'propose': {
       const files = ['README.md', 'shop/bot.py', 'shop/tools.py'];
       const tell = args.includes('--progress');
+      if (env.FAKE_ENGINE_IGNORE_TERM === '1') process.on('SIGTERM', () => {});
       if (tell) printLine({ event: 'start', files: 40 });
       for (const [i, file] of files.entries()) {
         await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0) / files.length);

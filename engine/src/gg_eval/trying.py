@@ -3,6 +3,7 @@
 When it doesn't answer, says why as a run does, and which Python it was run with when that can be the cause.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from gg_eval import claude_codex
 from gg_eval.agent_key import missing_key
 from gg_eval.agents import (
     AGENTS_FILE,
+    OLDEST_PYTHON,
     Agent,
     AgentError,
     Ask,
@@ -50,8 +52,9 @@ class Interpreter:
     path: str
     version: str | None
     """None when it doesn't say."""
-    source: Literal["settings", "venv", "path"]
-    """`python` in gg-eval.yaml, the project's .venv, or the python3 on PATH, for a project without one."""
+    source: Literal["settings", "venv", "path", "gg-eval"]
+    """`python` in gg-eval.yaml, the project's .venv, or for a project without one the first on PATH that can run it, or
+    else gg-eval's own."""
 
     def __str__(self) -> str:
         return f"{self.path}, which is Python {self.version}" if self.version else self.path
@@ -60,6 +63,11 @@ class Interpreter:
         """How gg-eval came to use it."""
         if self.source == "path":
             return "The project has no .venv, so that is the one on your PATH."
+        if self.source == "gg-eval":
+            oldest = ".".join(map(str, OLDEST_PYTHON))
+            return (
+                f"The project has no .venv and no other Python {oldest} or newer was found, so that is gg-eval's own."
+            )
         if self.source == "settings":
             return f"That is the one that `python` in {AGENTS_FILE} names."
         return "That is the one in the project's .venv."
@@ -166,6 +174,7 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
 
 def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch) -> Interpreter:
     path = launch.command[0]
+    environment = launch.environment()
     version = None
     with suppress(OSError, subprocess.SubprocessError):
         said = subprocess.run(
@@ -175,11 +184,16 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch
             timeout=VERSION_TIMEOUT_S,
             # As the agent is run: pyenv and others choose a Python by the folder it's started in.
             cwd=launch.folder,
-            env=launch.environment(),
+            env=environment,
         ).stdout.strip()
         version = said if re.fullmatch(r"\d+\.\d+\.\d+", said) else None
-    source = "settings" if agent.python else "venv" if nearest_python(repo / agent.folder, repo) else "path"
-    return Interpreter(path, version, source)
+    if agent.python:
+        return Interpreter(path, version, "settings")
+    if nearest_python(repo / agent.folder, repo):
+        return Interpreter(path, version, "venv")
+    # gg-eval can itself run on the Python that is on the user's PATH.
+    on_path = os.path.dirname(path) in environment.get("PATH", os.defpath).split(os.pathsep)
+    return Interpreter(path, version, "gg-eval" if path == sys.executable and not on_path else "path")
 
 
 # What newer versions of Python have and older ones fail on in these words.

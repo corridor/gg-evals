@@ -356,6 +356,18 @@ describe('ipc', () => {
     expect(w.sent.at(-1)?.[1]).toEqual({ file: 'shop/tools.py', opened: 3 });
   });
 
+  it("doesn't take what a stopped look still says for the next one's", async () => {
+    env = { FAKE_ENGINE_IGNORE_TERM: '1', FAKE_ENGINE_DELAY_MS: '600' };
+    const w = window();
+    const first = w.invoke(CHANNELS.propose, repo);
+    await vi.waitFor(() => expect(w.sent).toHaveLength(1), 5000);
+    await invoke(CHANNELS.cancelPropose);
+    env = {};
+    expect(await w.invoke(CHANNELS.propose, repo)).toMatchObject({ ok: true });
+    expect(await first).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(w.sent).toHaveLength(1 + 4);
+  });
+
   it('asks an agent a question, and stops that and nothing else', async () => {
     env = {};
     expect(await invoke(CHANNELS.tryAgent, repo, 'research', '')).toMatchObject({
