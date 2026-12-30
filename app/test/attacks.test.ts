@@ -372,6 +372,7 @@ describe('each place that shows a score', () => {
         onRun: nothing,
         results,
         agent: null,
+        status: null,
       }),
     );
     expect(text(evals)).toContain(

@@ -42,11 +42,17 @@ const compare: Record<EvalSort, (a: CatalogEntry, b: CatalogEntry) => number> = 
   published: (a, b) => b.published.length - a.published.length,
 };
 
-/** Ones that can run come first in every order. */
-export function listEvals(entries: CatalogEntry[], filter: EvalFilter): CatalogEntry[] {
+const byItself = (e: CatalogEntry): boolean => e.cantRun === null;
+
+/** Ones that gg-eval can run come first in every order. `canRun`: which the person can, with what is connected. */
+export function listEvals(
+  entries: CatalogEntry[],
+  filter: EvalFilter,
+  canRun = byItself,
+): CatalogEntry[] {
   return searchEvals(entries, filter.query)
     .filter((e) => filter.kind === null || e.kind === filter.kind)
-    .filter((e) => !filter.runnable || e.cantRun === null)
+    .filter((e) => !filter.runnable || canRun(e))
     .sort(
       (a, b) =>
         Number(a.cantRun !== null) - Number(b.cantRun !== null) || compare[filter.sort](a, b),
@@ -57,8 +63,9 @@ export function listEvals(entries: CatalogEntry[], filter: EvalFilter): CatalogE
 export function kindCounts(
   entries: CatalogEntry[],
   filter: EvalFilter,
+  canRun = byItself,
 ): { kind: string; count: number }[] {
-  const shown = listEvals(entries, { ...filter, kind: null });
+  const shown = listEvals(entries, { ...filter, kind: null }, canRun);
   return [...new Set(entries.map((e) => e.kind))].map((kind) => ({
     kind,
     count: shown.filter((e) => e.kind === kind).length,
@@ -152,8 +159,9 @@ export function openEval(
   entries: CatalogEntry[],
   filter: EvalFilter,
   openId: string | null,
+  canRun = byItself,
 ): CatalogEntry | null {
-  return listEvals(entries, filter).find((e) => e.id === openId) ?? null;
+  return listEvals(entries, filter, canRun).find((e) => e.id === openId) ?? null;
 }
 
 /** The first sentence, for a row that has room for one. */

@@ -63,6 +63,8 @@ class Eval(BaseModel):
     """The model that graded the published results, when the eval needs one."""
     published_user_model: str | None = None
     """The model that played the customer in the published results, when the eval has one."""
+    customer_has_tools: bool = False
+    """Whether the eval hands its customer tools too, which Claude Code can't be given."""
     note: str | None = None
     """What someone needs to know to read a score. Shown after each run."""
     differs: str | None = None
