@@ -1,5 +1,6 @@
 """A grader or customer whose server on this computer stops, starts again or is slow while a run goes on."""
 
+import importlib
 import json
 import socket
 import sys
@@ -7,7 +8,9 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from importlib.resources import files
 
 import anyio
 import pytest
@@ -21,12 +24,14 @@ from typer.testing import CliRunner
 
 from gg_eval import local_server, models
 from gg_eval import run as run_module
+from gg_eval.agents import AgentError
 from gg_eval.cli import app
 from gg_eval.first_tasks import FirstTasks
 
 __all__ = ["started", "tasks_file"]
 MODEL = "openai-api/my-box/llama"
 TASKS = 12
+OWN = {**run_module.TASKS}
 # Has to be stopped from the fourth task on, where a test says so.
 BOT = """
 import os, pathlib, time
@@ -63,6 +68,8 @@ class Server:
                 asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 server.asked.append(asked)
                 server.does(len(server.asked))
+                if server.http is None:
+                    return
                 message = {
                     "role": "assistant",
                     "content": "A" if len(asked["messages"]) == 1 else "Please add 2 and 3.",
@@ -165,6 +172,83 @@ def test_a_run_ends_without_a_score_once_its_customers_server_has_stopped(repo, 
     assert {asked["temperature"] for asked in server.asked} == {0}
 
 
+def questions(**metadata) -> MemoryDataset:
+    return MemoryDataset([Sample(input="Q", target="A", id=n, metadata=metadata) for n in (1, 2)])
+
+
+def made_up(eval: str, monkeypatch, tasks_file) -> None:
+    """Has an eval's own task run on tasks made up here."""
+    if eval == "simpleqa_verified":
+        monkeypatch.setattr("gg_eval.simpleqa_verified.simpleqa_verified_dataset", questions)
+    elif eval == "deepsearchqa":
+        made = questions(answer_type="Single Answer")
+        monkeypatch.setattr("gg_eval.deepsearchqa.pinned_dataset", lambda *_args: made)
+    elif eval == "browse_comp":
+        published = importlib.import_module("inspect_evals.browse_comp.browse_comp")
+        monkeypatch.setattr(published, "download", lambda *_args: None)
+        monkeypatch.setattr(published, "load_csv_dataset", lambda *_args, **_more: questions())
+    elif eval.startswith("tau2_"):
+        published = importlib.import_module("inspect_evals.tau2.tau2")
+        if eval == "tau2_telecom":
+            # Which has ids of its own.
+            split = files("inspect_evals.tau2") / "data" / "domains" / "telecom" / "split_tasks.json"
+            [task, *_] = json.loads(tasks_file.read_text())
+            tasks_file.write_text(json.dumps([task | {"id": json.loads(split.read_text("utf-8"))["base"][0]}]))
+        monkeypatch.setattr(published, eval, partial(getattr(published, eval), tasks_file_override=str(tasks_file)))
+    else:
+        pytest.fail(f"Say here how {eval} runs on made-up tasks, to see that it ends when its model's server stops.")
+
+
+ASK_A_MODEL = [eval for eval, runner in OWN.items() if runner.customer or not runner.tools]
+
+
+@pytest.mark.parametrize("eval", ASK_A_MODEL)
+def test_every_eval_ends_when_its_model_never_answers(repo, server, tasks_file, monkeypatch, eval):
+    """With the eval's own task, as each can take its grader or customer in its own way."""
+    monkeypatch.setattr(local_server, "GONE_AFTER_S", 0.3)
+    monkeypatch.setitem(run_module.TASKS, eval, OWN[eval])
+    made_up(eval, monkeypatch, tasks_file)
+    server.does = lambda _count: server.stop()
+    asks = ["--agent", "tools", "--user-model"] if OWN[eval].customer else ["--agent", "bot", "--grader"]
+    ended = []
+    ran = threading.Thread(target=lambda: ended.append(gg_eval("run", eval, *asks, MODEL, repo=repo)), daemon=True)
+    ran.start()
+    ran.join(240)
+    assert ended, "It still waits"
+    assert ended[0].exit_code == 1 and f"The server at {server.address} stopped, so {MODEL} can't" in words(ended[0])
+    [log] = (repo / ".gg-eval" / "logs").glob("*.eval")
+    assert "hunter2pass" not in read_eval_log(str(log)).model_dump_json() + ended[0].output
+    # Inspect's log has no results when nothing was graded.
+    assert json.loads(gg_eval("results", "--json", repo=repo).stdout) == []
+
+
+def test_nothing_goes_on_being_graded_once_the_run_has_ended(server, monkeypatch):
+    """Inspect ends no task that is being graded."""
+    over = threading.Event()
+    server.does = lambda _count: over.wait(60)
+    first = FirstTasks("bot")
+    model = run_module._until_it_stops(MODEL, "grade", first)
+    assert isinstance(model, local_server.Watched)
+
+    async def grading() -> None:
+        with pytest.raises(AgentError, match="The server stopped"):
+            await model.generate("Q")
+
+    async def both() -> None:
+        with anyio.fail_after(20):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(grading)
+                while not server.asked:
+                    await anyio.sleep(0.01)
+                with pytest.raises(AgentError):
+                    first.end("The server stopped")
+
+    try:
+        anyio.run(both)
+    finally:
+        over.set()
+
+
 def test_a_server_that_starts_again_grades_the_rest(repo, server, monkeypatch):
     monkeypatch.setattr(local_server, "GONE_AFTER_S", 25)
 
@@ -200,7 +284,9 @@ def test_only_a_server_that_refuses_the_whole_time_has_stopped(monkeypatch):
             return refuses(looks)
 
         async def ended() -> bool:
-            model = local_server.Watched(get_model(MODEL, base_url="http://127.0.0.1:1/v1", memoize=False), gone)
+            model = local_server.Watched(
+                get_model(MODEL, base_url="http://127.0.0.1:1/v1", memoize=False), gone, anyio.Event()
+            )
             with anyio.move_on_after(2) as waited:
                 async with anyio.create_task_group() as both:
                     both.start_soon(model._until_gone)
@@ -235,6 +321,20 @@ def test_only_a_model_on_this_computer_is_watched(monkeypatch):
         monkeypatch.setenv("MY_BOX_BASE_URL", url)
         model = run_module._until_it_stops(MODEL, "grade", FirstTasks("bot"))
         assert isinstance(model, local_server.Watched) if here else model == MODEL
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama", "openai-api/acme"])
+def test_a_server_is_watched_however_its_address_is_given(monkeypatch, provider):
+    name = provider.rpartition("/")[2].upper()
+    monkeypatch.setenv(f"{name}_API_KEY", "none")
+    monkeypatch.setenv(f"{name}_BASE_URL", "http://127.0.0.1:1234/v1")
+    model = run_module._until_it_stops(f"{provider}/llama", "grade", FirstTasks("bot"))
+    assert isinstance(model, local_server.Watched) and models.where(model.url) == "127.0.0.1:1234"
+
+
+def test_a_model_that_inspect_loads_itself_isnt_loaded_twice(monkeypatch):
+    monkeypatch.setattr(run_module, "get_model", lambda *_args, **_more: pytest.fail("It was loaded"))
+    assert run_module._until_it_stops("hf/org/llama", "grade", FirstTasks("bot")) == "hf/org/llama"
 
 
 def test_an_address_is_shown_without_its_sign_in():

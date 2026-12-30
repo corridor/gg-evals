@@ -19,8 +19,10 @@ TASKS_AT_ONCE = 4
 """The tasks that a run has going at once, and so how many have to fail before the rest aren't started."""
 HOLD_S = 60
 """How long the next task may wait to hear how the first ones end. One can end without its agent being asked."""
-ENDED = "ended"
-"""What a run's log has why it was ended by, in what it says of tasks that weren't started."""
+
+
+class RunEnded(AgentError):
+    """Why a run has no score. The log has it by this name, as the error of a task that was going on."""
 
 
 class FirstTasks:
@@ -37,6 +39,8 @@ class FirstTasks:
         self.stopped = False
         self.ended: str | None = None
         """Why the whole run has no score, whatever its tasks came to."""
+        self.over = anyio.Event()
+        """Set with it, for what Inspect doesn't end: a task that is being graded."""
         self.replaced: AgentError | None = None
         """What stopped it when another folder has taken the place of the one that the user agreed to run code from."""
         self.goes_on = False
@@ -60,7 +64,8 @@ class FirstTasks:
         """Ends the run without a score: its tasks that are going on, and with them their agents, and those to come."""
         self.ended = self.ended or why
         self.heard.set()
-        error = AgentError(self.ended)
+        self.over.set()
+        error = RunEnded(self.ended)
         for task in active_samples():
             task.sentinel_failed(error)
         raise error
@@ -101,4 +106,4 @@ class FirstTasks:
         pass
 
     async def complete_task(self) -> dict:
-        return {ENDED: self.ended} if self.ended else {}
+        return {}

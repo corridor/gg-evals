@@ -48,7 +48,7 @@ from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.failures import grouped as grouped_failures
 from gg_eval.failures import plain
-from gg_eval.first_tasks import ENDED, TASKS_AT_ONCE, FirstTasks
+from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks, RunEnded
 from gg_eval.pinned import DatasetError
 from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
@@ -68,9 +68,9 @@ class RunError(Exception):
 class Runner:
     """How gg-eval runs one eval and reads its grades."""
 
-    task: Callable[[str | None], Task]
-    """Takes the grader's name, for an eval whose own task has to be given it, or for one that attacks the agent, the
-    model that the agent uses, if the user said."""
+    task: Callable[[Any], Task]
+    """Takes the grader, by its name or as Inspect's model, for an eval whose own task has to be given it, or for one
+    that attacks the agent, the model that the agent uses, if the user said."""
     grade: Callable[[Any], str | None]
     """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
@@ -110,7 +110,7 @@ def _simpleqa_grade(value: Any) -> str | None:
     return next(grade for grade, given in value.items() if given == 1)
 
 
-def _browse_comp(grader: str | None) -> Task:
+def _browse_comp(grader: str | Model | None) -> Task:
     from inspect_evals.browse_comp.browse_comp import browse_comp
     from inspect_evals.browse_comp.prompts import QUERY_TEMPLATE
 
@@ -617,7 +617,7 @@ def run(
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
-        task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else grader)
+        task = runner.task(getattr(agent, "uses_model", None) if runner.attack_worked else roles.get("grader"))
         # Inspect refuses one for a dataset that adds tasks as it goes, which no eval here has.
         if task.sample_source is None:
             task = task_with(task, early_stopping=first)
@@ -676,7 +676,8 @@ def run(
 
 def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:
     """A grader or customer, as one that ends the run once its server has stopped if it is on this computer."""
-    if claude_codex.own_model(name):
+    # One that Inspect loads itself would be loaded twice.
+    if claude_codex.own_model(name) or models.loaded_by_inspect(name.partition("/")[0]):
         return name
     # Not one that Inspect kept from before, which can have another address.
     model = get_model(name, memoize=False)
@@ -689,7 +690,7 @@ def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:
             "run again."
         )
 
-    return local_server.Watched(model, gone)
+    return local_server.Watched(model, gone, tasks.over)
 
 
 def _check_model(name: str, does: str) -> None:
@@ -779,8 +780,7 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     name = (said.get("agent") or {}).get("name")
     if not (e and log.status == "success" and isinstance(name, str)):
         return None
-    stops = log.results.early_stopping if log.results else None
-    if stops and ENDED in stops.metadata:
+    if any(s.error and s.error.message.startswith(f"{RunEnded.__name__}(") for s in log.samples or []):
         return None
     if not _checked_as_it_is(TASKS[e.id], grader, user_model):
         return None

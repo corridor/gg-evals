@@ -7,6 +7,7 @@ would wait for one that is gone and say nothing.
 import socket
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
@@ -22,11 +23,13 @@ doesn't refuse."""
 
 
 class Watched(Model):
-    """A model on this computer. `gone` is given its server's host and port once that has stopped, and raises."""
+    """A model on this computer. `gone` is given its server's host and port once that has stopped, and raises. It is
+    also called once `over` is set, which ends every question that is waiting, as when another found that out."""
 
-    def __init__(self, asked: Model, gone: Callable[[str], NoReturn]) -> None:
+    def __init__(self, asked: Model, gone: Callable[[str], NoReturn], over: anyio.Event) -> None:
         super().__init__(asked.api, asked.config, asked.model_args)
-        self.gone = gone
+        self.gone, self.over = gone, over
+        self.url = address_of(asked)
         self.failures = 0
 
     def should_retry(self, ex: BaseException) -> bool:
@@ -56,7 +59,7 @@ class Watched(Model):
         if said is not None:
             return said
         if gone or failed is None:
-            self.gone(models.where(address_of(self)))
+            self.gone(models.where(self.url))
         raise failed
 
     async def _until_gone(self) -> None:
@@ -64,11 +67,13 @@ class Watched(Model):
         # can refuse.
         seen, since = self.failures, None
         while True:
-            await anyio.sleep(GONE_AFTER_S / 10)
+            with anyio.move_on_after(GONE_AFTER_S / 10):
+                await self.over.wait()
+                return
             if since is None and self.failures == seen:
                 continue
             seen = self.failures
-            if not await anyio.to_thread.run_sync(_refuses, address_of(self), abandon_on_cancel=True):
+            if not await anyio.to_thread.run_sync(_refuses, self.url, abandon_on_cancel=True):
                 since = None
             elif time.monotonic() - (since := since or time.monotonic()) >= GONE_AFTER_S:
                 return
@@ -79,7 +84,10 @@ def is_here(model: Model) -> bool:
 
 
 def address_of(model: Model) -> str:
-    return str(getattr(model.api, "base_url", None) or "")
+    """Where it is asked, which its library can have from a variable of its own."""
+    with suppress(Exception):
+        return model.api._client_endpoint() or ""
+    return model.api.base_url or ""
 
 
 def _refuses(url: str) -> bool:
