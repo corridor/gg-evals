@@ -1,18 +1,21 @@
 import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
 import { folderName } from '../format';
-import { ArrowIcon, CheckIcon, ChevronIcon, FolderIcon } from '../icons';
+import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
 import { Failure } from '../ui';
+import type { Moment } from './moments';
 import {
   AgentOptions,
   Connect,
+  Guide,
   momentText,
   NotThisOne,
   Reading,
   RunAbout,
   tasksText,
+  Unlisted,
   Unsure,
   useFocusNext,
 } from './parts';
@@ -27,6 +30,7 @@ export function FirstScreen(props: FirstProps) {
   return (
     <div ref={screen} className="first">
       <Sentence first={first} />
+      <Guide first={first} />
       {start ? <Start first={first} /> : <Steps first={first} />}
       <p className="visually-hidden" role="status">
         {momentText(first)}
@@ -36,9 +40,10 @@ export function FirstScreen(props: FirstProps) {
 }
 
 function Sentence({ first }: { first: First }) {
-  const { moment, agent, saved, run, saving, props } = first;
-  const known = moment === 'found' || moment === 'ready' ? agent : null;
-  const evalName = moment === 'ready' && run ? run.entry.title : '';
+  const { moment, agent, saved, chosen, run, saving, props } = first;
+  const known = moment === 'found' || stepOf(moment) === 3 ? agent : null;
+  const ready = moment === 'ready' ? run : null;
+  const evalName = (ready?.entry ?? chosen)?.title ?? '';
   return (
     <Question
       agent={
@@ -71,7 +76,7 @@ function Sentence({ first }: { first: First }) {
         )
       }
       evalName={
-        evalName && agent ? (
+        ready && agent ? (
           <button
             type="button"
             className="blank filled"
@@ -82,6 +87,18 @@ function Sentence({ first }: { first: First }) {
           >
             <span className="picker-label">{evalName}</span>
             <ChevronIcon />
+          </button>
+        ) : chosen ? (
+          <button
+            type="button"
+            className="blank filled"
+            aria-label={`Eval: ${evalName}. Leave it out`}
+            onClick={() => {
+              props.onChoice({ evalId: null });
+            }}
+          >
+            <span className="picker-label">{evalName}</span>
+            <CloseIcon />
           </button>
         ) : (
           <span className="first-later">an eval</span>
@@ -129,11 +146,15 @@ function Start({ first: { moment, props } }: { first: First }) {
   );
 }
 
+const stepOf = (moment: Moment): 2 | 3 =>
+  moment === 'ready' || moment === 'saved' || moment === 'unlisted' ? 3 : 2;
+
 function Steps({ first }: { first: First }) {
-  const { moment, agent, saved, run, saving, problem, props } = first;
+  const { moment, agent, saved, entry, saving, problem, props } = first;
+  const { tasks } = props.draft;
   const { looked } = useContext(AddHelpContext);
   const repo = folderName(props.repo ?? '');
-  const now = moment === 'ready' ? 3 : 2;
+  const now = stepOf(moment);
   const proposed = looked.at === 'done' && looked.outcome.ok ? looked.outcome.value.agents : [];
   const one =
     now === 3 ||
@@ -205,8 +226,8 @@ function Steps({ first }: { first: First }) {
           <Reading first={first} />
         )}
       </Step>
-      <Step n={3} now={now} title={run ? `Run ${tasksText(run)}` : 'Run 5 tasks'}>
-        <Run first={first} />
+      <Step n={3} now={now} title={`Run ${tasksText(tasks, entry)}`}>
+        {moment === 'ready' ? <Run first={first} /> : <Unlisted first={first} />}
       </Step>
     </ol>
   );

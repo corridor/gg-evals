@@ -1,10 +1,11 @@
 import { type RefObject, useContext, useEffect, useState } from 'react';
-import type { FoundAgent } from '../../shared/api';
+import type { CatalogEntry, FoundAgent, TaskCount } from '../../shared/api';
 import { AddHelp, MissingAgent } from '../AddHelp';
 import { AgentGroups, AgentWhere } from '../AgentGroups';
 import { AgentSetup } from '../AgentSetup';
 import { agentGroups } from '../agent-groups';
 import { ConnectModel } from '../ConnectModel';
+import { refreshText } from '../finding';
 import { folderName, rangeText } from '../format';
 import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
 import { missingKeyText } from '../ModelsSection';
@@ -12,8 +13,8 @@ import type { ModelRow } from '../models';
 import { NothingSure } from '../NothingSure';
 import { AddHelpContext } from '../proposal';
 import { comparable } from '../published';
-import { formatCount } from '../ui';
-import type { FirstRun } from './moments';
+import { Failure, formatCount } from '../ui';
+import { type FirstRun, tasksOf } from './moments';
 import type { First } from './use-first';
 
 /** Reading the folder, that it couldn't be read, or that it has no agent: as on the screen with every choice. */
@@ -190,6 +191,9 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           </div>
         )}
       </dl>
+      {entry.needs.length > 0 && (
+        <p className="add-note">Needs an agent with: {entry.needs.join(', ')}.</p>
+      )}
       {agent.missingKey && <p className="model-problem">{missingKeyText(agent.missingKey)}</p>}
       {entry.note && <p className="add-note">{entry.note}</p>}
     </>
@@ -199,9 +203,53 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
 const onAccount = ({ name, pays, problem }: ModelRow): string =>
   problem ?? `${name}${pays ? `, on ${pays}` : ''}`;
 
+/** What comes between saving the agent and the run: the folder is read again, for what the agent runs on and lacks. */
+export function Unlisted({ first: { moment, agent, props } }: { first: First }) {
+  if (moment === 'saved')
+    return (
+      <div role="status">
+        <p>{refreshText('saved')}</p>
+        <div className="indeterminate" aria-hidden="true" />
+      </div>
+    );
+  const { found } = props;
+  return (
+    <>
+      <h3>Couldn&apos;t read {agent?.name} after saving it</h3>
+      {found && !found.ok ? (
+        <Failure outcome={found} />
+      ) : (
+        <p>It isn&apos;t among the agents in gg-eval.yaml.</p>
+      )}
+      <div className="setup-actions">
+        <button type="button" className="go" onClick={props.onFindAgain}>
+          Try again
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** How to connect a model, when the person asked for it, whatever step they are at. */
+export const Guide = ({ first: { props } }: { first: First }) =>
+  props.guideAsked && props.status ? (
+    <div className="sheet first-guide">
+      <ConnectModel
+        status={props.status}
+        checking={props.checking}
+        onCheck={props.onCheck}
+        onPoll={props.onPoll}
+        onChanged={props.onConnected}
+        onHide={() => {
+          props.onGuideAsked(false);
+        }}
+      />
+    </div>
+  ) : null;
+
 /** Connecting a model, where the first run has none to grade it. */
 export const Connect = ({ first: { props, run } }: { first: First }) =>
-  run?.blocked && props.status ? (
+  run?.blocked && props.status && !props.guideAsked ? (
     <div className="first-connect">
       <ConnectModel
         status={props.status}
@@ -215,8 +263,11 @@ export const Connect = ({ first: { props, run } }: { first: First }) =>
     </div>
   ) : null;
 
-export const tasksText = ({ tasks, entry }: FirstRun): string =>
-  tasks === 'all' ? `all ${formatCount(entry.tasks)} tasks` : `${formatCount(tasks)} tasks`;
+export function tasksText(tasks: TaskCount, entry: CatalogEntry | null): string {
+  const count = entry ? tasksOf(entry, tasks) : tasks;
+  if (count !== 'all') return `${formatCount(count)} ${count === 1 ? 'task' : 'tasks'}`;
+  return entry ? `all ${formatCount(entry.tasks)} tasks` : 'all tasks';
+}
 
 /** Where things are now, in a line for a screen reader. */
 export function momentText({ moment, agent, saving, options, run }: First): string {
@@ -224,6 +275,7 @@ export function momentText({ moment, agent, saving, options, run }: First): stri
   if (saving) return `Saving ${name}`;
   if (moment === 'found')
     return options.length > 1 ? `Found ${String(options.length)} agents` : `Found ${name}`;
+  if (moment === 'unlisted') return `Couldn't read ${name} after saving it`;
   if (moment === 'unsure') return 'Nothing sure was found';
   if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;
   return '';

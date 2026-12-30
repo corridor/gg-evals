@@ -174,14 +174,16 @@ export function modelsForMore(
   return ran === null ? others : { ...others, [agent.name]: ran };
 }
 
-/** What the composer keeps when a folder is opened. */
+/** What is kept of the choices when a folder is opened: `first` is whether no run in the one left came of them yet. */
 export function choiceInFolder(
   left: string | null,
   folder: string,
   choice: RunChoice,
   draft: Draft,
+  first: boolean,
 ): { choice: RunChoice; draft: Draft } {
   if (left === folder) return { choice, draft };
+  if (first) return { choice: { ...choice, agent: null }, draft };
   return {
     choice: { agent: null, evalId: null },
     draft: NEW_DRAFT,

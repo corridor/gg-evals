@@ -177,7 +177,7 @@ describe('opening another folder', () => {
   };
 
   it('starts the composer afresh', () => {
-    expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
+    expect(choiceInFolder('/a', '/b', choice, draft, false)).toEqual({
       choice: { agent: null, evalId: null },
       draft: {
         tasks: DEFAULT_TASKS,
@@ -192,7 +192,13 @@ describe('opening another folder', () => {
   });
 
   it('keeps what was chosen when the same folder is opened again', () => {
-    expect(choiceInFolder('/a', '/a', choice, draft)).toEqual({ choice, draft });
+    expect(choiceInFolder('/a', '/a', choice, draft, false)).toEqual({ choice, draft });
+  });
+
+  it('keeps all but the agent on the way to a first run', () => {
+    const kept = { choice: { ...choice, agent: null }, draft };
+    expect(choiceInFolder(null, '/b', choice, draft, true)).toEqual(kept);
+    expect(choiceInFolder('/a', '/b', choice, draft, true)).toEqual(kept);
   });
 });
 
