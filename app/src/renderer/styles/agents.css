@@ -1,9 +1,5 @@
 /* Agents: a card for each one found or saved, and a page for each. */
 
-.agents-view {
-  max-width: 1120px;
-}
-
 .agent-group {
   margin-bottom: 34px;
 }
@@ -14,7 +10,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 10px 20px;
-  margin: 0 0 14px 4px;
+  margin: 0 0 14px;
 }
 
 .agent-group-head h2 {
@@ -111,6 +107,7 @@
 .agent-note,
 .agent-file {
   color: var(--ink-3);
+  text-wrap: pretty;
 }
 
 .agent-file {
@@ -469,9 +466,13 @@
 
 .agent-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 20px;
   margin-bottom: 22px;
+}
+
+.agent-head .framework-tile {
+  margin-top: 10px;
 }
 
 .agent-head p {

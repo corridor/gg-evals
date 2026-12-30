@@ -33,7 +33,7 @@ import { PairRow } from './PairRow';
 import { Picker } from './Picker';
 import { comparable, publishedCount } from './published';
 import { RangeBar } from './RangeBar';
-import { BackButton, Failure, Loading } from './ui';
+import { BackButton, Failure, formatCount, Loading } from './ui';
 
 /** Where the Results screen is: the list, one agent's history on one eval, or two runs side by side. */
 export type ResultsPlace =
@@ -138,7 +138,7 @@ function Head({ repo, results, onReload }: Props) {
         <h1 className="title">Results</h1>
         <p>
           {repo ? folderName(repo) : ''}
-          {count > 0 && `, ${String(count)} ${count === 1 ? 'run' : 'runs'}`}
+          {count > 0 && `, ${formatCount(count)} ${count === 1 ? 'run' : 'runs'}`}
         </p>
       </div>
       <button type="button" className="pill" onClick={onReload} disabled={results === null}>

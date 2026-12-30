@@ -30,7 +30,7 @@ import { connectedAny } from './models';
 import { at, band } from './published';
 import { isShown, type RecentRun, type ShownRun } from './recent';
 import { ThemeSwitch } from './ThemeSwitch';
-import { api } from './ui';
+import { api, formatCount } from './ui';
 
 const SECTIONS: { id: Section; label: string; icon: () => ReactNode }[] = [
   { id: 'run', label: 'Run', icon: RunIcon },
@@ -159,7 +159,7 @@ export function Sidebar(props: Props) {
                 setAll(!all);
               }}
             >
-              {all ? 'Show fewer' : `Show ${String(hidden)} more`}
+              {all ? 'Show fewer' : `Show ${formatCount(hidden)} more`}
             </button>
           )}
         </nav>
@@ -196,7 +196,7 @@ function RecentScore({ run }: { run: RecentRun }) {
     const { done, tasks } = run.run.progress;
     return (
       <span className="recent-score live">
-        {tasks === null ? 'starting' : `${String(done)} of ${String(tasks)}`}
+        {tasks === null ? 'starting' : `${formatCount(done)} of ${formatCount(tasks)}`}
       </span>
     );
   }

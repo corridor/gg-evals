@@ -37,6 +37,7 @@ export function FolderMenu(props: Props) {
           type="button"
           className="foot-button"
           aria-haspopup="dialog"
+          title={repo ?? undefined}
           aria-label={repo === null ? 'Folders' : `Folders: ${folderName(repo)} is open`}
         >
           <FolderIcon />
