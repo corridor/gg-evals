@@ -1,11 +1,15 @@
 import json
+import os
 import sys
+import threading
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from gg_eval.agents import load_agent
+from gg_eval.agents import LangGraphAgent, load_agent
 from gg_eval.cli import app
+from gg_eval.find import _leads_to
 from gg_eval.suggest import MOST_IN_ALL, MOST_PER_FILE, read_agent
 
 BOT = """\
@@ -327,3 +331,30 @@ def test_a_file_name_is_printed_as_plain_text(repo, clis):
     clis.answer = lambda spec: answer()
     result = gg_eval(repo, "claude")
     assert "helper.md" in result.stderr and "\x1b" not in result.stderr
+
+
+NAMED = LangGraphAgent(name="named", type="langgraph", graph="main")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes in folders")
+def test_a_langgraph_json_that_is_a_pipe_isnt_waited_for(repo):
+    pipe, said = repo / "langgraph.json", []
+    os.mkfifo(pipe)
+    reading = threading.Thread(target=lambda: said.append(list(read_agent(repo, NAMED))), daemon=True)
+    reading.start()
+    reading.join(5)
+    if reading.is_alive():
+        # Lets go of what waits to read it.
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+    assert said == [["README.md"]]
+
+
+def test_a_langgraph_json_that_is_too_long_isnt_read(repo, monkeypatch):
+    listed = json.dumps({"graphs": {"main": "shop/bot.py:agent"}})
+    write(repo, {"langgraph.json": listed})
+    assert "shop/bot.py" in read_agent(repo, NAMED) and _leads_to(repo, NAMED)
+    write(repo, {"langgraph.json": listed + " " * 1_000_000})
+    read, real = [], Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path: read.append(path.name) or real(path))
+    assert list(read_agent(repo, NAMED)) == ["README.md"] and _leads_to(repo, NAMED) is None
+    assert "langgraph.json" not in read

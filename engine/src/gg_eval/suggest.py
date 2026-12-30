@@ -16,13 +16,14 @@ from gg_eval import claude_codex, models
 from gg_eval.agents import (
     LANGGRAPH_FILE,
     Agent,
+    AgentError,
     ClaudeCodeAgent,
     CommandAgent,
     HttpAgent,
     LangGraphAgent,
-    LangGraphFile,
     cant_take_tools,
     claude_paths,
+    langgraph_file,
     redact_part,
 )
 from gg_eval.catalog import Eval, load_catalog
@@ -178,8 +179,8 @@ def read_agent(repo: Path, agent: Agent) -> dict[str, str]:
             folders = list(agent.python_path)
             if ":" not in entry:
                 # A name in langgraph.json, which says where the graph is.
-                with suppress(OSError, ValidationError, KeyError):
-                    config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
+                with suppress(OSError, AgentError, KeyError):
+                    config = langgraph_file(home / LANGGRAPH_FILE)
                     entry, folders = config.entry(entry), [*config.dependencies, *folders]
             target = _target(repo, home, entry, folders, True) if ":" in entry else None
             # What `bot.py` leads to when it's a link may not be code at all.
