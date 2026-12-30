@@ -19,20 +19,15 @@ const STEPS: { title: string; text: string }[] = [
 ];
 
 /** The words that open the explanation of how an eval works, for where one of its terms first matters. */
-export function HowItWorks({ label = 'How an eval works' }: { label?: string }) {
+export function HowItWorks() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        className="text-button how-open"
-        aria-haspopup="dialog"
-        onClick={() => {
+      <HowButton
+        onOpen={() => {
           setOpen(true);
         }}
-      >
-        {label}
-      </button>
+      />
       {open && (
         <HowDialog
           onClose={() => {
@@ -44,7 +39,15 @@ export function HowItWorks({ label = 'How an eval works' }: { label?: string }) 
   );
 }
 
-/** Exported for the tests. */
+/** Opens it from words that may go while it is read, so whoever shows them keeps the dialog. */
+export function HowButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="text-button how-open" aria-haspopup="dialog" onClick={onOpen}>
+      How an eval works
+    </button>
+  );
+}
+
 export function HowDialog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {

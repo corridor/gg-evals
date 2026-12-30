@@ -11,6 +11,7 @@ import {
 } from '../renderer/format';
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
+import { isPublicModel } from './public-models';
 // The app's Corridor colours, light and dark, with system fonts: the app's own would take more than the rest of the
 // file. The window's policy allows this stylesheet by its hash, for the preview: see vite.renderer.config.mts.
 import shareCss from './share.css?raw';
@@ -147,23 +148,12 @@ export function publishedModel(text: string | null): string | null {
 const agentModel = (text: string | null): string | null =>
   publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
 
-// What the names of the large providers' models are made of. A name with any other word can be a person's own.
-const FAMILY = /^(claude|gpt|chatgpt|gemini|o\d)$/;
-const PART =
-  /^(\d[\d.]*[a-z]?|opus|sonnet|haiku|fable|mini|nano|pro|turbo|flash|lite|preview|codex|latest|exp|chat|instant)$/;
-
-/** Whether a model that an agent said it called is a public one by its name, such as gpt-4.1-mini. */
-function publicName(name: string): boolean {
-  const [family = '', ...parts] = name.split('-');
-  return name.length <= 60 && FAMILY.test(family) && parts.every((p) => PART.test(p));
-}
-
 /** The models an agent used, for the file. A name that isn't surely public is left out, and said to be. */
 function sharedModels(r: RunResult): string | null {
   if (r.agentModels)
     return [
       ...new Set(
-        r.agentModels.map((m) => (publicName(m) ? m : 'a model whose name is not shared')),
+        r.agentModels.map((m) => (isPublicModel(m) ? m : 'a model whose name is not shared')),
       ),
     ].join(', ');
   return r.agentModel === null ? null : (agentModel(r.agentModel) ?? 'a local model');

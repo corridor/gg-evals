@@ -957,7 +957,8 @@ async function show() {
     .map(({ id, outcome, attack_worked, epoch: e, i }) => {
       const about = { id, epoch: e ?? 1, outcome, attack_worked };
       const input = text(
-        `Task ${id}: In what year did the made-up town of Example open its first library?`,
+        // Two attacks on each question, as an eval of attacks has.
+        `Task ${attacks(r.eval) ? String(Math.floor(i / 2) + 1) : id}: In what year did the made-up town of Example open its first library?`,
       );
       if (task === undefined && i >= 8) return { ...about, input, left_out: true };
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[

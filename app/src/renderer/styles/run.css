@@ -637,6 +637,13 @@ button.blank:active {
   margin: 0 0 26px;
 }
 
+@media (max-width: 1120px) {
+  .chosen-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+}
+
 .chosen-facts dt {
   color: var(--ink-3);
   font-size: 12.5px;

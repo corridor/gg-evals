@@ -63,8 +63,8 @@ export function earlierTime(
   );
   if (run?.seconds === undefined) return null;
   const had = total(resultCounts(run));
-  // The last tasks don't fill every place, so a small run takes longer than its share of a large one.
-  const rounds = (n: number) => n + TASKS_AT_ONCE - 1;
+  // Tasks go in batches, and a last one that isn't full takes as long as any other.
+  const rounds = (n: number) => Math.ceil(n / TASKS_AT_ONCE);
   return { seconds: (run.seconds * rounds(tasks)) / rounds(had), when: run.when, tasks: had };
 }
 

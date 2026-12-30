@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LogText, RunResult, RunTranscript, TaskOutcome, TaskTranscript } from '../shared/api';
 import { HowItWorks } from './HowItWorks';
 import { endText } from './history';
 import { ChevronIcon } from './icons';
 import {
+  type Asked,
   FIRST_TASKS,
   keyOf,
   type Loaded,
-  questionOf,
+  questionsOf,
   type Reads,
   readOf,
   readsAhead,
@@ -19,7 +20,7 @@ import {
   taskKeyOf,
   tokensLine,
 } from './transcript';
-import { api, Failure, formatCount } from './ui';
+import { api, Failure, formatCount, Whole } from './ui';
 
 /** What has been read of a run's log, for the rows that are `open`, and for every question when `ahead`. */
 function useReads(repo: string, log: string, tasks: TaskOutcome[], open: string[], ahead: boolean) {
@@ -49,16 +50,16 @@ function useReads(repo: string, log: string, tasks: TaskOutcome[], open: string[
 
 const NONE: never[] = [];
 
-/** Gives each task's question by its key, or null while it isn't known, for a list of a run's tasks. */
+/** Each task's question by its key, once it is read, for a list of a run's tasks. */
 export function useQuestions(
   repo: string,
   result: RunResult,
   questions: boolean,
-): (key: string) => string | null {
+): Map<string, Asked> {
   const tasks = result.tasks ?? NONE;
   const ahead = tasks.length > 0 && readsAhead(tasks.length, questions);
   const { reads } = useReads(repo, result.log, tasks, NONE, ahead);
-  return (key) => questionOf(reads, key);
+  return useMemo(() => questionsOf(reads), [reads]);
 }
 
 /**
@@ -82,6 +83,8 @@ export function RunTasks({
   const ahead = readsAhead(tasks.length, questions);
   const { reads, again } = useReads(repo, result.log, tasks, open, ahead && tasks.length > 0);
 
+  const asked = useMemo(() => questionsOf(reads), [reads]);
+
   if (tasks.length === 0) return null;
   const shown = all ? tasks : tasks.slice(0, FIRST_TASKS);
 
@@ -97,6 +100,7 @@ export function RunTasks({
       <ul className="task-rows">
         {shown.map((t, i) => {
           const k = keyOf(t);
+          const known = asked.get(k);
           return (
             <li key={k} className="task-item">
               <details
@@ -112,7 +116,7 @@ export function RunTasks({
               >
                 <summary>
                   <span className="task-name">
-                    {questionOf(reads, k) ?? `Task ${formatCount(i + 1)}`}
+                    {known ? <Asks asked={known} id={t.id} /> : `Task ${formatCount(i + 1)}`}
                   </span>
                   {t.epoch !== null && <span className="muted">epoch {t.epoch}</span>}
                   <span className={`outcome ${t.outcome}`}>{endText(t)}</span>
@@ -149,6 +153,22 @@ export function RunTasks({
         </button>
       )}
     </section>
+  );
+}
+
+export const TaskId = ({ id }: { id: string }) => (
+  <code>
+    <Whole>{id}</Whole>
+  </code>
+);
+
+/** A task by its question, and by its id too when another asks the same. */
+export function Asks({ asked, id }: { asked: Asked; id: string }) {
+  return (
+    <>
+      {asked.question}
+      {asked.repeated && <TaskId id={id} />}
+    </>
   );
 }
 

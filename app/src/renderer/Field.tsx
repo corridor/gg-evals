@@ -1,17 +1,16 @@
-import { type CSSProperties, Fragment, useId, useState } from 'react';
+import { type CSSProperties, useId, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { attackShare, modelOf, percent, scoreText, share, withModel } from './format';
 import { OutIcon } from './icons';
 import { PublishedCard } from './PublishedScores';
-import { at, band, clamp, publishedPercent } from './published';
-import { api } from './ui';
+import { at, band, dotAt, publishedPercent } from './published';
+import { api, Whole } from './ui';
 
 /** Past this many, the rest wait for a click, so that they don't push what follows off the page. */
 const FIRST_ROWS = 10;
 
 /**
  * The run on a line from 0 to 100%: a bar over where its score on the whole eval likely is, marked at what it scored.
- * A long name breaks after an underscore.
  */
 export function OwnRow({ result }: { result: RunResult }) {
   const scored = share(result);
@@ -21,15 +20,7 @@ export function OwnRow({ result }: { result: RunResult }) {
       <div className="field-own">
         <span className="field-who">
           <span className="field-name">
-            {withModel(result.agent, modelOf(result))
-              .split(/(?<=_)/)
-              .map((part, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one name, in order.
-                <Fragment key={i}>
-                  {part}
-                  <wbr />
-                </Fragment>
-              ))}
+            <Whole>{withModel(result.agent, modelOf(result))}</Whole>
           </span>
           <span className="field-setup">{scoreText(result)}</span>
         </span>
@@ -100,7 +91,7 @@ export function Field({ published, shade }: Props) {
                 </span>
                 <span className="field-plot">
                   {shade && <span className="field-shade" style={band(shade)} />}
-                  <span className="field-dot" style={{ left: at(clamp(s.score)) }} />
+                  <span className="field-dot" style={{ left: dotAt(s.score, 5.5) }} />
                 </span>
                 <span className="field-score">
                   {publishedPercent(s.score)}

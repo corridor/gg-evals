@@ -1047,20 +1047,23 @@ class _Called:
     """The models that an agent said it called for its answers."""
 
     names: dict[str, None] = field(default_factory=dict)
-    unsaid: bool = False
+    unknown: bool = False
+    """Whether an answer came without them, or there are too many to keep: a part would look like the whole."""
 
     def add(self, *answers: ModelOutput) -> None:
         for answer in answers:
+            if self.unknown:
+                return
             said = (answer.metadata or {}).get(AGENT_MODELS)
             if not isinstance(said, list) or not said or not all(isinstance(name, str) for name in said):
-                self.unsaid = True
-                continue
+                self.unknown = True
+                return
             self.names |= dict.fromkeys(_plain_text(name, lines=False)[:200] for name in said)
+            self.unknown = len(self.names) > MOST_MODELS
 
     @property
     def models(self) -> list[str] | None:
-        """None when an answer came without them, since a part would look like the whole."""
-        return None if self.unsaid else list(self.names)[:MOST_MODELS] or None
+        return None if self.unknown else list(self.names) or None
 
 
 @dataclass(frozen=True)

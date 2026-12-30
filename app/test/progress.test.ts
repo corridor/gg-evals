@@ -52,6 +52,12 @@ describe('readProgress', () => {
     expect(readProgress(task, run)).not.toHaveProperty('agentModels');
   });
 
+  it("counts a model's name in characters, as the result does", () => {
+    const names = (name: string) => ({ ...task, agent_models: [name] });
+    expect(readProgress(names('\u{1F600}'.repeat(200)), run)).toMatchObject({ done: 3 });
+    expect(readProgress(names('\u{1F600}'.repeat(201)), run)).toBeNull();
+  });
+
   it('counts a task that ended with no grade and no failure as done', () => {
     expect(readProgress({ ...task, correct: 0, errors: 0 }, run)).toMatchObject({ done: 3 });
   });

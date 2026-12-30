@@ -169,14 +169,9 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
           <EvalDetail
             key={open.id}
             entry={open}
-            result={
-              results.find(
-                (r) =>
-                  r.evalId === open.id &&
-                  share(r) !== null &&
-                  (agent === null || r.agent === agent),
-              ) ?? null
-            }
+            runs={results.filter(
+              (r) => r.evalId === open.id && (agent === null || r.agent === agent),
+            )}
             onRun={onRun}
             onClose={close}
           />
@@ -257,17 +252,20 @@ function EvalCard({
   );
 }
 
-function EvalDetail({
+/** Exported for the tests. */
+export function EvalDetail({
   entry: e,
-  result,
+  runs,
   onRun,
   onClose,
 }: {
   entry: CatalogEntry;
-  result: RunResult | null;
+  /** The person's own on this eval, newest first. */
+  runs: RunResult[];
   onRun: (evalId: string) => void;
   onClose: () => void;
 }) {
+  const result = runs.find((r) => share(r) !== null) ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   const latest = useRef(onClose);
   latest.current = onClose;
@@ -364,7 +362,12 @@ function EvalDetail({
       </dl>
       {e.note && <p className="eval-detail-note">{e.note}</p>}
       <Differs entry={e} />
-      {result?.likely && <YourRun result={result} title="Your newest run" />}
+      {result?.likely && (
+        <YourRun
+          result={result}
+          title={result === runs[0] ? 'Your newest run' : 'Your newest run with a score'}
+        />
+      )}
       {e.published.length > 0 && <PublishedResults result={result} entry={e} />}
     </aside>
   );

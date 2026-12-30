@@ -1,6 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import type { RunProgress } from '../shared/api';
 import type { StdoutReader } from './engine';
+import { MAX_NAME } from './parse';
 
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
 const MAX_COUNT = 10_000_000;
@@ -13,7 +14,7 @@ const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_COUNT;
 
 const isNames = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every((name) => typeof name === 'string' && name.length <= 200);
+  Array.isArray(v) && v.every((name) => typeof name === 'string' && [...name].length <= MAX_NAME);
 
 function isObject(v: unknown): v is Fields {
   return typeof v === 'object' && v !== null && !Array.isArray(v);

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { type Outcome, UV_INSTALL_URL } from '../shared/api';
 import { BackIcon } from './icons';
 
@@ -35,6 +35,29 @@ export function UvLink() {
     <p>
       <LinkButton href={UV_INSTALL_URL}>Install uv</LinkButton>
     </p>
+  );
+}
+
+/**
+ * Text whose names break well: one with hyphens, such as a model's, goes to the next line whole when it fits there, and
+ * one with underscores breaks after them.
+ */
+export function Whole({ children }: { children: string }) {
+  return children.split(/( )/).map((word, i) =>
+    /[-_]/.test(word) ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the words of one text, in order.
+      <span key={i} className={word.includes('-') ? 'whole' : undefined}>
+        {word.split(/(?<=_)/).map((part, j) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one name, in order.
+          <Fragment key={j}>
+            {part}
+            <wbr />
+          </Fragment>
+        ))}
+      </span>
+    ) : (
+      word
+    ),
   );
 }
 

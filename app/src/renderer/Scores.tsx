@@ -5,7 +5,7 @@ import { graderNote } from './grader';
 import { noScoreText } from './history';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst, comparable, countWithin } from './published';
-import { formatCount } from './ui';
+import { formatCount, Whole } from './ui';
 
 /** The run's own score and how far to trust it. */
 export function YourRun({
@@ -70,7 +70,11 @@ export function PublishedResults({
             : `${formatCount(within)} of ${formatCount(published.length)} ${within === 1 ? 'is' : 'are'} inside your run's range, the shaded part, so your run can't be told apart from ${within === 1 ? 'it' : 'them'}.`}
         </p>
       )}
-      {grader && <p className="grader-note">{grader}</p>}
+      {grader && (
+        <p className="grader-note">
+          <Whole>{grader}</Whole>
+        </p>
+      )}
       <Field
         published={bestFirst(entry.published)}
         shade={entry.publishedTasks === undefined ? (r?.likely ?? null) : null}

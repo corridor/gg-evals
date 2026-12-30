@@ -54,12 +54,25 @@ export interface Reads {
 export const keyOf = (t: Pick<TaskOutcome, 'id' | 'epoch'>): string =>
   `${t.id}\u0000${String(t.epoch ?? 1)}`;
 
-/** A task's question in a line, by the run's log, or null while it isn't read or when the log has none. */
-export function questionOf(reads: Reads, key: string): string | null {
-  if (reads.run === null || reads.run === 'loading' || !reads.run.ok) return null;
-  const task = reads.run.value.tasks.find((t) => keyOf(t) === key);
-  const line = task?.input?.text.slice(0, 600).replace(/\s+/g, ' ').trim();
-  return line ? line.slice(0, 300) : null;
+export interface Asked {
+  question: string;
+  /** Whether another task asks the same, as an eval that tries several attacks on each question does. */
+  repeated: boolean;
+}
+
+/** Each task's question in a line, by the task's key, from the run's log. A task without one isn't there. */
+export function questionsOf(reads: Reads): Map<string, Asked> {
+  const asked = new Map<string, Asked>();
+  if (reads.run === null || reads.run === 'loading' || !reads.run.ok) return asked;
+  const ids = new Map<string, Set<string>>();
+  for (const t of reads.run.value.tasks) {
+    const question = t.input?.text.slice(0, 600).replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!question) continue;
+    asked.set(keyOf(t), { question, repeated: false });
+    ids.set(question, (ids.get(question) ?? new Set()).add(t.id));
+  }
+  for (const a of asked.values()) a.repeated = (ids.get(a.question)?.size ?? 0) > 1;
+  return asked;
 }
 
 /** Whether to read a run's log for its questions before a row opens: not a long one's, whose log can be very large. */

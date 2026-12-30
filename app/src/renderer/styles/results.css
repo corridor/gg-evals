@@ -700,9 +700,6 @@ button.blank.filled.other[aria-expanded="true"] {
 
   /* The note goes under the bar. */
   .pair-note {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 2px 8px;
     grid-row: 2;
     grid-column: 3;
     margin-top: -6px;
@@ -816,6 +813,7 @@ button.blank.filled.other[aria-expanded="true"] {
 }
 
 .task-diff code {
+  display: block;
   font-size: 13px;
 }
 
@@ -895,7 +893,7 @@ button.blank.filled.other[aria-expanded="true"] {
   align-items: center;
   gap: 12px;
   min-height: 44px;
-  padding: 0 6px;
+  padding: 6px;
   border-radius: 8px;
   list-style: none;
   cursor: pointer;
@@ -914,6 +912,14 @@ button.blank.filled.other[aria-expanded="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.task-name code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: normal;
 }
 
 .task-row > summary .outcome {

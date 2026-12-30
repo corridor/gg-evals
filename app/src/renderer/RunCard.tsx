@@ -11,7 +11,7 @@ import {
   modelOf,
   rangeLabel,
 } from './format';
-import { HowItWorks } from './HowItWorks';
+import { HowButton, HowDialog } from './HowItWorks';
 import { noScoreShort, noScoreText } from './history';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
 import { Filled, Question } from './Question';
@@ -21,7 +21,7 @@ import { ShareButton } from './ShareDialog';
 import { Tally, Tiles } from './Tiles';
 import { countsOf, MAX_TILES, resultCounts, resultTiles, total } from './task-tiles';
 import { timeLeft } from './time-left';
-import { api, Failure, formatCount, Message } from './ui';
+import { api, Failure, formatCount, Message, Whole } from './ui';
 
 interface Props {
   /** A run of this session, or null for one read from its log. */
@@ -38,6 +38,7 @@ interface Props {
 
 /** A run from its first task to its result, in one card: the count, a tile for each task, then what it says. */
 export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther }: Props) {
+  const [how, setHow] = useState(false);
   const evalId = run?.evalId ?? result?.evalId ?? '';
   const agent = run?.agent ?? result?.agent ?? '';
   const live = run !== null && run.outcome === null;
@@ -64,7 +65,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
       <article className="sheet run-card">
         <p className="run-who">
           <strong>{agent}</strong>
-          {model === null ? `, model not known${live ? ' yet' : ''}` : ` on ${model}`}
+          {model === null ? (
+            `, model not known${live ? ' yet' : ''}`
+          ) : (
+            <Whole>{` on ${model}`}</Whole>
+          )}
         </p>
         <div className="run-top">
           <Count
@@ -105,7 +110,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
         {live && run.progress.tasks === null ? (
           <p className="tally muted">
             Loading the eval&apos;s tasks, which can take a minute
-            <HowItWorks />
+            <HowButton
+              onOpen={() => {
+                setHow(true);
+              }}
+            />
           </p>
         ) : (
           <Tally
@@ -119,6 +128,13 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           />
         )}
 
+        {how && (
+          <HowDialog
+            onClose={() => {
+              setHow(false);
+            }}
+          />
+        )}
         {run && live && <ProgressBar progress={run.progress} />}
         {run && <Announcer run={run} />}
         {failure && <Failure outcome={failure} />}

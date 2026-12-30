@@ -103,6 +103,10 @@ export function sourceHost(url: string): string {
 /** A place on a line from 0 to 100%. */
 export const at = (fraction: number): string => `${String(clamp(fraction) * 100)}%`;
 
+/** The place of a dot of this radius, in pixels, kept whole on the line at 0 and 100%. */
+export const dotAt = (fraction: number, radius: number): string =>
+  `clamp(${String(radius)}px, ${at(fraction)}, 100% - ${String(radius)}px)`;
+
 export const band = ([low, high]: [number, number]): { left: string; width: string } => ({
   left: at(low),
   width: at(high - low),

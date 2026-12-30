@@ -12,10 +12,12 @@ from typing import Any
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.model import ModelOutput
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
 from gg_eval import run as run_module
+from gg_eval.agent_model import AGENT_MODELS
 from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
 
@@ -881,3 +883,20 @@ def test_a_bfcl_log_graded_by_another_scorer_or_more_isnt_listed(tmp_path, score
     sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
     written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", {"agent": {"name": "bot"}}, [sample], scorers=scorers)
     assert printed("results", "--repo", str(tmp_path)) == []
+
+
+def test_a_run_with_too_many_models_to_keep_doesnt_give_a_part_of_them():
+    def called(names):
+        output = ModelOutput.from_content("fake", "4")
+        output.metadata = {AGENT_MODELS: names}
+        return output
+
+    names = [f"model-{n}" for n in range(run_module.MOST_MODELS + 1)]
+    models = run_module._Called()
+    models.add(*(called([name]) for name in names[:-1]))
+    assert models.models == names[:-1]
+    models.add(called(names[-1:]))
+    assert models.models is None
+    # It keeps no more of them after that.
+    models.add(called(["another"]))
+    assert "another" not in models.names

@@ -334,13 +334,29 @@ describe('a shared result', () => {
       'gpt-4.1-2025-04-14',
       'gpt-4o-mini',
       'claude-sonnet-5-5',
+      'claude-haiku-4-5-20251001',
       'gemini-2.5-pro',
       'o3',
     ];
     expect(shared(names).agent.model).toBe(names.join(', '));
-    const unsure = ['gpt-4.1-acme', 'ft:gpt-4.1:acme::x', '/Users/test-person/m', 'claude-alice'];
-    for (const name of unsure)
-      expect(shared([name]).agent.model).toBe('a model whose name is not shared');
+    const unsure = [
+      'gpt-4.1-acme',
+      'ft:gpt-4.1:acme::x',
+      '/Users/test-person/m',
+      'claude-alice',
+      // Made of the parts of public names, and still a person's own.
+      'gpt-4.1-10.0.0.7',
+      'gpt-4.1-turbo-7',
+      'claude-sonnet-5-5-20260230',
+      'gpt-4.1-2026-13-01',
+      'gpt-10.0.0.7-2025-04-14',
+      'gpt-4.1-2025-04-14-2',
+    ];
+    for (const name of unsure) {
+      const one = shared([name]);
+      expect(one.agent.model).toBe('a model whose name is not shared');
+      expect(shareHtml(one) + JSON.stringify(one)).not.toContain(name);
+    }
     expect(shareHtml(shared(['gpt-4.1']))).toContain('<h1>research (gpt-4.1) on ');
     // Not known, it is said to be, and the title has the agent alone.
     const unknown = shareHtml(shared());

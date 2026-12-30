@@ -29,10 +29,10 @@ import {
   sharedText,
 } from './history';
 import { Picker } from './Picker';
-import { at, band, comparable, publishedText } from './published';
-import { useQuestions } from './RunTasks';
+import { at, band, comparable, dotAt, publishedText } from './published';
+import { Asks, TaskId, useQuestions } from './RunTasks';
 import { keyOf } from './transcript';
-import { BackButton, formatCount } from './ui';
+import { BackButton, formatCount, Whole } from './ui';
 
 interface Props {
   a: RunResult;
@@ -194,7 +194,13 @@ export function CompareView({
 
 const Model = ({ run }: { run: RunResult }) => {
   const names = run.agentModels?.join(', ') ?? run.agentModel;
-  return names === null ? 'not known' : <code>{names}</code>;
+  return names === null ? (
+    'not known'
+  ) : (
+    <code>
+      <Whole>{names}</Whole>
+    </code>
+  );
 };
 
 const scoreOf = (r: RunResult): ReactNode => {
@@ -248,7 +254,7 @@ function TaskByTask({
 }) {
   const [all, setAll] = useState(false);
   const c = compareTasks(a, b);
-  const questionOf = useQuestions(repo, a, questions);
+  const read = useQuestions(repo, a, questions);
   const [na, nb] = names;
   const shown = c ? (all ? c.differ : c.differ.slice(0, FIRST_DIFFERENCES)) : [];
   return (
@@ -296,20 +302,23 @@ function TaskByTask({
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((d) => (
-                    <tr key={`${d.id} ${String(d.epoch)}`}>
-                      <th scope="row">
-                        {questionOf(keyOf(d)) ?? <code>{d.id}</code>}
-                        {d.epoch !== null && <span className="muted">, epoch {d.epoch}</span>}
-                      </th>
-                      <td>
-                        <span className={`outcome ${d.a.outcome}`}>{endText(d.a)}</span>
-                      </td>
-                      <td>
-                        <span className={`outcome ${d.b.outcome}`}>{endText(d.b)}</span>
-                      </td>
-                    </tr>
-                  ))}
+                  {shown.map((d) => {
+                    const asked = read.get(keyOf(d));
+                    return (
+                      <tr key={`${d.id} ${String(d.epoch)}`}>
+                        <th scope="row">
+                          {asked ? <Asks asked={asked} id={d.id} /> : <TaskId id={d.id} />}
+                          {d.epoch !== null && <span className="muted">, epoch {d.epoch}</span>}
+                        </th>
+                        <td>
+                          <span className={`outcome ${d.a.outcome}`}>{endText(d.a)}</span>
+                        </td>
+                        <td>
+                          <span className={`outcome ${d.b.outcome}`}>{endText(d.b)}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               {c.differ.length > FIRST_DIFFERENCES && (
@@ -406,7 +415,7 @@ function Lanes({
                 // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where names can repeat.
                 key={i}
                 className="lane-tick"
-                style={{ left: at(p.score) } satisfies CSSProperties}
+                style={{ left: dotAt(p.score, 4) } satisfies CSSProperties}
                 title={`${p.who} ${publishedText(p)}`}
               />
             ))}

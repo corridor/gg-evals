@@ -92,6 +92,21 @@ describe('the time a run may take, before Start', () => {
     });
   });
 
+  it('counts whole batches of the four that go at once', () => {
+    const took = (had: number, seconds: number, tasks: number) =>
+      earlierTime(
+        [run({ graded: had, scores: [{ name: 'correct', count: had }], seconds })],
+        'simple',
+        'bot',
+        tasks,
+      )?.seconds;
+    // Two minutes for each batch.
+    expect([1, 4, 5, 8, 9, 20].map((tasks) => took(4, 120, tasks))).toEqual([
+      120, 120, 240, 240, 360, 600,
+    ]);
+    expect([took(5, 240, 20), took(8, 240, 20), took(9, 360, 4)]).toEqual([600, 600, 120]);
+  });
+
   it('is not known without one', () => {
     expect(earlierTime([run({ agent: 'other' })], 'simple', 'bot', 5)).toBeNull();
     expect(earlierTime([run({ seconds: undefined })], 'simple', 'bot', 5)).toBeNull();

@@ -437,7 +437,7 @@ export const parseResults = (doc: unknown): RunResult[] =>
 // it counts at most this many.
 const MAX_LOG_TEXT = 20_000;
 const MAX_STEPS = 500;
-const MAX_NAME = 200;
+export const MAX_NAME = 200;
 const MAX_MODELS = 20;
 
 function logText(v: unknown, at: string): LogText {

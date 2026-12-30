@@ -6,7 +6,7 @@ import { paidWords } from './models';
 import { RunTasks } from './RunTasks';
 import { PublishedResults, YourRun } from './Scores';
 import { folderButton } from './transcript';
-import { api, CopyButton, formatCount, Message } from './ui';
+import { api, CopyButton, formatCount, Message, Whole } from './ui';
 
 const failedTasks = (errors: string[]): string =>
   `${formatCount(errors.length)} ${errors.length === 1 ? 'task' : 'tasks'} failed`;
@@ -107,7 +107,9 @@ function Facts({ result: r }: { result: RunResult }) {
           {models === null ? (
             <span className="muted">Not known: a run has it when the agent reports it</span>
           ) : (
-            <code>{models}</code>
+            <code>
+              <Whole>{models}</Whole>
+            </code>
           )}
           {r.agentOn !== null && (
             <Paid
@@ -131,7 +133,9 @@ function Facts({ result: r }: { result: RunResult }) {
           <>
             <dt>Grader</dt>
             <dd>
-              <code>{r.grader}</code>
+              <code>
+                <Whole>{r.grader}</Whole>
+              </code>
               <Paid by={r.paidBy.grader} model={r.grader} />
             </dd>
           </>

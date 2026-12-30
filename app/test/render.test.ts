@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, isValidElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sharedRun } from '../src/main/share';
@@ -30,12 +30,15 @@ let CliSteps: typeof import('../src/renderer/SetupGuide').CliSteps;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
+let Asks: typeof import('../src/renderer/RunTasks').Asks;
+let EvalDetail: typeof import('../src/renderer/EvalsView').EvalDetail;
+let HowButton: typeof import('../src/renderer/HowItWorks').HowButton;
 let TaskBody: typeof import('../src/renderer/RunTasks').TaskBody;
 let ShareDialog: typeof import('../src/renderer/ShareDialog').ShareDialog;
 let shareControls: typeof import('../src/renderer/ShareDialog').shareControls;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
-  ({ HowDialog } = await import('../src/renderer/HowItWorks'));
+  ({ HowButton, HowDialog } = await import('../src/renderer/HowItWorks'));
   ({ RunDetails } = await import('../src/renderer/RunDetails'));
   ({ RunCard } = await import('../src/renderer/RunCard'));
   ({ Sidebar } = await import('../src/renderer/Sidebar'));
@@ -45,7 +48,8 @@ beforeAll(async () => {
   ({ Composer, menuStart } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
-  ({ Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
+  ({ EvalDetail } = await import('../src/renderer/EvalsView'));
+  ({ Asks, Transcript, TaskBody } = await import('../src/renderer/RunTasks'));
   ({ ShareDialog, shareControls } = await import('../src/renderer/ShareDialog'));
 });
 
@@ -152,6 +156,32 @@ describe('RunDetails', () => {
     expect(html).not.toContain('Scores move with the model');
   });
 });
+
+/** What opens "How an eval works" in what is drawn, if anything does. */
+const howOpener = (node: ReactNode): (() => void) | undefined => {
+  if (Array.isArray(node)) return node.map(howOpener).find((found) => found !== undefined);
+  if (!isValidElement<{ children?: ReactNode; onOpen?: () => void }>(node)) return undefined;
+  return node.type === HowButton ? node.props.onOpen : howOpener(node.props.children);
+};
+
+/** A run's card with the words pressed while its tasks load, which React renders again with the state it sets. */
+function HowPressed({ loading, loaded }: { loading: SessionRun; loaded: SessionRun }) {
+  const [run, setRun] = useState(loading);
+  const shown = RunCard({
+    run,
+    result: null,
+    entry,
+    openRepo: '/repo',
+    onAgain: null,
+    onMore: () => {},
+    onOther: () => {},
+  });
+  if (run === loading) {
+    howOpener(shown)?.();
+    setRun(loaded);
+  }
+  return shown;
+}
 
 describe('RunCard', () => {
   const card = (run: SessionRun | null, result: RunResult | null) =>
@@ -266,6 +296,14 @@ describe('RunCard', () => {
     const aside = (html: string) => html.replace(/<p class="visually-hidden".*?<\/p>/s, '');
     expect(aside(card(run, result))).toBe(aside(card(null, result)));
     expect(card(null, result)).toContain('<span class="nowrap">took 1\u00a0min\u00a053\u00a0s');
+  });
+
+  it('keeps "How an eval works" open when the tasks it was opened over have loaded', () => {
+    const html = renderToStaticMarkup(
+      createElement(HowPressed, { loading: going(), loaded: going({ event: 'start', tasks: 8 }) }),
+    );
+    expect(text(html)).not.toContain("Loading the eval's tasks");
+    expect(html).toContain('id="how-title"');
   });
 
   it('says the time left, and that it is not known before it can be', () => {
@@ -661,6 +699,33 @@ describe('How an eval works', () => {
       createElement(RunDetails, { result: { ...tau2, tasks }, repo: '/repo' }),
     );
     expect(text(details)).toContain('Open one to see its answer and grade. How an eval works');
+  });
+});
+
+describe('a task by its question', () => {
+  it('has its id too when another task asks the same', () => {
+    const named = (repeated: boolean) =>
+      renderToStaticMarkup(
+        createElement(Asks, { asked: { question: 'Pay the bill.', repeated }, id: '17' }),
+      );
+    expect(named(true)).toBe('Pay the bill.<code>17</code>');
+    expect(named(false)).toBe('Pay the bill.');
+  });
+});
+
+describe("an eval's panel", () => {
+  it('says when a newer run than the one it shows has no score', () => {
+    const panel = (runs: RunResult[]) =>
+      text(
+        renderToStaticMarkup(
+          createElement(EvalDetail, { entry, runs, onRun: () => {}, onClose: () => {} }),
+        ),
+      );
+    const none: RunResult = { ...tau2, scores: [], graded: 0, likely: null, errors: ['timeout'] };
+    expect(panel([none, tau2])).toContain('Your newest run with a score');
+    expect(panel([tau2, none])).toContain('Your newest run ');
+    expect(panel([tau2, none])).not.toContain('with a score');
+    expect(panel([none])).not.toContain('Your newest run');
   });
 });
 
