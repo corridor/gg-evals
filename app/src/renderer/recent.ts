@@ -133,14 +133,20 @@ export function canRunAgain(o: {
   return true;
 }
 
-/** How to make a run again. What the person confirmed was about the agent that its name meant then, and no other. */
-export const howAgain = (run: SessionRun, listed: Pick<FoundAgent, 'name' | 'id'>[]): RunHow => ({
-  ...run.how,
-  agentChecked:
-    run.how.agentChecked &&
-    typeof run.agentId === 'string' &&
-    listed.some((a) => a.name === run.agent && a.id === run.agentId),
-});
+/**
+ * How to make a run again. What the person confirmed was about the agent that its name meant then, and no other, and
+ * about the folder as it was.
+ */
+export function howAgain(run: SessionRun, listed: Pick<FoundAgent, 'name' | 'id'>[]): RunHow {
+  const { folderAgreed: _, ...how } = run.how;
+  return {
+    ...how,
+    agentChecked:
+      how.agentChecked &&
+      typeof run.agentId === 'string' &&
+      listed.some((a) => a.name === run.agent && a.id === run.agentId),
+  };
+}
 
 /** The composer's choices before the person makes any. */
 export const NEW_DRAFT: Draft = {

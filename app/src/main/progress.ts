@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { LookProgress, RunProgress } from '../shared/api';
 import { addressProblem } from '../shared/connect';
@@ -68,26 +69,35 @@ export function readProgress(
   };
 }
 
-/** What the person has to agree to before a run starts, and what tells the engine that they agreed to just that. */
+/**
+ * What the person has to agree to before a run starts, and what tells the engine that they agreed to just that.
+ * `codeFrom` is the real path of the folder whose code would run, alone or with a command that starts there.
+ */
 export type ToAgree = { agree: string } & (
   | { address: string; variables: string[] }
-  | { command: string[]; folder: string }
+  | { command: string[]; folder: string; codeFrom?: string }
+  | { codeFrom: string }
 );
 
+const MAX_PATH = 4096;
+const isPath = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= MAX_PATH && path.isAbsolute(value);
 const isTexts = (value: unknown, most: number): value is string[] =>
   Array.isArray(value) && value.length <= most && value.every((v) => typeof v === 'string');
 
-function readToAgree({ agree, address, variables, command, folder }: Fields): ToAgree | null {
+function readToAgree(doc: Fields): ToAgree | null {
+  const { agree, address, variables, command, folder, code_from: codeFrom } = doc;
   if (typeof agree !== 'string' || !/^[0-9a-f]{32}$/.test(agree)) return null;
+  if (codeFrom !== undefined && !isPath(codeFrom)) return null;
   if (isTexts(command, 1000) && command.length > 0 && typeof folder === 'string')
-    return { agree, command, folder };
+    return { agree, command, folder, ...(codeFrom === undefined ? {} : { codeFrom }) };
+  if (codeFrom !== undefined)
+    return command === undefined && address === undefined ? { agree, codeFrom } : null;
   if (typeof address !== 'string' || address.length > 4000 || addressProblem(address)) return null;
   if (!isTexts(variables, 20) || !variables.every((v) => /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
     return null;
   return { agree, address, variables };
 }
-
-const MAX_PATH = 4096;
 
 /** An event of `propose --json --progress`, checked, or null for anything else. */
 export function readLook(doc: unknown): LookProgress | null {

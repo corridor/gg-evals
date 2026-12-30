@@ -117,15 +117,17 @@ def try_agent(
     proposal: str | None = None,
     agent_on: AgentOn | None = None,
     agree: str | None = None,
+    agree_folder: bool = False,
     warn: Callable[[dict[str, str | None]], None] | None = None,
 ) -> Tried:
     """With `proposal`, the id of what Claude Code proposed, an agent in that, without saving anything. `warn` is given
-    what `missing_key` says of the agent, before it's asked. `agree` is as for a run, and what it says is remembered for
-    both."""
+    what `missing_key` says of the agent, before it's asked. `agree` and `agree_folder` are as for a run, and what
+    they say is remembered for both."""
     claude_codex.for_agents_of(repo)
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
-    if agree is not None and not isinstance(agent, CommandAgent | HttpAgent):
-        raise AgentError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
+    if agent_on and not isinstance(agent, ClaudeCodeAgent):
+        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    home = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
@@ -133,10 +135,7 @@ def try_agent(
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, failure=why(str(err), agent.name))
         return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
-    if agent_on:
-        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     if isinstance(agent, CommandAgent | HttpAgent):
-        home = agreed.check(agent, repo, agree)
         ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
         return _asked(agent, repo, ask, question)
     launch = agent.launch(repo)

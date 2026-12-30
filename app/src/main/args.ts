@@ -128,6 +128,7 @@ export function runHow(value: unknown): RunHow {
   if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
   const o = value as Record<string, unknown>;
   const { agentOn = null, agentModel = null, runOn = null, agentChecked = false } = o;
+  const agreed = flag(o.folderAgreed ?? false);
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
   if (agentModel !== null) {
@@ -143,6 +144,7 @@ export function runHow(value: unknown): RunHow {
     ...(agentModel === null ? {} : { agentModel }),
     runOn: runOn as RunOn | null,
     agentChecked: flag(agentChecked),
+    ...(agreed ? { folderAgreed: true } : {}),
   };
 }
 
@@ -294,7 +296,7 @@ export const engineArgs = {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
-    const { agentOn, agentModel, runOn, agentChecked } = runHow(how);
+    const { agentOn, agentModel, runOn, agentChecked, folderAgreed } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -306,6 +308,7 @@ export const engineArgs = {
       ...(agentModel == null ? [] : [`--agent-model=${agentModel}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
       ...(agentChecked ? ['--agent-checked'] : []),
+      ...(folderAgreed ? ['--agree-folder'] : []),
       ...(agree === null ? [] : [`--agree=${agree}`]),
       '--json',
       '--progress',

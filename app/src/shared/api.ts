@@ -88,9 +88,17 @@ export interface RunHow {
   runOn: RunOn | null;
   /** Whether the person looked at what an agent that chooses its own model uses, for such an eval. */
   agentChecked: boolean;
+  /** Set only by `folderAgreed`. */
+  folderAgreed?: boolean;
 }
 
 export const RUN_HOW: RunHow = { agentOn: null, runOn: null, agentChecked: false };
+
+/**
+ * For a button next to words that say that running runs the agent's code on this computer, and the folder's whole path:
+ * the click is then the person's yes, and no dialog asks for it. A command or an address is still asked about.
+ */
+export const folderAgreed = (how: RunHow): RunHow => ({ ...how, folderAgreed: true });
 
 export interface CatalogEntry {
   id: string;

@@ -10,6 +10,7 @@ import {
   taskCount,
   taskKey,
 } from '../src/main/args';
+import { folderAgreed, RUN_HOW } from '../src/shared/api';
 
 const repo = '/Users/me/code/my repo';
 
@@ -194,6 +195,8 @@ describe('engineArgs', () => {
     const kept = run({ agentOn: null, runOn: 'local', agentChecked: true });
     expect(kept).toContain('--run-on=local');
     expect(kept).toContain('--agent-checked');
+    expect(kept).not.toContain('--agree-folder');
+    expect(run(folderAgreed(RUN_HOW))).toContain('--agree-folder');
     for (const bad of [
       'api-key',
       { agentOn: 'plan' },
@@ -204,6 +207,7 @@ describe('engineArgs', () => {
       { agentOn: ['api-key'] },
       { runOn: 'subscription' },
       { agentChecked: 'yes' },
+      { folderAgreed: 'yes' },
       7,
     ])
       expect(() => run(bad)).toThrow(InvalidArgument);

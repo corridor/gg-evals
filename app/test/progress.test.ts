@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseRun } from '../src/main/parse';
 import { ProgressReader, readLook, readProgress } from '../src/main/progress';
@@ -144,7 +145,19 @@ describe('ProgressReader', () => {
     expect(kept({ address, variables })).toEqual({ agree, address, variables });
     const command = ['node', 'bot.js'];
     expect(kept({ command, folder: '.' })).toEqual({ agree, command, folder: '.' });
+    const codeFrom = path.resolve('my-project');
+    expect(kept({ code_from: codeFrom })).toEqual({ agree, codeFrom });
+    expect(kept({ command, folder: '.', code_from: codeFrom })).toEqual({
+      ...{ agree, command, folder: '.', codeFrom },
+    });
     for (const bad of [
+      { code_from: 'my-project' },
+      { code_from: null },
+      { code_from: 1 },
+      { code_from: `${codeFrom}${'a'.repeat(5000)}` },
+      { command, folder: '.', code_from: '' },
+      { command: [], folder: '.', code_from: codeFrom },
+      { address: 'http://a.example.com', variables: [], code_from: codeFrom },
       { address: 'http://a.example.com', variables: [] },
       { address: 'https://me@a.example.com', variables: [] },
       { address: null, variables: [] },

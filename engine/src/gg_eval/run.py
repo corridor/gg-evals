@@ -506,6 +506,7 @@ def run(
     run_on: RunOn | None = None,
     agent_checked: bool = False,
     agree: str | None = None,
+    agree_folder: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
@@ -513,7 +514,8 @@ def run(
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them. `say` is given what a person should know before the run starts. `agree` is
-    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does.
+    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does, and `agree_folder` whether they
+    agreed to run the code in `repo`.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
@@ -533,11 +535,7 @@ def run(
     elif agent_on or agent_model:
         option = "--agent-on" if agent_on else "--agent-model"
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
-    home = None
-    if isinstance(agent, CommandAgent | HttpAgent):
-        home = agreed.check(agent, repo, agree)
-    elif agree is not None:
-        raise RunError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
+    home = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     paid_by = PaidBy()
     first = FirstTasks(agent.name)
     if not runner.customer and user_model is not None:

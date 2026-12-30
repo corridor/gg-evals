@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connections } from '../src/main/connections';
 import type { RepoStore } from '../src/main/repos';
-import type { Outcome } from '../src/shared/api';
+import { folderAgreed, type Outcome, RUN_HOW } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
@@ -344,6 +344,55 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(asked.options[0]?.detail).toContain(`in ${path.join('kiku', 'apps')},`);
   });
 
+  it('asks about the code of a folder, by its whole path, and then runs', async () => {
+    says({ agree: A, code_from: repo });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]).toMatchObject({
+      message: 'Running this agent runs code from kiku on this computer.',
+      buttons: ['Run It', 'Cancel'],
+      defaultId: NO,
+      cancelId: NO,
+    });
+    expect(asked.options[0]?.detail).toContain(`${repo}\n\n`);
+    expect(asked.options[0]?.detail).toContain('gg-eval asks once for each folder.');
+    expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it("writes out what doesn't show in a folder's name", async () => {
+    const odd = path.join(repo, 'Zürich \u202e日本');
+    says({ agree: A, code_from: odd });
+    asked.answer = NO;
+    expect(await run()).toMatchObject({ reason: 'cancelled' });
+    expect(asked.options[0]?.message).toContain('code from Zürich \\u{202e}日本 on');
+    expect(asked.options[0]?.detail).not.toContain('\u202e');
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('asks one question about a command and the code of its folder', async () => {
+    says({ agree: A, command: ['node', 'bot.js'], folder: '.', code_from: repo });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]?.message).toBe('Let evals start this command?');
+    expect(asked.options[0]?.detail).toContain('node bot.js\n');
+    expect(asked.options[0]?.detail).toContain(
+      `runs code from kiku on this computer, which you agree to for the folder's other agents too:\n\n${repo}`,
+    );
+  });
+
+  it('takes a click that agreed to the folder as the yes, and for nothing else', async () => {
+    const click = () => run(null, null, folderAgreed(RUN_HOW));
+    says({ agree: A, code_from: repo });
+    expect(await click()).toMatchObject({ ok: true });
+    expect(asked.options).toEqual([]);
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0]).toContain('--agree-folder');
+    says({ agree: A, command: ['node', 'bot.js'], folder: '.' });
+    asked.answer = NO;
+    expect(await click()).toMatchObject({ reason: 'cancelled' });
+    expect(asked.options).toHaveLength(1);
+  });
+
   it("starts nothing that it can't show as it is", async () => {
     for (const last of ['\u202egnp.js', 'a'.repeat(700), 'a\nb']) {
       says({ agree: A, command: ['node', last], folder: '.' });
@@ -415,6 +464,19 @@ describe('a question to an agent that the person has not agreed to', () => {
     );
     expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
     expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it('runs code from the folder only when they say so', async () => {
+    says({ agree: A, code_from: repo });
+    asked.answer = NO;
+    expect(await ask()).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(agreements()).toEqual([[]]);
+    asked.answer = YES;
+    expect(await ask()).toMatchObject({ ok: true });
+    expect(asked.options[1]?.message).toBe(
+      'Running this agent runs code from kiku on this computer.',
+    );
+    expect(agreements()).toEqual([[], [], [`--agree=${A}`]]);
   });
 
   it('starts a command only when they say so', async () => {

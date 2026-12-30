@@ -70,13 +70,38 @@ function commandQuestion(
  */
 export function agreeQuestion(repo: string, what: ToAgree, why: 'run' | 'try'): Question | null {
   if ('address' in what) return sendQuestion(what.address, what.variables, why);
+  if (!('command' in what)) return folderQuestion(what.codeFrom);
   try {
-    return commandQuestion(repo, what.command, what.folder, 'Start It', why);
+    const question = commandQuestion(repo, what.command, what.folder, 'Start It', why);
+    if (what.codeFrom === undefined) return question;
+    // One question that says both.
+    const also = `${runsCode(what.codeFrom)}, which you agree to for the folder's other agents too:`;
+    return { ...question, detail: `${question.detail}\n\n${also}\n\n${shownPath(what.codeFrom)}` };
   } catch (err) {
     if (err instanceof InvalidArgument) return null;
     throw err;
   }
 }
+
+/** What the person is asked before the first run or question that runs a folder's code. The engine says which folder. */
+function folderQuestion(folder: string): Question {
+  return {
+    message: `${runsCode(folder)}.`,
+    detail:
+      `${shownPath(folder)}\n\nThat code can have your own rights and environment, so only agree if you trust what is ` +
+      'in this folder. gg-eval asks once for each folder.',
+    yes: 'Run It',
+  };
+}
+
+const runsCode = (folder: string): string =>
+  `Running this agent runs code from ${shownPath(path.basename(folder) || folder)} on this computer`;
+
+/** A folder that is already there can have any name, so what doesn't show in it is written out. */
+const shownPath = (folder: string): string =>
+  [...folder]
+    .map((c) => (UNSEEN.test(c) ? `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}` : c))
+    .join('');
 
 /** What the person is asked before questions go to an address, by what the main process knows of it. */
 function sendQuestion(address: string, variables: string[], why: 'run' | 'try' = 'run'): Question {

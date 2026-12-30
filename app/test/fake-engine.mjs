@@ -109,6 +109,7 @@ function stopToAgree(progress) {
   if (!env.FAKE_AGREE) return;
   const toAgree = JSON.parse(fs.readFileSync(env.FAKE_AGREE, 'utf8'));
   if (option('agree') === toAgree.agree) return;
+  if (args.includes('--agree-folder') && !toAgree.command && !toAgree.address) return;
   if (progress) printLine({ event: 'agree', ...toAgree });
   process.stderr.write(`If you agree, add --agree ${toAgree.agree}\n`);
   process.exit(1);
