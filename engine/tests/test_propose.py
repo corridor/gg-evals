@@ -2,6 +2,7 @@ import errno
 import json
 import os
 import sys
+import time
 import tokenize
 from io import BytesIO, StringIO
 from itertools import product
@@ -14,7 +15,7 @@ from typer.testing import CliRunner
 from gg_eval import propose as module
 from gg_eval.agents import PythonAgent, load_agents
 from gg_eval.cli import app
-from gg_eval.propose import copied
+from gg_eval.propose import copied, likeliest
 
 BOT = "class Bot:\n    def reply(self, question):\n        return 'Hello'\n"
 FUNCTION = "from shop.bot import Bot\n\n\ndef answer(question: str) -> str:\n    return Bot().reply(question)\n"
@@ -150,7 +151,7 @@ def test_it_says_that_keys_in_the_code_are_sent_too(repo, clis, help_):
     told = gg_eval("propose", repo, *(["--help"] if help_ else []))
     # CI has colours in it, and the help is in a box.
     text = " ".join(click.unstyle(told.output).replace("\u2502", " ").split())
-    assert "code from " in text and "to Claude, on your subscription" in text
+    assert "code from " in text and "to Claude, as Claude Code is signed in: on your plan, or on an API key" in text
     assert "A key written in the code" in text
 
 
@@ -570,3 +571,58 @@ def test_the_home_folder_is_not_copied(tmp_path, clis, monkeypatch):
 def test_a_folder_without_code_is_not_asked_about(tmp_path, clis):
     result = gg_eval("propose", write(tmp_path, {"photo.png": ""}))
     assert result.exit_code == 1 and "no code in this folder" in result.stderr and clis.runs == []
+
+
+def test_the_likeliest_files_come_first_in_what_is_asked(repo, clis):
+    files = {
+        "a_first.py": "import json\n",
+        "shop/helpers.py": "import openai\n",
+        "shop/agent.py": "from langgraph.graph import StateGraph\ngraph = StateGraph(State)\n",
+        "examples/agent.py": "from langgraph.graph import StateGraph\ngraph = StateGraph(State)\n",
+        "web/chat.ts": "import { streamText } from 'ai'\nstreamText({})\n",
+        "NOTES.rst": "class Agent",
+    }
+    write(repo, files)
+    likely = likeliest(copied(repo)[0])
+    assert likely == ["shop/agent.py", "web/chat.ts", "shop/helpers.py", "examples/agent.py"]
+    clis.answer = lambda spec: said()
+    proposed(repo)
+    prompt = clis.runs[0]["prompt"]
+    first = "going by what they import and what they are called:\n"
+    assert first + "\n".join(f'"{path}"' for path in likely) + "\n\nIts files:\n" in prompt
+    # All of them are still listed.
+    assert '"a_first.py"' in prompt.partition("Its files:\n")[2]
+
+
+def test_a_file_with_many_blank_lines_is_gone_through_once():
+    start = time.process_time()
+    assert likeliest({"made.py": b"\n" * 40_000, "bot.py": b"\n" * 40_000 + b"\timport openai"}) == ["bot.py"]
+    # It takes a few milliseconds. Starting over at each line took 3 seconds for each.
+    assert time.process_time() - start < 1
+
+
+def test_progress_says_which_files_are_opened(repo, clis):
+    def call(name, **given):
+        return {"type": "tool_use", "id": name, "name": name, "input": given}
+
+    clis.answer = lambda spec: said(AGENT, file=FUNCTION)
+    clis.steps = lambda spec: [
+        {"type": "assistant", "message": {"content": [call("Grep", pattern="secret words")]}},
+        {"type": "assistant", "message": {"content": [call("Read", file_path=f"{spec['folder']}{os.sep}README.md")]}},
+        {"type": "assistant", "message": {"content": [call("Read", file_path="shop/bot.py")]}},
+        # Only a file that it was given is named.
+        {"type": "assistant", "message": {"content": [call("Read", file_path="/etc/made-up")]}},
+    ]
+    result = gg_eval("propose", repo, "--json", "--progress")
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert lines[:-1] == [
+        {"event": "start", "files": 3},
+        {"event": "look", "file": None, "opened": 0},
+        {"event": "look", "file": "README.md", "opened": 1},
+        {"event": "look", "file": "shop/bot.py", "opened": 2},
+        {"event": "look", "file": None, "opened": 2},
+    ]
+    assert lines[-1].pop("event") == "result" and lines[-1] == proposed(repo)
+    result = gg_eval("propose", repo, "--progress")
+    assert "Claude Code has 3 files to look through.\nSearching\nOpening README.md\n" in result.stderr
+    assert "gg-eval try --agent support --proposal " in result.stderr

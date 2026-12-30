@@ -101,6 +101,14 @@ export function cliPays(cli: CliName, status: Status): string {
   return billing === 'plan' ? PLANS[cli] : `${PLANS[cli]}, if that is how it is signed in`;
 }
 
+/** Who pays when Claude Code is started for the person, as a sentence. A key costs money, and a plan doesn't. */
+export function claudeUses(status: Outcome<Status> | null): string {
+  if (!status?.ok || status.value.clis.claude.billing === null)
+    return `Uses ${PLANS.claude}, if that is how it is signed in. An API key costs money.`;
+  const pays = cliPays('claude', status.value);
+  return `Uses ${pays}${status.value.clis.claude.billing === 'api_key' ? ', which costs money' : ''}.`;
+}
+
 function cliProblem(cli: CliName, status: Status): string | null {
   const seen = status.clis[cli];
   if (!seen.found) return `${CLI_NAMES[cli]} isn't installed.`;
@@ -114,6 +122,12 @@ const claudeName = (model: string): string =>
   CLAUDE_NAMES.some((n) => n === model)
     ? `newest ${model.charAt(0).toUpperCase()}${model.slice(1)}`
     : model;
+
+/** Which model Claude Code is started on, where the agent or gg-eval names one. */
+export function claudeOn(model: string | null): string {
+  const name = claudeName(model ?? CLAUDE_NAMES[0]);
+  return name.startsWith('newest ') ? `the ${name}` : name;
+}
 
 /** The model without its provider, or the server it is on. */
 const shortName = (name: string): string => {
@@ -575,7 +589,7 @@ export function readerOf(status: Outcome<Status> | null): Reader | null {
       // Named, as the engine could pick the other one by the time it's asked.
       model: READS[cli],
       name: `your ${CLI_NAMES[cli]}`,
-      on: cli === 'claude' ? `the ${shortName(READS[cli])}` : shortName(READS[cli]),
+      on: cli === 'claude' ? claudeOn(null) : shortName(READS[cli]),
       uses: `Uses ${cliPays(cli, status.value)}.`,
     };
   const first = firstChoice('grader', null, status.value);

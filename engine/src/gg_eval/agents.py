@@ -110,7 +110,11 @@ class PythonAgent(_RunsInPython):
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
     def connect(self, repo: Path) -> Ask:
-        return _ask(self, _launch(self, repo, "python", self.entry))
+        return ask_launched(self.name, self.launch(repo))
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
+        return _launch(self, repo, "python", self.entry)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -144,11 +148,18 @@ class LangGraphAgent(_RunsInPython):
     """A LangGraph graph. Deep Agents are LangGraph graphs too."""
 
     type: Literal["langgraph"]
-    graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
+    graph: str = Field(
+        description="A name in langgraph.json, path/to/file.py:variable or module:variable. What a class has once it's"
+        " made with no arguments is written as Class.variable"
+    )
 
     def connect(self, repo: Path) -> Ask:
+        return ask_launched(self.name, self.launch(repo))
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _ask(self, _launch(self, repo, "langgraph", entry, folders=folders, env=env))
+        return _launch(self, repo, "langgraph", entry, folders=folders, env=env)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -188,6 +199,8 @@ class Launch:
     folder: Path
     env: dict[str, str] | None
     """Variables to add to the user's own."""
+    new_file: tuple[str, str] | None = None
+    """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
 
     def environment(self) -> dict[str, str]:
         return own_keys.for_agents() | (self.env or {})
@@ -265,18 +278,19 @@ def _without_password(word: re.Match) -> str:
     return text
 
 
-def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
+def ask_launched(name: str, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
+        asked = {"question": question, "new_file": launch.new_file} if launch.new_file else question
         async with concurrency("agents", inspects.default_max_subprocesses()):
             try:
                 with anyio.fail_after(TASK_TIMEOUT_S):
-                    code, said, printed = await _run(launch, json.dumps(question))
+                    code, said, printed = await _run(launch, json.dumps(asked))
             except TimeoutError:
-                raise AgentError(f"{agent.name} took longer than {TASK_TIMEOUT_S} seconds to answer.") from None
+                raise AgentError(f"{name} took longer than {TASK_TIMEOUT_S} seconds to answer.") from None
             except OSError as err:
-                raise AgentError(f"{agent.name} couldn't start: {redact(str(err), launch.env)}") from None
+                raise AgentError(f"{name} couldn't start: {redact(str(err), launch.env)}") from None
         if code != 0:
-            raise AgentError(f"{agent.name} failed:\n{for_an_error(printed, launch.env)}")
+            raise AgentError(f"{name} failed:\n{for_an_error(printed, launch.env)}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
         return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
 

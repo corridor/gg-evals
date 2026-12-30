@@ -31,6 +31,7 @@ import {
   type TaskOutcomeName,
   type TaskStep,
   type TaskTranscript,
+  type Tried,
   type WhyFailed,
 } from '../shared/api';
 import type { Checked } from '../shared/connect';
@@ -287,6 +288,14 @@ function missingKey(v: unknown, at: string): MissingKey {
   };
 }
 
+/** An agent that isn't saved. An engine that doesn't say whether it is sure of one says nothing against it. */
+function newAgent(v: unknown, at: string): FoundAgent {
+  const { sure, why } = object(v, at);
+  if (sure === undefined) return foundAgent(v, at);
+  if (typeof sure !== 'boolean') fail(`${at}.sure`, 'true or false');
+  return { ...foundAgent(v, at), sure, why: optionalText(why, `${at}.why`) };
+}
+
 function worktree(v: unknown, at: string): { folder: string; of: string } {
   const o = object(v, at);
   return { folder: text(o.folder, `${at}.folder`), of: text(o.of, `${at}.of`) };
@@ -305,7 +314,7 @@ export function parseFind(doc: unknown): FindResult {
   const o = object(doc, 'find');
   return {
     listed: list(foundAgent)(o.listed, 'listed'),
-    found: list(foundAgent)(o.new, 'new'),
+    found: list(newAgent)(o.new, 'new'),
     outOfReach: list(outOfReach, true)(o.out_of_reach, 'out_of_reach'),
     problems: textsOrNone(o.problems, 'problems'),
     // Missing from an older engine, but never null.
@@ -340,6 +349,22 @@ export function parsePropose(doc: unknown): Proposal {
     addition: text(o.addition, 'addition'),
     file: optional(newFile)(o.file, 'file'),
     leftOut: o.left_out,
+  };
+}
+
+export function parseTry(doc: unknown): Tried {
+  const o = object(doc, 'try');
+  if (typeof o.ok !== 'boolean') fail('ok', 'true or false');
+  if (typeof o.cut !== 'boolean') fail('cut', 'true or false');
+  if (typeof o.seconds !== 'number' || !Number.isFinite(o.seconds) || o.seconds < 0)
+    fail('seconds', 'a number of seconds');
+  return {
+    answer: o.ok ? text(o.answer, 'answer') : null,
+    cut: o.cut,
+    seconds: o.seconds,
+    models: list(text)(o.models, 'models'),
+    failure: o.ok ? null : whyFailed(o.failure, 'failure'),
+    details: optionalText(o.details, 'details'),
   };
 }
 

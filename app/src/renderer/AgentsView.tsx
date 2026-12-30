@@ -10,9 +10,11 @@ import { failedToo, folderName, listOf, percentText, share } from './format';
 import { RangeKey } from './HowItWorks';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
+import { NothingSure, nothingSure } from './NothingSure';
 import { PairRow } from './PairRow';
 import { at, band, comparable } from './published';
 import { finished, forgotten, NOT_SAVING, type Saving, started, toSend } from './saving';
+import { TryAgent } from './TryAgent';
 import { api, BackButton, Failure, Loading, Message, Whole } from './ui';
 
 interface Props {
@@ -83,6 +85,7 @@ export function AgentsView(props: Props) {
   const isSaved = (a: FoundAgent) =>
     (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
   const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
+  const unsure = result !== null && unsaved.length === all.length && nothingSure(result);
   const groups = agentGroups(unsaved, folderName(repo), all);
   const toSave = toSaveAll(groups, toggled);
 
@@ -152,6 +155,12 @@ export function AgentsView(props: Props) {
 
       {result && (
         <>
+          {unsure && (
+            <div className="sheet empty nothing-sure">
+              <NothingSure repo={repo} help={result.help} />
+            </div>
+          )}
+
           {unsaved.length > 0 && (
             <section className="agent-group found" aria-label="Found, not saved">
               <div className="agent-group-head">
@@ -162,7 +171,7 @@ export function AgentsView(props: Props) {
                 {toSave.length > 0 && (
                   <button
                     type="button"
-                    className="go"
+                    className={unsure ? 'pill' : 'go'}
                     disabled={!canSave(finding) || toSave.every((a) => adding.includes(a.name))}
                     onClick={() => void add(toSave.map((a) => a.name))}
                   >
@@ -237,7 +246,7 @@ export function AgentsView(props: Props) {
           )}
 
           <OutOfReach result={result} />
-          {all.length > 0 && <MissingAgent repo={repo} help={result.help} />}
+          {all.length > 0 && !unsure && <MissingAgent repo={repo} help={result.help} />}
         </>
       )}
     </section>
@@ -470,6 +479,10 @@ function AgentPage(
           onRemove={props.onRemove}
           onKeep={props.onKeep}
         />
+      )}
+
+      {saved && props.repo && (
+        <TryAgent key={`${props.repo}\n${agent.name}`} repo={props.repo} agent={agent} />
       )}
 
       <h2 className="page-section">What it can run</h2>

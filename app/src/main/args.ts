@@ -5,6 +5,7 @@ import {
   agentModelProblem,
   customerModelProblem,
   graderModelProblem,
+  MAX_QUESTION,
   MAX_TASKS,
   RUN_HOW,
   RUN_ON,
@@ -145,6 +146,15 @@ export function runHow(value: unknown): RunHow {
   };
 }
 
+/** What to ask an agent to try it, or null for the engine's own question. */
+export function question(value: unknown): string | null {
+  if (typeof value !== 'string' || value.includes('\0'))
+    throw new InvalidArgument("The question isn't text.");
+  if ([...value].length > MAX_QUESTION)
+    throw new InvalidArgument('The question is too long. Ask something shorter.');
+  return value.trim() === '' ? null : value;
+}
+
 const MAX_TASK_ID = 1000;
 const MAX_EPOCH = 100_000;
 
@@ -225,13 +235,29 @@ export const engineArgs = {
     '--',
     ...plainNames(names, 'agent'),
   ],
-  propose: (repo: string): string[] => ['propose', `--repo=${absolutePath(repo)}`, '--json'],
+  // With --progress, stdout is a line of JSON for each event and last the result.
+  propose: (repo: string): string[] => [
+    'propose',
+    `--repo=${absolutePath(repo)}`,
+    '--json',
+    '--progress',
+  ],
   accept: (repo: string, id: unknown): string[] => [
     'accept',
     `--repo=${absolutePath(repo)}`,
     '--',
     proposalId(id),
   ],
+  tryAgent: (repo: string, agent: unknown, asked: unknown): string[] => {
+    const ask = question(asked);
+    return [
+      'try',
+      `--agent=${plainName(agent, 'agent')}`,
+      `--repo=${absolutePath(repo)}`,
+      ...(ask === null ? [] : [`--question=${ask}`]),
+      '--json',
+    ];
+  },
   suggest: (repo: string, agent: unknown, again: unknown, model: unknown = null): string[] => {
     const reads = graderModel(model, null);
     return [
