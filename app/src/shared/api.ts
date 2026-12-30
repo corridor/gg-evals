@@ -51,6 +51,8 @@ export interface LocalServer {
   models: string[];
   /** Why its models can't be used, or null when they can. */
   problem: string | null;
+  /** Whether it tells no one its models without its key. */
+  needsKey?: true;
 }
 
 export interface Status {

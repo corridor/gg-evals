@@ -258,6 +258,7 @@ describe('parseStatus', () => {
       ],
       local: [
         { name: 'Ollama', address: '127.0.0.1:11434', models: ['ollama/qwen4:8b'], problem: null },
+        { name: 'oMLX', address: '127.0.0.1:8000', models: [], problem: 'Why.', needs_key: true },
       ],
     });
     expect(status.clis.claude.billing).toBe('api_key');
@@ -281,6 +282,7 @@ describe('parseStatus', () => {
       },
     ]);
     expect(status.local[0]?.models).toEqual(['ollama/qwen4:8b']);
+    expect(status.local.map((s) => s.needsKey)).toEqual([undefined, true]);
     expect(() =>
       parseStatus({ version: '1', clis: { claude: { ...claude, billing: 'free' }, codex } }),
     ).toThrow(/clis.claude.billing/);

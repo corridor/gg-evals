@@ -517,6 +517,7 @@ export function modelGroups(
     (status.added?.servers ?? [])
       .filter((s) => s.here === onThis)
       .map((s) => choice(s.model, `on ${serverPays(s)}`, s.problem));
+  const locked = status.local.filter((s) => s.needsKey);
   const groups: ModelGroup[] = [
     { title: 'Your subscription', choices: byPlan.flatMap(cli), empty: null },
     { title: 'API key', choices: [...byKey.flatMap(cli), ...models], empty: null },
@@ -524,7 +525,10 @@ export function modelGroups(
     {
       title: 'This computer',
       choices: [...here, ...servers(true)],
-      empty: 'No Ollama, LM Studio, vLLM or llama.cpp with a model was found running.',
+      empty:
+        locked.length > 0
+          ? `${locked.map((s) => s.name).join(' and ')} is running, but wants its API key. Add it under Connect a model, Local model.`
+          : 'No Ollama, LM Studio, oMLX, vLLM or llama.cpp with a model was found running.',
     },
   ];
   return groups.filter((g) => g.choices.length > 0 || g.empty !== null);

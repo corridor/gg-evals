@@ -309,6 +309,11 @@ describe('modelGroups', () => {
       "ANTHROPIC_API_KEY isn't set.",
     ]);
     expect(groups.at(-1)?.empty).toMatch(/was found running/);
+    const locked = { name: 'oMLX', address: '127.0.0.1:8000', models: [], problem: 'Its key.' };
+    const local = [{ ...locked, needsKey: true as const }];
+    expect(modelGroups('grader', PUBLISHED, status({ local })).at(-1)?.empty).toMatch(
+      /^oMLX is running, but wants its API key/,
+    );
   });
 
   it('puts a CLI that is signed in with an API key with the API keys', () => {

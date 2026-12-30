@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { connectedText, connections } from '../src/renderer/connect';
+import { connectedText, connections, localFound, lockedServers } from '../src/renderer/connect';
 import { connectNeeded } from '../src/renderer/grader';
 import {
   connectedAny,
@@ -330,5 +330,34 @@ describe('an eval that could look adversarial', () => {
     const s = status({ clis: { claude: IN, codex: IN } });
     expect(firstChoice('grader', PUBLISHED, s, 'api-key')).toBeNull();
     expect(firstChoice('grader', PUBLISHED, only.key, 'local')).toBeNull();
+  });
+});
+
+describe('what is found on this computer', () => {
+  const omlx = {
+    ...{ name: 'oMLX', address: '127.0.0.1:8000', models: [] },
+    ...{ problem: 'It wants its API key.', needsKey: true as const },
+  };
+  const added = (address: string, here = true) => {
+    const servers = [server({ address, here })];
+    return lockedServers(status({ local: [omlx], added: { saves: true, keys: [], servers } }));
+  };
+
+  it('has a server want its key until it was added with it', () => {
+    expect(lockedServers(status({ local: [OLLAMA, omlx] }))).toEqual([omlx]);
+    expect(added('http://127.0.0.1:8000/v1')).toEqual([]);
+    expect(added('http://localhost:8000/v1')).toEqual([]);
+    expect(added('http://127.0.0.1:8001/v1')).toEqual([omlx]);
+    expect(added('https://models.example.com:8000/v1', false)).toEqual([omlx]);
+  });
+
+  it("doesn't say of one that wants its key that it has no model", () => {
+    const empty = { ...OLLAMA, models: [] };
+    expect(localFound(status({ local: [omlx] }))).toBe('');
+    expect(localFound(status())).toMatch(/^Start one of these/);
+    expect(localFound(status({ local: [OLLAMA, omlx] }))).toMatch(/^Found Ollama running/);
+    expect(localFound(status({ local: [empty, omlx] }))).toBe(
+      'Ollama is running, but has no model that can grade yet.',
+    );
   });
 });

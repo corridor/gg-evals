@@ -165,6 +165,7 @@ function localServer(v: unknown, at: string): LocalServer {
     address: text(o.address, `${at}.address`),
     models: textsOrNone(o.models, `${at}.models`),
     problem: optionalText(o.problem, `${at}.problem`),
+    ...given('needsKey', o.needs_key === true ? true : null),
   };
 }
 

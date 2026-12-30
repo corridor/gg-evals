@@ -17,6 +17,8 @@ from gg_eval import claude_codex, models
 from gg_eval.cli import app
 
 KEY = "made-up-key-0123456789"
+# Before conftest has none looked for.
+PORT_8000 = models.OTHER_SERVERS[8000]
 VARIABLES = [variable for p in models.KEY_PROVIDERS for variable in (p.variable, *p.others)]
 
 
@@ -45,6 +47,8 @@ class Server:
         """What came with each question to a model."""
         self.port = 0
         self.folder = Path()
+        self.refuses: dict[str, object] = {}
+        """What it says with a 401, by path."""
 
 
 @pytest.fixture
@@ -58,6 +62,11 @@ def server():
         def do_GET(self):
             fake.asked.append(self.path)
             answer = fake.answers.get(self.path)
+            if self.path in fake.refuses:
+                self.send_response(401)
+                self.end_headers()
+                self.wfile.write(json.dumps(fake.refuses[self.path]).encode())
+                return
             if isinstance(answer, str):
                 self.send_response(302)
                 self.send_header("Location", answer)
@@ -164,6 +173,7 @@ def test_ollamas_models_on_this_computer_are_found_and_its_cloud_ones_left_out(o
         "address": f"127.0.0.1:{ollama.port}",
         "models": ["ollama/qwen4:8b", "ollama/gemma4:latest"],
         "problem": None,
+        "needs_key": False,
     }
     assert [models.payer(f"ollama/{name}") for name in ("qwen4:8b", "gemma4", "glm-6:cloud", "mine")] == [
         *("local", "local"),
@@ -210,6 +220,58 @@ def test_another_server_is_found_and_used_by_its_port(server, monkeypatch):
 
     assert anyio.run(said) == "A" and server.asked[-1] == "/v1/chat/completions"
     assert os.environ["NO_PROXY"].startswith("example.com,")
+
+
+@pytest.mark.parametrize(
+    ("owners", "name"),
+    [
+        (["omlx", "omlx"], "oMLX"),
+        (["vllm"], "vLLM"),
+        (["llamacpp"], "llama.cpp"),
+        (["omlx", "me"], "Server on port 8000"),
+        ([None], "Server on port 8000"),
+        ([], "Server on port 8000"),
+    ],
+)
+def test_a_server_is_called_what_it_says_it_is(server, monkeypatch, owners, name):
+    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: PORT_8000})
+    server.answers["/v1/models"] = {"data": [{"id": f"m{n}", "owned_by": owner} for n, owner in enumerate(owners)]}
+    [found] = models.local_servers()
+    assert (found["name"], found["problem"], found["needs_key"]) == (name, None, False)
+    assert server.asked == ["/v1/models"]
+
+
+# As oMLX 0.4.4 and vLLM refuse, and as oMLX tells its health to anyone.
+OMLX_NO = {"error": {"message": "API key required", "type": "authentication_error", "param": None, "code": None}}
+OMLX_HEALTH = {"status": "healthy", "default_model": None, "engine_pool": {"model_count": 2}, "mcp": None}
+
+
+@pytest.mark.parametrize(
+    ("no", "health", "name"),
+    [
+        (OMLX_NO, OMLX_HEALTH, "oMLX"),
+        ({"error": "Unauthorized"}, None, "Server on port 8000"),
+        (OMLX_NO, {"status": "ok"}, "Server on port 8000"),
+    ],
+)
+def test_a_server_that_wants_a_key_says_so_and_where_to_give_it(server, clis, monkeypatch, no, health, name):
+    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: PORT_8000})
+    server.refuses["/v1/models"], server.answers["/health"] = no, health
+    [found] = status()["local"]
+    assert (found["name"], found["models"], found["needs_key"]) == (name, [], True)
+    for said in ("wants its API key", f"http://127.0.0.1:{server.port}/v1", "GG_EVAL_ONLY_MINE_API_KEY"):
+        assert said in found["problem"]
+    line = f"{name} at 127.0.0.1:{server.port}: {found['problem']}"
+    assert line in CliRunner().invoke(app, ["status"]).output
+    with pytest.raises(models.ModelError, match=f"at 127.0.0.1:{server.port} wants its API key"):
+        models.prepare(f"openai-api/local-{server.port}/m")
+
+
+@pytest.mark.parametrize("no", [{"detail": "Not signed in"}, "x", []])
+def test_a_refusal_that_isnt_as_openais_is_no_server_of_models(server, monkeypatch, no):
+    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: PORT_8000})
+    server.refuses["/v1/models"], server.answers["/health"] = no, OMLX_HEALTH
+    assert models.local_servers() == [] and server.asked == ["/v1/models"]
 
 
 def test_nothing_is_followed_to_another_place(server, monkeypatch):
@@ -538,5 +600,5 @@ def test_a_server_that_answers_a_little_at_a_time_isnt_waited_for(monkeypatch, s
 
         threading.Thread(target=drip, daemon=True).start()
         started = time.monotonic()
-        assert models._served(listening.getsockname()[1]) is None
+        assert models._look(listening.getsockname()[1]) is None
         assert time.monotonic() - started < 3
