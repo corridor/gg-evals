@@ -29,8 +29,9 @@ from gg_eval.dotenv_keys import with_reason
 from gg_eval.find import _target
 from gg_eval.run_on import on_a_subscription
 
-# Used when no model is named: the first whose CLI can be used.
-MODELS = {"claude": "claude-code/claude-sonnet-5-5", "codex": "codex/gpt-6.1-terra"}
+# Used when no model is named: the first whose CLI can be used. The newest Sonnet, as there is no score here that has to
+# compare with an older one.
+MODELS = {"claude": "claude-code/sonnet", "codex": "codex/gpt-6.1-terra"}
 
 # How much of the repository a model is shown, in characters. An agent's own file comes first and whole if it fits.
 MOST_PER_FILE = 20_000
@@ -97,10 +98,8 @@ class _Answer(BaseModel):
 
 
 def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False) -> Suggested:
-    """With no model named, the user's own Claude Code or Codex does the reading. Either can be named without one."""
+    """With no model named, the user's own Claude Code or Codex does the reading."""
     claude_codex.for_agents_of(repo)
-    # Named without its model, a CLI reads on the model that it would when none is named.
-    model = next((MODELS[key] for key, cli in claude_codex.CLIS.items() if cli.provider == model), model)
     # An eval that could look adversarial isn't even described to a model on a subscription.
     on_plan = model is None or on_a_subscription(model) is not None
     catalog = [e for e in load_catalog() if not (on_plan and e.could_look_adversarial)]

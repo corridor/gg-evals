@@ -211,7 +211,8 @@ export function EvalSearch(props: Props) {
               {reader ? (
                 <>
                   <strong>{reader.uses}</strong> Sends up to 8 of this agent&apos;s files, such as
-                  its code and README, to {reader.name}.
+                  its code and README, to {reader.name}
+                  {reader.on && `, on ${reader.on}`}.
                 </>
               ) : (
                 'A model you connect can suggest evals that fit this agent.'

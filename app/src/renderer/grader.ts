@@ -6,6 +6,7 @@ import {
   isDefaultGrader,
   newName,
   type Status,
+  sameModel,
 } from '../shared/api';
 import { setUp } from './cli-setup';
 import { connectedAny } from './models';
@@ -76,4 +77,4 @@ export function againGrader(grader: string | null): string | null {
 
 /** Whether two runs had the same grader, by whichever name each has it. */
 export const sameGrader = (a: string | null, b: string | null): boolean =>
-  (a === null ? null : newName(a)) === (b === null ? null : newName(b));
+  a === null || b === null ? a === b : sameModel(a, b);

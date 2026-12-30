@@ -29,6 +29,8 @@
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
 // --keys-on-stdin: what the app sends for its own models, as the real engine takes it. No key is ever printed
 // FAKE_CHECK=fail: what is checked with `check-model` can't be used
+// FAKE_LISTS=fail: no provider's list of its models can be read. It takes FAKE_ENGINE_DELAY_MS
+// FAKE_OPEN_MODEL=1: the saved Claude Code agent names no model, so it is chosen for each run
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
@@ -107,7 +109,7 @@ const deepAgent = (name, file, more) => ({
 const claudeCode = {
   name: 'claude-code',
   type: 'claude-code',
-  about: 'Claude Code, on claude-sonnet-5-5',
+  about: env.FAKE_OPEN_MODEL === '1' ? 'Claude Code' : 'Claude Code, on claude-sonnet-5-5',
   ...inPlace('CLAUDE.md'),
 };
 const inWorktree = { worktree: { folder: 'shop-returns', of: 'shop' } };
@@ -621,6 +623,7 @@ function result({
   keptBefore = false,
   grader = null,
   agentOn = null,
+  agentModel,
   runOn = null,
   attackName = null,
 }) {
@@ -690,7 +693,12 @@ function result({
           : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
     },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
-    agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
+    agent_model:
+      agent === 'claude-code' && !keptBefore
+        ? ({ sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' }[agentModel] ??
+          agentModel ??
+          'claude-sonnet-5-5')
+        : null,
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
     tasks,
@@ -823,6 +831,8 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
     };
     if (agentOn !== undefined && agent !== 'claude-code')
       refuse(`${agent} chooses its model in its own code. Leave out --agent-on.`);
+    if (option('agent-model') !== undefined && env.FAKE_OPEN_MODEL !== '1')
+      refuse(`${agent} runs on claude-sonnet-5-5, as gg-eval.yaml says. Leave out --agent-model.`);
     if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1' && !given('ANTHROPIC_API_KEY'))
       refuse(NO_ANTHROPIC_KEY);
     if (agent === 'claude-code' && agentOn !== 'api-key') need('claude');
@@ -955,6 +965,7 @@ async function run() {
     errors,
     userModel: userModel ?? null,
     grader,
+    agentModel: option('agent-model'),
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
@@ -1167,6 +1178,13 @@ function keys() {
   ];
 }
 
+/** Made up, and newer than those that `status` has. */
+const NEWEST = {
+  openai: ['gpt-9-sol', 'gpt-9-luna', 'gpt-8-sol', 'gpt-8-luna', 'gpt-7-sol', 'gpt-7-luna'],
+  anthropic: ['claude-sonnet-9', 'claude-opus-9', 'claude-haiku-9'],
+  google: ['gemini-9-neon', 'gemini-9-carbon'],
+};
+
 async function answer() {
   switch (command) {
     case 'status':
@@ -1183,6 +1201,29 @@ async function answer() {
         keys: keys(),
         local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
       });
+    case 'models': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const there = keys().filter((k) => k.payer === 'api_key');
+      const read = env.FAKE_LISTS === 'fail' ? [] : there;
+      const seen = clis();
+      return print({
+        keys: Object.fromEntries(
+          read.map((k) => [
+            k.provider,
+            [...(NEWEST[k.provider] ?? ['new-one']), 'old-one'].map((m) => `${k.provider}/${m}`),
+          ]),
+        ),
+        failed: there.filter((k) => !read.includes(k)).map((k) => k.provider),
+        clis: {
+          ...(seen.claude.found && {
+            claude: ['sonnet', 'opus', 'haiku', 'fable'].map((m) => `claude-code/${m}`),
+          }),
+          ...(seen.codex.found && {
+            codex: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'].map((m) => `codex/${m}`),
+          }),
+        },
+      });
+    }
     case 'check-model': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       const bad = env.FAKE_CHECK === 'fail';
@@ -1216,7 +1257,8 @@ async function answer() {
             id: idOf(a),
             by_hand: byHand[a.name] ?? [],
             about: saidAbout[a.name] ?? null,
-            model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
+            model:
+              a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
           })),
         new: found.filter((a) => !names.has(a.name)).map((a) => ({ ...a, id: idOf(a) })),
         out_of_reach: [
@@ -1280,7 +1322,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: option('model') ?? 'claude-code/claude-sonnet-5-5',
+        model: option('model') ?? 'claude-code/sonnet',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

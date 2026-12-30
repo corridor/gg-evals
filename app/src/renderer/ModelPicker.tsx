@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_MODEL_NAME } from '../shared/api';
 import { CheckIcon, ChevronIcon } from './icons';
-import { type ModelChoice, type ModelGroup, needsName } from './models';
+import { entered, type ModelChoice, type ModelGroup, needsName, shownGroups } from './models';
 import { Popover } from './Popover';
 
 interface Props {
@@ -14,10 +14,19 @@ interface Props {
   check?: (name: string) => string | null;
   /** Opens the screen that connects a model, for a choice that needs one. */
   onConnect: () => void;
+  /** What a name typed in looks like. */
+  example?: string;
+  /** What the button says. */
+  say?: string;
+  /** Hears that it was opened. */
+  onOpen?: () => void;
+  /** Said above the choices, such as that there may be newer ones. */
+  note?: string | null;
 }
 
 /** A button that opens the models a part of a run can have, by who pays, with the reason on what can't be used now. */
-export function ModelPicker({ name, groups, selected, onPick, check, onConnect }: Props) {
+export function ModelPicker({ say = 'Change', onOpen, ...props }: Props) {
+  const { name, onPick, onConnect } = props;
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement | null>(null);
   const pick = (value: string) => {
@@ -28,7 +37,10 @@ export function ModelPicker({ name, groups, selected, onPick, check, onConnect }
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        if (next) onOpen?.();
+        setOpen(next);
+      }}
       className="model-pick"
       trigger={({ ref, ...rest }) => (
         <button
@@ -42,13 +54,13 @@ export function ModelPicker({ name, groups, selected, onPick, check, onConnect }
           aria-haspopup="dialog"
           aria-label={`Change the ${name}`}
         >
-          Change
+          {say}
           <ChevronIcon />
         </button>
       )}
     >
       <ModelChoices
-        {...{ name, groups, selected, check }}
+        {...props}
         onPick={pick}
         onConnect={() => {
           setOpen(false);
@@ -60,12 +72,14 @@ export function ModelPicker({ name, groups, selected, onPick, check, onConnect }
 }
 
 /** What the picker opens. Exported for the tests. */
-export function ModelChoices({ name, groups, selected, onPick, check, onConnect }: Props) {
+export function ModelChoices(props: Omit<Props, 'say' | 'onOpen'>) {
+  const { name, groups, selected, onPick, check, example = 'PROVIDER/MODEL', note = null } = props;
   const list = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState('');
   useEffect(() => {
     if (list.current) firstToFocus(list.current)?.focus();
   }, []);
+  const shown = shownGroups(groups, typed, selected);
   const choose = (value: string) => {
     if (!needsName(value)) {
       onPick(value);
@@ -77,10 +91,23 @@ export function ModelChoices({ name, groups, selected, onPick, check, onConnect 
   };
   return (
     <div ref={list}>
-      {groups.map((group) => (
-        <Group key={group.title} {...{ group, selected, onConnect }} onPick={choose} />
+      {check && (
+        <Typed {...{ name, check, example }} text={typed} onText={setTyped} onPick={onPick}>
+          {shown}
+        </Typed>
+      )}
+      {/* Always there, so that a screen reader hears it change. */}
+      <p className="model-none model-lists" role="status">
+        {note}
+      </p>
+      {shown.map((group) => (
+        <Group
+          key={group.title}
+          {...{ group, selected }}
+          onPick={choose}
+          onConnect={props.onConnect}
+        />
       ))}
-      {check && <Typed {...{ name, check, onPick }} text={typed} onText={setTyped} />}
     </div>
   );
 }
@@ -167,61 +194,71 @@ function Choice({
   );
 }
 
+/** One field to search the choices and to type a model that isn't among them. */
 function Typed({
   name,
   check,
+  example,
   onPick,
   text,
   onText,
+  children: shown,
 }: {
   name: string;
   check: (name: string) => string | null;
+  example: string;
   onPick: (value: string) => void;
   text: string;
   onText: (text: string) => void;
+  /** The choices that the search leaves. */
+  children: ModelGroup[];
 }) {
   const id = useId();
   const typed = text.trim();
   const unfinished = typed === '' || needsName(typed);
   const problem = unfinished ? null : check(typed);
-  const use = () => {
-    if (!unfinished && problem === null) onPick(typed);
-  };
+  const found = shown.flatMap((g) => g.choices);
+  const isName = !unfinished && problem === null;
+  // What is typed to search with isn't a wrong name.
+  const wrong = found.length === 0 ? problem : null;
   return (
     <div className="model-typed">
-      <label htmlFor={id}>Another model</label>
+      <label htmlFor={id}>Search, or type any model</label>
       <div className="model-typed-row">
         <input
           id={id}
           type="text"
           value={text}
-          placeholder="PROVIDER/MODEL"
+          placeholder={example}
           maxLength={MAX_MODEL_NAME}
           spellCheck={false}
           autoComplete="off"
-          aria-label={`Another model for the ${name}, as PROVIDER/MODEL`}
+          aria-label={`Search, or type any model for the ${name}, as ${example}`}
           aria-describedby={`${id}-about`}
-          aria-invalid={problem !== null}
+          aria-invalid={wrong !== null}
           onChange={(e) => {
             onText(e.target.value);
           }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.metaKey || e.ctrlKey) return;
             e.preventDefault();
-            use();
+            const value = entered(typed, isName, typed === '' ? [] : found);
+            if (value !== null) onPick(value);
           }}
         />
         <button
           type="button"
           className="pill"
-          disabled={unfinished || problem !== null}
-          onClick={use}
+          disabled={!isName}
+          onClick={() => {
+            onPick(typed);
+          }}
         >
           Use
         </button>
       </div>
-      <p id={`${id}-about`} className={problem ? 'field-problem' : 'model-none'} role="status">
-        {problem ?? 'For a server on this computer that isn’t listed: openai-api/local-PORT/MODEL.'}
+      <p id={`${id}-about`} className={wrong ? 'field-problem' : 'model-none'} role="status">
+        {wrong}
       </p>
     </div>
   );

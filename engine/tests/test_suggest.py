@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from gg_eval.agents import load_agent
 from gg_eval.cli import app
-from gg_eval.suggest import MODELS, MOST_IN_ALL, MOST_PER_FILE, read_agent
+from gg_eval.suggest import MOST_IN_ALL, MOST_PER_FILE, read_agent
 
 BOT = """\
 from deepagents import create_deep_agent
@@ -113,7 +113,7 @@ def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, clis):
         " builds it with an eval's tools)\n"
         "  AgentBench OS: It uses a shell. (gg-eval can't run it yet)\n"
     ) in result.stdout
-    assert "Suggested by claude-code/claude-sonnet-5-5, which read shop/bot.py, " in result.stderr
+    assert "Suggested by claude-code/sonnet, which read shop/bot.py, " in result.stderr
     [run] = clis.runs
     assert run["cli"] == "claude" and run["args"][-2:] == ["--tools", ""] and run["files"] == {}
     assert "Help the customer, within the refund policy." in run["prompt"] and "SECRET" not in run["prompt"]
@@ -230,20 +230,6 @@ def test_without_claude_code_or_codex_it_says_what_to_install(repo):
 def test_the_cli_of_a_named_model_must_be_installed(repo, clis):
     result = gg_eval(repo, "support", "--model", "codex/gpt-6.1-terra")
     assert result.exit_code == 1 and "gg-eval can't find Codex" in result.stderr
-
-
-def test_a_cli_can_be_named_without_its_model(repo, clis, own_cache):
-    clis.found = ["claude", "codex"]
-    clis.answer = lambda spec: answer(("simpleqa_verified", "It answers questions."))
-    assert f"Suggested by {MODELS['codex']}, " in gg_eval(repo, "support", "--model", "codex").stderr
-    # The other one isn't asked in its place.
-    clis.signed_in["claude"] = False
-    result = gg_eval(repo, "support", "--model", "claude-code", "--again")
-    assert result.exit_code == 1 and "Claude Code isn't signed in" in result.stderr
-    clis.signed_in["claude"] = True
-    # It's the same question as with none named, so the answer to that is used.
-    assert gg_eval(repo, "support", "--model", "claude-code").stdout == gg_eval(repo, "support").stdout
-    assert [run["cli"] for run in clis.runs] == ["codex", "claude"]
 
 
 def test_an_unknown_agent_is_an_error(repo, clis):

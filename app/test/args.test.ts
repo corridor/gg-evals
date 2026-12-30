@@ -42,10 +42,6 @@ describe('engineArgs', () => {
       'research',
     ]);
     expect(engineArgs.suggest(repo, 'research', true)).toContain('--again');
-    expect(engineArgs.suggest(repo, 'research', false, 'claude-code')).toContain(
-      '--model=claude-code',
-    );
-    expect(() => engineArgs.suggest(repo, 'research', false, 'claude')).toThrow(InvalidArgument);
     expect(engineArgs.propose(repo)).toEqual(['propose', `--repo=${repo}`, '--json']);
     const id = 'ab'.repeat(32);
     expect(engineArgs.remove(repo, ['--repo=/etc'])).toEqual([
@@ -183,6 +179,8 @@ describe('engineArgs', () => {
       engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
     expect(run({ agentOn: 'api-key' })).toContain('--agent-on=api-key');
     expect(run({ agentOn: null }).join(' ')).not.toContain('--agent-on');
+    expect(run({ agentModel: 'claude-opus-5-6' })).toContain('--agent-model=claude-opus-5-6');
+    expect(run({ agentModel: null }).join(' ')).not.toContain('--agent-model');
     expect(run(null)).toEqual(run({ agentOn: null }));
     const kept = run({ agentOn: null, runOn: 'local', agentChecked: true });
     expect(kept).toContain('--run-on=local');
@@ -190,6 +188,10 @@ describe('engineArgs', () => {
     for (const bad of [
       'api-key',
       { agentOn: 'plan' },
+      { agentModel: 'claude-code/opus' },
+      { agentModel: '--full' },
+      { agentModel: 'opus & calc' },
+      { agentModel: ['opus'] },
       { agentOn: ['api-key'] },
       { runOn: 'subscription' },
       { agentChecked: 'yes' },

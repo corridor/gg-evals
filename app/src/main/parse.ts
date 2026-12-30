@@ -6,9 +6,11 @@ import {
   type CliStatus,
   type FindResult,
   type FoundAgent,
+  graderModelProblem,
   type KeyProvider,
   type LocalServer,
   type LogText,
+  type ModelLists,
   type OutOfReach,
   PAYERS,
   type Proposal,
@@ -124,6 +126,32 @@ const cameFrom = (v: unknown): 'shell' | 'dotenv' | null =>
 export function parseCheckModel(doc: unknown): Checked {
   const o = object(doc, 'check');
   return { ok: o.ok === true, said: text(o.said, 'said') };
+}
+
+const MAX_LISTED = 1000;
+
+/** The names on a list that can be used, which a provider wrote and not the engine. */
+const modelNames = (v: unknown, at: string, provider: string): string[] =>
+  textsOrNone(v, at)
+    .filter((name) => name.startsWith(`${provider}/`) && graderModelProblem(name) === null)
+    .slice(0, MAX_LISTED);
+
+export function parseModels(doc: unknown): ModelLists {
+  const o = object(doc, 'models');
+  const clis = object(o.clis, 'clis');
+  return {
+    keys: Object.fromEntries(
+      Object.entries(object(o.keys, 'keys')).map(([provider, names]) => [
+        provider,
+        modelNames(names, `keys.${provider}`, provider),
+      ]),
+    ),
+    failed: textsOrNone(o.failed, 'failed'),
+    clis: {
+      ...(clis.claude ? { claude: modelNames(clis.claude, 'clis.claude', 'claude-code') } : {}),
+      ...(clis.codex ? { codex: modelNames(clis.codex, 'clis.codex', 'codex') } : {}),
+    },
+  };
 }
 
 function localServer(v: unknown, at: string): LocalServer {

@@ -279,6 +279,24 @@ describe('CompareView', () => {
     expect(shown).toMatch(/Tasks graded 5 5/);
   });
 
+  it("says when one agent's two runs were on different models", () => {
+    const [a, b] = [
+      { ...tau2, agentModel: 'claude-sonnet-5-5' },
+      { ...tau2, agentModel: 'claude-sonnet-5-6', log: '/repo/.gg-eval/logs/y.eval' },
+    ];
+    expect(compare(a, b)).toContain(
+      'The agent ran on claude-sonnet-5-5 in one and claude-sonnet-5-6 in the other.',
+    );
+    expect(compare(a, { ...b, agent: 'billing' })).not.toContain('The agent ran on');
+    expect(compare(a, { ...b, agentModel: null })).not.toContain('The agent ran on');
+    expect(compare(a, { ...b, agentModel: 'claude-sonnet-5-5-20260901' })).not.toContain(
+      'The agent ran on',
+    );
+    const played = (userModel: string) => compare({ ...a, userModel }, { ...a, userModel: 'x/m' });
+    expect(played('x/m-20260901')).not.toContain('Different models played the customer');
+    expect(played('x/n')).toContain('Different models played the customer');
+  });
+
   it('names two runs of one agent by their dates', () => {
     const older: RunResult = {
       ...tau2,
@@ -832,6 +850,7 @@ describe("the Run card's Start and the menu bar's", () => {
           customers: {},
           graders: {},
           agentsOn: {},
+          agentModels: {},
           runsOn: {},
           agentsChecked: {},
           ...o.draft,

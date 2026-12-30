@@ -39,7 +39,7 @@ def test_finds_every_graph_and_claude_code(tmp_path):
         LangGraphAgent(name="agent", type="langgraph", graph="agent"),
         LangGraphAgent(name="research", type="langgraph", graph="research"),
         LangGraphAgent(name="support-agent", type="langgraph", graph="agent", folder="apps/support"),
-        ClaudeCodeAgent(name="claude-code", type="claude-code", model="claude-sonnet-5-5"),
+        ClaudeCodeAgent(name="claude-code", type="claude-code"),
     ]
     assert not found.listed and not found.problems
 
@@ -274,15 +274,23 @@ def test_folder_stays_inside_the_repository():
     [
         ('{"model": "opus"}', "opus"),
         ('{"model": "opus[1m]"}', "opus"),
-        ("{}", "claude-sonnet-5-5"),
-        ("[]", "claude-sonnet-5-5"),
-        ("{", "claude-sonnet-5-5"),
+        ("{}", None),
+        ("[]", None),
+        ("{", None),
     ],
 )
 def test_claude_code_uses_the_model_the_repository_names(tmp_path, settings, model):
     write(tmp_path, {".claude/settings.json": settings, ".claude/skills/s/SKILL.md": "s"})
     [agent] = find_agents(tmp_path).new
     assert isinstance(agent, ClaudeCodeAgent) and agent.model == model
+
+
+def test_an_agent_is_saved_with_no_model_when_its_repository_names_none(tmp_path):
+    write(tmp_path, {"CLAUDE.md": "Be brief."})
+    add_agents(tmp_path, ["claude-code"])
+    assert "model" not in (tmp_path / "gg-eval.yaml").read_text()
+    [agent] = find_agents(tmp_path).listed
+    assert isinstance(agent, ClaudeCodeAgent) and agent.model is None
 
 
 def test_claude_settings_alone_are_not_an_agent(tmp_path):
@@ -573,7 +581,7 @@ def test_agents_file_that_yaml_cannot_take(tmp_path, text):
 def test_claude_settings_that_cannot_be_used(tmp_path, settings):
     write(tmp_path, {"CLAUDE.md": "Be brief.", ".claude/settings.json": settings})
     [agent] = find_agents(tmp_path).new
-    assert isinstance(agent, ClaudeCodeAgent) and agent.model == "claude-sonnet-5-5"
+    assert isinstance(agent, ClaudeCodeAgent) and agent.model is None
 
 
 def test_a_graph_that_its_file_does_not_have_is_said_and_does_not_hide_the_rest(tmp_path):
@@ -829,7 +837,7 @@ def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
     # The folder is the link, and the file in it is an ordinary one.
     (repo / ".claude").symlink_to(outside)
     found = find_agents(repo)
-    assert [a.name for a in found.new] == ["claude-code"] and found.about["claude-code"].endswith("claude-sonnet-5-5")
+    assert [a.name for a in found.new] == ["claude-code"] and found.about["claude-code"] == "Claude Code"
     assert found.problems == ["Didn't read app/langgraph.json: it's a link to a file outside the repository."]
 
     # Nor is anything outside looked at for a graph that says it is there.
