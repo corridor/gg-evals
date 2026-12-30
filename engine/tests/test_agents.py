@@ -208,14 +208,16 @@ def test_an_agent_runs_on_the_users_own_python(tmp_path, monkeypatch, python):
 
 
 def test_gg_evals_own_python_is_the_last_resort(tmp_path, monkeypatch):
+    theirs = tmp_path / "theirs"
+    theirs.mkdir()
     # One that only says how to get Python, and one that is too old.
     for name, does in {"python3": "exit 9", "python": "echo False"}.items():
-        file = tmp_path / (f"{name}.bat" if sys.platform == "win32" else name)
+        file = theirs / (f"{name}.bat" if sys.platform == "win32" else name)
         file.write_text(f"@{does}\n" if sys.platform == "win32" else f"#!/bin/sh\n{does}\n")
         file.chmod(0o755)
-    prefix, child = pythons(tmp_path, monkeypatch, tmp_path)
+    prefix, child = pythons(tmp_path, monkeypatch, theirs)
     assert Path(prefix).samefile(sys.prefix)
-    assert Path(child).parent == tmp_path
+    assert Path(child).parent == theirs
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a python3 that opens a window")
