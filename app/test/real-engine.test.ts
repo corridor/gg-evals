@@ -116,7 +116,11 @@ describe.runIf(command)('the real engine', () => {
     };
     const { out, toAgree } = await ask(null);
     expect(out.ok).toBe(false);
-    expect(toAgree).toMatchObject({ command: [process.execPath, 'say.js'], folder: '.' });
+    expect(toAgree).toMatchObject({
+      command: [process.execPath, 'say.js'],
+      folder: '.',
+      codeFrom: fs.realpathSync.native(file),
+    });
     expect(fs.existsSync(path.join(file, 'started'))).toBe(false);
     const agreed = await ask(toAgree?.agree ?? null);
     expect(agreed.out).toMatchObject({ ok: true, value: { answer: 'Hi?', failure: null } });
@@ -129,7 +133,16 @@ describe.runIf(command)('the real engine', () => {
       if (!out.ok) throw new Error(out.error);
       return out.value;
     };
-    const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?'), parseTry);
+    const reader = new ProgressReader(
+      () => null,
+      () => {},
+    );
+    const first = { cwd: os.homedir(), parse: parseTry, reader, timeoutMs: 120_000 };
+    const stopped = await callEngine(engine, engineArgs.tryAgent(repo, '-echo', 'Hi?'), first).done;
+    expect(stopped.ok).toBe(false);
+    const agree = reader.toAgree?.agree ?? null;
+    expect(reader.toAgree).toEqual({ agree, codeFrom: fs.realpathSync.native(repo) });
+    const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?', agree), parseTry);
     expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
     fs.appendFileSync(
       path.join(repo, 'gg-eval.yaml'),

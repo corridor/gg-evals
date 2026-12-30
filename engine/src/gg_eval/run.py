@@ -514,6 +514,7 @@ def run(
     run_on: RunOn | None = None,
     agent_checked: bool = False,
     agree: str | None = None,
+    agree_folder: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
@@ -521,7 +522,8 @@ def run(
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
     `run --json --progress` prints them. `say` is given what a person should know before the run starts. `agree` is
-    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does.
+    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does, and `agree_folder` whether they
+    agreed to run the code in `repo`.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
@@ -541,13 +543,10 @@ def run(
     elif agent_on or agent_model:
         option = "--agent-on" if agent_on else "--agent-model"
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
-    home = None
-    if isinstance(agent, CommandAgent | HttpAgent):
-        home = agreed.check(agent, repo, agree)
-    elif agree is not None:
-        raise RunError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     paid_by = PaidBy()
     first = FirstTasks(agent.name)
+    still = first.stop_if(now.still)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -559,7 +558,7 @@ def run(
             user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
         assert isinstance(agent, PythonAgent | LangGraphAgent)
-        model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo, still))
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
@@ -598,8 +597,14 @@ def run(
                 keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps),
                 api_key=agent_on == "api-key",
             )
+            # It runs on copies of the folder's files, which were read just now.
+            still()
+        elif isinstance(agent, CommandAgent):
+            ask = agent.connect(repo, now.home, still)
+        elif isinstance(agent, HttpAgent):
+            ask = agent.connect(repo)
         else:
-            ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
+            ask = agent.connect(repo, still)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
@@ -646,6 +651,8 @@ def run(
         if grader is not None:
             raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
+    if first.replaced:
+        raise first.replaced
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.

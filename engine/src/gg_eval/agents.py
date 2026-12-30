@@ -121,18 +121,19 @@ class PythonAgent(_RunsInPython):
     type: Literal["python"]
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
-    def connect(self, repo: Path) -> Ask:
-        return ask_launched(self.name, self.launch(repo))
+    def connect(self, repo: Path, still: Callable[[], None] = lambda: None) -> Ask:
+        """`still` is as in Launch."""
+        return ask_launched(self.name, self.launch(repo, still))
 
-    def launch(self, repo: Path) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
-        return _launch(self, repo, "python", self.entry)
+        return _launch(self, repo, still, "python", self.entry)
 
-    def with_tools_launch(self, repo: Path) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
-        return _launch(self, repo, "python-tools", self.with_tools)
+        return _launch(self, repo, still, "python-tools", self.with_tools)
 
 
 class LangGraphEntry(BaseModel):
@@ -165,21 +166,22 @@ class LangGraphAgent(_RunsInPython):
         " made with no arguments is written as Class.variable"
     )
 
-    def connect(self, repo: Path) -> Ask:
-        return ask_launched(self.name, self.launch(repo))
+    def connect(self, repo: Path, still: Callable[[], None] = lambda: None) -> Ask:
+        """`still` is as in Launch."""
+        return ask_launched(self.name, self.launch(repo, still))
 
-    def launch(self, repo: Path) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, "langgraph", entry, folders=folders, env=env)
+        return _launch(self, repo, still, "langgraph", entry, folders=folders, env=env)
 
-    def with_tools_launch(self, repo: Path) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
         # The graph's own folders and variables from langgraph.json, which the code that builds it needs too.
         _, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, "langgraph-tools", self.with_tools, folders=folders, env=env)
+        return _launch(self, repo, still, "langgraph-tools", self.with_tools, folders=folders, env=env)
 
     def _from_langgraph_file(self, repo: Path) -> tuple[str, list[str], dict[str, str] | None]:
         """Where the graph is, and the folders to import from and the variables it gets, as `langgraph dev` has them."""
@@ -214,21 +216,30 @@ class Launch:
     """Variables to add to the user's own."""
     new_file: tuple[str, str] | None = None
     """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
+    still: Callable[[], None] = lambda: None
+    """Called right before each start, to fail if this is no longer what the user agreed to. See agreed.py."""
 
     def environment(self) -> dict[str, str]:
         return own_keys.for_agents() | (self.env or {})
+
+    def there(self) -> dict[str, Any]:
+        """The folder and variables to start a program with. All that is started for an agent takes them from here,
+        the search for its Python too, so that nothing goes past `still`."""
+        self.still()
+        return {"cwd": self.folder, "env": self.environment()}
 
 
 def _launch(
     agent: PythonAgent | LangGraphAgent,
     repo: Path,
+    still: Callable[[], None],
     kind: str,
     entry: str,
     *,
     folders: list[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> Launch:
-    home = _home(agent, repo)
+    home = home_of(agent, repo)
     for folder in agent.python_path:
         if not _leads_inside(home / folder, repo):
             raise AgentError(f"{agent.name} has {folder} in python_path, which doesn't lead into the repository.")
@@ -242,11 +253,11 @@ def _launch(
         # A .env that adds to PATH has all of gg-eval's in it.
         env = {"PATH": path} | (env or {})
         env["PATH"] = env["PATH"].replace(os.environ["PATH"], path)
-    python = _interpreter(agent, repo, own_keys.for_agents() | (env or {}))
-    return Launch([python, str(RUNNER), kind, entry, *folders], home, env)
+    launch = Launch([], home, env, still=still)
+    return replace(launch, command=[_interpreter(agent, repo, launch), str(RUNNER), kind, entry, *folders])
 
 
-def _home(agent: "PythonAgent | LangGraphAgent | CommandAgent", repo: Path) -> Path:
+def home_of(agent: "PythonAgent | LangGraphAgent | CommandAgent", repo: Path) -> Path:
     home = repo / agent.folder
     if not home.is_dir():
         raise AgentError(f"{agent.name} is set to run in {agent.folder}, which isn't a folder in {repo}.")
@@ -381,7 +392,7 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
 
     Not by Inspect's `subprocess`, which adds all of gg-eval's environment to what it is given, own_keys.py's included.
     """
-    started = await start(launch.command, cwd=launch.folder, env=launch.environment())
+    started = await start(launch.command, **launch.there())
     process = started.process
     assert process.stdin and process.stdout and process.stderr
     said, printed = _Heard(), _Heard()
@@ -483,9 +494,9 @@ def _users_path(repo: Path) -> str | None:
     return os.pathsep.join(part for part in path.split(os.pathsep) if not part or os.path.realpath(part) != own)
 
 
-def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, env: dict[str, str]) -> str:
-    """`env` is the whole environment that the agent gets."""
-    home = repo / agent.folder
+def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch) -> str:
+    """`launch` is how the agent is started, but for its command."""
+    home, env = repo / agent.folder, launch.environment()
     if agent.python:
         if len(Path(agent.python).parts) > 1:
             return str(home / agent.python)
@@ -502,13 +513,13 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, env: dict[str,
                 continue
             tried.add(file)
             left = ends - time.monotonic()
-            if left > 0 and _runs_agents(found, home, env, min(left, PYTHON_TIMEOUT_S)):
+            if left > 0 and _runs_agents(found, launch, min(left, PYTHON_TIMEOUT_S)):
                 return found
     # Enough for an agent that needs no packages.
     return sys.executable
 
 
-def _runs_agents(python: str, home: Path, env: dict[str, str], timeout: float) -> bool:
+def _runs_agents(python: str, launch: Launch, timeout: float) -> bool:
     """Whether it starts, as the one that Windows has for opening its Store doesn't, and isn't too old."""
 
     def said(*command: str) -> str | None:
@@ -517,8 +528,7 @@ def _runs_agents(python: str, home: Path, env: dict[str, str], timeout: float) -
             try:
                 ran = subprocess.run(
                     command,
-                    cwd=home,
-                    env=env,
+                    **launch.there(),
                     stdin=subprocess.DEVNULL,
                     stdout=out,
                     stderr=subprocess.DEVNULL,
@@ -624,9 +634,11 @@ class CommandAgent(BaseModel):
     def _inside_the_repository(cls, folder: str) -> str:
         return _folder_inside(folder)
 
-    def connect(self, repo: Path, home: Path | None = None) -> Ask:
-        """`home` is what `runs_in` gave before, when the user agreed to that."""
+    def connect(self, repo: Path, home: Path | None = None, still: Callable[[], None] | None = None) -> Ask:
+        """`home` is what `runs_in` gave before, when the user agreed to that, and `still` as in Launch."""
         launch = self._launch(repo, home or self.runs_in(repo))
+        if still:
+            launch = replace(launch, still=still)
 
         async def told(question: str) -> Answer | AgentError:
             try:
@@ -659,7 +671,7 @@ class CommandAgent(BaseModel):
     def runs_in(self, repo: Path) -> Path:
         """Where it really runs, as its folder can be a link. Fails unless what it starts there can be asked. A link can
         change, so what is agreed to and what is started have to come from one call."""
-        home = _home(self, repo).resolve()
+        home = home_of(self, repo).resolve()
         if not _leads_inside(home, repo):
             raise AgentError(f"{self.name} is set to run in {self.folder}, which leads out of the repository.")
 

@@ -348,6 +348,63 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(asked.options[0]?.detail).toContain(`in ${path.join('kiku', 'apps')},`);
   });
 
+  it('asks about the code of a folder, by its whole path, and then runs', async () => {
+    says({ agree: A, code_from: repo });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]).toMatchObject({
+      message: 'Running this agent runs code from kiku on this computer.',
+      buttons: ['Run It', 'Cancel'],
+      defaultId: NO,
+      cancelId: NO,
+    });
+    expect(asked.options[0]?.detail).toContain(`${repo}\n\n`);
+    expect(asked.options[0]?.detail).toContain('gg-eval asks once for each folder.');
+    expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it("writes out what doesn't show in a folder's name", async () => {
+    const odd = path.join(repo, 'Zürich \u202e日本');
+    says({ agree: A, code_from: odd });
+    asked.answer = NO;
+    expect(await run()).toMatchObject({ reason: 'cancelled' });
+    expect(asked.options[0]?.message).toContain('code from Zürich \\u{202e}日本 on');
+    expect(asked.options[0]?.detail).not.toContain('\u202e');
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('asks one question about a command and the code of its folder', async () => {
+    says({ agree: A, command: ['node', 'bot.js'], folder: '.', code_from: repo });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]?.message).toBe('Let evals start this command?');
+    expect(asked.options[0]?.detail).toContain('node bot.js\n');
+    expect(asked.options[0]?.detail).toContain(
+      `runs code from kiku on this computer, which you agree to for the folder's other agents too:\n\n${repo}`,
+    );
+  });
+
+  it('names a folder that a link leads out to, and says when it has to ask each time', async () => {
+    const outside = path.join(dir, 'outside');
+    says({ agree: A, code_from: repo, also_from: outside, remembered: false });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options[0]?.message).toBe(
+      'Running this agent runs code from kiku and outside on this computer.',
+    );
+    expect(asked.options[0]?.detail).toContain(`${repo}\n${outside}\n\n`);
+    expect(asked.options[0]?.detail).toContain("can't remember your answer for this folder");
+    expect(asked.options[0]?.detail).not.toContain('asks once');
+    says({
+      agree: A,
+      command: ['node', 'bot.js'],
+      folder: '.',
+      code_from: repo,
+      remembered: false,
+    });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options[1]?.detail).toContain("can't remember your answer for this folder");
+  });
+
   it("starts nothing that it can't show as it is", async () => {
     for (const last of ['\u202egnp.js', 'a'.repeat(700), 'a\nb']) {
       says({ agree: A, command: ['node', last], folder: '.' });
@@ -381,7 +438,11 @@ describe('a run on an agent that the person has not agreed to', () => {
   it('takes no agreement from the page', async () => {
     asked.answer = NO;
     await run(null, null, null, A);
-    expect(agreements()).toEqual([[]]);
+    says({ agree: A, code_from: repo });
+    await run(null, null, null, A);
+    await run(null, null, { agree: A, folderAgreed: true }, true);
+    expect(agreements()).toEqual([[], [], []]);
+    expect(asked.options).toHaveLength(3);
   });
 
   it('is still one run while it asks, and Cancel in the window stops it', async () => {
@@ -419,6 +480,19 @@ describe('a question to an agent that the person has not agreed to', () => {
     );
     expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
     expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it('runs code from the folder only when they say so', async () => {
+    says({ agree: A, code_from: repo });
+    asked.answer = NO;
+    expect(await ask()).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(agreements()).toEqual([[]]);
+    asked.answer = YES;
+    expect(await ask()).toMatchObject({ ok: true });
+    expect(asked.options[1]?.message).toBe(
+      'Running this agent runs code from kiku on this computer.',
+    );
+    expect(agreements()).toEqual([[], [], [`--agree=${A}`]]);
   });
 
   it('starts a command only when they say so', async () => {
