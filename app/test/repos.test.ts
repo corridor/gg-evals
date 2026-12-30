@@ -51,6 +51,19 @@ describe('RepoStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('takes one folder off the list, and touches nothing in it', () => {
+    const store = new RepoStore(settings);
+    for (const f of folders.slice(0, 3)) store.remember(f);
+    const result = path.join(at(1), '.gg-eval', 'logs', 'a.eval');
+    fs.mkdirSync(path.dirname(result), { recursive: true });
+    fs.writeFileSync(result, 'x');
+    expect(store.forget(at(1))).toEqual([at(2), at(0)]);
+    expect(store.allowed(at(1))).toBeNull();
+    expect(new RepoStore(settings).list()).toEqual([at(2), at(0)]);
+    expect(fs.readFileSync(result, 'utf8')).toBe('x');
+    expect(store.forget('/not/there')).toEqual([at(2), at(0)]);
+  });
+
   it('clears every folder but the open one', () => {
     const store = new RepoStore(settings);
     for (const f of folders.slice(0, 3)) store.remember(f);

@@ -4,6 +4,7 @@ import {
   agentSetUpOn,
   canRunAgain,
   choiceInFolder,
+  howAgain,
   isShown,
   modelsForMore,
   recentRuns,
@@ -147,6 +148,19 @@ describe('running an eval that could look adversarial again', () => {
       canRunAgain({ ...ok, how: { ...ok.how, agentChecked: false, agentOn: 'api-key' } }),
     ).toBe(true);
     expect(canRunAgain({ ...ok, grader: null })).toBe(false);
+  });
+});
+
+describe('running again', () => {
+  it('keeps what was confirmed only for the agent that it was about', () => {
+    const how = { agentOn: null, runOn: 'api-key' as const, agentChecked: true };
+    const run = { ...session(1, '2026-12-29', null), agentId: 'a', how };
+    expect(howAgain(run, [{ name: 'research', id: 'a' }])).toEqual(how);
+    const not = { ...how, agentChecked: false };
+    // Another agent under the name, the same one under another name, and one whose id isn't known.
+    expect(howAgain(run, [{ name: 'research', id: 'b' }])).toEqual(not);
+    expect(howAgain(run, [{ name: 'other', id: 'a' }])).toEqual(not);
+    expect(howAgain({ ...run, agentId: null }, [{ name: 'research', id: null }])).toEqual(not);
   });
 });
 

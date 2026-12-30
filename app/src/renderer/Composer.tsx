@@ -15,17 +15,18 @@ import {
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
 import { ConnectModel } from './ConnectModel';
-import { cliNames, readyFrom, setUp } from './cli-setup';
+import { cliNames, setUp } from './cli-setup';
 import { Differs } from './Differs';
 import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
+import type { FindReason } from './finding';
 import { shortDate } from './format';
 import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { HowItWorks } from './HowItWorks';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
-import { agentOnOr, connectedAny, firstChoice, graderOr } from './models';
+import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
@@ -46,12 +47,16 @@ export interface Draft {
   agentModels: Record<string, string>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
-  /** The agents whose own code the person looked at, each for API keys or for this computer: see checkedKey. */
+  /** The agents whose own code the person looked at, by id, each for API keys or for this computer: see checkedKey. */
   agentsChecked: Record<string, boolean>;
 }
 
-/** What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. */
-const checkedKey = (agent: string, on: RunOn): string => `${on} ${agent}`;
+/**
+ * What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. By its
+ * id, as another agent can get its name.
+ */
+export const checkedKey = (agent: { name: string; id: string | null }, on: RunOn): string =>
+  `${on} ${agent.id ?? agent.name}`;
 
 export interface ComposerProps {
   /** Whether the first answer about which repository was open last is still to come. */
@@ -61,11 +66,17 @@ export interface ComposerProps {
   onOpenRepo: (repo: string) => void;
   onChooseRepo: () => void;
   found: Outcome<FindResult> | null;
-  finding: boolean;
+  finding: FindReason | null;
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
-  agents: { name: string; hint: string; type: string; model: string | null }[];
+  agents: {
+    name: string;
+    id: string | null;
+    hint: string;
+    type: string;
+    model: string | null;
+  }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;
   choice: RunChoice;
@@ -129,12 +140,7 @@ export function Composer(props: ComposerProps) {
       : '';
   // A count from another eval can be more than this one has.
   const tasks = entry && draft.tasks !== 'all' && draft.tasks >= entry.tasks ? 'all' : draft.tasks;
-  // Claude Code or Codex reads an agent to suggest evals, or else the first model that is connected.
-  const reads = readyFrom(status) === false && known ? firstChoice('grader', null, known) : null;
-  const reader =
-    readyFrom(status) !== false
-      ? 'your Claude Code or Codex'
-      : reads && `${reads.name} ${reads.about}`;
+  const reader = readerOf(status);
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
@@ -143,7 +149,7 @@ export function Composer(props: ComposerProps) {
       ? (draft.agentModels[agent.name] ?? null)
       : null;
   const agentChecked =
-    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
+    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
     entry === null
@@ -264,7 +270,7 @@ export function Composer(props: ComposerProps) {
                     props.onAgents();
                   }}
                 >
-                  Find or save agents
+                  Find, save or remove agents
                 </button>
               )}
             />
@@ -359,7 +365,7 @@ export function Composer(props: ComposerProps) {
                 reader={reader}
                 onSuggest={(again) => {
                   if (choice.agent !== null)
-                    props.onSuggest(choice.agent, again, reads?.value ?? null);
+                    props.onSuggest(choice.agent, again, reader?.model ?? null);
                 }}
                 onPick={(evalId) => {
                   picked.current = true;
@@ -387,7 +393,7 @@ export function Composer(props: ComposerProps) {
                     onDraft({
                       agentsChecked: {
                         ...draft.agentsChecked,
-                        [checkedKey(agent.name, runOn)]: yes,
+                        [checkedKey(agent, runOn)]: yes,
                       },
                     });
                 }}

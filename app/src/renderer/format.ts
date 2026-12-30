@@ -12,6 +12,12 @@ function wholePercent(share: number): number {
   return below % 2 === 0 ? below : below + 1;
 }
 
+/** "a, b and c", or with "or". */
+export const listOf = (items: string[], last: 'and' | 'or'): string =>
+  items.length < 2
+    ? items.join('')
+    : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1) ?? ''}`;
+
 export const percent = (share: number): string => `${String(wholePercent(share))}%`;
 
 /** "40% to 90%", as a range of scores. */

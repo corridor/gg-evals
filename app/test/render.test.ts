@@ -2,6 +2,7 @@ import { createElement, isValidElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sharedRun } from '../src/main/share';
+import type { Draft } from '../src/renderer/Composer';
 import { advance, STARTING } from '../src/renderer/progress';
 import type { ResultsPlace } from '../src/renderer/ResultsView';
 import type { RecentRun, SessionRun } from '../src/renderer/recent';
@@ -29,6 +30,7 @@ let ConnectModel: typeof import('../src/renderer/ConnectModel').ConnectModel;
 let CliSteps: typeof import('../src/renderer/SetupGuide').CliSteps;
 let Composer: typeof import('../src/renderer/Composer').Composer;
 let menuStart: typeof import('../src/renderer/Composer').menuStart;
+let checkedKey: typeof import('../src/renderer/Composer').checkedKey;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let Asks: typeof import('../src/renderer/RunTasks').Asks;
 let EvalDetail: typeof import('../src/renderer/EvalsView').EvalDetail;
@@ -45,7 +47,7 @@ beforeAll(async () => {
   ({ CompareView } = await import('../src/renderer/CompareView'));
   ({ ConnectModel } = await import('../src/renderer/ConnectModel'));
   ({ CliSteps } = await import('../src/renderer/SetupGuide'));
-  ({ Composer, menuStart } = await import('../src/renderer/Composer'));
+  ({ Composer, menuStart, checkedKey } = await import('../src/renderer/Composer'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ EvalDetail } = await import('../src/renderer/EvalsView'));
@@ -460,7 +462,7 @@ describe('AgentsView', () => {
               help: null,
             },
           },
-          finding: false,
+          finding: null,
           results: [tau2],
           resultsFailed: null,
           catalog: [entry],
@@ -468,6 +470,7 @@ describe('AgentsView', () => {
           onOpen: () => {},
           onFindAgain: () => {},
           onAdd: async () => null,
+          onRemove: () => Promise.resolve(null),
           onSuggest: () => {},
           onRun: () => {},
           onChoose: () => {},
@@ -475,8 +478,11 @@ describe('AgentsView', () => {
         }),
       ),
     );
-    expect(shown).toContain('1 saved in gg-eval.yaml, 2 more found');
-    expect(shown).toContain('Save all 2');
+    expect(shown).toContain(
+      '1 saved in gg-eval.yaml, 2 more found: 1 in your code and Claude Code',
+    );
+    // Claude Code isn't an agent in the code, so it has only its own Save.
+    expect(shown).toContain('Save research');
     expect(shown.indexOf('research')).toBeLessThan(shown.indexOf('support'));
     expect(shown).toContain('LangGraph, research in langgraph.json');
     expect(shown).toMatch(/τ²-bench retail .*60%/);
@@ -498,7 +504,7 @@ describe('AgentsView', () => {
               help: null,
             },
           },
-          finding: false,
+          finding: null,
           results: [],
           resultsFailed: null,
           catalog: [],
@@ -506,6 +512,7 @@ describe('AgentsView', () => {
           onOpen: () => {},
           onFindAgain: () => {},
           onAdd: async () => null,
+          onRemove: () => Promise.resolve(null),
           onSuggest: () => {},
           onRun: () => {},
           onChoose: () => {},
@@ -538,6 +545,8 @@ describe('Sidebar', () => {
           recent: ['/repo'],
           onPick: () => {},
           onChoose: () => {},
+          onForget: () => {},
+          onClose: () => {},
           agentCount: 1,
           runs,
           shown: null,
@@ -628,7 +637,7 @@ describe('findings from the review of the screens for results', () => {
               help: null,
             },
           },
-          finding: false,
+          finding: null,
           results: [],
           resultsFailed: { ok: false, reason: 'engine', error: 'The logs could not be read.' },
           catalog: [entry],
@@ -636,6 +645,7 @@ describe('findings from the review of the screens for results', () => {
           onOpen: () => {},
           onFindAgain: () => {},
           onAdd: async () => null,
+          onRemove: () => Promise.resolve(null),
           onSuggest: () => {},
           onRun: () => {},
           onChoose: () => {},
@@ -666,6 +676,8 @@ describe('findings from the review of the screens for results', () => {
         recent: ['/repo'],
         onPick: () => {},
         onChoose: () => {},
+        onForget: () => {},
+        onClose: () => {},
         agentCount: 1,
         runs: [recent('/paired'), recent('/alone'), recent(null)],
         shown: null,
@@ -981,12 +993,14 @@ describe("the Run card's Start and the menu bar's", () => {
     publishedGrader: 'openai/gpt-4.1-2025-04-14',
     publishedUserModel: null,
   };
+  const attack: CatalogEntry = { ...entry, id: 'attack', couldLookAdversarial: 'It attacks.' };
   const card = (o: {
     evalId: string;
     clis: string[];
     agent?: string | null;
     models?: Partial<Status>;
     results?: RunResult[];
+    draft?: Partial<Draft>;
   }) =>
     renderToStaticMarkup(
       createElement(Composer, {
@@ -996,15 +1010,15 @@ describe("the Run card's Start and the menu bar's", () => {
         onOpenRepo: () => {},
         onChooseRepo: () => {},
         found: null,
-        finding: false,
+        finding: null,
         onFindAgain: () => {},
         onAdd: () => Promise.resolve(null),
         onAgents: () => {},
         agents: [
           { name: 'research', hint: 'python', type: 'python', model: null },
-          { name: 'support', hint: 'python', type: 'python', model: null },
+          { name: 'support', id: 'now', hint: 'python', type: 'python', model: null },
         ],
-        catalog: { ok: true, value: [entry, qa] },
+        catalog: { ok: true, value: [entry, qa, attack] },
         onReloadCatalog: () => {},
         choice: { agent: o.agent === undefined ? 'support' : o.agent, evalId: o.evalId },
         onChoice: () => {},
@@ -1016,6 +1030,7 @@ describe("the Run card's Start and the menu bar's", () => {
           agentModels: {},
           runsOn: {},
           agentsChecked: {},
+          ...o.draft,
         },
         onDraft: () => {},
         results: o.results ?? [],
@@ -1077,6 +1092,23 @@ describe("the Run card's Start and the menu bar's", () => {
     const html = card({ evalId: 'simpleqa_verified', clis: [] });
     expect(html).toContain('connect-ways');
     expect(text(html)).toContain('No model is connected yet.');
+  });
+
+  it('takes what was confirmed of an agent for that agent alone, whatever its name', () => {
+    const on = 'local' as const;
+    const ticked = (id: string) =>
+      /<input type="checkbox"[^>]* checked=""/.test(
+        card({
+          evalId: 'attack',
+          clis: [],
+          draft: {
+            runsOn: { attack: on },
+            agentsChecked: { [checkedKey({ name: 'support', id }, on)]: true },
+          },
+        }),
+      );
+    expect(ticked('now')).toBe(true);
+    expect(ticked('before')).toBe(false);
   });
 
   it('holds Start while one is needed and neither is ready', () => {

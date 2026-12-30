@@ -238,16 +238,17 @@ describe('placeFlags', () => {
   });
 
   it('leaves room between two names in a row, as BrowseComp needs in a narrow window', () => {
-    // OpenAI o1 and Deep Research, whose names would end where the other starts.
-    expect(placeFlags([0.099, 0.515], [0.175, 0.2375], 4).map((f) => f.row)).toEqual([0, 0]);
-    const [o1, research] = [0.099, 0.515];
-    const top = placeFlags(
-      [0.904, 0.844, research, o1, 0.019, 0.006],
-      [0.2, 0.15, 0.2375, 0.175, 0.3, 0.14],
-      4,
-    );
-    const [r, o] = [top.find((f) => f.index === 2), top.find((f) => f.index === 3)];
-    expect(r?.side === 'left' && o?.side === 'right' && r.row === o.row).toBe(false);
+    // Without it, OpenAI o1's name would end 0.0035 before Deep Research's starts.
+    const all = [0.922, 0.904, 0.844, 0.515, 0.099, 0.019, 0.006];
+    const widths = [0.2875, 0.2125, 0.1625, 0.2375, 0.175, 0.2875, 0.1375];
+    const placed = placeFlags(all, widths, 4).map(({ index, row, side }) => {
+      const [x, w] = [all[index] ?? 0, widths[index] ?? 0];
+      return { row, from: side === 'right' ? x : x - w, to: side === 'right' ? x + w : x };
+    });
+    expect(placed).toHaveLength(7);
+    for (const a of placed)
+      for (const b of placed)
+        if (a.row === b.row && a.from < b.from) expect(b.from - a.to).toBeGreaterThan(0.03);
   });
 
   it('leaves a mark without a name when the rows are full', () => {

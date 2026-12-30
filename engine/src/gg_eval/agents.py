@@ -248,7 +248,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
             printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
             raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
-        return Answer(answer["text"], reported_usage(answer["usage"]), answer["models"])
+        return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
 
     return ask
 
@@ -402,6 +402,12 @@ class AgentsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     agents: list[Agent]
+
+    @field_validator("agents", mode="before")
+    @classmethod
+    def _none_left(cls, agents: object) -> object:
+        # `agents:` with nothing under it, as it is once the last one is removed.
+        return [] if agents is None else agents
 
     @field_validator("agents")
     @classmethod
