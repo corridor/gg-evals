@@ -45,18 +45,18 @@ export function UvLink() {
 }
 
 /**
- * Text whose names break well: one with hyphens, such as a model's, goes to the next line whole when it fits there, and
- * one with underscores breaks after them.
+ * Text whose names break well: one with hyphens, such as a model's, goes to the next line whole when it fits there, one
+ * too long for a line breaks after its slashes first, and one with underscores breaks after them.
  */
 export function Whole({ children }: { children: string }) {
   return children.split(/( )/).map((word, i) =>
     /[-_]/.test(word) ? (
       // biome-ignore lint/suspicious/noArrayIndexKey: the words of one text, in order.
       <span key={i} className={word.includes('-') ? 'whole' : undefined}>
-        {word.split(/(?<=_)/).map((part, j) => (
+        {word.split(/(?<=[_/])/).map((part, j, parts) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one name, in order.
           <Fragment key={j}>
-            {part}
+            {parts.length > 1 && part.includes('-') ? <span className="whole">{part}</span> : part}
             <wbr />
           </Fragment>
         ))}

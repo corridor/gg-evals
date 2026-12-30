@@ -87,7 +87,9 @@ export function Field({ published, shade }: Props) {
                     {s.who}
                     <OutIcon />
                   </span>
-                  <span className="field-setup">{s.setup}</span>
+                  <span className="field-setup">
+                    <Whole>{s.setup}</Whole>
+                  </span>
                 </span>
                 <span className="field-plot">
                   {shade && <span className="field-shade" style={band(shade)} />}

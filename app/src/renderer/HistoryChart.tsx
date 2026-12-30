@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
 import { attackShare, likelyText, percent, rangeLabel, share, shortDate } from './format';
 import { clamp, publishedText } from './published';
+import { formatCount } from './ui';
 
 const LINES = [0, 0.25, 0.5, 0.75, 1];
 /** Past this many runs, only some have their date under them. */
@@ -27,7 +28,7 @@ export function HistoryChart({ runs, published, picked }: Props) {
   const every = Math.ceil(oldestFirst.length / DATED);
   const newest = runs[0];
   const scored = newest ? share(newest) : null;
-  const label = `${String(runs.length)} ${runs.length === 1 ? 'run' : 'runs'}${
+  const label = `${formatCount(runs.length)} ${runs.length === 1 ? 'run' : 'runs'}${
     newest && scored !== null && newest.likely
       ? `; the newest ${newest.attacks ? rangeLabel(newest) : `${percent(scored)}, ${likelyText(newest.likely)}`}`
       : ''

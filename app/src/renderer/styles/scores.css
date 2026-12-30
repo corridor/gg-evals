@@ -139,6 +139,7 @@
 
 .published-note {
   margin: 14px 0 0;
+  text-wrap: pretty;
   color: var(--ink-3);
   font-size: 12.5px;
 }
@@ -153,7 +154,7 @@
   margin-top: 18px;
 }
 
-.disclosure + .disclosure {
+.disclosure:not([open]) + .disclosure {
   margin-top: 8px;
 }
 
@@ -161,6 +162,7 @@
   max-width: 680px;
   margin: 20px 0 0;
   color: var(--ink-2);
+  text-wrap: pretty;
 }
 
 .disclosure > summary {
@@ -242,12 +244,9 @@
 }
 
 .field-setup {
-  display: -webkit-box;
-  overflow: hidden;
   color: var(--ink-3);
   font-size: 12.5px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-wrap: pretty;
 }
 
 .field-plot {
@@ -536,7 +535,7 @@
 
 .how-body {
   overflow: auto;
-  padding: 18px 22px 22px;
+  padding: 18px 20px 22px;
 }
 
 .how-body > :last-child {
@@ -580,6 +579,7 @@
 
 .how-steps p {
   margin: 0;
+  text-wrap: pretty;
   color: var(--ink-2);
 }
 
@@ -595,5 +595,6 @@
 .whole {
   display: inline-block;
   max-width: 100%;
+  baseline-source: first;
   overflow-wrap: anywhere;
 }

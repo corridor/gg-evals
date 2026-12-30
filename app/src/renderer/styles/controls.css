@@ -14,7 +14,7 @@
   max-width: 100%;
   height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--sheet);
   font-size: 14px;
@@ -27,13 +27,14 @@
 }
 
 .pill:disabled {
+  border-color: var(--line);
   color: var(--ink-3);
 }
 
 .pill:hover:not(:disabled),
 .pill[aria-expanded="true"] {
   background: var(--hover);
-  border-color: var(--line-strong);
+  border-color: var(--ink-3);
 }
 
 .pill:active:not(:disabled) {
@@ -367,6 +368,11 @@ label:has(:checked) > .segment-count {
   text-align: left;
 }
 
+/* The list scrolls, so an outline around a row would be cut off. */
+.folder-pick:focus-visible {
+  outline-offset: -2px;
+}
+
 .folder-pick:hover,
 .folder-row .icon-button:hover {
   background: color-mix(in oklab, var(--ink) 8%, var(--raised));
@@ -445,6 +451,10 @@ label:has(:checked) > .segment-count {
   color: var(--ink-2);
 }
 
+.failure details[open] > summary {
+  margin-bottom: 6px;
+}
+
 .errors {
   margin: 8px 0 0;
   padding-left: 18px;
@@ -500,6 +510,7 @@ label:has(:checked) > .segment-count {
 .facts {
   display: grid;
   grid-template-columns: 140px minmax(0, 1fr);
+  align-items: baseline;
   gap: 8px 16px;
   margin: 20px 0;
 }
