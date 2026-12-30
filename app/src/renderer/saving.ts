@@ -1,9 +1,15 @@
-import type { FoundAgent, Meant } from '../shared/api';
+import type { FoundAgent, Meant, Outcome } from '../shared/api';
 
 /** Agents being saved to gg-eval.yaml, and those saved here that the next find will list. */
 export interface Saving {
   pending: string[];
   done: string[];
+}
+
+/** Agents being saved, and how it went, once it has. */
+export interface Adding {
+  names: string[];
+  outcome: Outcome<null> | null;
 }
 
 export const NOT_SAVING: Saving = { pending: [], done: [] };
