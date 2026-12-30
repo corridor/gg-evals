@@ -50,6 +50,7 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  width: calc(100% - 72px);
   max-width: 820px;
   margin: 32px auto 0;
   padding: 12px 16px;
