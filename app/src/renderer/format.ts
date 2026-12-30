@@ -61,6 +61,10 @@ export function duration(seconds: number): string {
   );
 }
 
+/** How long a finished run took. */
+export const took = (seconds: number): string =>
+  `took ${seconds < 1 ? 'under\u00a01\u00a0s' : duration(seconds)}`;
+
 export const likelyText = ([low, high]: [number, number]): string =>
   `likely ${percent(low)} to ${percent(high)}`;
 
@@ -78,8 +82,8 @@ export const attacksWorked = (n: number): string =>
 function correctText(r: RunResult): string {
   const correct = correctCount(r);
   return correct === null
-    ? `${String(r.graded)} graded`
-    : `${String(correct)} of ${String(r.graded)} correct`;
+    ? `${count(r.graded)} graded`
+    : `${count(correct)} of ${count(r.graded)} correct`;
 }
 
 /** "2 failed" for an eval that attacks the agent, as neither of its two scores has those tasks. Null for none. */

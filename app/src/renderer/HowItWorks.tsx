@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CloseIcon } from './icons';
 
 const STEPS: { title: string; text: string }[] = [
@@ -28,13 +29,16 @@ export function HowItWorks() {
           setOpen(true);
         }}
       />
-      {open && (
-        <HowDialog
-          onClose={() => {
-            setOpen(false);
-          }}
-        />
-      )}
+      {/* Out of the paragraph these words are in, which can't hold a dialog. */}
+      {open &&
+        createPortal(
+          <HowDialog
+            onClose={() => {
+              setOpen(false);
+            }}
+          />,
+          document.body,
+        )}
     </>
   );
 }
