@@ -28,8 +28,14 @@ KEY = "made-up-key-0123456789"
 MODEL = "openai-api/my-box/llama"
 BOTS = '''
 import json, os, sys
-import anthropic, openai
 
+class Later:
+    """Imported once it's used, as that takes longer than the rest of most tests."""
+    def __getattr__(self, name):
+        import openai
+        return getattr(openai, name)
+
+openai = Later()
 SCHEMA = {
     "type": "object",
     "properties": {"place": {"$ref": "#/$defs/Place"}},
@@ -220,6 +226,7 @@ def _as_responses(q, stream):
     return said.output_text
 
 def _as_anthropic(q, stream):
+    import anthropic
     tools = [{"name": "go", "input_schema": SCHEMA}]
     client, messages = anthropic.Anthropic(), list(ASK)
     for _ in range(2):
@@ -342,12 +349,16 @@ def repo(tmp_path, monkeypatch, llama, clis, tasks):
     return tmp_path
 
 
-def run(repo, agent, *args, eval="simpleqa_verified", model=MODEL):
+def save(repo, agent):
     of = {"name": agent, "type": "python", "entry": f"bots:{agent}", "python": sys.executable}
     of |= {"with_tools": f"bots:{agent}", "uses_model": "claude-sonnet-5-5"} if agent.startswith("reads") else {}
     if agent == "claude":
         of = {"name": "claude", "type": "claude-code", "model": "claude-test"}
     (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [of]}))
+
+
+def run(repo, agent, *args, eval="simpleqa_verified", model=MODEL):
+    save(repo, agent)
     return _ask("run", eval, "--repo", str(repo), "--agent", agent, "--agent-model", model, *args)
 
 
@@ -536,7 +547,7 @@ def test_a_task_that_its_customer_ended_first_says_nothing_of_the_agent():
 
 
 def tried(repo, agent, *args):
-    run(repo, agent)
+    save(repo, agent)
     return _ask("try", "--repo", str(repo), "--agent", agent, "--agent-model", MODEL, *args)
 
 
@@ -550,8 +561,7 @@ def test_it_can_be_tried_first(repo, llama, monkeypatch):
 
 
 def test_only_a_model_it_can_be_put_on_is_tried(repo, llama):
-    run(repo, "chat")
-    llama.asked.clear()
+    save(repo, "chat")
     for model, says in [("codex/gpt-5.6-sol", "It uses Codex's own sign-in"), (" ", "--agent-model is empty")]:
         refused = _ask("try", "--repo", str(repo), "--agent", "chat", "--agent-model", model)
         assert refused.exit_code == 1 and says in words(refused)
