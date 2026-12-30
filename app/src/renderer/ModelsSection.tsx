@@ -6,6 +6,7 @@ import {
   CLAUDE_NAMES,
   customerModelProblem,
   graderModelProblem,
+  type MissingKey,
   RUN_ON,
   type RunOn,
   type Status,
@@ -27,7 +28,7 @@ import {
   modelRow,
 } from './models';
 import { AgentModelPicker } from './OtherModel';
-import { api, failed } from './ui';
+import { api, failed, Whole } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
 export interface ModelRows {
@@ -40,7 +41,7 @@ export interface ModelsProps {
   /** The folder that is open, whose own CLIs aren't asked for their models. */
   repo?: string | null;
   entry: CatalogEntry;
-  agent: { type: string; model: string | null } | null;
+  agent: { type: string; model: string | null; missingKey?: MissingKey } | null;
   agentOn: AgentOn | null;
   /**
    * What the person chose for a Claude Code agent that names no model, or the model that another agent is put on in place
@@ -159,6 +160,12 @@ export function ModelsSection(props: ModelsProps) {
                 }
               : null
           }
+          warning={
+            // On another model, it needs no key for its own.
+            props.agentModel || !props.agent?.missingKey
+              ? undefined
+              : `${missingKeyText(props.agent.missingKey)} Or choose another model for this run.`
+          }
           note={
             claude ? (
               claude.model !== null &&
@@ -166,7 +173,7 @@ export function ModelsSection(props: ModelsProps) {
             ) : runOn === null ? (
               props.agentModel ? (
                 NOT_USUAL
-              ) : (
+              ) : props.agent?.missingKey ? null : (
                 'The account or key it uses there pays.'
               )
             ) : (
@@ -189,6 +196,7 @@ export function ModelsSection(props: ModelsProps) {
             <div className="model-pickers">
               {claude.model === null && props.onAgentModel && (
                 <ModelPicker
+                  onConnect={props.onConnect}
                   name="agent's model"
                   say="Model"
                   groups={[{ title: 'Claude Code', choices: agentModels(now), empty: null }]}
@@ -200,6 +208,7 @@ export function ModelsSection(props: ModelsProps) {
                 />
               )}
               <ModelPicker
+                onConnect={props.onConnect}
                 name="agent's payment"
                 say={claude.model === null ? 'Payment' : 'Change'}
                 groups={[
@@ -218,6 +227,7 @@ export function ModelsSection(props: ModelsProps) {
           )}
           {status && props.agent && !claude && props.onAgentModel && (
             <AgentModelPicker
+              onConnect={props.onConnect}
               status={status}
               runOn={runOn}
               model={props.agentModel ?? ''}
@@ -232,11 +242,12 @@ export function ModelsSection(props: ModelsProps) {
         <Row
           label="Grader"
           row={rows.grader}
-          note={note}
+          note={note && <Whole>{note}</Whole>}
           offer={offer('grader', entry.publishedGrader, props.onGrader)}
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="grader"
               groups={modelGroups('grader', entry.publishedGrader, status, runOn, now)}
               selected={props.grader || (runOn === null ? (defaultGrader(status) ?? '') : '')}
@@ -255,6 +266,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="customer"
               groups={modelGroups('customer', entry.publishedUserModel, status, runOn, now)}
               selected={props.customer}
@@ -307,16 +319,25 @@ function RunsOn({
   );
 }
 
+export const missingKeyText = (
+  { provider, variable }: MissingKey,
+  then = 'every task will fail',
+): string =>
+  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then}. A key added in this app isn't given to your agent.`;
+
 function Row({
   label,
   row,
   note = null,
+  warning,
   offer = null,
   children,
 }: {
   label: string;
   row: ModelRow;
   note?: ReactNode;
+  /** What is likely to go wrong, though the run can start. */
+  warning?: string;
   /** What to do about a problem, in one click. */
   offer?: { say: string; about?: string; onPick: () => void } | null;
   children: ReactNode;
@@ -333,6 +354,7 @@ function Row({
           // Nothing is wrong when there is another model to use.
           <p className={offer?.about ? 'model-note' : 'model-problem'}>{row.problem}</p>
         )}
+        {warning && <p className="model-problem">{warning}</p>}
         {row.note && <p className="model-note">{row.note}</p>}
         {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
         {offer && (

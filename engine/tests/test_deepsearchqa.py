@@ -175,6 +175,10 @@ def test_an_empty_answer_and_a_reply_that_cant_be_read_are_not_graded(repo, clis
     said = json.loads(gg_eval(repo, "--agent", "bot", "--json").stdout)
     assert said["scores"] == {"correct": 1, "incorrect": 0}
     assert sorted(said["errors"]) == ["The agent's answer was empty.", "The grader's reply had no verdict."]
+    # Each in its own task too.
+    shown = json.loads(CliRunner().invoke(app, ["show", said["log"], "--repo", str(repo), "--json"]).stdout)["tasks"]
+    assert sorted(task["failure"]["reason"] for task in shown if task["outcome"] == "error") == sorted(said["errors"])
+    assert all((task["error"] is None) is (task["outcome"] != "error") for task in shown)
     assert len({task["id"] for task in said["tasks"]}) == 3
     assert all(task["id"].startswith("deepsearchqa_") for task in said["tasks"])
     # Inspect's own totals say the same.

@@ -25,8 +25,29 @@
   max-width: 100%;
 }
 
-.question-end {
-  margin-left: -0.16em;
+/* The words are never broken or squeezed: a name too long for the line is cut instead. */
+.question-word {
+  flex: none;
+  white-space: nowrap;
+}
+
+.question-last {
+  display: flex;
+  align-items: center;
+  gap: 0.08em;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.question-long {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0.24em;
+  font-size: clamp(27px, 4.4cqi, 39px);
+}
+
+.question-long .question-line {
+  display: contents;
 }
 
 /* A blank in the question: dashed until it's filled in, then in the colour that is yours. */
@@ -35,6 +56,7 @@
   align-items: center;
   gap: 0.14em;
   min-width: 0;
+  max-width: 100%;
   height: 1.2em;
   padding: 0 0.26em;
   border: 2px dashed var(--line-strong);
@@ -144,6 +166,11 @@ button.blank:active {
   line-height: 1.4;
 }
 
+.suggest-strip strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .suggest-title {
   flex: 1;
   padding-left: 4px;
@@ -170,6 +197,12 @@ button.blank:active {
 
 .eval-row.active {
   background: var(--hover);
+}
+
+/* Where the keyboard is, on one that can't be picked. */
+.eval-row.active[aria-disabled="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .eval-row:active:not([aria-disabled="true"]) {
@@ -258,30 +291,45 @@ button.blank:active {
 }
 
 .profile {
-  margin: 0 12px 6px;
+  margin: 6px 12px;
   color: var(--ink-2);
 }
 
 .profile summary {
-  list-style: none;
-}
-
-.profile p {
-  margin: 4px 0 8px;
+  width: fit-content;
   color: var(--ink-3);
   font-size: 12.5px;
-}
-
-.profile-more {
-  color: var(--ink-3);
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
-  white-space: nowrap;
+  list-style: none;
 }
 
-.profile summary:hover .profile-more {
+.profile summary:hover {
   color: var(--ink);
+  text-decoration-color: currentcolor;
+}
+
+.profile p,
+.profile dl {
+  margin: 8px 0;
+  font-size: 12.5px;
+}
+
+.profile dt {
+  font-weight: 600;
+}
+
+.profile dd {
+  margin: 0 0 6px;
+}
+
+.profile-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--ink-3);
 }
 
 .thinking {
@@ -392,7 +440,7 @@ button.blank:active {
 /* What each part of the run is done with, and who pays. */
 
 .models {
-  margin: 0 12px 4px;
+  margin: 0 12px 12px;
   padding: 14px 16px 6px;
   border-radius: 16px;
   background: var(--sunken);
@@ -508,12 +556,26 @@ button.blank:active {
   text-align: left;
 }
 
-.model-choice:hover:not([aria-disabled="true"]) {
-  background: color-mix(in oklab, var(--ink) 8%, var(--raised));
+/* Why it can't be chosen, with what to do about it beside. */
+.model-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.model-choice[aria-disabled="true"] {
-  cursor: default;
+.model-choice-row .model-choice {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.model-choice-row .text-button {
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+
+.model-choice:hover:not([aria-disabled="true"]) {
+  background: color-mix(in oklab, var(--ink) 8%, var(--raised));
 }
 
 .model-tick {
@@ -625,6 +687,13 @@ button.blank:active {
   flex-wrap: wrap;
   gap: 16px 40px;
   margin: 0 0 26px;
+}
+
+@media (max-width: 1120px) {
+  .chosen-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
 }
 
 .chosen-facts dt {
@@ -786,7 +855,18 @@ button.blank:active {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 26px 28px 0;
+  padding: 18px 28px 0;
+}
+
+.run-who {
+  margin: 0;
+  padding: 22px 28px 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.run-who strong {
+  color: var(--ink);
 }
 
 .count {
@@ -823,6 +903,13 @@ button.blank:active {
   justify-content: flex-end;
   gap: 4px 14px;
   text-align: right;
+}
+
+.run-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 220px;
 }
 
 .elapsed {
@@ -965,30 +1052,15 @@ button.blank:active {
 }
 
 .likely {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
   max-width: 640px;
-  margin-bottom: 24px;
 }
 
-.likely > p,
-p.likely {
-  margin: 0 0 24px;
-  font-size: 21px;
+.likely > p {
+  margin: 0 0 8px;
+  font-size: 18px;
   line-height: 1.4;
   letter-spacing: -0.01em;
   text-wrap: pretty;
-}
-
-.result-body .field {
-  margin: 0 -12px;
-}
-
-.result-body .published-caption,
-.result-body .published-note {
-  padding: 0 12px;
 }
 
 .run-card .sheet-foot {

@@ -3,12 +3,12 @@ import type { CatalogEntry, Outcome, RunResult } from '../shared/api';
 import { otherModelOf } from '../shared/other-model';
 import { Differs } from './Differs';
 import { type EvalFilter, type EvalSort, kindCounts, kindName, listEvals, openEval } from './evals';
-import { Field } from './Field';
 import { share } from './format';
 import { ArrowIcon, CheckIcon, CloseIcon, KindIcon, OutIcon, SearchIcon } from './icons';
 import { Picker } from './Picker';
 import { bestFirst, publishedCount, publishedText } from './published';
 import { RangeBar } from './RangeBar';
+import { PublishedResults, YourRun } from './Scores';
 import { api, Failure, formatCount, Loading } from './ui';
 
 interface Props {
@@ -170,15 +170,12 @@ export function EvalsView({ catalog, onReload, onRun, results, agent }: Props) {
           <EvalDetail
             key={open.id}
             entry={open}
-            result={
-              results.find(
-                (r) =>
-                  r.evalId === open.id &&
-                  share(r) !== null &&
-                  otherModelOf(r) === null &&
-                  (agent === null || r.agent === agent),
-              ) ?? null
-            }
+            runs={results.filter(
+              (r) =>
+                r.evalId === open.id &&
+                otherModelOf(r) === null &&
+                (agent === null || r.agent === agent),
+            )}
             onRun={onRun}
             onClose={close}
           />
@@ -259,17 +256,20 @@ function EvalCard({
   );
 }
 
-function EvalDetail({
+/** Exported for the tests. */
+export function EvalDetail({
   entry: e,
-  result,
+  runs,
   onRun,
   onClose,
 }: {
   entry: CatalogEntry;
-  result: RunResult | null;
+  /** The person's own on this eval, newest first. */
+  runs: RunResult[];
   onRun: (evalId: string) => void;
   onClose: () => void;
 }) {
+  const result = runs.find((r) => share(r) !== null) ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   const latest = useRef(onClose);
   latest.current = onClose;
@@ -366,14 +366,13 @@ function EvalDetail({
       </dl>
       {e.note && <p className="eval-detail-note">{e.note}</p>}
       <Differs entry={e} />
-      {e.published.length > 0 && (
-        <Field
-          published={bestFirst(e.published)}
-          note={e.publishedNote}
+      {result?.likely && (
+        <YourRun
           result={result}
-          otherTasks={e.publishedTasks}
+          title={result === runs[0] ? 'Your newest run' : 'Your newest run with a score'}
         />
       )}
+      {e.published.length > 0 && <PublishedResults result={result} entry={e} />}
     </aside>
   );
 }

@@ -2,15 +2,17 @@ import contextlib
 import json
 import os
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from gg_eval import find, find_python
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
-from gg_eval.find import OutOfReach, _target, add_agents, find_agents
+from gg_eval.find import OutOfReach, Place, _target, add_agents, by_hand, find_agents, identity, remove_agents
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -83,6 +85,187 @@ def test_add_only_appends(tmp_path):
     after = (tmp_path / "gg-eval.yaml").read_bytes()
     assert after.startswith(before) and after.count(b"\n") == after.count(b"\r\n")
     assert [a.name for a in load_agents(tmp_path)] == ["a", "agent"]
+
+
+OURS = """\
+# Ours
+agents:
+  # For customers
+  - name: support # the old one
+    type: python
+    about: |
+      Answers customers.
+
+      - name: not an agent
+
+  # For us
+  - {name: triage, type: claude-code, model: m} # quick
+  -   type: python
+      name: last
+      entry: "bot:answer" # one line
+
+# The end
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "gone"),
+    [
+        ("support", OURS[OURS.index("  - name: support") : OURS.index("\n  # For us")]),
+        ("triage", "  - {name: triage, type: claude-code, model: m} # quick\n"),
+        ("last", OURS[OURS.index("  -   type") : OURS.index("\n# The end")]),
+    ],
+)
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_remove_keeps_every_other_line(tmp_path, name, gone, line_end):
+    ours = OURS.replace("    about: |", "    entry: bot:answer\n    about: |")
+    gone = gone.replace("    about: |", "    entry: bot:answer\n    about: |")
+    file = tmp_path / "gg-eval.yaml"
+    file.write_bytes(ours.replace("\n", line_end).encode())
+    remove_agents(tmp_path, [name])
+    assert gone in ours
+    assert file.read_bytes() == ours.replace(gone, "").replace("\n", line_end).encode()
+    assert [a.name for a in load_agents(tmp_path)] == [n for n in ("support", "triage", "last") if n != name]
+    assert [f.name for f in tmp_path.iterdir()] == ["gg-eval.yaml"]
+
+
+def test_one_can_be_picked_again_once_all_are_removed(tmp_path):
+    before = "agents: # ours\n  - name: agent\n    type: langgraph\n    graph: agent"
+    write(tmp_path, {"gg-eval.yaml": before, "langgraph.json": graphs(agent="a.py:graph"), "CLAUDE.md": "x"})
+    repo = ["--repo", str(tmp_path)]
+    assert CliRunner().invoke(app, ["remove", "agent", *repo]).exit_code == 0
+    assert (tmp_path / "gg-eval.yaml").read_text() == "agents: # ours\n"
+    found = find_agents(tmp_path)
+    assert found.listed == [] and [a.name for a in found.new] == ["agent", "claude-code"]
+    add_agents(tmp_path, ["claude-code"])
+    assert [a.name for a in load_agents(tmp_path)] == ["claude-code"]
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "agents: [{name: bot, type: python, entry: 'bot:answer'}, {name: b, type: python, entry: 'b:b'}]\n",
+        # The other one is made from it.
+        "agents:\n  - &bot\n    name: bot\n    type: python\n    entry: b:b\n  - <<: *bot\n    name: b\n",
+        "agents:\n  - name: bot\n    type: python\n    entry: &e b:b\n  - name: b\n    type: python\n    entry: *e\n",
+        "agents:\n  - # ours\n    name: bot\n    type: python\n    entry: b:b\n",
+    ],
+)
+def test_remove_leaves_a_file_it_cannot_take_one_out_of_alone(tmp_path, before):
+    write(tmp_path, {"gg-eval.yaml": before})
+    result = CliRunner().invoke(app, ["remove", "bot", "--repo", str(tmp_path)])
+    assert result.exit_code == 1 and "unchanged" in result.output
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+
+
+def test_remove_from_a_list_in_brackets(tmp_path):
+    before = "agents: [\n  {name: bot, type: python, entry: 'b:b'},\n  {name: b, type: python, entry: 'b:b'},\n]\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before.replace("  {name: bot, type: python, entry: 'b:b'},\n", "")
+
+
+def test_remove_says_why_it_did_not(tmp_path, monkeypatch):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    file = tmp_path / "gg-eval.yaml"
+    with pytest.raises(AgentError, match="No agent called other"):
+        remove_agents(tmp_path, ["bot", "other"])
+    with monkeypatch.context() as m, pytest.raises(AgentError, match="changed just now"):
+        # Someone saves the file while the agent is taken out of it.
+        m.setattr("shutil.copymode", lambda *_: file.write_text(before + "# mine\n"))
+        remove_agents(tmp_path, ["bot"])
+    assert file.read_text() == before + "# mine\n" and [f.name for f in tmp_path.iterdir()] == ["gg-eval.yaml"]
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write a read-only file")
+def test_remove_leaves_a_read_only_file_alone(tmp_path):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"gg-eval.yaml": before})
+    (tmp_path / "gg-eval.yaml").chmod(0o444)
+    with pytest.raises(AgentError, match="Can't write .*read-only"):
+        remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_remove_does_not_write_through_a_link(tmp_path):
+    before = "agents:\n  - name: bot\n    type: python\n    entry: bot:answer\n"
+    write(tmp_path, {"ours.yaml": before})
+    (tmp_path / "gg-eval.yaml").symlink_to("ours.yaml")
+    with pytest.raises(AgentError, match="is a link"):
+        remove_agents(tmp_path, ["bot"])
+    assert (tmp_path / "ours.yaml").read_text() == before
+
+
+def test_says_where_each_agent_is(tmp_path):
+    agents = "agents:\n  - name: bot\n    type: python\n    entry: support.bot:answer\n"
+    agents += "  - name: gone\n    type: python\n    entry: gone:answer\n"
+    write(
+        tmp_path,
+        {
+            "gg-eval.yaml": agents,
+            "src/support/bot.py": "def answer(question): ...\n",
+            "apps/langgraph.json": graphs(chat="./chat/graph.py:graph", elsewhere="installed.graph:graph"),
+            "apps/chat/graph.py": "graph = None\n",
+            ".claude/skills/s/SKILL.md": "s",
+        },
+    )
+    assert {name: place.file for name, place in find_agents(tmp_path).places.items()} == {
+        "bot": "src/support/bot.py",
+        "chat": "apps/chat/graph.py",
+        "elsewhere": "apps/langgraph.json",
+        "claude-code": ".claude/skills/s/SKILL.md",
+    }
+
+
+def test_tells_examples_from_the_agents_that_people_use(tmp_path):
+    examples = [
+        "examples/a.py",
+        "langgraph-examples/b/agent.py",
+        "Playground/c.py",
+        "lib/__fixtures__/d.py",
+        "e_example.py",
+        "demo_f.py",
+        "legacy/g.py",
+        "old_docs/h.py",
+        "bot/evals/i.py",
+        "legacy_j.py",
+    ]
+    real = ["support/agent.py", "test-writer/agent.py", "sample-tracker/agent.py", "latest/g.py", "docs_agent.py"]
+    write(tmp_path, dict.fromkeys(examples + real, DEEP_AGENT))
+    found = find_agents(tmp_path)
+    assert {p.file for p in found.places.values() if p.example} == set(examples)
+    assert {found.places[a.name].file for a in found.new if found.sure(a.name)} == set(real)
+    assert found.unsure == {}
+
+
+def test_tells_a_worktree_from_its_repository(tmp_path):
+    write(
+        tmp_path,
+        {
+            "shop/agent.py": DEEP_AGENT,
+            "shop-fix/.git": f"gitdir: {tmp_path / 'shop/.git/worktrees/shop-fix'}\n",
+            "shop-fix/bots/agent.py": DEEP_AGENT,
+            "shop/trees/new/.git": "gitdir: ../../.git/worktrees/new\n",
+            "shop/trees/new/agent.py": DEEP_AGENT,
+            "bare/.git": "gitdir: /srv/tools.git/worktrees/bare\n",
+            "bare/agent.py": DEEP_AGENT,
+            "module/.git": "gitdir: ../.git/modules/module\n",
+            "module/agent.py": DEEP_AGENT,
+        },
+    )
+    found = find_agents(tmp_path)
+    places = found.places.values()
+    assert {found.places[a.name].worktree for a in found.new if found.sure(a.name)} == {None}
+    assert {p.file: p.worktree for p in places} == {
+        "shop/agent.py": None,
+        "shop-fix/bots/agent.py": ("shop-fix", "shop"),
+        "shop/trees/new/agent.py": ("shop/trees/new", "shop"),
+        "bare/agent.py": ("bare", "tools"),
+        "module/agent.py": None,
+    }
+    assert Place("module/agent.py") in places
 
 
 def test_folder_stays_inside_the_repository():
@@ -170,12 +353,88 @@ def test_add_refuses_names_it_did_not_find(tmp_path):
     assert not (tmp_path / "gg-eval.yaml").exists()
 
 
+def test_add_refuses_a_name_that_has_passed_to_another_agent(tmp_path):
+    ours = "agents:\n  - {name: agent, type: python, entry: 'bot:answer'}\n"
+    write(tmp_path, {"gg-eval.yaml": ours, "a/bots/agent.py": DEEP_AGENT, "b/bots/agent.py": DEEP_AGENT})
+    repo = ["--repo", str(tmp_path)]
+
+    def listed(kind: str) -> dict[str, dict]:
+        said = CliRunner().invoke(app, ["find", "--json", *repo]).stdout
+        return {a["name"]: a for a in json.loads(said)[kind]}
+
+    meant = listed("new")["bots-agent"]
+    assert meant["file"] == "a/bots/agent.py"
+    remove_agents(tmp_path, ["agent"])
+    assert listed("new")["bots-agent"]["file"] == "b/bots/agent.py"
+    before = (tmp_path / "gg-eval.yaml").read_text()
+    said = CliRunner().invoke(app, ["add", f"--id={meant['id']}", *repo, "--", "bots-agent"])
+    assert said.exit_code == 1 and "bots-agent isn't the agent it was when you chose it" in said.output
+    # Neither is saved when one of them is refused.
+    now = listed("new")
+    assert set(now) == {"agent", "bots-agent"}
+    with pytest.raises(AgentError, match="nothing was saved"):
+        add_agents(tmp_path, ["agent", "bots-agent"], [now["agent"]["id"], meant["id"]])
+    with pytest.raises(AgentError, match="once for each agent"):
+        add_agents(tmp_path, ["agent", "bots-agent"], [now["agent"]["id"]])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+    ids = [f"--id={now[name]['id']}" for name in ("agent", "bots-agent")]
+    assert CliRunner().invoke(app, ["add", *ids, *repo, "--", "agent", "bots-agent"]).exit_code == 0
+    # Saving an agent doesn't make another of it.
+    assert {name: a["id"] for name, a in listed("listed").items()} == {name: a["id"] for name, a in now.items()}
+
+
+def test_an_agent_is_another_when_its_name_leads_elsewhere(tmp_path):
+    agent = LangGraphAgent(name="agent", type="langgraph", graph="agent")
+    seen = set()
+    for leads_to in ("a.py:one", "a.py:two", "b.py:one", "installed.graph:one"):
+        write(tmp_path, {"a.py": "one = two = 1\n", "b.py": "one = 1\n", "langgraph.json": graphs(agent=leads_to)})
+        seen.add(identity(tmp_path, agent))
+    seen.add(identity(tmp_path, agent.model_copy(update={"with_tools": "a.py:build"})))
+    assert len(seen) == 5 and identity(tmp_path, agent) in seen
+
+
+def test_says_what_would_not_come_back_with_a_removed_agent(tmp_path):
+    ours = """\
+agents:
+  - {name: agent, type: langgraph, graph: agent}
+  - {name: mine, type: langgraph, graph: 'bot.py:agent', about: Helps., with_tools: 'bot.py:build'}
+  - {name: relative, type: langgraph, graph: 'pkg.sub.agent:agent', python_path: [src]}
+  - {name: code, type: python, entry: 'bot:answer'}
+  - {name: theirs, type: langgraph, graph: 'installed.bot:agent'}
+  - {name: one, type: langgraph, graph: 'two.py:agent'}
+  - {name: other, type: langgraph, graph: 'two.py:agent', about: The same one.}
+  - {name: claude-code, type: claude-code, model: m, web: true}
+"""
+    files = {
+        "gg-eval.yaml": ours,
+        "langgraph.json": graphs(agent="graph.py:graph"),
+        **{name: DEEP_AGENT for name in ("bot.py", "two.py")},
+        "src/pkg/sub/agent.py": f"from ..tools import x\n{DEEP_AGENT}",
+        "src/pkg/__init__.py": "",
+        "src/pkg/sub/__init__.py": "",
+        "CLAUDE.md": "Be brief.",
+    }
+    found = find_agents(write(tmp_path, files))
+    assert found.new == []
+    assert {a.name: by_hand(found, a) for a in found.listed} == {
+        "agent": [],
+        "mine": ["name", "about", "with_tools"],
+        "relative": ["name"],
+        "code": None,
+        "theirs": None,
+        # The other one is still listed, so neither would be found.
+        "one": None,
+        "other": None,
+        "claude-code": ["model", "web"],
+    }
+
+
 def test_the_nearest_environment_runs_the_agent(tmp_path):
     agent = LangGraphAgent(name="a", type="langgraph", graph="agent", folder="apps/support")
     write(tmp_path, {".venv/bin/python": "", "apps/support/langgraph.json": "{}"})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / ".venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / ".venv/bin/python")
     write(tmp_path, {"apps/support/.venv/bin/python": ""})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / "apps/support/.venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / "apps/support/.venv/bin/python")
 
 
 def test_commands(tmp_path):
@@ -311,6 +570,10 @@ def test_a_pipe_in_place_of_a_file_is_not_waited_on(tmp_path):
     found = find_agents(tmp_path)
     assert [a.name for a in found.new] == ["agent", "claude-code"]
     assert found.problems == ["Can't read langgraph.json: it isn't a file."]
+    saved = "agents:\n  - {name: a, type: langgraph, graph: a}\n"
+    found = find_agents(write(tmp_path, {"gg-eval.yaml": saved}))
+    assert [a.name for a in found.listed] == ["a"] and "a" not in found.places
+    (tmp_path / "gg-eval.yaml").unlink()
     os.mkfifo(tmp_path / "gg-eval.yaml")
     with pytest.raises(AgentError, match="isn't a file"):
         find_agents(tmp_path)
@@ -480,6 +743,26 @@ EARLY += (
             "pkg/bot.py:agent",
             [],
         ),
+        # One that the agent comes out of does too, in a class or not.
+        (
+            {
+                "pkg/__init__.py": "",
+                "pkg/bot.py": "from deepagents import create_deep_agent\nclass Bot:\n    def __init__(self):\n"
+                "        self.graph = self.make()\n    def make(self):\n        from .models import model\n"
+                "        return create_deep_agent(model)\n",
+            },
+            "pkg.bot:Bot.graph",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make()\n"}, "pkg.bot:agent", []),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "def main():\n    return make()\n"}, "pkg.bot:main", []),
+        # Unless something else may be the agent.
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make() if __package__ else None\n"},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": EARLY + "agent = make()\n"}, "pkg/bot.py:agent", []),
         # A function that may hand back an agent before it gets to its import.
         ({"pkg/__init__.py": "", "pkg/bot.py": EARLY}, "pkg/bot.py:make", []),
         # A package of the same name in `src` isn't this one, which Python finds first.
@@ -783,3 +1066,180 @@ def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     found = find_agents(tmp_path)
     assert found.skipped == ["langgraph.json"] and found.problems == []
+
+
+LACKS = "It has no `messages` in its state, which is where the question goes."
+ASKS = "It may stop to ask a person, and nobody is there to answer during an eval."
+FLOW = "from langgraph.graph import StateGraph\n{}\ngraph = StateGraph(State).add_node('a', a).compile()\n"
+STATE = "class State(TypedDict):\n    topic: str\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "unsure"),
+    [
+        ({"agent.py": DEEP_AGENT}, {}),
+        # Followed through the project's own imports, by name, with a dot, and from a folder next to the project's.
+        (
+            {
+                "langgraph.json": graphs(agent="src/flow/graph.py:graph"),
+                "src/flow/graph.py": FLOW.format("from flow.state import State"),
+                "src/flow/state.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow/graph.py:graph"),
+                "flow/graph.py": FLOW.format("from .state import State"),
+                "flow/state/__init__.py": "from .own import State\n",
+                "flow/state/own.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow.py:graph"),
+                "flow.py": FLOW.format("from langgraph.graph import MessagesState as State\nfrom steps import ask"),
+                "steps.py": "from langgraph.types import interrupt\ndef ask(state):\n    interrupt('OK?')\n",
+            },
+            {"agent": ASKS},
+        ),
+        # A folder that langgraph.json says to import from as well.
+        (
+            {
+                "langgraph.json": json.dumps({"graphs": {"agent": "flow.py:graph"}, "dependencies": [".", "./shared"]}),
+                "flow.py": FLOW.format("from state import State"),
+                "shared/state.py": STATE.replace("TypedDict", "Base") + "from base import Base\n",
+                "shared/base.py": STATE.replace("State", "Base"),
+            },
+            {"agent": LACKS},
+        ),
+    ],
+)
+def test_says_which_finds_it_is_not_sure_of(tmp_path, files, unsure):
+    found = find_agents(write(tmp_path, files))
+    assert (len(found.new), found.unsure) == (1, unsure)
+
+
+def test_only_the_graphs_of_langgraph_json_import_from_its_folders(tmp_path):
+    config = json.dumps({"graphs": {"one": "one.py:graph"}, "dependencies": ["./shared"]})
+    flow = FLOW.format("from parts import State")
+    write(tmp_path, {"langgraph.json": config, "one.py": flow, "two.py": flow, "shared/state.py": STATE})
+    write(tmp_path, {"parts.py": "from state import State\n"})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["one", "graph"] and found.unsure == {"one": LACKS}
+
+
+def readings(monkeypatch) -> list[int]:
+    """How much is held of what was read, in files, each time that another file is."""
+    held, there, was = [], weakref.WeakSet(), find_python._Reader
+
+    def reader(*args, **more):
+        made = was(*args, **more)
+        there.add(made)
+        held.append(len(there))
+        return made
+
+    monkeypatch.setattr(find_python, "_Reader", reader)
+    return held
+
+
+def test_only_so_much_of_what_is_imported_is_kept_at_once(tmp_path, monkeypatch):
+    steps = "".join(f"def step_{n}(state):\n    return state\n" for n in range(50))
+    files = {f"steps_{n}.py": steps for n in range(12)}
+    imports = "".join(f"from steps_{n} import step_1 as step_{n}\n" for n in range(12))
+    write(tmp_path, files | {f"flow_{n}.py": f"{imports}{DEEP_AGENT}" for n in range(3)})
+    monkeypatch.setattr(find, "MOST_KEPT", 3 * len(steps))
+    held = readings(monkeypatch)
+    assert len(find_agents(tmp_path).new) == 3
+    # The file of the agent, the 3 kept and the one that is read next. Each is read once, not again for each agent.
+    assert max(held) <= 5 and len(held) == 12 + 3
+
+
+def test_a_class_made_from_itself_across_files_that_are_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(find, "MOST_KEPT", 0)
+    write(
+        tmp_path, {"flow.py": FLOW.format("from a import State"), "a.py": "from b import Base\nclass State(Base): ..."}
+    )
+    write(tmp_path, {"b.py": "from a import State\nclass Base(State): ..."})
+    held = readings(monkeypatch)
+    assert [a.name for a in find_agents(tmp_path).new] == ["graph"]
+    assert len(held) < 50
+
+
+def test_tells_why_an_agent_may_not_be_the_one(tmp_path):
+    write(tmp_path, {"examples/one.py": DEEP_AGENT, "fix/.git": "gitdir: /srv/tools.git/worktrees/fix\n"})
+    write(tmp_path, {"fix/two.py": DEEP_AGENT.replace("agent =", "other =")})
+    told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert "looking for:\n  agent  It's in examples/one.py, which looks like a test, an example or old" in told.stdout
+    assert "\n  other  It's in fix, a git worktree of tools.\n" in told.stdout
+    assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
+
+
+def test_a_state_in_another_file_puts_a_graph_in_code_out_of_reach(tmp_path):
+    write(tmp_path, {"flow/graph.py": FLOW.format("from .state import State"), "flow/state.py": STATE})
+    found = find_agents(tmp_path)
+    assert found.new == [] and [o.why for o in found.out_of_reach] == [f"graph {LACKS[3:-1]}"]
+
+
+def test_claude_code_is_sure_only_where_there_is_no_code(tmp_path):
+    write(tmp_path, {"CLAUDE.md": "Answer in verse.", "notes.txt": "x", "tests/test_a.py": ""})
+    assert find_agents(tmp_path).unsure == {}
+    # Nor do an ignored file and a test make it a project.
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\nrun.sh.py\n", "made/a.js": "", "run.sh.py": "", "test_bot.py": ""})
+    assert find_agents(tmp_path).unsure == {}
+    write(tmp_path, {"app/Main.swift": ""})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["claude-code"] and "working on the code" in found.unsure["claude-code"]
+    told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert "\nThese may not be what you're looking for:\n  claude-code  It's Claude Code with" in told.stdout
+    assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
+    # Not once there is one to be sure of.
+    write(tmp_path, {"agent.py": DEEP_AGENT})
+    assert "gg-eval propose" not in CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_a_state_is_not_followed_out_of_the_repository(tmp_path):
+    outside = write(tmp_path / "outside", {"state.py": STATE})
+    repo = write(tmp_path / "repo", {"flow/graph.py": FLOW.format("from .state import State")})
+    (repo / "flow/state.py").symlink_to(outside / "state.py")
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+    write(repo, {"flow/graph.py": FLOW.format("from .....outside.state import State")})
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+
+
+def test_an_agent_in_a_class_is_called_after_the_class(tmp_path):
+    code = "from deepagents import create_deep_agent\nclass Support:\n    def build(self):\n"
+    write(tmp_path, {"bot.py": code + "        return create_deep_agent()\n"})
+    found = find_agents(tmp_path)
+    assert found.new == [LangGraphAgent(name="Support", type="langgraph", graph="bot.py:Support.build")]
+    assert found.about == {"Support": "Deep Agents, Support.build in bot.py"}
+    id_ = identity(tmp_path, found.new[0])
+    assert id_ != identity(tmp_path, found.new[0].model_copy(update={"graph": "bot.py:Support.other"}))
+    result = CliRunner().invoke(app, ["add", "Support", "--id", id_, "--repo", str(tmp_path)])
+    assert result.exit_code == 0
+    found = find_agents(tmp_path)
+    assert found.new == [] and [identity(tmp_path, a) for a in found.listed] == [id_]
+    assert found.places == {"Support": Place("bot.py")} and by_hand(found, found.listed[0]) == []
+    remove_agents(tmp_path, ["Support"])
+    assert [identity(tmp_path, a) for a in find_agents(tmp_path).new] == [id_]
+
+
+@pytest.mark.parametrize(
+    "state", ["made/state.py", "tests/state.py", "env/state.py", "flow/test_state.py", "flow/conftest.py"]
+)
+def test_what_is_not_looked_through_is_not_followed_either(tmp_path, state):
+    module = state.removesuffix(".py").replace("/", ".")
+    flow = FLOW.format(f"from {module} import State")
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\n", "env/pyvenv.cfg": "", "flow/graph.py": flow, state: STATE})
+    # So its state isn't known, which is nothing against it.
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["graph"] and found.unsure == {}
+    write(tmp_path, {"langgraph.json": graphs(agent="flow/graph.py:graph")})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["agent"] and found.unsure == {}
+    write(tmp_path, {"flow/graph.py": FLOW.format("from flow.state import State"), "flow/state.py": STATE})
+    assert find_agents(tmp_path).unsure == {"agent": LACKS}

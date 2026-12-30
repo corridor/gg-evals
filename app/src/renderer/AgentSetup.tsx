@@ -1,8 +1,12 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import type { FindResult, Outcome } from '../shared/api';
+import type { FindResult, FoundAgent, Outcome } from '../shared/api';
 import { AddHelp, MissingAgent } from './AddHelp';
+import { AgentGroups, AgentWhere } from './AgentGroups';
+import { agentGroups, toSaveAll } from './agent-groups';
+import { canSave, type FindReason, refreshText } from './finding';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
+import { NothingSure, nothingSure } from './NothingSure';
 import { Failure } from './ui';
 
 interface Props {
@@ -10,7 +14,7 @@ interface Props {
   repo: string | null;
   recent: string[];
   found: Outcome<FindResult> | null;
-  finding: boolean;
+  finding: FindReason | null;
   onOpen: (repo: string) => void;
   onChoose: () => void;
   onFindAgain: () => void;
@@ -90,12 +94,16 @@ export function AgentSetup(props: Props) {
       </div>
     );
   }
-  if (finding || found === null) {
+  // Those found stay on the screen while the list is updated.
+  if (found === null || (finding !== null && !(found.ok && found.value.found.length > 0))) {
+    const changed = finding === 'saved' || finding === 'removed';
     return (
       <div className="setup" role="status">
-        <h2>Looking for agents in {folderName(repo)}</h2>
+        <h2>{changed ? refreshText(finding) : `Looking for agents in ${folderName(repo)}`}</h2>
         <p>
-          <Looking key={repo}>LangGraph, Deep Agents and Claude Code agents, so far.</Looking>
+          <Looking key={repo}>
+            {!changed && 'LangGraph, Deep Agents and Claude Code agents, so far.'}
+          </Looking>
         </p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
@@ -141,52 +149,78 @@ export function AgentSetup(props: Props) {
   return <SaveAgents {...props} result={found.value} repo={repo} />;
 }
 
-function SaveAgents({ result, repo, onAdd }: Props & { result: FindResult; repo: string }) {
+function SaveAgents({
+  result,
+  repo,
+  finding,
+  onAdd,
+}: Props & { result: FindResult; repo: string }) {
   const [adding, setAdding] = useState<string[]>([]);
+  const [added, setAdded] = useState<string[]>([]);
   const [problem, setProblem] = useState<Outcome<null> | null>(null);
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const groups = agentGroups(result.found, folderName(repo));
+  const all = toSaveAll(groups, toggled);
+  const busy = adding.length > 0 || added.length > 0 || !canSave(finding);
   const add = async (names: string[]) => {
     setAdding(names);
     setProblem(null);
     const outcome = await onAdd(names);
     setAdding([]);
+    if (outcome?.ok) setAdded(names);
     if (outcome && !outcome.ok) setProblem(outcome);
   };
+  const row = (a: FoundAgent) => (
+    <li key={a.name}>
+      <button
+        type="button"
+        className="setup-agent"
+        disabled={busy}
+        onClick={() => void add([a.name])}
+      >
+        <span className="eval-row-text">
+          <span className="eval-row-title">{a.name}</span>
+          <AgentWhere agent={a} saved={false} />
+        </span>
+        <span className="setup-save">
+          {adding.includes(a.name) ? 'Saving…' : added.includes(a.name) ? 'Saved' : 'Save'}
+        </span>
+      </button>
+    </li>
+  );
+  const unsure = nothingSure(result);
   return (
     <div className="setup">
-      <h2>Which of these is yours?</h2>
-      <p>Found in {folderName(repo)}. Saving one writes it to gg-eval.yaml there.</p>
+      {unsure && <NothingSure repo={repo} help={result.help} />}
+      <h2>{unsure ? 'Is it one of these?' : 'Which of these is yours?'}</h2>
+      <p role="status">
+        {finding
+          ? refreshText(finding)
+          : `Found in ${folderName(repo)}. Saving one writes it to gg-eval.yaml there.`}
+      </p>
       {problem && !problem.ok && <Failure outcome={problem} />}
-      <ul className="setup-agents">
-        {result.found.map((a) => (
-          <li key={a.name}>
-            <button
-              type="button"
-              className="setup-agent"
-              disabled={adding.length > 0}
-              onClick={() => void add([a.name])}
-            >
-              <span className="eval-row-text">
-                <span className="eval-row-title">{a.name}</span>
-                <span className="eval-row-about">{a.about ?? a.type}</span>
-              </span>
-              <span className="setup-save">{adding.includes(a.name) ? 'Saving…' : 'Save'}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {result.found.length > 1 && (
+      <AgentGroups
+        groups={groups}
+        toggled={toggled}
+        onToggle={(key, open) => {
+          setToggled((t) => ({ ...t, [key]: open }));
+        }}
+      >
+        {(agents) => <ul className="setup-agents">{agents.map(row)}</ul>}
+      </AgentGroups>
+      {all.length > 1 && (
         <div className="setup-actions">
           <button
             type="button"
             className="pill"
-            disabled={adding.length > 0}
-            onClick={() => void add(result.found.map((a) => a.name))}
+            disabled={busy}
+            onClick={() => void add(all.map((a) => a.name))}
           >
-            Save all {result.found.length}
+            Save all {all.length}
           </button>
         </div>
       )}
-      <MissingAgent repo={repo} help={result.help} />
+      {!unsure && <MissingAgent repo={repo} help={result.help} />}
     </div>
   );
 }

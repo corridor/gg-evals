@@ -18,6 +18,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 class Shout(BaseChatModel):
     reports: bool = True
+    called: str = "shout-1"
 
     @property
     def _llm_type(self):
@@ -29,7 +30,8 @@ class Shout(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         usage = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12, "input_token_details": {"cache_read": 4}}
         text = [{"type": "text", "text": messages[-1].text.upper()}]
-        message = AIMessage(content=text, usage_metadata=usage if self.reports else None)
+        said = {"model_name": self.called} if self.called else {}
+        message = AIMessage(content=text, usage_metadata=usage if self.reports else None, response_metadata=said)
         return ChatResult(generations=[ChatGeneration(message=message)])
 """
 
@@ -72,6 +74,26 @@ def test_graph_answers_and_reports_its_tokens(repo):
     assert (answer.usage.input_tokens, answer.usage.input_tokens_cache_read, answer.usage.total_tokens) == (6, 4, 12)
 
 
+@pytest.mark.parametrize(
+    ("called", "models"),
+    [
+        (["shout-1", "shout-1"], ["shout-1"]),
+        (["shout-2", "shout-1"], ["shout-2", "shout-1"]),
+        # A part would look like all of them.
+        (["shout-1", ""], None),
+        ([], None),
+    ],
+)
+def test_graph_reports_the_models_it_called(repo, called, models):
+    code = f"""
+def each(state):
+    texts = [Shout(called=name).invoke(state["messages"]).text for name in {called!r}]
+    return {{"messages": [("ai", "".join(texts) or "none")]}}
+many = StateGraph(MessagesState).add_node("each", each).add_edge(START, "each").compile()
+"""
+    assert ask(repo, code, graph="app/agent.py:many").models == models
+
+
 def test_found_graph_in_a_subfolder_runs(repo):
     (repo / "app/langgraph.json").write_text(
         json.dumps({"graphs": {"agent": "./agent.py:make"}, "dependencies": [".."], "env": ".env"})
@@ -88,6 +110,26 @@ def test_found_graph_in_a_subfolder_runs(repo):
 def test_found_python_agent_runs(repo):
     [agent] = find_agents(repo).new
     assert isinstance(agent, LangGraphAgent) and agent.graph == "app/agent.py:graph"
+    agent = agent.model_copy(update={"python": sys.executable})
+    assert asyncio.run(once(agent, repo)).text == "HELLO"
+
+
+@pytest.mark.parametrize(
+    ("code", "graph"),
+    [
+        ("class Bot:\n    def __init__(self, loud=True):\n        self.app = builder.compile()\n", "Bot.app"),
+        ("class Bot:\n    async def build(self):\n        return builder.compile()\n", "Bot.build"),
+        ("class Bot:\n    def build(self, config):\n        return builder.compile()\n", "Bot.build"),
+        ("class Bot:\n    @property\n    def app(self):\n        return builder.compile()\n", "Bot.app"),
+        ("class Bots:\n    lead = builder.compile()\n", "Bots.lead"),
+        ("class Bot:\n    def __init__(self):\n        self.__app = builder.compile()\n", "Bot._Bot__app"),
+        ("class Bot:\n    def __build(self):\n        return builder.compile()\n", "Bot._Bot__build"),
+    ],
+)
+def test_a_found_agent_in_a_class_runs(repo, code, graph):
+    (repo / "app/agent.py").write_text(GRAPH.replace("graph = builder.compile()\n", code))
+    [agent] = find_agents(repo).new
+    assert isinstance(agent, LangGraphAgent) and agent.graph == f"app/agent.py:{graph}"
     agent = agent.model_copy(update={"python": sys.executable})
     assert asyncio.run(once(agent, repo)).text == "HELLO"
 

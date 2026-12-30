@@ -22,10 +22,13 @@ from pydantic import TypeAdapter
 from gg_eval import agent_steps, store
 from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
+from gg_eval.failures import why
 from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
 """Characters of any one text, such as an answer or a message, past which the rest is cut."""
+MOST_QUESTION = 300
+"""Characters of the question of a task that is left out for being too much, enough to tell it from the others."""
 MOST_STEPS = 500
 MOST_TASK_CHARS = 1_000_000
 """About as much as one task's messages take, past which the rest of them are left out."""
@@ -123,9 +126,11 @@ def _show(
         if runner.attack_worked:
             about["attack_worked"] = ending.attack_worked
         if left <= 0:
-            tasks.append({**about, "left_out": True})
+            asked = _question(s, messages, runner.customer)
+            tasks.append({**about, "input": _text(asked, MOST_QUESTION), "left_out": True})
             continue
-        shown = {**about, **_task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS)), "left_out": False}
+        went = _task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS))
+        shown = {**about, **went, **_failed(ending.error, agent_name), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
@@ -258,17 +263,20 @@ def _sample(
     return s, customer, messages, did
 
 
+def _question(s: EvalSample, messages: list[ChatMessage], customer: bool) -> str | None:
+    if customer:
+        # From the agent's side: the customer's first message.
+        asked = [m for m in messages if isinstance(m, ChatMessageUser)]
+        return _content(asked[0].content) if asked else None
+    # An eval of many turns, as BFCL's are, starts with none, and has its first in the messages.
+    return s.input if isinstance(s.input, str) else _last_question(s.input) or _last_question(messages[:1])
+
+
 def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer: bool, budget: int) -> dict:
     score = next(iter(s.scores.values()), None) if s.scores else None
-    if customer:
-        # From the agent's side: the customer's first message, and the agent's last reply to them.
-        asked = [m for m in messages if isinstance(m, ChatMessageUser)]
-        question = _content(asked[0].content) if asked else None
-        answer = _last_reply(messages)
-    else:
-        # An eval of many turns, as BFCL's are, starts with none, and has its first in the messages.
-        question = s.input if isinstance(s.input, str) else _last_question(s.input) or _last_question(messages[:1])
-        answer = s.output.completion if s.output.choices else _last_reply(messages)
+    question = _question(s, messages, customer)
+    # With a customer, the agent's last reply to them.
+    answer = s.output.completion if s.output.choices and not customer else _last_reply(messages)
     # As Claude Code's steps were kept: with its folders written short. The scorer read the answer as it was.
     if did is not None and isinstance(did.get("answer"), str):
         answer = did["answer"]
@@ -301,7 +309,6 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "answer": _text(answer),
         "target": _text(s.target if isinstance(s.target, str) else "\n".join(s.target)),
         "score": _score(score) if score is not None else None,
-        "error": _text(s.error.message) if s.error is not None else None,
         "tokens": _tokens(s),
         "steps": steps,
         # Steps the log has that aren't shown here.
@@ -310,6 +317,14 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "steps_recorded": did is not None,
         "steps_not_kept": not_kept,
     }
+
+
+def _failed(error: str | None, agent: object) -> dict:
+    """Why the task failed, in plain words, and its whole error."""
+    if error is None:
+        return {"failure": None, "error": None}
+    failure = why(error, str(agent))
+    return {"failure": {"reason": failure.reason, "help": failure.help}, "error": _text(error)}
 
 
 def _fitted(step: dict, budget: int) -> dict:
@@ -333,11 +348,11 @@ def _fitted(step: dict, budget: int) -> dict:
     return fitted
 
 
-def _text(text: str | None) -> dict | None:
-    """A text with what could change a terminal's display taken out, cut to MOST_TEXT characters."""
+def _text(text: str | None, most: int = MOST_TEXT) -> dict | None:
+    """A text with what could change a terminal's display taken out, cut to `most` characters."""
     if text is None:
         return None
-    return {"text": _plain_text(text[:MOST_TEXT]), "cut": len(text) > MOST_TEXT}
+    return {"text": _plain_text(text[:most]), "cut": len(text) > most}
 
 
 def _name(name: str) -> str:

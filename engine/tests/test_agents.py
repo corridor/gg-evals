@@ -1,6 +1,10 @@
 import asyncio
+import os
+import subprocess
 import sys
+import sysconfig
 import time
+import venv
 from pathlib import Path
 
 import anyio
@@ -10,7 +14,7 @@ from inspect_ai.util._concurrency import init_concurrency
 from pydantic import ValidationError
 
 from gg_eval import agents
-from gg_eval.agents import AgentError, PythonAgent, claude_files, load_agent, redact
+from gg_eval.agents import AgentError, LangGraphAgent, PythonAgent, _interpreter, claude_files, load_agent, redact
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -21,8 +25,8 @@ def write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def ask(repo: Path, entry: str, question: str = "héllo") -> str:
-    agent = PythonAgent(name="a", type="python", entry=entry, python=sys.executable)
+def ask(repo: Path, entry: str, question: str = "héllo", python: str | None = sys.executable) -> str:
+    agent = PythonAgent(name="a", type="python", entry=entry, python=python)
 
     async def once() -> str:
         return (await agent.connect(repo)(question)).text
@@ -46,7 +50,7 @@ def answer(q):
     write(tmp_path, {"bot.py": code})
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 5)
     began = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AgentError, match="a took longer than 5 seconds to answer."):
         ask(tmp_path, "bot:answer")
     assert time.monotonic() - began < 30
     assert not psutil.pid_exists(int((tmp_path / "pid").read_text()))
@@ -73,6 +77,42 @@ def answer(q):
     ran = [tuple(map(float, file.read_text().split())) for file in tmp_path.glob("*.ran")]
     at_once = [sum(began <= when < ended for began, ended in ran) for when, _ in ran]
     assert len(ran) == 6 and max(at_once) == 2
+
+
+def test_the_start_of_a_long_error_is_kept(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck ' + 'x' * 5000)\n"})
+    with pytest.raises(AgentError, match=r'^a failed:\n  File ".*bot\.py", line 2, in answer\nValueError: no luck xxx'):
+        ask(tmp_path, "bot:answer")
+
+
+def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck\\r\\nat all\\r\\n')\n"})
+    with pytest.raises(AgentError) as failed:
+        ask(tmp_path, "bot:answer")
+    assert "ValueError: no luck\nat all" in str(failed.value) and "\r" not in str(failed.value)
+
+
+@pytest.mark.parametrize(("ends", "printed"), [("\n", "\n"), ("\n", "\r\n"), ("\r\n", "\r\n"), ("\r\n", "\r\r\n")])
+def test_a_secret_of_several_lines_is_left_out_however_they_end(ends, printed):
+    lines = ["made-up-line-one", "made-up-line-two"]
+    text = agents.for_an_error(f"ValueError: {printed.join(lines)}", {"MADE_UP_SECRET": ends.join(lines)})
+    assert text == "ValueError: [MADE_UP_SECRET]"
+
+
+def test_every_line_end_that_an_agent_prints_is_made_a_plain_one():
+    assert agents.for_an_error("one\r\ntwo\r\r\nthree\nfour", {}) == "one\ntwo\nthree\nfour"
+    # In no time, though there is no line end after them.
+    assert len(agents.for_an_error("x" + "\r" * 199_000 + "x", {})) == agents.MOST_ERROR_CHARS
+
+
+def test_one_that_cant_be_started_is_an_error_of_the_agents(tmp_path, monkeypatch):
+    async def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    write(tmp_path, {"bot.py": "def answer(q):\n    return q\n"})
+    monkeypatch.setattr(anyio, "open_process", refused)
+    with pytest.raises(AgentError, match="^a couldn't start: .*Permission denied"):
+        ask(tmp_path, "bot:answer")
 
 
 def test_an_exit_that_is_missed_isnt_waited_for_without_end(tmp_path, monkeypatch):
@@ -105,7 +145,7 @@ def test_an_exit_that_is_missed_isnt_waited_for_without_end(tmp_path, monkeypatc
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 1)
     monkeypatch.setattr(agents.inspects, "LOST_SUBPROCESS_WAIT_TIMEOUT", 1)
     began = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AgentError, match="took longer than 1 seconds"):
         ask(tmp_path, "bot:answer")
     assert time.monotonic() - began < 15
 
@@ -147,6 +187,89 @@ def test_an_agent_is_not_told_to_use_gg_evals_own_environment(tmp_path, monkeypa
     for name in names.split():
         monkeypatch.setenv(name, str(tmp_path))
     assert ask(tmp_path, "bot:answer", names) == f"VIRTUAL_ENV={tmp_path} UV_PROJECT_ENVIRONMENT={tmp_path}"
+
+
+def pythons(repo: Path, monkeypatch, *theirs: Path, python: str | None = None) -> list[str]:
+    """The environment that an agent runs in and the `python` that it finds, with gg-eval's own first on PATH, where
+    `uv run` puts it, and then these folders."""
+    monkeypatch.setenv("PATH", os.pathsep.join([sysconfig.get_path("scripts"), *map(str, theirs)]))
+    code = "import shutil, sys\ndef answer(q):\n    return f'{sys.prefix}|{shutil.which(\"python\")}'\n"
+    write(repo, {"bot.py": code})
+    return ask(repo, "bot:answer", python=python).split("|")
+
+
+def a_python(folder: Path) -> Path:
+    venv.create(folder, symlinks=sys.platform != "win32")
+    return folder / ("Scripts" if sys.platform == "win32" else "bin")
+
+
+def unusable(folder: Path, python3: str = "exit 9", python: str = "echo False") -> Path:
+    """Without others given, one that only says how to get Python, and one that is too old."""
+    folder.mkdir()
+    for name, does in {"python3": python3, "python": python}.items():
+        file = folder / (f"{name}.bat" if sys.platform == "win32" else name)
+        file.write_text(f"@{does}\n" if sys.platform == "win32" else f"#!/bin/sh\n{does}\n")
+        file.chmod(0o755)
+    return folder
+
+
+@pytest.fixture
+def started(monkeypatch) -> list[str]:
+    """The programs started to see whether they can run an agent."""
+    run, programs = subprocess.run, []
+    monkeypatch.setattr(subprocess, "run", lambda command, **how: programs.append(command[0]) or run(command, **how))
+    return programs
+
+
+@pytest.mark.parametrize("python", [None, "python"])
+def test_an_agent_runs_on_the_users_own_python(tmp_path, monkeypatch, python):
+    theirs = a_python(tmp_path / "theirs")
+    prefix, child = pythons(tmp_path, monkeypatch, theirs, python=python)
+    assert Path(prefix).samefile(tmp_path / "theirs")
+    assert Path(child).parent == theirs
+
+
+def test_one_that_cannot_run_an_agent_is_passed_over(tmp_path, monkeypatch, started):
+    bad, theirs = unusable(tmp_path / "bad"), a_python(tmp_path / "theirs")
+    prefix, _ = pythons(tmp_path, monkeypatch, bad, bad, theirs)
+    assert Path(prefix).samefile(tmp_path / "theirs")
+    assert [Path(program).parent for program in started] == [bad, bad, theirs]
+
+
+def test_gg_evals_own_python_is_the_last_resort(tmp_path, monkeypatch):
+    bad = unusable(tmp_path / "bad")
+    prefix, child = pythons(tmp_path, monkeypatch, bad)
+    assert Path(prefix).samefile(sys.prefix)
+    assert Path(child).parent == bad
+
+
+def test_pythons_that_hang_are_given_up_on_together(tmp_path, monkeypatch, started):
+    monkeypatch.setattr(agents, "PYTHON_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(agents, "PYTHONS_TIMEOUT_S", 1)
+    hangs = r"%SystemRoot%\System32\ping -n 5 127.0.0.1 >nul" if sys.platform == "win32" else "exec /bin/sleep 5"
+    prefix, _ = pythons(tmp_path, monkeypatch, *(unusable(tmp_path / name, hangs, hangs) for name in "abc"))
+    assert Path(prefix).samefile(sys.prefix)
+    assert 1 <= len(started) <= 2
+
+
+@pytest.mark.parametrize("python", [None, "python"])
+def test_a_graphs_own_path_decides_its_python(tmp_path, monkeypatch, python):
+    bad, theirs = unusable(tmp_path / "bad"), a_python(tmp_path / "theirs")
+    monkeypatch.setenv("PATH", sysconfig.get_path("scripts"))
+    env = f"PATH=${{PATH}}{os.pathsep}{theirs}{os.pathsep}{bad}\n"
+    write(tmp_path, {"langgraph.json": '{"graphs": {"a": "bot.py:graph"}, "env": ".env"}', ".env": env})
+    agent = LangGraphAgent(name="a", type="langgraph", graph="a", with_tools="bot:make", python=python)
+    launch = agent.with_tools_launch(tmp_path)
+    assert Path(launch.command[0]).parent == theirs
+    assert launch.environment()["PATH"].endswith(f"{theirs}{os.pathsep}{bad}")
+    assert sysconfig.get_path("scripts") not in launch.environment()["PATH"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a python3 that opens a window")
+def test_apples_python_is_not_started_without_its_developer_tools(tmp_path, started):
+    env = {"PATH": "/usr/bin", "DEVELOPER_DIR": str(tmp_path)}
+    assert _interpreter(PythonAgent(name="a", type="python", entry="bot:answer"), tmp_path, env) == sys.executable
+    assert started == ["/usr/bin/xcode-select"]
 
 
 def test_python_agent_that_raises(tmp_path):

@@ -76,6 +76,12 @@ export function moreTasks(ran: number, tasks: number): TaskCount | null {
   return taskSteps(tasks).find((n) => n > ran) ?? 'all';
 }
 
+/** How many tasks a run was asked for, from its result: those that ended, and those that gg-eval didn't start. */
+export function askedFor(r: Pick<RunResult, 'evalTasks' | 'notRun'>, ran: number): TaskCount {
+  const asked = ran + (r.notRun ?? 0);
+  return asked >= r.evalTasks ? 'all' : asked;
+}
+
 /**
  * How far from the score shown the whole eval's could be, in points either way, from this many tasks. The engine's 95%
  * range, at its widest: a score near half.
@@ -155,6 +161,12 @@ export function openEval(
   return listEvals(entries, filter).find((e) => e.id === openId) ?? null;
 }
 
+/** The first sentence, for a row that has room for one. */
+export function firstSentence(text: string): string {
+  const [first] = new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text.trim());
+  return first?.segment.trim() ?? '';
+}
+
 export interface EvalRow {
   id: string;
   title: string;
@@ -179,7 +191,7 @@ export function evalRows(
       ? fits.suggestions.map((s) => ({
           id: s.evalId,
           title: s.title,
-          text: s.reason,
+          text: firstSentence(s.reason),
           cantRun: s.cantRun,
           entry: entries?.find((e) => e.id === s.evalId) ?? null,
         }))

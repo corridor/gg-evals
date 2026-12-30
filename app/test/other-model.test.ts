@@ -6,8 +6,9 @@ import { parseRun } from '../src/main/parse';
 import { sharedRun, shareHtml } from '../src/main/share';
 import { agentModelGroups, canChangeModel, otherModelRow } from '../src/renderer/agent-model';
 import { tokensPerTask } from '../src/renderer/evals';
-import { namesOf, pairsOf, partnerOf } from '../src/renderer/history';
-import { NEW_DRAFT } from '../src/renderer/recent';
+import { modelsOf } from '../src/renderer/format';
+import { agentsDiffer, namesOf, pairsOf, partnerOf } from '../src/renderer/history';
+import { agentSetUpOn, NEW_DRAFT } from '../src/renderer/recent';
 import type { RunResult, Status } from '../src/shared/api';
 import { agentOnProblem, goingOn, otherModelText, shortModel } from '../src/shared/other-model';
 
@@ -99,6 +100,23 @@ describe('what is said of a run on another model', () => {
     );
   });
 
+  it('says when nothing was asked of it, as every task had failed', () => {
+    expect(otherModelText({ model: CLAUDE, askedFor: [], changed: [] })).toBe(
+      'Put on claude-sonnet-5-6, but it failed before it asked its model anything.',
+    );
+  });
+
+  it('is the model that the run is shown with, while it goes on and after', () => {
+    expect(modelsOf(other)).toEqual(['claude-sonnet-5-6']);
+    const how = { agentOn: null, runOn: null, agentChecked: false, agentModel: CLAUDE };
+    expect(agentSetUpOn({ type: 'langgraph', model: null }, how)).toBe('claude-sonnet-5-6');
+    expect(text(shown(RunCard, { run: null, result: other, entry, openRepo: '/repo' }))).toMatch(
+      new RegExp(`research on claude-sonnet-5-6 .*Agent model ${CLAUDE} `),
+    );
+    // Two on different models, as one is on its own.
+    expect(agentsDiffer(other, { ...own(7), agentModels: ['gpt-4.1'] })).toBe(true);
+  });
+
   it('shortens a name to its model', () => {
     expect(
       ['ollama/qwen3:8b', 'openrouter/openai/gpt-4.1', 'openai-api/my-box/a/b', 'llama'].map(
@@ -174,6 +192,26 @@ describe('the choice', () => {
     expect(section('python', CLAUDE)).toMatch(
       /Agent claude-sonnet-5-6 on your Anthropic API key This isn't your agent's usual score\./,
     );
+  });
+
+  it('needs no key for the model in its code', () => {
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const section = (agentModel: string | null) =>
+      text(
+        shown(ModelsSection, {
+          entry,
+          agent: { type: 'langgraph', model: null, missingKey },
+          agentOn: null,
+          agentModel,
+          grader: '',
+          customer: '',
+          status,
+          runOn: null,
+          onAgentModel: () => {},
+        }),
+      );
+    expect(section(null)).toMatch(/OPENAI_API_KEY isn't set.* Or choose another model/);
+    expect(section(CLAUDE)).not.toContain('OPENAI_API_KEY');
   });
 
   it('goes by the runs on the same model for its tokens', () => {
@@ -286,6 +324,8 @@ const results = (place: object) => ({
   agents: ['research'],
   catalog: [entry],
   place,
+  runCard: (result: RunResult) =>
+    createElement(RunCard, { run: null, result, entry, openRepo: '/repo' } as never),
 });
 
 const agents = (open: string | null, value = runs) => ({

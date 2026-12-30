@@ -33,6 +33,7 @@ export function AgentModelPicker({
   lists: ModelLists | null;
   onPick: (model: string) => void;
   onOpen: () => void;
+  onConnect: () => void;
   note: string | null;
 }) {
   return (

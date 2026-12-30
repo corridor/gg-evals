@@ -18,6 +18,7 @@ from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
+    from gg_eval.find import Place
     from gg_eval.run import Result
 
 DEFAULT_LIMIT = 5
@@ -188,8 +189,9 @@ Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=
 def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval import adding
+    from gg_eval.agent_key import missing_key
     from gg_eval.agents import AGENTS_FILE, AgentError
-    from gg_eval.find import find_agents
+    from gg_eval.find import by_hand, find_agents, identity
 
     try:
         found = find_agents(repo.resolve())
@@ -202,9 +204,17 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             {
                 "listed": [
                     {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
+                    | _place(found.places.get(a.name))
+                    | {"missing_key": missing_key(repo.resolve(), a)}
                     for a in found.listed
                 ],
-                "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
+                "new": [
+                    {"name": a.name, "type": a.type, "about": found.about[a.name], "id": identity(repo.resolve(), a)}
+                    | {"sure": found.sure(a.name), "why": found.unsure.get(a.name)}
+                    | _place(found.places[a.name])
+                    for a in found.new
+                ],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
                 "skipped": found.skipped,
@@ -219,6 +229,14 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo(f"{name:<{width}}{about}")
     if not rows:
         typer.echo("No agents found that gg-eval can run.")
+    unsure = {
+        a.name: found.unsure.get(a.name) or _aside(found.places[a.name]) for a in found.new if not found.sure(a.name)
+    }
+    if unsure:
+        typer.echo("\nThese may not be what you're looking for:")
+        width = max(map(len, unsure)) + 2
+        for name, why in unsure.items():
+            typer.echo(f"  {name:<{width}}{why}")
     if found.out_of_reach:
         typer.echo("\nCode that builds an agent, but not one gg-eval can run as it is:")
         places = [(f"{o.file}:{o.line}", o.why) for o in found.out_of_reach]
@@ -245,6 +263,10 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo(f"\n{hint}", err=True)
     if found.new:
         typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.", err=True)
+        if not found.listed and len(unsure) == len(found.new):
+            typer.echo(
+                f"If none of them is it, `gg-eval propose`{same_repo} has your Claude Code look for it.", err=True
+            )
     else:
         so_far = "gg-eval finds LangGraph, Deep Agents and Claude Code agents so far."
         typer.echo(
@@ -254,21 +276,59 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         )
 
 
+def _aside(place: "Place") -> str:
+    if place.worktree:
+        return f"It's in {place.worktree[0]}, a git worktree of {place.worktree[1]}."
+    return f"It's in {place.file}, which looks like a test, an example or old code by its name."
+
+
+def _place(place: "Place | None") -> dict[str, Any]:
+    if place is None:
+        return {"file": None, "example": False, "worktree": None}
+    worktree = place.worktree and {"folder": place.worktree[0], "of": place.worktree[1]}
+    return {"file": place.file, "example": place.example, "worktree": worktree}
+
+
 @app.command()
 def add(
     names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
     repo: Repo = Path("."),
+    ids: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--id",
+            help="The agent's id from `gg-eval find --json`, to save it only if its name still means that agent."
+            " Once for each NAME, in the same order.",
+        ),
+    ] = None,
 ) -> None:
     """Save agents that `gg-eval find` found to gg-eval.yaml."""
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import add_agents
 
     try:
-        add_agents(repo.resolve(), names)
+        add_agents(repo.resolve(), names, ids)
     except (AgentError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
+@app.command()
+def remove(
+    names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Take agents out of gg-eval.yaml. Their code and results stay."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.find import remove_agents
+
+    try:
+        remove_agents(repo.resolve(), names)
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Removed {', '.join(dict.fromkeys(names))} from {repo / AGENTS_FILE}.")
 
 
 @app.command()
@@ -283,11 +343,13 @@ def prompt() -> None:
 def propose(
     repo: Repo = Path("."),
     model: Annotated[str | None, typer.Option(help="The Claude Code model that looks, as claude-code/MODEL.")] = None,
+    progress: Annotated[bool, typer.Option("--progress", help="Say which files it opens as it looks.")] = False,
     as_json: Json = False,
 ) -> None:
     """Have your own Claude Code look for an agent and say how to add it. It can only read, and nothing is saved.
 
-    This sends code from your repository to Claude, on your subscription. A key written in the code would go with it.
+    This sends code from your repository to Claude, as Claude Code is signed in: on your plan, or on an API key, which
+    costs money. A key written in the code would go with it.
     """
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.claude_codex import CliError
@@ -296,28 +358,27 @@ def propose(
 
     if not as_json:
         typer.echo(
-            "Sending code from this repository to Claude, on your subscription. A key written in the code goes too.",
+            "Sending code from this repository to Claude, as Claude Code is signed in: on your plan, or on an API key,"
+            " which costs money. A key written in the code goes too.",
             err=True,
         )
     try:
-        proposal = look(repo.resolve(), model=model)
+        proposal = look(repo.resolve(), model=model, tell=_says_looks(as_json) if progress else None)
     except (AgentError, CliError, ProposalError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
 
     if as_json:
-        return _print_json(
-            {
-                "id": proposal.id,
-                "reason": proposal.reason,
-                "agents": [{"name": a.name, "type": a.type, "about": a.about} for a in proposal.agents],
-                "addition": proposal.addition,
-                "file": {"path": proposal.new_name, "text": proposal.new_file}
-                if proposal.new_file is not None
-                else None,
-                "left_out": proposal.left_out,
-            }
-        )
+        file = {"path": proposal.new_name, "text": proposal.new_file} if proposal.new_file is not None else None
+        said = {
+            "id": proposal.id,
+            "reason": proposal.reason,
+            "agents": [{"name": a.name, "type": a.type, "about": a.about} for a in proposal.agents],
+            "addition": proposal.addition,
+            "file": file,
+            "left_out": proposal.left_out,
+        }
+        return _print_json({"event": "result", **said} if progress else said)
     if not proposal.agents:
         what = "no other agent here" if proposal.others else "no agent here to evaluate"
         typer.echo(f"Claude Code found {what}. {proposal.reason}")
@@ -330,6 +391,26 @@ def propose(
     if proposal.id:
         same_repo = "" if repo == Path(".") else ", with the same --repo"
         typer.echo(f"Nothing is saved yet. To save this, run `gg-eval accept {proposal.id}`{same_repo}.", err=True)
+        first = shlex.quote(proposal.agents[0].name)
+        typer.echo(
+            f"To ask it a question first, which runs the code above, run `gg-eval try --agent {first}"
+            f" --proposal {proposal.id}`{same_repo}.",
+            err=True,
+        )
+
+
+def _says_looks(as_json: bool) -> Callable[[dict[str, Any]], None]:
+    """What `propose --progress` does with each event: a line of JSON, or of plain words on standard error."""
+    if as_json:
+        return _print_json
+
+    def say(event: dict[str, Any]) -> None:
+        if event["event"] == "start":
+            typer.echo(f"Claude Code has {event['files']:,} files to look through.", err=True)
+        else:
+            typer.echo(f"Opening {event['file']}" if event["file"] else "Searching", err=True)
+
+    return say
 
 
 @app.command()
@@ -348,6 +429,65 @@ def accept(
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(names)} to {repo / AGENTS_FILE}.")
+
+
+@app.command(name="try")
+def try_(
+    agent: Annotated[str, typer.Option(help="The agent's name in gg-eval.yaml, or in the proposal.")],
+    repo: Repo = Path("."),
+    question: Annotated[
+        str | None, typer.Option(help="What to ask. Without it, the agent is asked what it can help with.")
+    ] = None,
+    proposal: Annotated[
+        str | None,
+        typer.Option(metavar="ID", help="Try an agent that `gg-eval propose` proposed, before it's saved."),
+    ] = None,
+    agent_model: Annotated[str | None, typer.Option(help="The agent's model, as for `run`.")] = None,
+    agent_on: Annotated[
+        Literal["sign-in", "api-key"] | None, typer.Option(help="What a Claude Code agent runs on, as for `run`.")
+    ] = None,
+    as_json: Json = False,
+) -> None:
+    """Ask one of your agents a question, the way a run would, to see that it works.
+
+    This runs your agent's own code, or for a Claude Code agent your Claude Code, and its models cost what they cost.
+    """
+    from gg_eval.agents import AgentError
+    from gg_eval.propose import ProposalError
+    from gg_eval.run import RunError
+    from gg_eval.trying import MOST_ANSWER_CHARS, QUESTION, try_agent
+
+    def warn(missing: dict[str, str]) -> None:
+        typer.echo(
+            f"Its code uses {missing['provider']}, but {missing['variable']} isn't set in your environment or its .env."
+            " Unless its code gets the key some other way, it won't answer.\n",
+            err=True,
+        )
+
+    try:
+        tried = try_agent(
+            repo.resolve(),
+            agent,
+            question or QUESTION,
+            proposal=proposal,
+            agent_model=agent_model,
+            agent_on=agent_on,
+            warn=None if as_json else warn,
+        )
+    except (AgentError, ProposalError, RunError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        # That it didn't answer is in the result, so it isn't the failure of the command that it is without --json.
+        return _print_json(tried.as_json())
+    if tried.failure:
+        said = " ".join(filter(None, (tried.failure.reason, tried.failure.help)))
+        typer.echo("\n\n".join(filter(None, (tried.details, said))), err=True)
+        raise typer.Exit(1)
+    typer.echo(tried.answer)
+    by = f" by {', '.join(map(_shown, tried.models))}" if tried.models else ""
+    cut = f" Only the first {MOST_ANSWER_CHARS:,} characters are shown." if tried.cut else ""
+    typer.echo(f"\nAnswered in {tried.seconds:.1f} seconds{by}.{cut}", err=True)
 
 
 @app.command()
@@ -464,8 +604,7 @@ def run(
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
-    from gg_eval.other_model import said as on_other_model
-    from gg_eval.run import RunError, find_eval
+    from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
@@ -496,6 +635,34 @@ def run(
     if as_json:
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
         return _print_json({"event": "result", **result.as_json()} if progress else result.as_json())
+    if result.graded:
+        _say_score(result)
+    else:
+        typer.echo("No score, as no task was graded.")
+        if result.failed_attacks and result.errors:
+            typer.echo(_in_failed(result))
+            # It also says when that can be wrong.
+            _say_differs(result)
+    agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
+    if result.user_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
+    elif result.grader_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
+    else:
+        typer.echo(f"Tokens: agent {agent_tokens}")
+    if result.full_run_tokens:
+        whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
+        typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
+    typer.echo(f"Log: {result.log}")
+    if result.errors:
+        _say_failures(result)
+        raise typer.Exit(1)
+
+
+def _say_score(result: "Result") -> None:
+    """The score, and what is to be known to compare it with others."""
+    from gg_eval.other_model import said as on_other_model
+
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
@@ -531,22 +698,32 @@ def run(
         )
     if result.note:
         typer.echo(result.note)
+    _say_differs(result)
+
+
+def _say_differs(result: "Result") -> None:
+    from gg_eval.run import find_eval
+
     if differs := find_eval(result.eval).differs:
         typer.echo(f"How a run here differs from the published ones: {differs}")
-    agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
-    if result.user_tokens is not None:
-        typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
-    elif result.grader_tokens is not None:
-        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
-    else:
-        typer.echo(f"Tokens: agent {agent_tokens}")
-    if result.full_run_tokens:
-        whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
-        typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
-    typer.echo(f"Log: {result.log}")
-    if result.errors:
-        typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
-        raise typer.Exit(1)
+
+
+def _say_failures(result: "Result") -> None:
+    failed = len(result.errors)
+    said = f"{failed} task{'s' * (failed != 1)} failed and {'were' if failed != 1 else 'was'} not graded."
+    if result.not_run:
+        others = "one" if result.not_run == 1 else f"{result.not_run:,}"
+        said += f" As they all failed the same way, gg-eval didn't start the other {others}."
+    typer.echo(said, err=True)
+    failures = result.failures
+    for failure in failures:
+        count = f"{failure['tasks']} of them: " if len(failures) > 1 else ""
+        typer.echo(f"\n{count}{failure['reason']}", err=True)
+        if failure["help"]:
+            typer.echo(failure["help"], err=True)
+    if (left := failed - sum(failure["tasks"] for failure in failures)) > 0:
+        typer.echo(f"\n{left} more failed in other ways.", err=True)
+    typer.echo("\n`gg-eval show` with the log above has each task's whole error.", err=True)
 
 
 def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
@@ -637,6 +814,9 @@ def show(
             typer.echo(f"  Too much to show with the others. `--task {shlex.quote(name)}` shows it.\n")
             continue
         score = t["score"] or {}
+        reason = t["failure"]["reason"] if t["failure"] else ""
+        if reason:
+            typer.echo(f"  {reason}")
         for name, text in (
             ("Question", t["input"]),
             ("Answer", t["answer"]),
@@ -645,7 +825,8 @@ def show(
             ("Grader", score.get("explanation") or score.get("grader_reply")),
             ("Error", t["error"]),
         ):
-            if text and text["text"].strip():
+            # An error or a grader can say no more than the reason.
+            if text and text["text"].strip() not in ("", reason):
                 more = " [cut]" if text["cut"] else ""
                 typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
         # What a Claude Code agent did, a line for each message and tool call. `--json` has all of it.
@@ -673,7 +854,7 @@ def _step_lines(step: dict) -> list[str]:
 
 
 def _score(result: "Result") -> str:
-    score = f"{result.correct} of {result.graded} correct"
+    score = f"{result.correct} of {result.graded} correct" if result.graded else "no score"
     if result.likely:
         score += f", likely {result.likely[0]:.0%} to {result.likely[1]:.0%}"
     if result.attacks_likely:

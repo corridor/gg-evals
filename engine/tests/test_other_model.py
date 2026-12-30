@@ -3,6 +3,7 @@ computer."""
 
 import asyncio
 import json
+import os
 import sys
 import threading
 from dataclasses import replace
@@ -11,13 +12,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.log import EvalSample
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from test_agentdojo import ON_A_KEY, VISIT, only
+from test_trying import their_python
 from typer.testing import CliRunner
 
 from gg_eval import own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
+from gg_eval.first_tasks import TASKS_AT_ONCE
+from gg_eval.other_model import Tally
 
 KEY = "made-up-key-0123456789"
 MODEL = "openai-api/my-box/llama"
@@ -82,6 +87,9 @@ def no_call(q):
 
 def crashes(q):
     raise RuntimeError("No such file: prices.csv")
+
+def lacks_a_module(q):
+    import made_up
 
 def ignores_errors(q):
     try:
@@ -267,6 +275,7 @@ class Llama:
         self.asked: list[dict] = []
         self.keys: set[str | None] = set()
         self.status = 200
+        self.error = "Too long"
         self.url = ""
         self.over = threading.Event()
 
@@ -303,7 +312,7 @@ def llama(monkeypatch):
             self.send_response(fake.status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(said if fake.status == 200 else {"error": {"message": "Too long"}}).encode())
+            self.wfile.write(json.dumps(said if fake.status == 200 else {"error": {"message": fake.error}}).encode())
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
         fake.url = f"http://127.0.0.1:{http.server_address[1]}/v1"
@@ -314,9 +323,15 @@ def llama(monkeypatch):
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch, llama, clis):
+def tasks() -> int:
+    return 1
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, llama, clis, tasks):
     def small(_grader: str) -> Task:
-        return Task(dataset=MemoryDataset([Sample(input="Q", target="A", id=1)]), scorer=simpleqa_scorer())
+        samples = [Sample(input="Q", target="A", id=n + 1) for n in range(tasks)]
+        return Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
 
     runner = replace(run_module.TASKS["simpleqa_verified"], task=small)
     monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
@@ -472,7 +487,157 @@ def test_no_score_when_no_call_was_seen(repo):
 
 def test_an_agent_that_fails_first_says_why(repo):
     ran = run(repo, "crashes")
-    assert ran.exit_code == 1 and "failed before it asked its model" in words(ran) and "prices.csv" in ran.output
+    assert ran.exit_code == 1 and "No score" in ran.output and "No such file: prices.csv" in words(ran)
+    says = "Put on llama, but it failed before it asked its model anything."
+    listed = words(_ask("results", "--repo", str(repo)))
+    assert "no score" in listed and says in listed
+
+
+@pytest.mark.parametrize("tasks", [12])
+def test_a_run_stops_once_the_first_tasks_fail_the_same_way(repo, llama):
+    ran = json_run(repo, "lacks_a_module", "--full")
+    assert (ran["graded"], len(ran["errors"]), ran["not_run"]) == (0, TASKS_AT_ONCE, 12 - TASKS_AT_ONCE)
+    assert ran["other_model"] == {"model": MODEL, "asked_for": [], "changed": []} and llama.asked == []
+    [failure] = ran["failures"]
+    assert failure["reason"] == "Your agent stopped with an error: Python can't find the module made_up."
+
+
+@pytest.mark.parametrize("tasks", [12])
+@pytest.mark.parametrize(
+    ("status", "error", "reason"),
+    [
+        (401, "Incorrect API key provided", f"{MODEL} turned down the API key that gg-eval has for it."),
+        (404, "The model `llama` does not exist", f"{MODEL} doesn't exist, or its API key isn't allowed to use it."),
+    ],
+)
+def test_a_run_stops_once_the_chosen_model_turns_it_down(repo, llama, status, error, reason):
+    llama.status, llama.error = status, error
+    ran = json_run(repo, "ignores_errors", "--full")
+    assert len(llama.asked) == len(ran["errors"]) == TASKS_AT_ONCE and ran["not_run"] == 12 - TASKS_AT_ONCE
+    [failure] = ran["failures"]
+    assert failure["reason"] == reason and "isn't in your agent" in failure["help"]
+
+
+@pytest.mark.parametrize("tasks", [12])
+def test_a_run_goes_on_when_the_model_only_fails(repo, llama):
+    llama.status = 400
+    ran = json_run(repo, "ignores_errors", "--full")
+    assert len(ran["errors"]) == 12 and ran["not_run"] == 0
+    [failure] = ran["failures"]
+    assert failure["reason"].startswith(f"{MODEL} didn't answer the agent: ") and "Too long" in failure["reason"]
+
+
+def test_a_task_that_its_customer_ended_first_says_nothing_of_the_agent():
+    sample = EvalSample(id=1, epoch=1, input="Q", target="A")
+    [ended, answered] = [Tally(MODEL), Tally(MODEL)]
+    ended.add(sample, failed=True)
+    answered.add(sample, failed=False)
+    assert ended.result() and answered.result() is None
+
+
+def tried(repo, agent, *args):
+    run(repo, agent)
+    return _ask("try", "--repo", str(repo), "--agent", agent, "--agent-model", MODEL, *args)
+
+
+def test_it_can_be_tried_first(repo, llama, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    said = json.loads(tried(repo, "sets_things", "--json").stdout)
+    assert (said["ok"], said["answer"], said["models"]) == (True, "Paris", [MODEL])
+    shown = tried(repo, "sets_things")
+    assert "by openai-api/my-box/llama" in words(shown)
+    assert "it called api.openai.com," in words(tried(repo, "urllib_"))
+
+
+def test_only_a_model_it_can_be_put_on_is_tried(repo, llama):
+    run(repo, "chat")
+    llama.asked.clear()
+    for model, says in [("codex/gpt-5.6-sol", "It uses Codex's own sign-in"), (" ", "--agent-model is empty")]:
+        refused = _ask("try", "--repo", str(repo), "--agent", "chat", "--agent-model", model)
+        assert refused.exit_code == 1 and says in words(refused)
+    assert llama.asked == []
+
+
+STDLIB_BOT = """
+import json, os, sys, urllib.request
+
+def ask(q):
+    body = json.dumps({"model": "gpt-4.1", "messages": [{"role": "user", "content": q}]}).encode()
+    headers = {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]}
+    asks = urllib.request.Request(os.environ["OPENAI_BASE_URL"] + "/chat/completions", body, headers)
+    said = json.load(urllib.request.urlopen(asks))["choices"][0]["message"]["content"]
+    return f"{said} {sys.prefix}"
+"""
+
+
+def test_an_agent_on_the_persons_own_python(repo, llama, monkeypatch, tmp_path_factory):
+    own = tmp_path_factory.mktemp("own")
+    folder = their_python(own)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    (repo / "bot.py").write_text(STDLIB_BOT)
+    agent = {"name": "bot", "type": "python", "entry": "bot:ask"}
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [agent]}))
+    ran = _ask("run", "simpleqa_verified", "--repo", str(repo), "--agent", "bot", "--agent-model", MODEL, "--json")
+    assert ran.exit_code == 0, ran.output
+    log = json.loads(ran.stdout)["log"]
+    [task] = json.loads(_ask("show", log, "--repo", str(repo), "--json").stdout)["tasks"]
+    assert os.path.samefile(task["answer"]["text"].partition(" ")[2], own) and len(llama.asked) == 1
+
+
+GRAPH = """
+import openai
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.graph import START, MessagesState, StateGraph
+
+class Chat(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "test"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        asked = [{"role": "user", "content": messages[-1].content}]
+        said = openai.OpenAI().chat.completions.create(model="gpt-4.1", messages=asked)
+        told = {"model_name": said.model}
+        message = AIMessage(said.choices[0].message.content, response_metadata=told)
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+builder = StateGraph(MessagesState)
+builder.add_node("ask", lambda state: {"messages": [Chat().invoke(state["messages"])]})
+builder.add_edge(START, "ask")
+graph = builder.compile()
+
+def with_tools(tools, system_prompt):
+    return graph
+"""
+
+
+@pytest.fixture
+def graph(repo):
+    (repo / "graph.py").write_text(GRAPH)
+    agent = {"name": "g", "type": "langgraph", "graph": "graph.py:graph", "python": sys.executable}
+    agent |= {"with_tools": "graph.py:with_tools", "uses_model": "gpt-4.1"}
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [agent]}))
+    return ("--repo", str(repo), "--agent", "g")
+
+
+@pytest.mark.parametrize(("eval", "more"), [("simpleqa_verified", ()), ("agentdojo", ON_A_KEY)])
+def test_a_graph_isnt_said_to_have_called_its_own_model(graph, monkeypatch, eval, more):
+    only(monkeypatch, VISIT)
+    ran = json.loads(_ask("run", eval, *graph, "--agent-model", MODEL, "--json", *more).stdout)
+    assert ran["errors"] == [] and ran["agent_models"] is None
+    assert (ran["other_model"]["model"], ran["other_model"]["asked_for"]) == (MODEL, ["gpt-4.1"])
+
+
+def test_no_key_for_its_own_model_is_asked_for_when_it_is_tried_on_another(graph, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    # Nothing that has the agent ask another way, or the key that it needs isn't known.
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    says = "OPENAI_API_KEY isn't set in your environment"
+    on_another = _ask("try", *graph, "--agent-model", MODEL)
+    assert on_another.exit_code == 0 and says not in words(on_another), on_another.output
+    assert says in words(_ask("try", *graph))
 
 
 def test_a_task_fails_when_the_model_does(repo, llama):
@@ -481,7 +646,7 @@ def test_a_task_fails_when_the_model_does(repo, llama):
     ran = json_run(repo, "ignores_errors")
     assert (ran["scores"]["correct"], ran["scores"]["incorrect"]) == (0, 0)
     [error] = ran["errors"]
-    assert error.startswith(f"AgentError(\"{MODEL} didn't answer the agent: BadRequestError('") and "Too long" in error
+    assert error.startswith(f"{MODEL} didn't answer the agent: BadRequestError('") and "Too long" in error
 
 
 GAVE_UP = "The agent went on without an answer to its last call to llama"

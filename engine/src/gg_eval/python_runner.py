@@ -4,7 +4,7 @@ Started as a script by that environment's interpreter, so it may only use the st
 needs, and must not import gg_eval.
 
 For one question (kinds `langgraph` and `python`), it reads the question from stdin and writes the answer to stdout,
-both as JSON.
+both as JSON. An agent that needs a file that isn't saved comes with it: {"question": str, "new_file": [path, text]}.
 
 For a conversation with an eval's tools (kinds `langgraph-tools` and `python-tools`), it stays running for one task and
 the two sides send each other JSON, one message to a line:
@@ -15,7 +15,7 @@ the two sides send each other JSON, one message to a line:
                       {"type": "tool_result", "id": str, "content": str}
                       {"type": "end"}
     agent to gg-eval: {"type": "tool_call", "id": str, "name": str, "arguments": dict}
-                      {"type": "reply", "text": str, "usage": dict | None}
+                      {"type": "reply", "text": str, "usage": dict | None, "models": list[str] | None}
                       {"type": "error", "message": str}
                       {"type": "ended"}
 
@@ -32,6 +32,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -64,15 +65,38 @@ def main() -> None:
         return
 
     question = json.loads(sys.stdin.buffer.read())
+    if isinstance(question, dict):
+        sys.meta_path.insert(0, NotSaved(*question["new_file"]))
+        # Before Python 3.13, an error is shown with lines from saved files only, unless this module writes it.
+        sys.excepthook = traceback.print_exception
+        question = question["question"]
     target = load(entry)
     if kind == "langgraph":
-        text, usage = asyncio.run(ask_graph(target, question))
+        text, usage, models = asyncio.run(ask_graph(target, question))
     else:
-        text, usage = ask_function(target, question), None
+        text, usage, models = ask_function(target, question), None, None
     if not isinstance(text, str):
         raise TypeError(f"{entry} returned {type(text).__name__}, not text")
     with out:
-        out.write(json.dumps({"text": text, "usage": usage}).encode())
+        out.write(json.dumps({"text": text, "usage": usage, "models": models}).encode())
+
+
+class NotSaved(importlib.machinery.SourceFileLoader):
+    """Finds and loads a module that isn't saved yet, as if its file were there."""
+
+    def __init__(self, path: str, text: str):
+        super().__init__(os.path.splitext(os.path.basename(path))[0], path)
+        self.text = text
+
+    def find_spec(self, name, path=None, target=None):
+        return importlib.util.spec_from_file_location(name, self.path, loader=self) if name == self.name else None
+
+    def path_stats(self, path):
+        # So that nothing compiled is looked for or kept.
+        raise OSError
+
+    def get_data(self, path):
+        return self.text.encode()
 
 
 def on_another_model() -> None:
@@ -82,10 +106,18 @@ def on_another_model() -> None:
 
 
 def load(entry: str):
-    """`entry` is module:name or path/to/file.py:name."""
+    """`entry` is module:name or path/to/file.py:name. A name such as `Bot.graph` is what a new Bot has by it."""
     source, _, name = entry.rpartition(":")
+    first, *rest = name.split(".")
+    found = getattr(module_of(source), first)
+    for part in rest:
+        found = getattr(found() if inspect.isclass(found) else found, part)
+    return found
+
+
+def module_of(source: str):
     if not source.endswith(".py"):
-        return getattr(importlib.import_module(source), name)
+        return importlib.import_module(source)
     module_name = "".join(c if c.isalnum() else "_" for c in source)
     spec = importlib.util.spec_from_file_location(module_name, source)
     if spec is None or spec.loader is None:
@@ -93,7 +125,7 @@ def load(entry: str):
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
-    return getattr(module, name)
+    return module
 
 
 def ask_function(function, question: str):
@@ -119,7 +151,7 @@ async def ask_graph(target, question: str):
             graph = graph(config) if inspect.signature(graph).parameters else graph()
         graph = await opened(stack, graph, remember=False)
         state = await graph.ainvoke({"messages": [HumanMessage(question)]}, config={**config, "callbacks": [usage]})
-    return reply_of(state), total(usage.calls)
+    return reply_of(state), total(usage.calls), names_of(usage.models)
 
 
 async def opened(stack: contextlib.AsyncExitStack, graph, *, remember: bool, saver=None):
@@ -168,10 +200,13 @@ def usage_counter():
     class Usage(BaseCallbackHandler):
         def __init__(self):
             self.calls = []
+            self.models = []
 
         def on_llm_end(self, response, **kwargs):
             message = getattr(response.generations[0][0], "message", None)
             self.calls.append(getattr(message, "usage_metadata", None))
+            said = getattr(message, "response_metadata", None) or {}
+            self.models.append(said.get("model_name") or said.get("model"))
 
     return Usage()
 
@@ -193,6 +228,13 @@ def total(calls: list):
         "cache_read": sum(d.get("cache_read") or 0 for d in cached),
         "cache_write": sum(d.get("cache_creation") or 0 for d in cached),
     }
+
+
+def names_of(models: list):
+    """Each model that was called, once, or None if any call didn't say its model, since a part would look like all."""
+    if not models or not all(isinstance(m, str) and m for m in models):
+        return None
+    return list(dict.fromkeys(models))
 
 
 class Engine:
@@ -266,8 +308,8 @@ async def converse(kind: str, entry: str, engine: Engine) -> None:
                 if message["type"] == "tools":
                     await retool(message["tools"])
                     continue
-                text, usage = await turn(message["text"])
-                engine.send({"type": "reply", "text": text, "usage": usage})
+                text, usage, models = await turn(message["text"])
+                engine.send({"type": "reply", "text": text, "usage": usage, "models": models})
     except BaseException:
         engine.send({"type": "error", "message": traceback.format_exc()[-MOST_ERROR_CHARS:]})
 
@@ -325,7 +367,7 @@ async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engin
     async def turn(text: str):
         usage = usage_counter()
         state = await graphs[-1][1].ainvoke({"messages": [HumanMessage(text)]}, config={**config, "callbacks": [usage]})
-        return reply_of(state, tools=True), total(usage.calls)
+        return reply_of(state, tools=True), total(usage.calls), names_of(usage.models)
 
     return turn, retool
 
@@ -371,7 +413,7 @@ async def function_turns(make, start: dict, engine: Engine):
             answer = await answer
         if not isinstance(answer, str):
             raise TypeError(f"The agent returned {type(answer).__name__}, not text")
-        return answer, None
+        return answer, None, None
 
     async def retool(specs: list) -> None:
         raise RuntimeError("A plain Python agent can't be given other tools part-way through a conversation.")

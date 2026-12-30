@@ -142,12 +142,37 @@ export interface PublishedScore {
 
 export interface FoundAgent {
   name: string;
+  /** Another one once the name means another agent, as it can after a change to gg-eval.yaml or to the code. */
+  id?: string | null;
   type: string;
   /** For a saved agent, the person's own description, if they wrote one. */
   about: string | null;
   /** For a saved Claude Code agent. Another chooses its model in its own code. */
   model: string | null;
+  /** The file it is in, relative to the repository. Null when that isn't clear. */
+  file?: string | null;
+  /** Whether it is likely a test, an example, a benchmark or old code, by the names of its folders and file. */
+  example?: boolean;
+  /** The git worktree it is in: its folder, and the name of the repository it is another checkout of. */
+  worktree?: { folder: string; of: string } | null;
+  /** The fields of a saved agent that saving it again wouldn't write, or null when it wouldn't be found again. */
+  byHand?: string[] | null;
+  /** For one that isn't saved, whether it is likely the agent that the repository is about, and answers. Missing when unknown. */
+  sure?: boolean;
+  /** Why not, when that is for more than where it is. */
+  why?: string | null;
+  /** For a saved agent whose code uses this provider's models, when it has no key for them as far as gg-eval sees. */
+  missingKey?: MissingKey;
 }
+
+export interface MissingKey {
+  provider: string;
+  /** The variable that its libraries read the key from. */
+  variable: string;
+}
+
+/** An agent to save, which the engine refuses if the name means another one by then. */
+export type Meant = Pick<FoundAgent, 'name' | 'id'>;
 
 export interface OutOfReach {
   file: string;
@@ -186,6 +211,28 @@ export interface Proposal {
   file: { path: string; text: string } | null;
   /** Whether there was too much code for it to be given all of it. */
   leftOut: boolean;
+}
+
+/** What Claude Code has opened so far of the code it was given, as it looks for an agent. */
+export interface LookProgress {
+  /** The file it opens now, or null while it searches them all. */
+  file: string | null;
+  opened: number;
+}
+
+/** How one question to an agent went. */
+export interface Tried {
+  /** Null when it didn't answer. */
+  answer: string | null;
+  /** Whether the answer was longer than what is here. */
+  cut: boolean;
+  seconds: number;
+  /** The models that it says answered. */
+  models: string[];
+  /** Null when it answered. */
+  failure: WhyFailed | null;
+  /** The end of what it printed as it failed. */
+  details: string | null;
 }
 
 export interface Suggestion {
@@ -253,6 +300,10 @@ export interface RunResult {
   /** Only for an eval that attacks the agent. */
   attacks?: Attacks;
   errors: string[];
+  /** The different ways that tasks failed, the first one first. Missing from an older engine. */
+  failures?: TaskFailure[];
+  /** The tasks that weren't started, as the first ones all failed the same way. */
+  notRun?: number;
   /** Null for an eval that checks the agent's work itself, such as τ²-bench. */
   grader: string | null;
   publishedGrader: string | null;
@@ -272,6 +323,8 @@ export interface RunResult {
   agentType: string | null;
   /** The model the agent was set up with, for an agent that names one. */
   agentModel: string | null;
+  /** The models the agent called in its own code. Left out when it didn't say. */
+  agentModels?: string[];
   evalVersion: string | null;
   /** The version of gg-eval that ran it. */
   ggEvalVersion: string | null;
@@ -283,6 +336,22 @@ export interface RunResult {
   otherModel?: OnOtherModel;
   /** Who paid for each part of the run, null for a part that it didn't have or that can't be told. */
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
+  /** How long its tasks took. Left out for a run from before it was recorded. */
+  seconds?: number;
+}
+
+/** Why a task failed, in plain words. */
+export interface WhyFailed {
+  reason: string;
+  /** Whose problem it is and what to do about it, when that is the agent's. */
+  help: string | null;
+}
+
+export interface TaskFailure extends WhyFailed {
+  /** How many tasks failed so. */
+  tasks: number;
+  /** The first one's whole error. */
+  error: string;
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -322,7 +391,10 @@ export interface TaskStep {
   error: LogText | null;
 }
 
-/** One task of a run as its log has it. `leftOut` when the run had too much to send it with the others. */
+/**
+ * One task of a run as its log has it. `leftOut` when the run had too much to send it with the others: it then has only
+ * the start of its `input`.
+ */
 export interface TaskTranscript {
   id: string;
   epoch: number;
@@ -339,6 +411,7 @@ export interface TaskTranscript {
     explanation: LogText | null;
     graderReply: LogText | null;
   } | null;
+  failure?: WhyFailed;
   error: LogText | null;
   /** Tokens each model used on the task, as far as the log knows. */
   tokens: { who: string; total: number }[];
@@ -386,6 +459,8 @@ export type RunProgress =
       /** Only for an eval that attacks the agent. */
       attacksWorked?: number;
       errors: number;
+      /** The models the agent has said it called, once it has. */
+      agentModels?: string[];
     };
 
 /** The only way the window reaches the main process. One function per action. */
@@ -398,13 +473,24 @@ export interface GgEvalApi extends ConnectApi {
   recentRepos(): Promise<string[]>;
   /** Opens the folder dialog. Resolves to null when the person cancels. */
   chooseRepo(): Promise<string | null>;
+  /** Takes a folder off the list of recent ones, and nothing more. Gives the list that is left. */
+  forgetRepo(repo: string): Promise<string[]>;
   find(repo: string): Promise<Outcome<FindResult>>;
-  add(repo: string, names: string[]): Promise<Outcome<null>>;
+  add(repo: string, agents: Meant[]): Promise<Outcome<null>>;
+  /** Takes agents out of gg-eval.yaml. */
+  remove(repo: string, names: string[]): Promise<Outcome<null>>;
+  /** Opens the repository's gg-eval.yaml in the person's own editor. */
+  openAgentsFile(repo: string): Promise<void>;
   /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
   propose(repo: string): Promise<Outcome<Proposal>>;
   cancelPropose(): Promise<void>;
+  /** Calls `listener` as Claude Code opens files. Returns a function that stops it. */
+  onLookProgress(listener: (progress: LookProgress) => void): () => void;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
+  /** Asks a saved agent one question the way a run would. An empty question is the engine's own. */
+  tryAgent(repo: string, agent: string, question: string): Promise<Outcome<Tried>>;
+  cancelTry(): Promise<void>;
   /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
   suggest(
     repo: string,
@@ -443,6 +529,8 @@ export interface GgEvalApi extends ConnectApi {
   cancelRun(): Promise<void>;
   copyText(text: string): Promise<void>;
   openLink(url: string): Promise<void>;
+  /** Opens a new GitHub issue in the browser, with the app's version and the system filled in. */
+  sendFeedback(): Promise<void>;
   showLog(path: string): Promise<void>;
   /** Calls `listener` with each thing the menu bar asks of the window. Returns a function that stops it. */
   onCommand(listener: (command: WindowCommand) => void): () => void;
@@ -453,10 +541,13 @@ export interface GgEvalApi extends ConnectApi {
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/';
 export const AGENTS_FILE_URL = 'https://github.com/corridor/gg-evals#gg-evalyaml';
 export const DEFAULT_TASKS = 5;
+/** Tasks the engine runs at the same time, its own TASKS_AT_ONCE. */
+export const TASKS_AT_ONCE = 4;
 /** Fewer graded tasks than this is only a first look. */
 export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;
 export const MAX_MODEL_NAME = 200;
+export const MAX_QUESTION = 10_000;
 
 /** The CLI that runs a model of the person's own Claude Code or Codex, or null for any other model. */
 export function cliOf(model: string): CliName | null {

@@ -12,17 +12,18 @@ from typing import Any
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.model import ModelOutput
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
 from gg_eval import run as run_module
+from gg_eval.agent_model import AGENT_MODELS
 from gg_eval.catalog import load_catalog
 from gg_eval.cli import app
 
 AGENT = "from deepagents import create_deep_agent\nagent = create_deep_agent()\n"
-INSIDE = (
-    "from deepagents import create_deep_agent\nclass Bots:\n    def make(self):\n        return create_deep_agent()\n"
-)
+INSIDE = "from deepagents import create_deep_agent\nclass Bots:\n    def make(self, m):\n"
+INSIDE += "        return create_deep_agent(m)\n"
 
 
 @pytest.fixture
@@ -122,8 +123,16 @@ def test_catalog():
 def test_find(repo):
     found = printed("find", "--repo", str(repo))
     assert found == {
-        "listed": [{"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}],
-        "new": [{"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}],
+        "listed": [
+            {"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}
+            | {"file": "bot.py", "example": False, "worktree": None}
+            | {"id": found["listed"][0]["id"], "by_hand": None, "missing_key": None}
+        ],
+        "new": [
+            {"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}
+            | {"file": "found.py", "example": False, "worktree": None, "id": found["new"][0]["id"]}
+            | {"sure": True, "why": None}
+        ],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],
         "skipped": [],
@@ -184,6 +193,8 @@ def test_run(repo, clis, monkeypatch):
         "attack_name": None,
         "other_model": None,
         "errors": [],
+        "failures": [],
+        "not_run": 0,
         "tasks": result["tasks"],
         "grader": "claude-code/claude-sonnet-5-5",
         "published_grader": "openai/gpt-4.1-2025-04-14",
@@ -199,12 +210,15 @@ def test_run(repo, clis, monkeypatch):
         # As the run's log has them. A made-up eval has no version.
         "agent_type": "python",
         "agent_model": None,
+        "agent_models": None,
         "eval_version": None,
         "gg_eval_version": version("gg-eval"),
         "run_on": None,
         "agent_on": None,
         "paid_by": {"grader": "plan"},
+        "seconds": result["seconds"],
     }
+    assert result["seconds"] >= 0
     assert list(result["scores"]) == ["correct", "incorrect", "not_attempted"]
     # By the tasks' own ids, as text, and without an epoch, as the run has one.
     assert sorted(result["tasks"], key=lambda task: task["id"]) == [
@@ -371,7 +385,7 @@ def test_a_run_keeps_its_result_beside_its_log(repo, clis, monkeypatch):
     log = Path(run["log"]).stat()
     assert json.loads(kept.read_text(encoding="utf-8")) == {
         "format": 7,
-        **run,
+        **{k: v for k, v in run.items() if k != "failures"},
         "log_size": log.st_size,
         "log_mtime_ns": log.st_mtime_ns,
     }
@@ -411,11 +425,15 @@ def kept_as(kept: Path, path: str, value: Any) -> None:
         ("eval", "no_such_eval"),
         ("eval", "tau2_airline"),
         ("format", 8),
+        ("not_run", -1),
         # Of an eval that doesn't attack the agent.
         ("attacks_worked", 1),
         ("tasks.0.attack_worked", False),
         ("failed_attacks", {"worked": 0, "unknown": 0}),
         ("agent_on", "x"),
+        ("agent_models", ["m"] * 21),
+        ("agent_models", "gpt-4.1"),
+        ("seconds", -1),
         ("run_on", "x"),
         ("paid_by", {"agent": "x"}),
         ("paid_by", {"other": "plan"}),
@@ -603,7 +621,7 @@ def test_a_run_that_was_kept_before_tasks_were_is_kept_still(tmp_path, char):
 
     def kept_before(result: run_module.Result) -> int:
         """Its size as gg-eval kept it before: without tasks, and escaped."""
-        said = {k: v for k, v in result.as_json().items() if k != "tasks"}
+        said = {k: v for k, v in result.as_json().items() if k not in ("tasks", "failures", "not_run")}
         return len(json.dumps({"format": 1, **said, "log_size": 17, "log_mtime_ns": 10**19}).encode("utf-8"))
 
     plain = kept_before(failing("x" * 2000))
@@ -742,6 +760,14 @@ def test_a_results_folder_that_cant_be_read_is_as_none(repo, clis, monkeypatch):
         kept.parent.chmod(0o700)
 
 
+def test_an_error_kept_as_python_shows_it_is_read_as_text(repo, clis, monkeypatch):
+    run, kept = kept_result(repo, clis, monkeypatch)
+    kept_as(kept, "errors", ["AgentError('bot failed:\\nValueError: no\\x1b luck')"])
+    kept_as(kept, "tasks", [*run["tasks"], {"id": "4", "outcome": "error"}])
+    [listed] = printed("results", "--repo", str(repo))
+    assert listed["errors"] == ["bot failed:\nValueError: no? luck"]
+
+
 def test_names_in_a_kept_result_are_plain_text(repo, clis, monkeypatch):
     run, kept = kept_result(repo, clis, monkeypatch)
     kept_as(kept, "agent", "bot\x1b[2J")
@@ -754,6 +780,7 @@ def test_names_in_a_kept_result_are_plain_text(repo, clis, monkeypatch):
     assert listed == run | {
         "agent": "bot?[2J",
         "errors": ["line one\nline two?"],
+        "failures": [{"reason": "line one", "help": None, "tasks": 1, "error": "line one\nline two?"}],
         "full_run_tokens": None,
         # An id is as the eval has it, so that runs can be matched by it, and it is only printed as JSON.
         "tasks": [*run["tasks"], {"id": "4\x1b[2J", "outcome": "error"}],
@@ -876,3 +903,20 @@ def test_a_bfcl_log_graded_by_another_scorer_or_more_isnt_listed(tmp_path, score
     sample = {"id": "multi_turn_base_0", "epoch": 1, "input": "q", "target": "a", "scores": {"s": {"value": 1}}}
     written_log(tmp_path, "bfcl_multi_turn", "gg-agent/bot", {"agent": {"name": "bot"}}, [sample], scorers=scorers)
     assert printed("results", "--repo", str(tmp_path)) == []
+
+
+def test_a_run_with_too_many_models_to_keep_doesnt_give_a_part_of_them():
+    def called(names):
+        output = ModelOutput.from_content("fake", "4")
+        output.metadata = {AGENT_MODELS: names}
+        return output
+
+    names = [f"model-{n}" for n in range(run_module.MOST_MODELS + 1)]
+    models = run_module._Called()
+    models.add(*(called([name]) for name in names[:-1]))
+    assert models.models == names[:-1]
+    models.add(called(names[-1:]))
+    assert models.models is None
+    # It keeps no more of them after that.
+    models.add(called(["another"]))
+    assert "another" not in models.names

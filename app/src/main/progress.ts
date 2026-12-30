@@ -1,6 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
-import type { RunProgress } from '../shared/api';
+import type { LookProgress, RunProgress } from '../shared/api';
 import type { StdoutReader } from './engine';
+import { MAX_NAME } from './parse';
 
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
 const MAX_COUNT = 10_000_000;
@@ -11,6 +12,9 @@ type Fields = Record<string, unknown>;
 
 const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_COUNT;
+
+const isNames = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string' && [...name].length <= MAX_NAME);
 
 function isObject(v: unknown): v is Fields {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -47,14 +51,40 @@ export function readProgress(
   if (done < 1 || done > tasks || correct + incorrect + (notAttempted ?? 0) + errors > done)
     return null;
   const attacks = attacksWorked === null ? {} : { attacksWorked };
-  return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
+  const models = doc.agent_models ?? null;
+  if (models !== null && !isNames(models)) return null;
+  const called = models === null ? {} : { agentModels: models };
+  return {
+    event: 'task',
+    done,
+    tasks,
+    correct,
+    incorrect,
+    notAttempted,
+    ...attacks,
+    errors,
+    ...called,
+  };
+}
+
+const MAX_PATH = 4096;
+
+/** An event of `propose --json --progress`, checked, or null for anything else. */
+export function readLook(doc: unknown): LookProgress | null {
+  if (!isObject(doc)) return null;
+  if (doc.event === 'start') return { file: null, opened: 0 };
+  if (doc.event !== 'look' || !isCount(doc.opened)) return null;
+  const { file, opened } = doc;
+  if (file !== null && (typeof file !== 'string' || file.length > MAX_PATH)) return null;
+  return { file, opened };
 }
 
 /**
- * Reads `run --json --progress` as it comes: one JSON object a line. Checked progress goes to `onProgress`; the
- * `result` line is kept as the answer. Anything else, including a line longer than `maxLine`, is dropped.
+ * Reads what a command prints with `--json --progress` as it comes: one JSON object a line. Progress that `read`
+ * takes goes to `onProgress`; the `result` line is kept as the answer. Anything else, including a line longer than
+ * `maxLine`, is dropped.
  */
-export class ProgressReader implements StdoutReader {
+export class ProgressReader<T> implements StdoutReader {
   tooLong = false;
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
@@ -63,8 +93,8 @@ export class ProgressReader implements StdoutReader {
   private result = '';
 
   constructor(
-    private readonly run: { evalId: string; agent: string },
-    private readonly onProgress: (progress: RunProgress) => void,
+    private readonly read: (doc: unknown) => T | null,
+    private readonly onProgress: (progress: T) => void,
     private readonly maxLine = MAX_LINE,
   ) {}
 
@@ -123,7 +153,7 @@ export class ProgressReader implements StdoutReader {
       this.result = text;
       return;
     }
-    const progress = readProgress(doc, this.run);
+    const progress = this.read(doc);
     if (progress) this.onProgress(progress);
   }
 }

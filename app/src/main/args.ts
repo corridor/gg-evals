@@ -5,6 +5,7 @@ import {
   agentModelProblem,
   customerModelProblem,
   graderModelProblem,
+  MAX_QUESTION,
   MAX_TASKS,
   RUN_HOW,
   RUN_ON,
@@ -36,12 +37,15 @@ export function shareOptions(value: unknown): ShareOptions {
   return { repository: o.repository };
 }
 
-/** A proposal's id, as the engine made it. */
-export function proposalId(value: unknown): string {
+/** An id as the engine makes them. */
+function engineId(value: unknown, problem: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value))
-    throw new InvalidArgument('That is not a proposal the engine made.');
+    throw new InvalidArgument(problem);
   return value;
 }
+
+export const proposalId = (value: unknown): string =>
+  engineId(value, 'That is not a proposal the engine made.');
 
 const MAX_NAME = 200;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
@@ -66,6 +70,19 @@ export function plainNames(value: unknown, what: string): string[] {
     throw new InvalidArgument(`Choose at least one ${what}.`);
   }
   return value.map((v) => plainName(v, what));
+}
+
+/** Agents to save, each a name and the id that the engine found it with. */
+function meantAgents(value: unknown): { names: string[]; ids: string[] } {
+  const agents = (Array.isArray(value) ? value : []) as unknown[];
+  const field = (key: 'name' | 'id') =>
+    agents.map((a) =>
+      typeof a === 'object' && a !== null ? (a as Record<string, unknown>)[key] : a,
+    );
+  return {
+    names: plainNames(field('name'), 'agent'),
+    ids: field('id').map((id) => engineId(id, 'That is not an agent the engine found.')),
+  };
 }
 
 export function absolutePath(value: unknown): string {
@@ -128,6 +145,15 @@ export function runHow(value: unknown): RunHow {
     runOn: runOn as RunOn | null,
     agentChecked: flag(agentChecked),
   };
+}
+
+/** What to ask an agent to try it, or null for the engine's own question. */
+export function question(value: unknown): string | null {
+  if (typeof value !== 'string' || value.includes('\0'))
+    throw new InvalidArgument("The question isn't text.");
+  if ([...value].length > MAX_QUESTION)
+    throw new InvalidArgument('The question is too long. Ask something shorter.');
+  return value.trim() === '' ? null : value;
 }
 
 const MAX_TASK_ID = 1000;
@@ -194,19 +220,45 @@ export const engineArgs = {
       log,
     ];
   },
-  add: (repo: string, names: unknown): string[] => [
-    'add',
+  add: (repo: string, agents: unknown): string[] => {
+    const { names, ids } = meantAgents(agents);
+    return [
+      'add',
+      `--repo=${absolutePath(repo)}`,
+      ...ids.map((id) => `--id=${id}`),
+      '--',
+      ...names,
+    ];
+  },
+  remove: (repo: string, names: unknown): string[] => [
+    'remove',
     `--repo=${absolutePath(repo)}`,
     '--',
     ...plainNames(names, 'agent'),
   ],
-  propose: (repo: string): string[] => ['propose', `--repo=${absolutePath(repo)}`, '--json'],
+  // With --progress, stdout is a line of JSON for each event and last the result.
+  propose: (repo: string): string[] => [
+    'propose',
+    `--repo=${absolutePath(repo)}`,
+    '--json',
+    '--progress',
+  ],
   accept: (repo: string, id: unknown): string[] => [
     'accept',
     `--repo=${absolutePath(repo)}`,
     '--',
     proposalId(id),
   ],
+  tryAgent: (repo: string, agent: unknown, asked: unknown): string[] => {
+    const ask = question(asked);
+    return [
+      'try',
+      `--agent=${plainName(agent, 'agent')}`,
+      `--repo=${absolutePath(repo)}`,
+      ...(ask === null ? [] : [`--question=${ask}`]),
+      '--json',
+    ];
+  },
   suggest: (repo: string, agent: unknown, again: unknown, model: unknown = null): string[] => {
     const reads = graderModel(model, null);
     return [

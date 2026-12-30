@@ -1,24 +1,32 @@
 import {
   type CatalogEntry,
+  CLAUDE_NAMES,
   customerModelProblem,
   DEFAULT_TASKS,
+  type FoundAgent,
   graderModelProblem,
   type Outcome,
   type RunHow,
   type RunResult,
   type TaskCount,
 } from '../shared/api';
+import { goingOn, shortModel } from '../shared/other-model';
 import type { RunChoice, Section } from './App';
 import { canChangeModel } from './agent-model';
 import type { Draft } from './Composer';
 import { hasGrader } from './grader';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
+import type { Timing } from './time-left';
 
 export interface SessionRun {
   id: number;
   evalId: string;
   agent: string;
+  /** The model that a Claude Code agent was started with, or another was put on. Its result has the exact one. */
+  agentModel: string | null;
+  /** Which agent the name meant then, as the engine has it. */
+  agentId?: string | null;
   tasks: TaskCount;
   userModel: string | null;
   /** The grader chosen for it; null for the engine's own choice. */
@@ -31,6 +39,9 @@ export interface SessionRun {
   /** How far it has got, while it runs. Each run starts from nothing. */
   progress: Progress;
   tiles: Tile[];
+  timing: Timing;
+  /** The seconds it may take, by an earlier run, or null without one. */
+  expected: number | null;
 }
 
 /** A run to show: one of this session by its id, or a saved one by its log. */
@@ -124,6 +135,15 @@ export function canRunAgain(o: {
   return true;
 }
 
+/** How to make a run again. What the person confirmed was about the agent that its name meant then, and no other. */
+export const howAgain = (run: SessionRun, listed: Pick<FoundAgent, 'name' | 'id'>[]): RunHow => ({
+  ...run.how,
+  agentChecked:
+    run.how.agentChecked &&
+    typeof run.agentId === 'string' &&
+    listed.some((a) => a.name === run.agent && a.id === run.agentId),
+});
+
 /** The composer's choices before the person makes any. */
 export const NEW_DRAFT: Draft = {
   tasks: DEFAULT_TASKS,
@@ -133,6 +153,16 @@ export const NEW_DRAFT: Draft = {
   agentModels: {},
   runsOn: {},
   agentsChecked: {},
+};
+
+/** The model that a run starts its agent with, or null for the one in its own code. */
+export const agentSetUpOn = (
+  agent: { type: string; model: string | null } | null,
+  how: RunHow,
+): string | null => {
+  if (agent?.type === 'claude-code') return agent.model ?? how.agentModel ?? CLAUDE_NAMES[0];
+  const other = goingOn(how);
+  return other && shortModel(other);
 };
 
 /**

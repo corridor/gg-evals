@@ -1,74 +1,67 @@
 import { type CSSProperties, useId, useState } from 'react';
 import type { PublishedScore, RunResult } from '../shared/api';
-import { attackShare, percent, scoreText, share } from './format';
+import { attackShare, modelOf, percent, scoreText, share, withModel } from './format';
 import { OutIcon } from './icons';
-import { PublishedCard, publishedCaption } from './PublishedScores';
-import { at, band, clamp, placeAmong, publishedPercent } from './published';
-import { api } from './ui';
+import { PublishedCard } from './PublishedScores';
+import { at, band, dotAt, publishedPercent } from './published';
+import { api, Whole } from './ui';
 
 /** Past this many, the rest wait for a click, so that they don't push what follows off the page. */
 const FIRST_ROWS = 10;
 
+/**
+ * The run on a line from 0 to 100%: a bar over where its score on the whole eval likely is, marked at what it scored.
+ */
+export function OwnRow({ result }: { result: RunResult }) {
+  const scored = share(result);
+  if (scored === null) return null;
+  return (
+    <div className="field">
+      <div className="field-own">
+        <span className="field-who">
+          <span className="field-name">
+            <Whole>{withModel(result.agent, modelOf(result))}</Whole>
+          </span>
+          <span className="field-setup">{scoreText(result)}</span>
+        </span>
+        <span className="field-plot">
+          {result.likely && <span className="field-range" style={band(result.likely)} />}
+          <span className="field-mark" style={{ left: at(scored) }} />
+        </span>
+        <span className="field-score">
+          {percent(scored)}
+          <AttackPart share={attackShare(result)} />
+        </span>
+      </div>
+      <FieldAxis />
+    </div>
+  );
+}
+
 interface Props {
   /** Best first. */
   published: PublishedScore[];
-  note: string | null;
-  /** The run to place among them. */
-  result?: RunResult | null;
-  /** What they were made on, when it isn't the tasks here: the run is then above them, not placed among them. */
-  otherTasks?: string;
+  /** Where the run's score on the whole eval likely is, or null when it isn't on the tasks these were made on. */
+  shade: [number, number] | null;
 }
 
 /**
- * Published scores on one line from 0 to 100%, a row each, with the run in its place among them. Where the run's whole
- * score likely is runs down through every row, so the scores it can't be told apart from are the ones it crosses.
- * Each row opens its source.
+ * Published scores on one line from 0 to 100%, a row each. The run's range runs down through every row, so the scores
+ * it can't be told apart from are the ones it crosses. Each row opens its source.
  */
-export function Field({ published, note, result = null, otherTasks }: Props) {
+export function Field({ published, shade }: Props) {
   const [active, setActive] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const shown = all ? published : published.slice(0, FIRST_ROWS);
   const base = useId();
-  const scored = result ? share(result) : null;
-  if (published.length === 0 && scored === null) return null;
-
-  const likely = result?.likely ?? null;
-  const apart = otherTasks !== undefined;
-  const shade = apart ? null : likely;
-  const own = result && scored !== null ? { result, scored } : null;
-  const place = own ? placeAmong(published, own.scored) : -1;
-  const ownRow = own && (
-    <li key="own" className="field-own">
-      <span className="field-who">
-        <span className="field-name">{own.result.agent}</span>
-        <span className="field-setup">{scoreText(own.result)}</span>
-      </span>
-      <span className="field-plot">
-        {shade && <span className="field-shade" style={band(shade)} />}
-        {likely && <span className="field-range" style={band(likely)} />}
-        <span className="field-mark" style={{ left: at(own.scored) }} />
-      </span>
-      <span className="field-score">
-        {percent(own.scored)}
-        <AttackPart share={result && attackShare(result)} />
-      </span>
-    </li>
-  );
-
-  const caption = published.length > 0 && (
-    <p className="published-caption">{publishedCaption(otherTasks)}</p>
-  );
 
   return (
     <div className="field">
-      {apart && ownRow && <ol className="field-rows published-list">{ownRow}</ol>}
-      {caption}
-      <ol className={`field-rows${published.length > 0 ? ' published-list' : ''}`}>
+      <ol className="field-rows published-list">
         {shown.map((s, i) => {
           const id = `${base}-${String(i)}`;
           const within = shade !== null && s.score >= shade[0] && s.score <= shade[1];
-          return [
-            !apart && i === place && ownRow,
+          return (
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where the same name can appear twice.
             <li key={i} className={active === i ? 'active' : undefined}>
               <button
@@ -98,7 +91,7 @@ export function Field({ published, note, result = null, otherTasks }: Props) {
                 </span>
                 <span className="field-plot">
                   {shade && <span className="field-shade" style={band(shade)} />}
-                  <span className="field-dot" style={{ left: at(clamp(s.score)) }} />
+                  <span className="field-dot" style={{ left: dotAt(s.score, 5.5) }} />
                 </span>
                 <span className="field-score">
                   {publishedPercent(s.score)}
@@ -108,10 +101,9 @@ export function Field({ published, note, result = null, otherTasks }: Props) {
               <div className="field-card" hidden={active !== i}>
                 <PublishedCard scores={[s]} id={id} />
               </div>
-            </li>,
-          ];
+            </li>
+          );
         })}
-        {!apart && place >= shown.length && ownRow}
       </ol>
       {published.length > FIRST_ROWS && (
         <button
@@ -126,7 +118,6 @@ export function Field({ published, note, result = null, otherTasks }: Props) {
         </button>
       )}
       <FieldAxis />
-      {note && published.length > 0 && <p className="published-note">{note}</p>}
     </div>
   );
 }

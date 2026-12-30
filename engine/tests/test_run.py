@@ -112,10 +112,13 @@ def test_agent_tokens_count_when_grading_fails(repo, clis):
 def test_failed_tasks_are_reported_and_not_graded(repo, clis):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
-    assert "0 of 0 correct" in result.output
-    assert "would take" not in result.output
-    assert "3 tasks failed and were not graded" in result.output
-    assert "no key" in result.output
+    assert "No score, as no task was graded.\n" in result.output
+    # Which only mean something with a score.
+    for said in ("0 of 0 correct", "would take", "Fewer than", "published", "differs"):
+        assert said not in result.output
+    assert "3 tasks failed and were not graded." in result.output
+    assert "Your agent stopped with an error: RuntimeError: no key\n" in result.output
+    assert "Traceback" not in result.output and "AgentError" not in result.output
     assert clis.runs == []
 
 
@@ -236,6 +239,8 @@ def test_a_result_has_the_model_that_really_ran(repo, clis):
     assert [r["model"] for r in clis.runs] == ["claude-test", "opus"]
     [(grader, agent, _)] = listed(repo)
     assert (grader, agent) == ("claude-code/claude-opus-5-6", "claude-test")
+    # The other way to say it is for agents that choose in their own code.
+    assert run_module.results(repo)[0].agent_models is None
 
 
 def test_a_model_is_the_one_whose_message_was_the_answer(repo, clis):

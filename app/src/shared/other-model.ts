@@ -4,7 +4,7 @@ import { cliOf, graderModelProblem, type RunHow, type RunResult } from './api';
 export interface OnOtherModel {
   /** The one that was used, as PROVIDER/MODEL. */
   model: string;
-  /** Those that its code asked for, the most asked first. */
+  /** Those that its code asked for, the most asked first. None when every task failed before that. */
   askedFor: string[];
   /** What its code set for its model that the other wasn't given, in the engine's words. */
   changed: string[];
@@ -22,6 +22,8 @@ export const shortModel = (name: string): string =>
 /** What is said wherever the run's score is, as the engine says it. */
 export function otherModelText({ model, askedFor, changed }: OnOtherModel): string {
   const used = shortModel(model);
+  if (askedFor.length === 0)
+    return `Put on ${used}, but it failed before it asked its model anything.`;
   const own = askedFor.filter((name) => name !== used);
   return [
     own.length > 0 ? `On ${used}, not its own ${and(own)}.` : `On ${used}, asked through gg-eval.`,

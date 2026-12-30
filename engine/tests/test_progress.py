@@ -80,7 +80,38 @@ def test_each_event_is_a_line_of_json(repo, mixed):
     alone = gg_eval(repo, "--json")
     assert alone.stdout.count("\n") == 1
     assert list(last) == ["event", *json.loads(alone.stdout)]
-    assert last == {"event": "result", **json.loads(alone.stdout), "when": last["when"], "log": last["log"]}
+    its_own = {name: last[name] for name in ("when", "seconds", "log")}
+    assert last == {"event": "result", **json.loads(alone.stdout), **its_own}
+
+
+GRAPH = """
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langgraph.graph import START, MessagesState, StateGraph
+
+def reply(state):
+    said = {"model_name": "gpt-4.1"} if SAYS in state["messages"][-1].text else {}
+    message = AIMessage("4", response_metadata=said)
+    return {"messages": [GenericFakeChatModel(messages=iter([message])).invoke(state["messages"])]}
+
+graph = StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+"""
+
+
+# The last says it for one of the five tasks, which isn't all that the run used.
+@pytest.mark.parametrize(("says", "names"), [("What", ["gpt-4.1"]), ("never", None), ("What is 1", None)])
+def test_the_models_an_agent_says_it_called_are_in_the_progress_and_the_result(repo, clis, says, names):
+    (repo / "graph.py").write_text(f"SAYS = {says!r}\n{GRAPH}")
+    agent = f"{{name: bot, type: langgraph, graph: 'graph.py:graph', python: '{sys.executable}'}}"
+    (repo / "gg-eval.yaml").write_text(f"agents:\n  - {agent}\n")
+    ran = gg_eval(repo, "--json", "--progress")
+    assert ran.exit_code == 0, ran.output
+    _, *tasks, result = events(ran.stdout)
+    assert (result["agent_model"], result["agent_models"]) == (None, names)
+    assert tasks[-1].get("agent_models") == names
+    # The same when it is read again.
+    listed = CliRunner().invoke(app, ["results", "--repo", str(repo), "--json"])
+    assert json.loads(listed.stdout)[0]["agent_models"] == names
 
 
 def test_the_tasks_to_run_are_those_of_the_limit(repo, clis):
@@ -96,10 +127,10 @@ def test_plain_progress_is_a_line_for_each_task_on_standard_error(repo, mixed):
     result = gg_eval(repo, "--progress")
     alone = gg_eval(repo)
     assert result.exit_code == alone.exit_code == 1
-    *said, failed = result.stderr.splitlines()
+    said, failed = result.stderr.splitlines()[:5], result.stderr.splitlines()[5:]
     assert [line.split(" done: ")[0] for line in said] == [f"{n} of 5" for n in range(1, 6)]
     assert said[-1] == "5 of 5 done: 2 correct, 1 wrong, 1 not attempted, 1 failed"
-    assert [failed] == alone.stderr.splitlines()
+    assert failed == alone.stderr.splitlines()
 
     def but_the_log(stdout: str) -> list[str]:
         return [line for line in stdout.splitlines() if not line.startswith("Log: ")]
@@ -246,7 +277,7 @@ def test_one_runs_progress_says_nothing_of_another(repo, mixed):
     assert run_module._watched is None
     # A run without --progress, after one with it, in the same Python.
     assert gg_eval(repo, "--json").stdout.count("\n") == 1
-    assert gg_eval(repo).stderr.count("\n") == 1
+    assert gg_eval(repo).stderr.startswith("1 task failed and was not graded.\n")
     second = events(gg_eval(repo, "--json", "--progress").stdout)
     assert [event["event"] for event in first] == ["start", "task", "task", "result"]
     assert [event.get("done") for event in second] == [None, 1, 2, 3, 4, 5, None]

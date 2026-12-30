@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseRun } from '../src/main/parse';
-import { ProgressReader, readProgress } from '../src/main/progress';
+import { ProgressReader, readLook, readProgress } from '../src/main/progress';
 import type { RunProgress } from '../src/shared/api';
 
 const run = { evalId: 'simpleqa_verified', agent: 'research' };
@@ -17,7 +17,11 @@ const task = {
 
 function reader(maxLine?: number) {
   const heard: RunProgress[] = [];
-  const r = new ProgressReader(run, (p) => heard.push(p), maxLine);
+  const r = new ProgressReader(
+    (doc) => readProgress(doc, run),
+    (p) => heard.push(p),
+    maxLine,
+  );
   const push = (...pieces: (string | Buffer)[]) => {
     for (const p of pieces) r.push(typeof p === 'string' ? Buffer.from(p) : p);
   };
@@ -45,6 +49,19 @@ describe('readProgress', () => {
     expect(readProgress(rest, run)).toMatchObject({ notAttempted: null });
   });
 
+  it('reads the models the agent has said it called, and leaves them out before', () => {
+    expect(readProgress({ ...task, agent_models: ['gpt-4.1'] }, run)).toMatchObject({
+      agentModels: ['gpt-4.1'],
+    });
+    expect(readProgress(task, run)).not.toHaveProperty('agentModels');
+  });
+
+  it("counts a model's name in characters, as the result does", () => {
+    const names = (name: string) => ({ ...task, agent_models: [name] });
+    expect(readProgress(names('\u{1F600}'.repeat(200)), run)).toMatchObject({ done: 3 });
+    expect(readProgress(names('\u{1F600}'.repeat(201)), run)).toBeNull();
+  });
+
   it('counts a task that ended with no grade and no failure as done', () => {
     expect(readProgress({ ...task, correct: 0, errors: 0 }, run)).toMatchObject({ done: 3 });
   });
@@ -56,6 +73,8 @@ describe('readProgress', () => {
     ['a negative count', { incorrect: -1 }],
     ['a fraction', { correct: 0.5 }],
     ['a count as text', { errors: '1' }],
+    ['models that are not names', { agent_models: [1] }],
+    ['a model on its own', { agent_models: 'gpt-4.1' }],
     ['a huge count', { tasks: 1e12 }],
     ['not attempted as text', { not_attempted: 'none' }],
     ['a missing count', { incorrect: undefined }],
@@ -166,5 +185,24 @@ describe('a long result', () => {
     r.end();
     expect(r.tooLong).toBe(false);
     expect(r.answer().length).toBe(text.length);
+  });
+});
+
+describe('readLook', () => {
+  it('reads which file Claude Code opens, and drops anything else', () => {
+    expect(readLook({ event: 'start', files: 40 })).toEqual({ file: null, opened: 0 });
+    expect(readLook({ event: 'look', file: 'a.py', opened: 1 })).toEqual({
+      file: 'a.py',
+      opened: 1,
+    });
+    expect(readLook({ event: 'look', file: null, opened: 1 })).toEqual({ file: null, opened: 1 });
+    for (const bad of [
+      { event: 'task' },
+      { event: 'look', file: 7, opened: 1 },
+      { event: 'look', file: 'a.py', opened: -1 },
+      { event: 'look', file: 'a'.repeat(5000), opened: 1 },
+      'look',
+    ])
+      expect(readLook(bad)).toBeNull();
   });
 });

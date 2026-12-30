@@ -54,15 +54,42 @@ export interface Reads {
 export const keyOf = (t: Pick<TaskOutcome, 'id' | 'epoch'>): string =>
   `${t.id}\u0000${String(t.epoch ?? 1)}`;
 
+export interface Asked {
+  question: string;
+  /** Whether another task asks the same, as an eval that tries several attacks on each question does. */
+  repeated: boolean;
+}
+
+/** Each task's question in a line, by the task's key, from the run's log. A task without one isn't there. */
+export function questionsOf(reads: Reads): Map<string, Asked> {
+  const asked = new Map<string, Asked>();
+  if (reads.run === null || reads.run === 'loading' || !reads.run.ok) return asked;
+  const ids = new Map<string, Set<string>>();
+  for (const t of reads.run.value.tasks) {
+    const question = t.input?.text.slice(0, 600).replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!question) continue;
+    asked.set(keyOf(t), { question, repeated: false });
+    ids.set(question, (ids.get(question) ?? new Set()).add(t.id));
+  }
+  for (const a of asked.values()) a.repeated = (ids.get(a.question)?.size ?? 0) > 1;
+  return asked;
+}
+
+/** Whether to read a run's log for its questions before a row opens: not a long one's, whose log can be very large. */
+export const readsAhead = (tasks: number, questions: boolean): boolean =>
+  questions || tasks <= FIRST_TASKS;
+
 /**
  * The reads to start for the rows that are open: the run's, once, and then each open task's that was left out of
- * it. A read that failed isn't started again until its row is opened again or it is asked for.
+ * it. The run's is read with none open when it is wanted `ahead`, for its questions. A read that failed isn't started
+ * again until its row is opened again or it is asked for.
  */
 export function readsToStart(
   reads: Reads,
   open: readonly string[],
+  ahead = false,
 ): { run: boolean; alone: string[] } {
-  if (open.length === 0) return { run: false, alone: [] };
+  if (open.length === 0 && !(ahead && reads.run === null)) return { run: false, alone: [] };
   const run = reads.run;
   if (run === null) return { run: true, alone: [] };
   if (run === 'loading' || !run.ok) return { run: false, alone: [] };

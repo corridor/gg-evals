@@ -1,5 +1,5 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
-import type { GgEvalApi, RunProgress } from './shared/api';
+import type { GgEvalApi, LookProgress, RunProgress } from './shared/api';
 import { CHANNELS } from './shared/channels';
 import { parseCommand } from './shared/window';
 
@@ -9,11 +9,25 @@ const api: GgEvalApi = {
   catalog: () => ipcRenderer.invoke(CHANNELS.catalog),
   recentRepos: () => ipcRenderer.invoke(CHANNELS.recentRepos),
   chooseRepo: () => ipcRenderer.invoke(CHANNELS.chooseRepo),
+  forgetRepo: (repo) => ipcRenderer.invoke(CHANNELS.forgetRepo, repo),
   find: (repo) => ipcRenderer.invoke(CHANNELS.find, repo),
   add: (repo, names) => ipcRenderer.invoke(CHANNELS.add, repo, names),
+  remove: (repo, names) => ipcRenderer.invoke(CHANNELS.remove, repo, names),
+  openAgentsFile: (repo) => ipcRenderer.invoke(CHANNELS.openAgentsFile, repo),
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),
+  tryAgent: (repo, agent, question) => ipcRenderer.invoke(CHANNELS.tryAgent, repo, agent, question),
+  cancelTry: () => ipcRenderer.invoke(CHANNELS.cancelTry),
+  onLookProgress: (listener) => {
+    const heard = (_event: IpcRendererEvent, progress: LookProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(CHANNELS.onLookProgress, heard);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.onLookProgress, heard);
+    };
+  },
   suggest: (repo, agent, again, model) =>
     ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again, model),
   run: (repo, evalId, agent, tasks, userModel, grader, how) =>
@@ -37,6 +51,7 @@ const api: GgEvalApi = {
   cancelRun: () => ipcRenderer.invoke(CHANNELS.cancelRun),
   copyText: (text) => ipcRenderer.invoke(CHANNELS.copyText, text),
   openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
+  sendFeedback: () => ipcRenderer.invoke(CHANNELS.sendFeedback),
   showLog: (path) => ipcRenderer.invoke(CHANNELS.showLog, path),
   // Only a command on the fixed list reaches the page.
   onCommand: (listener) => {

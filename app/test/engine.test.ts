@@ -6,8 +6,9 @@ import { engineArgs } from '../src/main/args';
 import { callEngine, interpret, UV_MISSING } from '../src/main/engine';
 import type { EngineCommand } from '../src/main/engine-command';
 import { parseCatalog, parseFind, parseResults, parseRun, parseStatus } from '../src/main/parse';
-import { ProgressReader } from '../src/main/progress';
+import { ProgressReader, readProgress } from '../src/main/progress';
 import type { RunProgress } from '../src/shared/api';
+import { idOf } from './ids';
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -29,7 +30,10 @@ function reading(args: string[], heard: RunProgress[] = []) {
   const at = args.indexOf('--');
   const evalId = args[at + 1] ?? '';
   const agent = args.find((a) => a.startsWith('--agent='))?.slice('--agent='.length) ?? '';
-  return new ProgressReader({ evalId, agent }, (p) => heard.push(p));
+  return new ProgressReader(
+    (doc) => readProgress(doc, { evalId, agent }),
+    (p) => heard.push(p),
+  );
 }
 
 function alive(pid: number): boolean {
@@ -266,7 +270,7 @@ describe('callEngine', () => {
     const state = path.join(dir, 'state.json');
     const out = await callEngine(
       engine({ FAKE_ENGINE_STATE: state }),
-      engineArgs.add('/repo', ['research']),
+      engineArgs.add('/repo', [{ name: 'research', id: idOf('research', 'research/graph.py') }]),
       {
         cwd: dir,
       },

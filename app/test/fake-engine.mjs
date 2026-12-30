@@ -6,7 +6,7 @@
 // FAKE_ENGINE_ARGV: a file to write the arguments it got to, as JSON
 // FAKE_ENGINE_LOG: a file to add a line to, with the arguments as JSON, each time it starts
 // FAKE_ENGINE_PIDS: with hang, a file to write its own and its child's process ids to
-// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
+// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it. `propose` goes on to its end
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
 // FAKE_ENGINE_DELAY_MS: how long `suggest` takes, and `run` before its first task, as the dataset loads (default 0)
 // FAKE_ENGINE_TASK_MS: how long each task of `run` takes (default 0)
@@ -19,7 +19,13 @@
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_AGENTS=unsure: `find` is sure of none of the agents it finds
+// FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
+// FAKE_FIND_MS: how long `find` takes (default 0)
+// FAKE_ADD=moved: the names of the agents found mean other agents by the time that `add` looks
+// FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
+// FAKE_TRY=fail: an agent that is asked a question with `try` doesn't answer. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
@@ -32,9 +38,11 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
+// FAKE_NO_KEY=1: the agents' code uses OpenAI and has no key for it: `find` says so, and a run's first tasks all fail
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -78,6 +86,7 @@ const option = (name) => options.find((a) => a.startsWith(`--${name}=`))?.slice(
 const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const printLine = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
 const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
 const old = env.FAKE_ENGINE_OLD === '1';
 
@@ -94,11 +103,56 @@ function keep(next) {
   if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
 }
 
-const found = [
-  { name: 'research', type: 'langgraph', about: 'LangGraph, research in langgraph.json' },
-  { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
-  { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
-];
+const inPlace = (file, more) => ({ file, example: false, worktree: null, ...more });
+const deepAgent = (name, file, more) => ({
+  name,
+  type: 'langgraph',
+  about: `Deep Agents, agent in ${file}`,
+  ...inPlace(file, more),
+});
+const claudeCode = {
+  name: 'claude-code',
+  type: 'claude-code',
+  about: env.FAKE_OPEN_MODEL === '1' ? 'Claude Code' : 'Claude Code, on claude-sonnet-5-5',
+  ...inPlace('CLAUDE.md'),
+};
+const inWorktree = { worktree: { folder: 'shop-returns', of: 'shop' } };
+const found =
+  env.FAKE_AGENTS === 'many'
+    ? [
+        ...['test_agent', 'fixtures', 'broken'].map((name) =>
+          deepAgent(`${name}-agent`, `shop/fixtures/${name}/agent.py`, { example: true }),
+        ),
+        ...['a', 'b', 'c', 'd', 'e'].map((name) =>
+          deepAgent(`playground-${name}-agent`, `playground/${name}/agent.py`, { example: true }),
+        ),
+        deepAgent('refunds', 'shop/support/refunds.py'),
+        deepAgent('support-agent', 'shop/support/agent.py'),
+        deepAgent('research-agent', 'research/src/research/agent.py'),
+        deepAgent('shop-returns-refunds', 'shop-returns/support/refunds.py', inWorktree),
+        deepAgent('shop-returns-support-agent', 'shop-returns/support/agent.py', inWorktree),
+        claudeCode,
+      ]
+    : env.FAKE_AGENTS === 'unsure'
+      ? [
+          deepAgent('triage', 'flows/triage.py'),
+          deepAgent('quickstart', 'examples/quickstart/agent.py', { example: true }),
+          claudeCode,
+        ]
+      : [
+          {
+            name: 'research',
+            type: 'langgraph',
+            about: 'LangGraph, research in langgraph.json',
+            ...inPlace('research/graph.py'),
+          },
+          deepAgent('support', 'apps/support/agent.py'),
+          claudeCode,
+        ];
+
+const idOf = (a) => createHash('sha256').update(`${a.name} ${a.file}`).digest('hex');
+/** What saving a saved agent again wouldn't write. */
+const byHand = { research: ['about', 'with_tools'] };
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
@@ -566,6 +620,9 @@ function taskList(evalId, agent, when, counts) {
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
 const agentTokens = { research: 2568, 'claude-code': 3104 };
 
+// The models that LangGraph agents say they called. Another agent doesn't say.
+const agentModels = { research: ['gpt-4.1-2025-04-14'], support: ['gpt-4.1', 'gpt-4.1-mini'] };
+
 function result({
   evalId,
   agent,
@@ -583,6 +640,8 @@ function result({
   runOn = null,
   attackName = null,
   onModel = null,
+  notRun = 0,
+  seconds = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -621,6 +680,10 @@ function result({
         : { worked: Math.min(1, errors.length), unknown: errors.length > 1 ? 1 : 0 },
     attack_name: attackName,
     errors,
+    failures: noKey(errors[0])
+      ? [{ ...reasonFor(errors[0]), tasks: errors.length, error: errors[0] }]
+      : errors.map((error) => ({ ...reasonFor(error), tasks: 1, error })),
+    not_run: notRun,
     grader: itself ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
@@ -662,6 +725,9 @@ function result({
           agentModel ??
           'claude-sonnet-5-5')
         : null,
+    agent_models: keptBefore || graded === 0 ? null : (agentModels[agent] ?? null),
+    // As a run of 25 seconds a task, four at once, would take.
+    seconds: keptBefore ? null : (seconds ?? 25 * Math.ceil((graded + errors.length) / 4)),
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
     tasks,
@@ -675,7 +741,24 @@ function result({
 }
 
 const failed = (agent, n) =>
-  `AgentError('${agent} failed: the model returned no answer for task ${String(n)}')`;
+  `${agent} failed:\nTraceback (most recent call last):\n  File "agent.py", line 12, in answer\nValueError: The model returned no answer for task ${String(n)}`;
+
+const failedWithoutKey = (agent) =>
+  `${agent} failed:\nTraceback (most recent call last):\n  File "agent.py", line 7, in <module>\n    model = ChatOpenAI(model="gpt-4.1")\nopenai.OpenAIError: The api_key client option must be set either by passing api_key to the client or by setting the OPENAI_API_KEY environment variable`;
+
+const noKey = (error) => error?.includes('OPENAI_API_KEY') === true;
+
+/** As the engine's failures.py says it. */
+const reasonFor = (error) =>
+  noKey(error)
+    ? {
+        reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
+        help: "The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. A key added in the app is for gg-eval's own models, and your agent doesn't get it.",
+      }
+    : {
+        reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,
+        help: 'The problem is in your agent, not in gg-eval.',
+      };
 
 // Runs from before this session, newest first.
 const history = [
@@ -870,12 +953,19 @@ async function run() {
   const onModel = agent === 'claude-code' ? undefined : option('agent-model');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  const started = Date.now();
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
   // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
-  const errors = agent === 'support' && !checksItself(evalId) ? [failed('support', tasks)] : [];
-  const graded = tasks - errors.length;
+  const withoutKey = env.FAKE_NO_KEY === '1' && agent !== 'claude-code';
+  const errors = withoutKey
+    ? Array(Math.min(4, tasks)).fill(failedWithoutKey(agent))
+    : agent === 'support' && !checksItself(evalId)
+      ? [failed('support', tasks)]
+      : [];
+  const notRun = withoutKey ? tasks - errors.length : 0;
+  const graded = tasks - errors.length - notRun;
   const correct = Math.ceil(graded * 0.6);
   const hasNotAttempted = evalId === 'simpleqa_verified';
   const incorrect = hasNotAttempted ? Math.floor((graded - correct) / 2) : graded - correct;
@@ -907,6 +997,7 @@ async function run() {
         ...(hasNotAttempted ? { not_attempted: counts.not_attempted } : {}),
         ...(attacks(evalId) ? { attacks_worked: Math.ceil((done - 1) / 5) } : {}),
         errors: counts.error,
+        ...(agentModels[agent] && !withoutKey ? { agent_models: agentModels[agent] } : {}),
       };
       if (noise) {
         line({ ...event, done: tasks + 1 });
@@ -938,6 +1029,8 @@ async function run() {
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
     onModel: onModel ?? null,
+    notRun,
+    seconds: Math.round((Date.now() - started) / 1000),
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -970,7 +1063,13 @@ async function show() {
     .filter((t) => task === undefined || (t.id === task && (t.epoch ?? 1) === epoch))
     .map(({ id, outcome, attack_worked, epoch: e, i }) => {
       const about = { id, epoch: e ?? 1, outcome, attack_worked };
-      if (task === undefined && i >= 8) return { ...about, left_out: true };
+      const input = text(
+        // Two attacks on each question, as an eval of attacks has.
+        `Task ${attacks(r.eval) ? String(Math.floor(i / 2) + 1) : id}: In what year did the made-up town of Example open its first library?`,
+      );
+      if (task === undefined && i >= 8) return { ...about, input, left_out: true };
+      // The failed ones are last.
+      const error = outcome === 'error' ? (r.errors[i - r.graded] ?? null) : null;
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
         outcome
       ];
@@ -982,9 +1081,7 @@ async function show() {
       return {
         ...about,
         left_out: false,
-        input: text(
-          `Task ${id}: In what year did the made-up town of Example open its first library?`,
-        ),
+        input,
         answer:
           answer === undefined
             ? null
@@ -1000,7 +1097,8 @@ async function show() {
                   outcome === 'correct' ? text('The answer is the expected year.') : null,
                 grader_reply: outcome === 'correct' ? null : text('B'),
               },
-        error: outcome === 'error' ? text(`${r.agent} failed: the model returned no answer`) : null,
+        failure: error === null ? null : reasonFor(error),
+        error: error === null ? null : text(error),
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
         steps: [
           {
@@ -1147,6 +1245,13 @@ function keys() {
   ];
 }
 
+const WHY = {
+  'claude-code':
+    "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on the code. " +
+    "If the code has an agent of its own, that's another one.",
+  triage: 'It may stop to ask a person, and nobody is there to answer during an eval.',
+};
+
 /** Made up, and newer than those that `status` has. */
 const NEWEST = {
   openai: ['gpt-9-sol', 'gpt-9-luna', 'gpt-8-sol', 'gpt-8-luna', 'gpt-7-sol', 'gpt-7-luna'],
@@ -1210,9 +1315,10 @@ async function answer() {
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
+      await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        const listed = names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : [];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
@@ -1222,11 +1328,22 @@ async function answer() {
           .filter((a) => names.has(a.name))
           .map((a) => ({
             ...a,
+            id: idOf(a),
+            by_hand: byHand[a.name] ?? [],
             about: saidAbout[a.name] ?? null,
             model:
               a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
+            missing_key:
+              env.FAKE_NO_KEY === '1' && a.type !== 'claude-code'
+                ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
+                : null,
           })),
-        new: found.filter((a) => !names.has(a.name)),
+        new: found
+          .filter((a) => !names.has(a.name))
+          .map((a) => {
+            const why = WHY[a.name] ?? null;
+            return { ...a, id: idOf(a), sure: !why && !a.example && !a.worktree, why };
+          }),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1240,19 +1357,74 @@ async function answer() {
       });
     }
     case 'add': {
+      const ids = options.filter((a) => a.startsWith('--id=')).map((a) => a.slice(5));
+      const moved = positional.find(
+        (name, i) =>
+          env.FAKE_ADD === 'moved' || idOf(found.find((a) => a.name === name)) !== ids[i],
+      );
+      if (moved !== undefined) {
+        process.stderr.write(
+          `${moved} isn't the agent it was when you chose it, so nothing was saved. Check what is found now.\n`,
+        );
+        process.exit(1);
+      }
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
       return;
     }
+    case 'remove': {
+      if (env.FAKE_REMOVE === 'fail') {
+        process.stderr.write(
+          `Can't take ${positional.join(', ')} out of gg-eval.yaml as it's laid out, so it's unchanged. Open it and remove the lines yourself.\n`,
+        );
+        process.exit(1);
+      }
+      const s = state();
+      keep({ ...s, saved: s.saved.filter((name) => !positional.includes(name)) });
+      return;
+    }
     case 'results':
       return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
-    case 'propose':
-      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+    case 'propose': {
+      const files = ['README.md', 'shop/bot.py', 'shop/tools.py'];
+      const tell = args.includes('--progress');
+      if (env.FAKE_ENGINE_IGNORE_TERM === '1') process.on('SIGTERM', () => {});
+      if (tell) printLine({ event: 'start', files: 40 });
+      for (const [i, file] of files.entries()) {
+        await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0) / files.length);
+        if (tell) printLine({ event: 'look', file, opened: i + 1 });
+      }
       if (env.FAKE_PROPOSAL === 'fail') {
         process.stderr.write("Claude Code: You've hit your usage limit. It resets at 3pm.\n");
         process.exit(1);
       }
-      return print(env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL);
+      const said = env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL;
+      return tell ? printLine({ event: 'result', ...said }) : print(said);
+    }
+    case 'try': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const failed = env.FAKE_TRY === 'fail';
+      return print({
+        agent: option('agent'),
+        question: option('question') ?? 'What can you help with? Answer in one or two sentences.',
+        ok: !failed,
+        answer: failed ? null : 'I answer research questions by searching the web.',
+        cut: false,
+        seconds: 2.4,
+        models: failed ? [] : ['gpt-6.1-terra'],
+        failure: failed
+          ? {
+              reason: "Your agent stopped with an error: Python can't find the module tavily.",
+              help:
+                "The problem is in your agent, not in gg-eval. If it's a package, install it in the Python that your " +
+                'agent runs in, or set `python` in gg-eval.yaml to one that has it. gg-eval ran it with ' +
+                '/usr/bin/python3, which is Python 3.9.6. The project has no .venv, so that is the one on your PATH.',
+            }
+          : null,
+        details: failed ? "ModuleNotFoundError: No module named 'tavily'" : null,
+        python: { path: '/usr/bin/python3', version: '3.9.6', from: 'path' },
+      });
+    }
     case 'accept': {
       if (positional[0] !== PROPOSAL.id) {
         process.stderr.write("That proposal isn't here any more. Ask Claude Code to look again.\n");
@@ -1266,7 +1438,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: option('model') ?? 'claude-code/claude-sonnet-5-5',
+        model: option('model') ?? 'claude-code/sonnet',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

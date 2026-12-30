@@ -1,11 +1,11 @@
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
-import type { Outcome, Proposal, Status } from '../shared/api';
+import type { LookProgress, Outcome, Proposal, Status } from '../shared/api';
 import { api } from './ui';
 
 /** Where Claude Code's look for an agent in the open repository stands. */
 export type Looked =
   | { at: 'idle' }
-  | { at: 'looking' }
+  | { at: 'looking'; progress?: LookProgress }
   | { at: 'done'; outcome: Outcome<Proposal> }
   | { at: 'saving'; outcome: Outcome<Proposal> };
 
@@ -82,10 +82,14 @@ export function useProposal(
     const mine = turn.current;
     setLooked({ at: 'looking' });
     setSaveError(null);
+    const stop = api.onLookProgress((progress) => {
+      if (turn.current === mine) setLooked({ at: 'looking', progress });
+    });
     void api
       .propose(repo)
       .catch(failed)
       .then((outcome) => {
+        stop();
         if (turn.current !== mine) return;
         setLooked(!outcome.ok && outcome.reason === 'cancelled' ? IDLE : { at: 'done', outcome });
         // It may have failed for a sign-in that expired.

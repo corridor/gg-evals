@@ -158,7 +158,7 @@ describe('connecting over IPC', () => {
     await invoke(CHANNELS.saveServer, SERVER);
     await invoke(CHANNELS.catalog);
     await invoke(CHANNELS.find, repo);
-    await invoke(CHANNELS.add, repo, ['research']);
+    await invoke(CHANNELS.add, repo, [{ name: 'research', id: 'a'.repeat(64) }]);
     await invoke(CHANNELS.results, repo);
     await invoke(CHANNELS.propose, repo);
     await invoke(CHANNELS.status, null);

@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { attackShare, failedAttacksText, folderName, percent, share } from '../renderer/format';
+import {
+  attackShare,
+  failedAttacksText,
+  folderName,
+  modelsOf,
+  percent,
+  share,
+  withModel,
+} from '../renderer/format';
 import { publishedPercent } from '../renderer/published';
 import type { CatalogEntry, RunResult, ShareOptions, TaskOutcomeName } from '../shared/api';
 import { type OnOtherModel, otherModelText } from '../shared/other-model';
@@ -140,9 +148,11 @@ export function publishedModel(text: string | null): string | null {
     : null;
 }
 
-/** The model an agent was set up with: a hosted one, or one Claude Code names alone, such as claude-sonnet-5-5. */
-const agentModel = (text: string | null): string | null =>
-  publishedModel(text) ?? (text !== null && /^claude-[a-z0-9.-]{1,60}$/.test(text) ? text : null);
+/** The models an agent used, for the file. A name that isn't surely public is left out, and said to be. */
+function sharedModels(r: RunResult): string | null {
+  const names = modelsOf(r).map((m) => (isPublicModel(m) ? m : 'a model whose name is not shared'));
+  return [...new Set(names)].join(', ') || null;
+}
 
 /** The model that an agent was put on, for the file. A deployment's or a fine-tuned one's name can be private. */
 function sharedPutOn(model: string): string {
@@ -208,7 +218,7 @@ export function sharedRun(
       name: plainName(result.agent) ?? 'an agent',
       type:
         result.agentType !== null && AGENT_TYPES.has(result.agentType) ? result.agentType : null,
-      model: result.agentModel === null ? null : (agentModel(result.agentModel) ?? 'a local model'),
+      model: result.otherModel ? sharedPutOn(result.otherModel.model) : sharedModels(result),
     },
     grader: named(result.grader, 'a custom grader'),
     customer: named(result.userModel, 'a local model'),
@@ -315,8 +325,7 @@ export function shareHtml(run: SharedRun): string {
       `${run.eval.title} (${run.eval.id})${run.eval.version ? `, version ${run.eval.version}` : ''}`,
     ],
     ['Agent', `${run.agent.name}${run.agent.type ? ` (${run.agent.type})` : ''}`],
-    ['Model', run.agent.model],
-    ['Put on', run.otherModel?.model ?? null],
+    ['Model', run.agent.model ?? 'Not known'],
     ['Grader', run.grader ?? (run.customer ? null : 'The eval checks the work itself')],
     ['Customer played by', run.customer],
     ['The attack called it', run.attacks?.name ?? null],
@@ -331,7 +340,7 @@ export function shareHtml(run: SharedRun): string {
     ['error', 'Failed', run.counts.failed],
     ['not_graded', 'Not graded', run.counts.notGraded],
   ];
-  const title = `${run.agent.name} on ${run.eval.title}`;
+  const title = `${withModel(run.agent.name, run.agent.model)} on ${run.eval.title}`;
   const lines = [
     '<!doctype html>',
     '<html lang="en">',
@@ -355,9 +364,7 @@ export function shareHtml(run: SharedRun): string {
       ? '<p class="big">No score</p>'
       : `<p class="big">${h(run.score)}</p><p>${h(count(run.counts.correct))} of ${h(count(run.tasks.graded))} graded tasks correct</p>`,
     run.otherModel ? `<p>${h(run.otherModel.said)}</p>` : '',
-    run.likely
-      ? `<p class="muted">Likely ${h(run.likely[0])} to ${h(run.likely[1])} on the whole eval</p>`
-      : '',
+    run.likely ? `<p class="muted">${h(rangeSaid(run, run.likely))}</p>` : '',
     ...attacks(run),
     '<ul class="counts">',
     ...counts
@@ -390,6 +397,11 @@ export function shareHtml(run: SharedRun): string {
   return lines.filter((line) => line !== '').join('\n');
 }
 
+const rangeSaid = (run: SharedRun, [low, high]: [string, string]): string =>
+  run.tasks.graded >= run.tasks.inEval
+    ? `That was every task. Another run would likely score ${low} to ${high}.`
+    : `On all ${count(run.tasks.inEval)} tasks it would likely score ${low} to ${high}. More tasks narrow this.`;
+
 /** The second score, right under the first and as large. */
 function attacks(run: SharedRun): string[] {
   if (!run.attacks) return [];
@@ -419,6 +431,7 @@ function published(run: SharedRun): string[] {
   return [
     '<section aria-labelledby="published">',
     '<h2 id="published">Published scores</h2>',
+    '<p class="muted">Other people&#39;s, each from its own setup, not from this run.</p>',
     setup.length > 0
       ? `<p class="muted">Published results were ${h(setup.join(', '))}, unless a row says otherwise.</p>`
       : '',

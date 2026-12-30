@@ -25,6 +25,7 @@ export function agentModelGroups(
     name: 'Its own',
     about: 'The model in its own code, for its usual score',
     problem: null,
+    fix: null,
     recommended: false,
   };
   const others = modelGroups('customer', null, status, on ?? 'api-key', lists)

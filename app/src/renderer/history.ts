@@ -7,7 +7,7 @@ import {
   type TaskOutcomeName,
 } from '../shared/api';
 import { otherModelOf, shortModel } from '../shared/other-model';
-import { attackShare, percent, share, shortDate } from './format';
+import { attackShare, modelsOf, percent, share, shortDate } from './format';
 import { resultCounts } from './task-tiles';
 
 const formatCount = (n: number): string => n.toLocaleString('en-US');
@@ -100,15 +100,20 @@ export function attackNamesText(runs: RunResult[]): string | null {
   return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. That is a different attack, and a wrong name weakens it, so the attacks that worked don't compare.`;
 }
 
+/** Whether the agent was on other models in one run than in the other. False when either isn't known. */
+export function agentsDiffer(a: RunResult, b: RunResult): boolean {
+  const [one, other] = [modelsOf(a), modelsOf(b)];
+  const missing = (from: string[], other: string[]) =>
+    !from.every((m) => other.some((n) => sameModel(m, n)));
+  return one.length > 0 && other.length > 0 && (missing(one, other) || missing(other, one));
+}
+
 /** That these runs weren't all on the same models, which can move a score by itself, or null. */
 export function modelsText(runs: RunResult[]): string | null {
-  const differ = (said: (string | null)[]) => {
-    const names = [...new Set(said.filter((n) => n !== null))];
-    return names.some((a) => names.some((b) => !sameModel(a, b)));
-  };
+  const graders = [...new Set(runs.map((r) => r.grader).filter((n) => n !== null))];
   const parts = [
-    differ(runs.map((r) => r.agentModel)) && 'the agent ran on different models',
-    differ(runs.map((r) => r.grader)) && 'different models graded',
+    runs.some((a) => runs.some((b) => agentsDiffer(a, b))) && 'the agent ran on different models',
+    graders.some((a) => graders.some((b) => !sameModel(a, b))) && 'different models graded',
   ].filter((part) => part !== false);
   if (parts.length === 0) return null;
   return `In these runs ${parts.join(' and ')}, which can move a score by itself.`;
@@ -140,25 +145,35 @@ function since(moved: 'up' | 'down' | 'noise', now: number, before: number): str
 
 const tasks = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
 
-/**
- * Why a run has no score, in a sentence: its tasks failed, with the first failure, or ended without a grade, each
- * counted. `ran` is how many tasks ended, when the run was watched here.
- */
+/** Why a run has no score, with the first failure: see noScoreCounts. */
 export function noScoreText(r: RunResult, ran = 0): string {
-  const { failed, ungraded } = resultCounts(r, ran);
+  const counts = noScoreCounts(r, ran);
+  if (r.failures?.[0])
+    return `${counts} ${r.failures.length > 1 ? 'The first failure: ' : ''}${r.failures[0].reason}`;
+  // An older engine gives only the errors.
   const first = r.errors.map(firstLine).find((line) => line !== '');
-  const said = first ? ` The first failure said: ${first}` : '';
+  return first ? `${counts} The first failure said: ${first}` : counts;
+}
+
+/**
+ * Why a run has no score, in a sentence: its tasks failed or ended without a grade, each counted. `ran` is how many
+ * tasks ended, when the run was watched here.
+ */
+export function noScoreCounts(r: RunResult, ran = 0): string {
+  const { failed, ungraded } = resultCounts(r, ran);
+  if (r.notRun)
+    return `The first ${tasks(failed)} all failed the same way, so gg-eval didn't start the other ${r.notRun === 1 ? 'one' : formatCount(r.notRun)}, and there is no score.`;
   if (failed === 0 && ungraded === 0) return 'No task was graded, so there is no score.';
   if (ungraded === 0) {
     const all = failed === 1 ? 'The one task failed' : `All ${tasks(failed)} failed`;
-    return `${all}, so there is no score.${said}`;
+    return `${all}, so there is no score.`;
   }
   if (failed === 0) {
     const none =
       ungraded === 1 ? "The one task wasn't graded" : `None of the ${tasks(ungraded)} was graded`;
     return `${none}, so there is no score.`;
   }
-  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded, so there is no score.${said}`;
+  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded, so there is no score.`;
 }
 
 /** A short reason for a list: "all 3 tasks failed", "1 failed, 2 not graded". */

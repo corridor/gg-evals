@@ -15,7 +15,7 @@ import signal
 import sys
 import tempfile
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import IO, Any, NoReturn, cast
@@ -40,7 +40,7 @@ from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
 from gg_eval import own_keys
-from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
+from gg_eval.agents import AgentError, Launch, for_an_error, redact, reported_usage
 from gg_eval.other_model import RECORD, OtherModel, Serving
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
@@ -57,6 +57,8 @@ RUNNER = "gg-eval:runner"
 # Each turn's tool calls, as the agent made them, each {"function": name, "arguments": dict}: those that the eval turned
 # down as well, and with arguments that the eval's tools can't change since.
 CALLS = "gg-eval:calls"
+AGENT_MODELS = "gg-eval:agent-models"
+"""Where an answer's metadata has the models that the agent called for it, or None if it didn't say."""
 
 
 @dataclass
@@ -94,7 +96,7 @@ class _Runner:
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
-        return redact(text.strip()[-MOST_REDACTED_CHARS:], self.env)[-MOST_ERROR_CHARS:]
+        return for_an_error(text, self.env)
 
     async def close(self) -> None:
         try:
@@ -150,6 +152,8 @@ class AgentModel(ModelAPI):
         self.launch = launch
         self.other = other
         self.runners: dict[str, _Runner] = {}
+        self.tell: Callable[[tuple[str | int, int], str | None], None] = lambda task, error: None
+        """Told of each task's failure, or None for one whose agent has answered. See first_tasks.py."""
 
     async def generate(
         self, input: list[ChatMessage], tools: list[ToolInfo], tool_choice: ToolChoice, config: GenerateConfig
@@ -202,7 +206,9 @@ class AgentModel(ModelAPI):
                 self._fail(runner.on.problem)
         # And the message that this call returns, which the agent sent.
         runner.seen = len(input) + 1
-        runner.acted |= event.get("type") in ("tool_call", "reply")
+        if event.get("type") in ("tool_call", "reply"):
+            runner.acted = True
+            self._tell(None)
         match event.get("type"):
             case "tool_call":
                 *turns, calls = store().get(CALLS, [[]])
@@ -214,6 +220,8 @@ class AgentModel(ModelAPI):
             case "reply":
                 output = ModelOutput.from_content(model=self.model_name, content=event["text"])
                 output.usage = runner.on.take_used() if runner.on else reported_usage(event["usage"])
+                # On another model, the agent is told that its own answered.
+                output.metadata = {AGENT_MODELS: None if runner.on else event["models"]}
                 return output
             case _:
                 message = event.get("message")
@@ -267,8 +275,14 @@ class AgentModel(ModelAPI):
         except AgentError as err:
             self._fail(str(err))
 
+    def _tell(self, error: str | None) -> None:
+        active = sample_active()
+        if active is not None and active.sample.id is not None:
+            self.tell((active.sample.id, active.epoch), error)
+
     def _fail(self, message: str) -> NoReturn:
         error = _Failed(message)
+        self._tell(message)
         # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
         # that answered wrong. So this ends the task, with the error as its outcome.
         active = sample_active()

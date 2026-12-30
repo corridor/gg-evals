@@ -65,7 +65,9 @@ cd gg-evals/engine
 uv run gg-eval catalog                                             # the evals, their licenses and published scores
 uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
+uv run gg-eval remove claude-code --repo path/to/your/repo         # take one out of gg-eval.yaml again
 uv run gg-eval propose --repo path/to/your/repo                    # have your Claude Code look for one
+uv run gg-eval try --agent research --repo path/to/your/repo       # ask one a question, to see that it works
 uv run gg-eval prompt                                              # a prompt for any coding agent, to do the same
 uv run gg-eval suggest research --repo path/to/your/repo           # which evals fit
 uv run gg-eval run simpleqa_verified --agent research --repo path/to/your/repo
@@ -76,7 +78,7 @@ uv run gg-eval models                                              # the models 
 uv run gg-eval check-model openai                                  # ask a provider if it takes your key, without running a model
 ```
 
-`run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, and `run --progress` reports each task as it ends. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
+`run` does 5 tasks unless you pass `--limit` or `--full`. Most commands take `--json` for scripts, `run --progress` reports each task as it ends, and `propose --progress` each file that Claude Code opens. `try` asks one question, `--question` or its own, just as a run would. It says how long the answer took and which models gave it, or why there was none, such as a missing package or key, and which Python it used. With `--proposal ID`, it tries an agent that `propose` proposed before you save it, and writes nothing in your repository itself. `suggest` sends the agent's file, the files it imports and the nearest README, up to about 60,000 characters, to the model you chose.
 
 Keys come from your environment. One that only gg-eval's own models should use, and not your agent, goes in a variable that starts with `GG_EVAL_ONLY_`, such as `GG_EVAL_ONLY_OPENAI_API_KEY`: it is used instead of `OPENAI_API_KEY`, which your agent still gets. gg-eval doesn't pass it on, but other programs you run, your agent included, can read the environment that gg-eval was started with, as `ps -E` and `/proc` show it. So this keeps a key from being used by mistake, not from a program that looks for it. The app gives its engine keys another way, which those don't show. For another server, set its address and key under a name of your own and use that name in the model's:
 
@@ -93,7 +95,7 @@ A LangGraph or Python agent whose code uses a model that you have no key for, su
 uv run gg-eval run simpleqa_verified --agent research --agent-model anthropic/claude-sonnet-5-6 --repo path/to/your/repo
 ```
 
-In the app, it is the Model button of the agent, under Models on the Run screen. It takes a model on an API key, on another server or on this computer, and never one on a Claude or ChatGPT subscription. That isn't your agent's usual score, and the result says so wherever it is shown or shared, with the model that the code asked for and any setting that couldn't be passed on, such as the temperature. These runs have a history of their own.
+In the app, it is the Model button of the agent, under Models on the Run screen. It takes a model on an API key, on another server or on this computer, and never one on a Claude or ChatGPT subscription. That isn't your agent's usual score, and the result says so wherever it is shown or shared, with the model that the code asked for and any setting that couldn't be passed on, such as the temperature. These runs have a history of their own. `try` takes `--agent-model` too, to ask it one question on that model first.
 
 gg-eval takes the calls that the agent's code sends in OpenAI's format (Chat Completions and Responses, on Azure too) or Anthropic's (Messages), and asks the other model itself. Your key stays in gg-eval, and nothing in your code changes. The agent's own provider isn't asked, so its key can be missing. If a call to a model can't be answered this way, such as one for embeddings, images or reranking, on your own server too, a provider's own web search, Gemini or Bedrock, gg-eval stops it and the run fails with the reason, in place of a score. It fails too if it saw no call. A task fails if the agent went on without an answer to its last call, as when it stops waiting for one.
 
@@ -103,17 +105,19 @@ gg-eval sees what the agent's Python process sends. It can't see a call from ano
 
 `find` looks through the whole repository for LangGraph graphs and Deep Agents, both those listed in a `langgraph.json` and those built in Python code, and at the top for Claude Code's `CLAUDE.md` and `.claude`. It skips installed packages, tests, folders that start with a dot and links that lead outside the repository. Files that a `.gitignore` leaves out aren't searched. It reads one file at a time and doesn't read notebooks.
 
-In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. An agent built anywhere else, such as inside a class, can't be run as it is: `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state.
+In Python code, it finds an agent that is kept in a variable at the top of a file, or returned by a function there that takes no arguments. In a file with neither, it also finds one that a class keeps or a method returns, if nothing there needs arguments. An agent built anywhere else can't be run as it is: `find` lists the file and line, and you write a small function that returns the agent, then run `find` again. It also lists the graphs it can tell won't run in an eval, such as one with no `messages` in its state.
+
+`find` says which of its finds may not be the agent you're looking for, and why: one among tests, examples or old code, one that may stop to ask a person, or Claude Code with a `CLAUDE.md` that is mostly there for working on the code. When it's sure of none, `gg-eval propose` has your Claude Code look.
 
 ### gg-eval.yaml
 
-Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. An agent that gg-eval can't find, such as one made with another framework, has to be added. The app and `gg-eval propose` can have your Claude Code look for it. That sends code from your repository to Claude, on your subscription, and a key written in the code would go with it. Claude Code can only read, and nothing is saved until you accept what it proposes. Or give the prompt from `gg-eval prompt` to any coding agent, or write it by hand:
+Agents are saved in a `gg-eval.yaml` at the top of your repository, which you can commit to share with your team. An agent that gg-eval can't find, such as one made with another framework, has to be added. The app and `gg-eval propose` can have your Claude Code look for it. That sends code from your repository to Claude, on the newest Sonnet, as Claude Code is signed in: on your plan, or on an API key, which costs money. A key written in the code would go with it. Claude Code can only read, and nothing is saved until you accept what it proposes. Or give the prompt from `gg-eval prompt` to any coding agent, or write it by hand:
 
 ```yaml
 agents:
   - name: research
     type: langgraph
-    graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable
+    graph: research # a name in your langgraph.json, path/to/file.py:variable or module:variable, with Class.variable for one in a class
     folder: apps/research # where it runs, if that isn't the top of the repository
     python_path: [src] # more folders to import from, if the code isn't installed
     about: Answers research questions with web search. # optional, for `gg-eval suggest`
@@ -129,7 +133,7 @@ agents:
 
 - **LangGraph and Deep Agents** both use `type: langgraph`. The graph needs `messages` in its state, and the last message is its answer. Graphs named in `langgraph.json` also get its `env` and local `dependencies`. Your own checkpointer is swapped for one in memory, so eval questions don't mix with your saved conversations. A long-term `store` stays connected, so an agent that writes to it will save eval questions there.
 - **Other Python agents** use `type: python` and any function that takes the question and returns text.
-- **Both kinds** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. gg-eval doesn't install anything there.
+- **Both kinds** run in the nearest `.venv`, looking from their folder up to the top of your repository, or the interpreter you name in `python:`, with your own environment variables. Without either, they run on your own `python3` or `python`, if it is 3.9 or newer, and as a last resort on gg-eval's, which doesn't have your packages. gg-eval doesn't install anything there.
 - **Claude Code agents** run as Claude Code is signed in, or on your Anthropic API key with `--agent-on api-key`: the one added in the app, or else `ANTHROPIC_API_KEY` from your shell or a `.env`. `run` says which, and never uses `GG_EVAL_ONLY_ANTHROPIC_API_KEY` for one. They get your repository's `CLAUDE.md` and its `.claude` agents, commands, rules and skills, but not its settings, hooks, MCP servers or other files, and can't read the usual places for keys and sign-ins, such as `~/.ssh`. On Linux, install the packages `bubblewrap` and `socat`, which Claude Code's sandbox needs. On Windows, where it has no sandbox, a Claude Code agent can't run commands, so its score can be lower; WSL2 avoids that. One with no `model` runs on the newest Sonnet, or on what you choose in the app or with `--agent-model`, such as `opus`. `web: true` lets one search and read the web, for BrowseComp and DeepSearchQA; it can then also send what it reads to a website.
 - **Grading** uses your Claude Code, or your Codex without it, or the model you pass with `--grader`, such as `codex/gpt-6.1-terra`, `openai/gpt-6.2-sol`, `ollama/NAME` or, for another server on this computer, `openai-api/local-PORT/MODEL`. gg-eval names the published grader after each run.
 

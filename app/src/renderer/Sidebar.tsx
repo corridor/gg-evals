@@ -4,23 +4,34 @@ import { goingOn, otherModelOf, shortModel } from '../shared/other-model';
 import type { Section } from './App';
 import { ConnectDialog } from './ConnectModel';
 import { connectedText, readyNames } from './connect';
-import { failedToo, folderName, percentText, scoreText, share, shortDate } from './format';
+import { FolderMenu } from './FolderMenu';
+import {
+  failedToo,
+  folderName,
+  modelNames,
+  modelOf,
+  percentText,
+  rangeSays,
+  scoreText,
+  share,
+  shortDate,
+} from './format';
 import { noScoreText } from './history';
 import {
   AgentsIcon,
   ChevronIcon,
   CompareIcon,
   EvalsIcon,
-  FolderIcon,
+  FeedbackIcon,
   Mark,
   OverviewIcon,
   RunIcon,
 } from './icons';
 import { connectedAny } from './models';
-import { Picker } from './Picker';
 import { at, band } from './published';
 import { isShown, type RecentRun, type ShownRun } from './recent';
 import { ThemeSwitch } from './ThemeSwitch';
+import { api } from './ui';
 
 const SECTIONS: { id: Section; label: string; icon: () => ReactNode }[] = [
   { id: 'run', label: 'Run', icon: RunIcon },
@@ -38,6 +49,10 @@ interface Props {
   recent: string[];
   onPick: (repo: string) => void;
   onChoose: () => void;
+  /** Takes a folder off the list, and nothing more. */
+  onForget: (repo: string) => void;
+  /** Back to the first screen, with no folder open. */
+  onClose: () => void;
   agentCount: number;
   runs: RecentRun[];
   shown: ShownRun | null;
@@ -102,6 +117,7 @@ export function Sidebar(props: Props) {
                   <button
                     type="button"
                     className={`recent-run${current ? ' active' : ''}`}
+                    title={recentTitle(r)}
                     aria-current={current ? 'page' : undefined}
                     onClick={() => {
                       onOpenRun(r.open);
@@ -153,11 +169,29 @@ export function Sidebar(props: Props) {
       )}
 
       <div className="sidebar-foot">
-        <RepoPicker {...props} />
+        <FolderMenu {...props} />
         {props.status && <Connected {...props} status={props.status} />}
+        <button
+          type="button"
+          className="foot-button"
+          title="Opens a new GitHub issue in your browser, with this app's version and your system"
+          onClick={() => void api.sendFeedback()}
+        >
+          <FeedbackIcon />
+          <span className="picker-label">Send feedback</span>
+        </button>
       </div>
     </aside>
   );
+}
+
+/** Its agent and model, and what its small bar says, which have no room there. */
+function recentTitle({ agent, result, run }: RecentRun): string {
+  const model = result
+    ? modelOf(result)
+    : (run?.agentModel ?? modelNames(run?.progress.agentModels));
+  const says = result?.likely && rangeSays(result.likely, result.graded, result.evalTasks);
+  return [`${agent}, ${model ?? 'model not known'}`, says].filter(Boolean).join('\n');
 }
 
 function RecentScore({ run }: { run: RecentRun }) {
@@ -202,37 +236,6 @@ function RecentRange({ run }: { run: RecentRun }) {
       {run.result?.likely && <span className="recent-band" style={band(run.result.likely)} />}
       {scored !== null && <span className="recent-mark" style={{ left: at(scored) }} />}
     </span>
-  );
-}
-
-const CHOOSE = ' choose';
-
-function RepoPicker({ repo, recent, onPick, onChoose }: Props) {
-  if (recent.length === 0) {
-    return (
-      <button type="button" className="foot-button" onClick={onChoose}>
-        <FolderIcon />
-        <span className="picker-label">Choose folder…</span>
-      </button>
-    );
-  }
-  return (
-    <Picker
-      name="Repository"
-      label={repo === null ? 'Choose a repository' : folderName(repo)}
-      className="foot-button"
-      icon={<FolderIcon />}
-      items={[
-        ...recent.map((p) => ({ value: p, label: folderName(p), hint: p })),
-        { value: CHOOSE, label: 'Choose folder…' },
-      ]}
-      selected={repo}
-      searchable={recent.length > 6}
-      onPick={(value) => {
-        if (value === CHOOSE) onChoose();
-        else if (value !== repo) onPick(value);
-      }}
-    />
   );
 }
 

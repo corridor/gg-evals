@@ -13,9 +13,10 @@ import {
   modelGroups,
   modelRow,
   paidWords,
+  readerOf,
   shownGroups,
 } from '../src/renderer/models';
-import type { CatalogEntry, CliStatus, ModelLists, Status } from '../src/shared/api';
+import type { CatalogEntry, CliStatus, MissingKey, ModelLists, Status } from '../src/shared/api';
 import { withAdded } from '../src/shared/connect';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
@@ -47,6 +48,61 @@ const OLLAMA = {
   models: ['ollama/qwen4:8b', 'ollama/gemma4:latest'],
   problem: null,
 };
+
+describe("what can't be used", () => {
+  const off = (groups: ModelGroup[]) =>
+    groups.flatMap((g) => g.choices).filter((c) => c.problem !== null);
+
+  it('says what to do about it, or what to choose instead', () => {
+    const local = status({ local: [OLLAMA] });
+    for (const on of [null, 'api-key', 'local'] as const) {
+      for (const role of ['grader', 'customer'] as const)
+        for (const c of off(modelGroups(role, PUBLISHED, local, on)))
+          expect({ role, on, ...c }.fix).not.toBeNull();
+      for (const c of agentChoices(local, on))
+        if (c.problem !== null && !/Choose/.test(c.problem)) expect(c.fix).not.toBeNull();
+    }
+    const [customer] = off(modelGroups('customer', null, local));
+    expect(customer?.fix).toEqual({ instead: 'Choose one on an API key or on this computer.' });
+  });
+});
+
+describe('readerOf', () => {
+  const of = (more: Partial<Status>, openai = false) =>
+    readerOf({ ok: true, value: status(more, openai) });
+  const NO_CLIS = { clis: { claude: ABSENT, codex: ABSENT } };
+
+  it('names the one that reads the agent, and who pays', () => {
+    expect(of({})).toEqual({
+      // The one that is said, and no fixed version that would be old one day.
+      model: 'claude-code/sonnet',
+      name: 'your Claude Code',
+      on: 'the newest Sonnet',
+      uses: 'Uses your Claude plan.',
+    });
+    expect(of({ clis: { claude: ABSENT, codex: IN } })).toMatchObject({
+      model: 'codex/gpt-6.1-terra',
+      on: 'gpt-6.1-terra',
+      uses: 'Uses your ChatGPT plan.',
+    });
+    expect(of(NO_CLIS, true)).toMatchObject({
+      model: 'openai/one',
+      uses: 'Uses your OpenAI API key.',
+    });
+    expect(of({ ...NO_CLIS, local: [OLLAMA] })).toMatchObject({
+      model: 'ollama/qwen4:8b',
+      uses: 'Runs on this computer, at no cost.',
+    });
+  });
+
+  it('is none while nothing is connected, and either CLI until that is known', () => {
+    expect(of(NO_CLIS)).toBeNull();
+    expect(readerOf(null)).toMatchObject({
+      model: null,
+      uses: 'Uses your Claude or ChatGPT plan.',
+    });
+  });
+});
 
 describe('modelRow', () => {
   it("is the engine's own choice of grader until one is named", () => {
@@ -480,7 +536,7 @@ describe('the Models section', () => {
   });
   const section = (
     entry: Partial<CatalogEntry>,
-    agent: { type: string; model: string | null },
+    agent: { type: string; model: string | null; missingKey?: MissingKey },
     more = {},
   ) =>
     renderToStaticMarkup(
@@ -515,6 +571,19 @@ describe('the Models section', () => {
     const tools = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null };
     expect(parts(section(tools, python))).toEqual(['Agent', 'Customer']);
     expect(parts(section({ ...tools, publishedUserModel: null }, python))).toEqual(['Agent']);
+  });
+
+  it("warns of a key that the agent's model needs and lacks", () => {
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const python = { type: 'python', model: null };
+    const warns = 'OPENAI_API_KEY isn&#x27;t set in your environment or its .env.';
+    expect(section({}, { ...python, missingKey })).toContain(warns);
+    expect(section({}, python)).not.toContain(warns);
+    // Beside what they are to confirm, for an eval that could look adversarial.
+    const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
+    const both = section(bait, { ...python, missingKey }, { runOn: 'api-key', grader: PUBLISHED });
+    expect(both).toContain(warns);
+    expect(both).toContain('type="checkbox"');
   });
 
   it('offers a choice for the agent only when it is a Claude Code agent', () => {
@@ -576,6 +645,7 @@ describe('the Models section', () => {
         groups: modelGroups('grader', PUBLISHED, status()),
         selected: 'claude-code/claude-sonnet-5-5',
         onPick: vi.fn(),
+        onConnect: vi.fn(),
         check: () => null,
       }),
     );
@@ -583,5 +653,8 @@ describe('the Models section', () => {
     expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(html).not.toContain(' disabled=""><span class="model-tick"');
+    // Each says what to do about it.
+    expect(html).toContain('aria-label="Set up Codex, to use Codex, ');
+    expect(html.match(/>Add a key</g)).toHaveLength(2);
   });
 });

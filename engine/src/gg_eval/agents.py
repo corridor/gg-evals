@@ -5,7 +5,11 @@ import os
 import posixpath
 import re
 import shutil
+import subprocess
 import sys
+import sysconfig
+import tempfile
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -24,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from gg_eval import claude_codex, own_keys
 from gg_eval.claude_codex import Answer
+from gg_eval.failures import end_of, plain_lines
 
 if TYPE_CHECKING:
     from gg_eval.other_model import OtherModel
@@ -31,6 +36,10 @@ if TYPE_CHECKING:
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
 RUNNER = Path(__file__).with_name("python_runner.py")
+# What the runner needs.
+OLDEST_PYTHON = (3, 9)
+PYTHON_TIMEOUT_S = 10
+PYTHONS_TIMEOUT_S = 20
 TASK_TIMEOUT_S = 600
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
@@ -59,7 +68,9 @@ class _RunsInPython(BaseModel):
 
     name: str
     folder: str = Field(default=".", description="Where in the repository the agent runs. Other paths start there")
-    python: str | None = Field(default=None, description="The interpreter to use. Defaults to the nearest .venv")
+    python: str | None = Field(
+        default=None, description="The interpreter to use. Defaults to the nearest .venv, or else your own python3"
+    )
     python_path: list[str] = Field(
         default=[], description="More folders to import from, after those that Python has already"
     )
@@ -104,8 +115,11 @@ class PythonAgent(_RunsInPython):
 
     def connect(self, repo: Path, other: "OtherModel | None" = None) -> Ask:
         """With `other`, on that model and not its own."""
-        launch = _launch(self, repo, "python", self.entry)
-        return other.ask(launch, partial(_ask, self)) if other else _ask(self, launch)
+        return ask_launched(self.name, self.launch(repo), other)
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
+        return _launch(self, repo, "python", self.entry)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -139,13 +153,19 @@ class LangGraphAgent(_RunsInPython):
     """A LangGraph graph. Deep Agents are LangGraph graphs too."""
 
     type: Literal["langgraph"]
-    graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
+    graph: str = Field(
+        description="A name in langgraph.json, path/to/file.py:variable or module:variable. What a class has once it's"
+        " made with no arguments is written as Class.variable"
+    )
 
     def connect(self, repo: Path, other: "OtherModel | None" = None) -> Ask:
         """With `other`, on that model and not its own."""
+        return ask_launched(self.name, self.launch(repo), other)
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        launch = _launch(self, repo, "langgraph", entry, folders=folders, env=env)
-        return other.ask(launch, partial(_ask, self)) if other else _ask(self, launch)
+        return _launch(self, repo, "langgraph", entry, folders=folders, env=env)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -185,6 +205,8 @@ class Launch:
     folder: Path
     env: dict[str, str] | None
     """Variables to add to the user's own."""
+    new_file: tuple[str, str] | None = None
+    """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
     given: Callable[[dict[str, str]], dict[str, str]] = dict
     """What the agent gets in place of all of those, when it is put on another model."""
 
@@ -212,7 +234,13 @@ def _launch(
         raise AgentError(f"{agent.name} has {file} in with_tools, which doesn't lead into the repository.")
     folders = [*(folders or []), *(str(home / folder) for folder in agent.python_path)]
     _forget_own_environment()
-    return Launch([_interpreter(agent, repo), str(RUNNER), kind, entry, *folders], home, env)
+    path = _users_path(repo)
+    if path is not None:
+        # A .env that adds to PATH has all of gg-eval's in it.
+        env = {"PATH": path} | (env or {})
+        env["PATH"] = env["PATH"].replace(os.environ["PATH"], path)
+    python = _interpreter(agent, repo, own_keys.for_agents() | (env or {}))
+    return Launch([python, str(RUNNER), kind, entry, *folders], home, env)
 
 
 def _leads_inside(path: Path, repo: Path) -> bool:
@@ -235,6 +263,15 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     return re.sub(r"\S+", _without_password, text)
 
 
+def for_an_error(text: str, env: Mapping[str, str] | None) -> str:
+    """The end of what an agent wrote, fit to go in an error."""
+    text = redact(text.strip()[-MOST_REDACTED_CHARS:], env)
+    if "\r\n" in text:
+        # Again, as it was before Windows printed each \n as \r\n, for a secret of several lines.
+        text = redact(text.replace("\r\n", "\n"), env)
+    return end_of(plain_lines(text), MOST_ERROR_CHARS)
+
+
 def _without_password(word: re.Match) -> str:
     """A word without the password of an address in it, such as postgres://user:password@host.
 
@@ -249,16 +286,24 @@ def _without_password(word: re.Match) -> str:
     return text
 
 
-def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
+def ask_launched(name: str, launch: Launch, other: "OtherModel | None" = None) -> Ask:
+    if other:
+        return other.ask(launch, partial(ask_launched, name))
+
     async def ask(question: str) -> Answer:
+        asked = {"question": question, "new_file": launch.new_file} if launch.new_file else question
         async with concurrency("agents", inspects.default_max_subprocesses()):
-            with anyio.fail_after(TASK_TIMEOUT_S):
-                code, said, printed = await _run(launch, json.dumps(question))
+            try:
+                with anyio.fail_after(TASK_TIMEOUT_S):
+                    code, said, printed = await _run(launch, json.dumps(asked))
+            except TimeoutError:
+                raise AgentError(f"{name} took longer than {TASK_TIMEOUT_S} seconds to answer.") from None
+            except OSError as err:
+                raise AgentError(f"{name} couldn't start: {redact(str(err), launch.env)}") from None
         if code != 0:
-            printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
-            raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
+            raise AgentError(f"{name} failed:\n{for_an_error(printed, launch.env)}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
-        return Answer(answer["text"], reported_usage(answer["usage"]))
+        return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
 
     return ask
 
@@ -324,15 +369,68 @@ def _forget_own_environment() -> None:
             del os.environ[name]
 
 
-def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
+def _users_path(repo: Path) -> str | None:
+    """PATH without the folder of gg-eval's own Python environment, which `uv run` puts first, so that `python` is the
+    user's own. With it when that environment is in the repository, as it is the user's then."""
+    path = os.environ.get("PATH")
+    if path is None or sys.prefix == sys.base_prefix or _leads_inside(Path(sys.prefix), repo):
+        return path
+    own = os.path.realpath(sysconfig.get_path("scripts"))
+    return os.pathsep.join(part for part in path.split(os.pathsep) if not part or os.path.realpath(part) != own)
+
+
+def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, env: dict[str, str]) -> str:
+    """`env` is the whole environment that the agent gets."""
     home = repo / agent.folder
     if agent.python:
-        return str(home / agent.python) if len(Path(agent.python).parts) > 1 else agent.python
+        if len(Path(agent.python).parts) > 1:
+            return str(home / agent.python)
+        # Windows would look for it in gg-eval's own PATH, whatever the agent gets.
+        return shutil.which(agent.python, path=env.get("PATH")) or agent.python
     if own := nearest_python(home, repo):
         return str(own)
-    if found := shutil.which("python3") or shutil.which("python"):
-        return found
-    raise AgentError(f"No Python found for {agent.name}. Set `python` in {AGENTS_FILE}.")
+    tried, ends = set(), time.monotonic() + PYTHONS_TIMEOUT_S
+    for folder in filter(os.path.isabs, env.get("PATH", os.defpath).split(os.pathsep)):
+        for name in ("python3", "python"):
+            # By its whole path, or Windows would look in the folder that gg-eval was started in first.
+            found = shutil.which(os.path.join(folder, name))
+            if found is None or (file := os.path.realpath(found)) in tried:
+                continue
+            tried.add(file)
+            left = ends - time.monotonic()
+            if left > 0 and _runs_agents(found, home, env, min(left, PYTHON_TIMEOUT_S)):
+                return found
+    # Enough for an agent that needs no packages.
+    return sys.executable
+
+
+def _runs_agents(python: str, home: Path, env: dict[str, str], timeout: float) -> bool:
+    """Whether it starts, as the one that Windows has for opening its Store doesn't, and isn't too old."""
+
+    def said(*command: str) -> str | None:
+        # In a file, as a pipe would be waited for until all that a stopped one had started has ended too.
+        with tempfile.TemporaryFile() as out:
+            try:
+                ran = subprocess.run(
+                    command,
+                    cwd=home,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.DEVNULL,
+                    timeout=timeout,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            out.seek(0)
+            return os.fsdecode(out.read()).strip() if ran.returncode == 0 else None
+
+    if sys.platform == "darwin" and os.path.dirname(os.path.realpath(python)) == "/usr/bin":
+        # Without Apple's developer tools, starting it opens a window that offers to install them. This doesn't.
+        tools = said("/usr/bin/xcode-select", "-p")
+        if not tools or not os.path.exists(os.path.join(tools, "usr/bin/python3")):
+            return False
+    return said(python, "-I", "-c", f"import sys; print(sys.version_info >= {OLDEST_PYTHON})") == "True"
 
 
 def nearest_python(home: Path, repo: Path) -> Path | None:
@@ -412,6 +510,12 @@ class AgentsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     agents: list[Agent]
+
+    @field_validator("agents", mode="before")
+    @classmethod
+    def _none_left(cls, agents: object) -> object:
+        # `agents:` with nothing under it, as it is once the last one is removed.
+        return [] if agents is None else agents
 
     @field_validator("agents")
     @classmethod

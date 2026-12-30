@@ -8,10 +8,12 @@ import { readLoginEnv } from '../src/main/shell-env';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 import type { WindowState } from '../src/shared/window';
+import { idOf } from './ids';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
 const shown = vi.hoisted(() => [] as string[]);
+const opened = vi.hoisted(() => [] as string[]);
 /** Where the Save dialog says to save, or null when the person cancels it; and each time it opened. */
 const saveAs = vi.hoisted(() => ({
   path: null as string | null,
@@ -44,6 +46,10 @@ vi.mock('electron', () => ({
     showItemInFolder: (file: string) => {
       shown.push(file);
     },
+    openPath: (file: string) => {
+      opened.push(file);
+      return Promise.resolve('');
+    },
   },
 }));
 
@@ -51,8 +57,10 @@ const { ENGINE_TOO_OLD, FIND, killAll, MAX_ENGINES, registerIpc, runGoing, stopA
   await import('../src/main/ipc');
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
+const RESEARCH = { name: 'research', id: idOf('research', 'research/graph.py') };
 let dir: string;
 let repo: string;
+let forgotten = false;
 let log: string;
 let env: Record<string, string> = {};
 let gate: Promise<unknown> = Promise.resolve();
@@ -74,8 +82,12 @@ beforeAll(() => {
       };
     },
     repos: {
-      allowed: (r: unknown) => (r === repo ? repo : null),
-      list: () => [repo],
+      allowed: (r: unknown) => (r === repo && !forgotten ? repo : null),
+      list: () => (forgotten ? [] : [repo]),
+      forget: (r: unknown) => {
+        forgotten = r === repo;
+        return forgotten ? [] : [repo];
+      },
     } as unknown as RepoStore,
     connections: new Connections(path.join(os.tmpdir(), 'gg-eval-none', 'connections.json'), {
       available: () => false,
@@ -92,6 +104,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-ipc-'));
   repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
+  forgotten = false;
   log = path.join(dir, 'starts.log');
   gate = Promise.resolve();
   keysSeen.length = 0;
@@ -116,12 +129,13 @@ function window() {
     send: (channel: string, payload: unknown) => sent.push([channel, payload]),
     isDestroyed: () => false,
   };
-  const run = (...args: unknown[]) => {
-    const handler = handlers.get(CHANNELS.run);
-    if (!handler) throw new Error('no run handler');
+  const invoke = (channel: string, ...args: unknown[]) => {
+    const handler = handlers.get(channel);
+    if (!handler) throw new Error(`no handler for ${channel}`);
     return handler({ sender }, ...args);
   };
-  return { sent, run };
+  const run = (...args: unknown[]) => invoke(CHANNELS.run, ...args);
+  return { sent, run, invoke };
 }
 
 function starts(): string[][] {
@@ -334,6 +348,120 @@ describe('ipc', () => {
     expect((await suggesting).ok).toBe(true);
   });
 
+  it('says which files Claude Code opens as it looks', async () => {
+    const w = window();
+    const found = await w.invoke(CHANNELS.propose, repo);
+    expect(found).toMatchObject({ ok: true, value: { agents: [{ name: 'support' }] } });
+    expect(w.sent.map(([channel]) => channel)).toEqual(Array(4).fill(CHANNELS.onLookProgress));
+    expect(w.sent.at(-1)?.[1]).toEqual({ file: 'shop/tools.py', opened: 3 });
+  });
+
+  it("doesn't take what a stopped look still says for the next one's", async () => {
+    env = { FAKE_ENGINE_IGNORE_TERM: '1', FAKE_ENGINE_DELAY_MS: '600' };
+    const w = window();
+    const first = w.invoke(CHANNELS.propose, repo);
+    await vi.waitFor(() => expect(w.sent).toHaveLength(1), 5000);
+    await invoke(CHANNELS.cancelPropose);
+    env = {};
+    expect(await w.invoke(CHANNELS.propose, repo)).toMatchObject({ ok: true });
+    expect(await first).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(w.sent).toHaveLength(1 + 4);
+  });
+
+  it('asks an agent a question, and stops that and nothing else', async () => {
+    env = {};
+    expect(await invoke(CHANNELS.tryAgent, repo, 'research', '')).toMatchObject({
+      ok: true,
+      value: { answer: 'I answer research questions by searching the web.' },
+    });
+    // That an agent didn't answer is an answer about it.
+    env = { FAKE_TRY: 'fail' };
+    expect(await invoke(CHANNELS.tryAgent, repo, 'research', 'Hi?')).toMatchObject({
+      ok: true,
+      value: { answer: null, details: "ModuleNotFoundError: No module named 'tavily'" },
+    });
+    expect(await invoke(CHANNELS.tryAgent, '/etc', 'research', '')).toMatchObject({
+      reason: 'invalid',
+    });
+    env = { FAKE_ENGINE_DELAY_MS: '1000' };
+    const trying = invoke(CHANNELS.tryAgent, repo, 'research', '');
+    const looking = invoke(CHANNELS.propose, repo);
+    await new Promise((r) => setTimeout(r, 200));
+    await invoke(CHANNELS.cancelTry);
+    expect(await trying).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect((await looking).ok).toBe(true);
+  });
+
+  it('takes a folder off the list, after which nothing is done in it', async () => {
+    expect(await invoke(CHANNELS.forgetRepo, repo)).toEqual([]);
+    expect(await invoke(CHANNELS.recentRepos)).toEqual([]);
+    expect(await invoke(CHANNELS.find, repo)).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(starts()).toEqual([]);
+  });
+
+  it('changes gg-eval.yaml one at a time, and finds agents again after each', async () => {
+    const before = invoke(CHANNELS.find, repo);
+    const changes = [
+      invoke(CHANNELS.add, repo, [RESEARCH]),
+      invoke(CHANNELS.remove, repo, ['research']),
+    ];
+    const order: string[] = [];
+    void changes[0]?.then(() => order.push(`add, with ${String(starts().length)} started`));
+    expect(await Promise.all(changes)).toMatchObject([{ ok: true }, { ok: true }]);
+    // The second starts once the first is done: with the find, that is 2 started and not 3.
+    expect(order).toEqual(['add, with 2 started']);
+    expect((await before).ok).toBe(true);
+    expect(await invoke(CHANNELS.remove, repo, ['--help'])).toMatchObject({ ok: true });
+    expect(starts().at(-1)).toEqual(['remove', `--repo=${repo}`, '--', '--help']);
+    expect(await invoke(CHANNELS.remove, '/etc', ['research'])).toMatchObject({
+      reason: 'invalid',
+    });
+  });
+
+  it('starts no change that waits for another once the window closes, but does when the folder is left', async () => {
+    const change = async (leave: () => void) => {
+      const release = held();
+      const changes = [
+        invoke(CHANNELS.add, repo, [RESEARCH]),
+        invoke(CHANNELS.remove, repo, ['research']),
+      ];
+      await later();
+      leave();
+      release();
+      const outcomes = await Promise.all(changes);
+      await later();
+      return outcomes.map((o) => o.ok);
+    };
+    expect(await change(stopAll)).toEqual([false, false]);
+    expect(starts()).toEqual([]);
+    expect(await change(() => void invoke(CHANNELS.leaveRepo, repo))).toEqual([true, true]);
+    expect(starts().map((argv) => argv[0])).toEqual(['add', 'remove']);
+  });
+
+  it("doesn't answer a find with one that began before gg-eval.yaml changed", async () => {
+    env = { FAKE_ENGINE_LOG: log, FAKE_FIND_MS: '1500' };
+    const before = invoke(CHANNELS.find, repo);
+    await invoke(CHANNELS.remove, repo, ['research']);
+    await Promise.all([before, invoke(CHANNELS.find, repo)]);
+    expect(starts().filter((argv) => argv[0] === 'find')).toHaveLength(2);
+  });
+
+  it("opens a known repository's own gg-eval.yaml, and nothing that it links to", async () => {
+    const file = path.join(repo, 'gg-eval.yaml');
+    shown.length = 0;
+    await invoke(CHANNELS.openAgentsFile, repo);
+    fs.writeFileSync(file, 'agents: []');
+    await invoke(CHANNELS.openAgentsFile, dir);
+    expect([...opened, ...shown]).toEqual([]);
+    await invoke(CHANNELS.openAgentsFile, repo);
+    expect(opened).toEqual([file]);
+    fs.rmSync(file);
+    fs.symlinkSync(path.join(dir, 'elsewhere'), file);
+    await invoke(CHANNELS.openAgentsFile, repo);
+    expect(opened).toEqual([file]);
+    expect(shown).toEqual([file]);
+  });
+
   it('saves only a proposal with an id the engine could have made', async () => {
     env = { FAKE_ENGINE_LOG: log };
     const found = await invoke(CHANNELS.propose, repo);
@@ -479,7 +607,7 @@ describe('sharing a run', () => {
     if (!preview.ok) throw new Error(preview.error);
     const { html, fileName } = preview.value as { html: string; fileName: string };
     expect(html.startsWith('<!doctype html>')).toBe(true);
-    expect(html).toContain(`<h1>${run.agent} on `);
+    expect(html).toContain(`<h1>${run.agent} (`);
     expect(fileName).toMatch(new RegExp(`^${run.agent}-[a-z0-9_]+-\\d{4}-\\d{2}-\\d{2}\\.html$`));
     // Nothing of where it ran, or of what the tasks said.
     expect(html).not.toContain(dir);

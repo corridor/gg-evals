@@ -27,6 +27,7 @@ from pydantic import ConfigDict, Field, with_config
 from gg_eval import models, own_keys, run_on
 from gg_eval.agents import MOST_ERROR_CHARS, AgentError, redact
 from gg_eval.claude_codex import Answer
+from gg_eval.failures import NO_ANSWER
 from gg_eval.model_calls import DIALECTS, CantPassOn, Dialect
 from gg_eval.redirect import DEPLOYMENT, SERVER, STOPPED, TOKEN, TOKEN_HEADER, TRACES
 
@@ -53,7 +54,7 @@ class OnOtherModel(TypedDict):
     model: _Name
     """The one that was used, as PROVIDER/MODEL."""
     asked_for: Annotated[list[_Name], Field(max_length=MOST_NAMES)]
-    """Those that its code asked for, the most asked first."""
+    """Those that its code asked for, the most asked first. None for a run whose every task failed before that."""
     changed: Annotated[list[_Name], Field(max_length=MOST_NAMES)]
     """What its code set for its model that the other wasn't given."""
 
@@ -70,7 +71,10 @@ def short(name: str) -> str:
 
 def said(on: OnOtherModel) -> str:
     """What is to be read wherever the run's score is."""
-    used, own = short(on["model"]), [name for name in on["asked_for"] if name != short(on["model"])]
+    used = short(on["model"])
+    if not on["asked_for"]:
+        return f"Put on {used}, but it failed before it asked its model anything."
+    own = [name for name in on["asked_for"] if name != used]
     text = f"On {used}, not its own {_and(own)}." if own else f"On {used}, asked through gg-eval."
     text += " This isn't your agent's usual score."
     if on["changed"]:
@@ -131,6 +135,7 @@ class OtherModel:
             # Rather than what the agent made of it.
             if task.problem:
                 raise AgentError(task.problem)
+            # Without the models that it says it called: it was told that its own answered.
             return Answer(answer.text, task.take_used())
 
         return ask
@@ -262,7 +267,7 @@ class Serving:
         except Exception as err:
             # Inspect has the whole request before what went wrong.
             why = redact(str(err).rpartition("\n}\n\n")[2], self.launch.env)[:MOST_ERROR_CHARS]
-            self.failed = self.failed or f"{self.other.name} didn't answer the agent: {why}"
+            self.failed = self.failed or f"{self.other.name}{NO_ANSWER}{why}"
             # Not as an error that the agent's library would try again after: Inspect has tried.
             return _refused(self.failed)
         self.answered = self.calls
@@ -338,17 +343,17 @@ class Tally:
     changed: dict[str, None] = field(default_factory=dict)
     seen: bool = True
 
-    def add(self, s: EvalSample) -> None:
+    def add(self, s: EvalSample, *, failed: bool) -> None:
         record = (s.metadata or {}).get(RECORD)
         record = record if isinstance(record, dict) else {}
         # A task that failed may not have come as far as a call.
-        self.seen &= "stopped" not in record and (s.error is not None or bool(record.get("calls")))
+        self.seen &= "stopped" not in record and (failed or bool(record.get("calls")))
         self.asked_for.update(_names(record.get("asked_for")))
         self.changed |= dict.fromkeys(_names(record.get("changed")))
 
     def result(self) -> OnOtherModel | None:
         """None for a run whose score isn't known to be the model's."""
-        if not self.seen or not self.asked_for:
+        if not self.seen:
             return None
         asked_for = [name for name, _ in self.asked_for.most_common(MOST_NAMES)]
         return {"model": _shown(self.model), "asked_for": asked_for, "changed": [*self.changed][:MOST_NAMES]}

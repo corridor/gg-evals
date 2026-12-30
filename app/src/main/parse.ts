@@ -10,6 +10,7 @@ import {
   type KeyProvider,
   type LocalServer,
   type LogText,
+  type MissingKey,
   type ModelLists,
   type OutOfReach,
   PAYERS,
@@ -25,10 +26,13 @@ import {
   type Suggestion,
   type SuggestResult,
   TASK_OUTCOMES,
+  type TaskFailure,
   type TaskOutcome,
   type TaskOutcomeName,
   type TaskStep,
   type TaskTranscript,
+  type Tried,
+  type WhyFailed,
 } from '../shared/api';
 import type { Checked } from '../shared/connect';
 import type { OnOtherModel } from '../shared/other-model';
@@ -265,10 +269,37 @@ function foundAgent(v: unknown, at: string): FoundAgent {
   const o = object(v, at);
   return {
     name: text(o.name, `${at}.name`),
+    id: optionalText(o.id, `${at}.id`),
     type: text(o.type, `${at}.type`),
     about: optionalText(o.about, `${at}.about`),
     model: optionalText(o.model, `${at}.model`),
+    file: optionalText(o.file, `${at}.file`),
+    example: o.example === true,
+    worktree: optional(worktree)(o.worktree, `${at}.worktree`),
+    byHand: o.by_hand === undefined ? [] : optional(list(text))(o.by_hand, `${at}.by_hand`),
+    ...given('missingKey', optional(missingKey)(o.missing_key, `${at}.missing_key`)),
   };
+}
+
+function missingKey(v: unknown, at: string): MissingKey {
+  const o = object(v, at);
+  return {
+    provider: text(o.provider, `${at}.provider`),
+    variable: text(o.variable, `${at}.variable`),
+  };
+}
+
+/** An agent that isn't saved. An engine that doesn't say whether it is sure of one says nothing against it. */
+function newAgent(v: unknown, at: string): FoundAgent {
+  const { sure, why } = object(v, at);
+  if (sure === undefined) return foundAgent(v, at);
+  if (typeof sure !== 'boolean') fail(`${at}.sure`, 'true or false');
+  return { ...foundAgent(v, at), sure, why: optionalText(why, `${at}.why`) };
+}
+
+function worktree(v: unknown, at: string): { folder: string; of: string } {
+  const o = object(v, at);
+  return { folder: text(o.folder, `${at}.folder`), of: text(o.of, `${at}.of`) };
 }
 
 function outOfReach(v: unknown, at: string): OutOfReach {
@@ -284,7 +315,7 @@ export function parseFind(doc: unknown): FindResult {
   const o = object(doc, 'find');
   return {
     listed: list(foundAgent)(o.listed, 'listed'),
-    found: list(foundAgent)(o.new, 'new'),
+    found: list(newAgent)(o.new, 'new'),
     outOfReach: list(outOfReach, true)(o.out_of_reach, 'out_of_reach'),
     problems: textsOrNone(o.problems, 'problems'),
     // Missing from an older engine, but never null.
@@ -319,6 +350,22 @@ export function parsePropose(doc: unknown): Proposal {
     addition: text(o.addition, 'addition'),
     file: optional(newFile)(o.file, 'file'),
     leftOut: o.left_out,
+  };
+}
+
+export function parseTry(doc: unknown): Tried {
+  const o = object(doc, 'try');
+  if (typeof o.ok !== 'boolean') fail('ok', 'true or false');
+  if (typeof o.cut !== 'boolean') fail('cut', 'true or false');
+  if (typeof o.seconds !== 'number' || !Number.isFinite(o.seconds) || o.seconds < 0)
+    fail('seconds', 'a number of seconds');
+  return {
+    answer: o.ok ? text(o.answer, 'answer') : null,
+    cut: o.cut,
+    seconds: o.seconds,
+    models: list(text)(o.models, 'models'),
+    failure: o.ok ? null : whyFailed(o.failure, 'failure'),
+    details: optionalText(o.details, 'details'),
   };
 }
 
@@ -423,6 +470,8 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     likely: likely(o.likely, f('likely')),
     ...given('attacks', attacks(o, f)),
     errors: textsOrNone(o.errors, f('errors')),
+    ...given('failures', optional(list(taskFailure))(o.failures, f('failures'))),
+    ...given('notRun', optionalCount(o.not_run, f('not_run'))),
     grader: optionalText(o.grader, f('grader')),
     publishedGrader: optionalText(o.published_grader, f('published_grader')),
     userModel: optionalText(o.user_model, f('user_model')),
@@ -438,12 +487,14 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     // Missing from an older engine.
     agentType: optionalText(o.agent_type, f('agent_type')),
     agentModel: optionalText(o.agent_model, f('agent_model')),
+    ...given('agentModels', optional(list(name))(o.agent_models, f('agent_models'))),
     evalVersion: optionalText(o.eval_version, f('eval_version')),
     ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
     runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
     ...given('otherModel', otherModel(o.other_model, f('other_model'))),
     paidBy: paidBy(o.paid_by, f('paid_by')),
+    ...given('seconds', optional(seconds)(o.seconds, f('seconds'))),
   };
 }
 
@@ -467,6 +518,25 @@ function otherModel(v: unknown, at: string): OnOtherModel | null {
   };
 }
 
+function whyFailed(v: unknown, at: string): WhyFailed {
+  const o = object(v, at);
+  return { reason: text(o.reason, `${at}.reason`), help: optionalText(o.help, `${at}.help`) };
+}
+
+function taskFailure(v: unknown, at: string): TaskFailure {
+  const o = object(v, at);
+  return {
+    ...whyFailed(v, at),
+    tasks: count(o.tasks, `${at}.tasks`),
+    error: text(o.error, `${at}.error`),
+  };
+}
+
+function seconds(v: unknown, at: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(at, 'a number of seconds');
+  return v;
+}
+
 function paidBy(v: unknown, at: string): RunResult['paidBy'] {
   const o = v === undefined || v === null ? {} : object(v, at);
   const payer = (part: string) => optional(oneOf(PAYERS))(o[part], `${at}.${part}`);
@@ -480,7 +550,7 @@ export const parseResults = (doc: unknown): RunResult[] =>
 // it counts at most this many.
 const MAX_LOG_TEXT = 20_000;
 const MAX_STEPS = 500;
-const MAX_NAME = 200;
+export const MAX_NAME = 200;
 const MAX_MODELS = 20;
 
 function logText(v: unknown, at: string): LogText {
@@ -530,7 +600,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
     return {
       ...about,
       leftOut: true,
-      input: null,
+      input: optionalLogText(o.input, `${at}.input`),
       answer: null,
       target: null,
       score: null,
@@ -565,6 +635,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
       explanation: optionalLogText(score.explanation, `${at}.score.explanation`),
       graderReply: optionalLogText(score.grader_reply, `${at}.score.grader_reply`),
     },
+    ...given('failure', optional(whyFailed)(o.failure, `${at}.failure`)),
     error: optionalLogText(o.error, `${at}.error`),
     tokens: Object.entries(tokens).map(([who, n]) => ({
       who: name(who, `${at}.tokens`),
