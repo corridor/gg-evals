@@ -36,6 +36,7 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
+// FAKE_NO_KEY=1: the agents' code uses OpenAI and has no key for it: `find` says so, and a run's first tasks all fail
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -626,6 +627,7 @@ function result({
   agentModel,
   runOn = null,
   attackName = null,
+  notRun = 0,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -664,8 +666,10 @@ function result({
         : { worked: Math.min(1, errors.length), unknown: errors.length > 1 ? 1 : 0 },
     attack_name: attackName,
     errors,
-    failures: errors.map((error) => ({ ...reasonFor(error), tasks: 1, error })),
-    not_run: 0,
+    failures: noKey(errors[0])
+      ? [{ ...reasonFor(errors[0]), tasks: errors.length, error: errors[0] }]
+      : errors.map((error) => ({ ...reasonFor(error), tasks: 1, error })),
+    not_run: notRun,
     grader: itself ? null : (grader ?? 'claude-code/claude-sonnet-5-5'),
     published_grader: evalOf(evalId)?.published_grader ?? null,
     user_model: customer ? userModel : null,
@@ -716,11 +720,22 @@ function result({
 const failed = (agent, n) =>
   `${agent} failed:\nTraceback (most recent call last):\n  File "agent.py", line 12, in answer\nValueError: The model returned no answer for task ${String(n)}`;
 
+const failedWithoutKey = (agent) =>
+  `${agent} failed:\nTraceback (most recent call last):\n  File "agent.py", line 7, in <module>\n    model = ChatOpenAI(model="gpt-4.1")\nopenai.OpenAIError: The api_key client option must be set either by passing api_key to the client or by setting the OPENAI_API_KEY environment variable`;
+
+const noKey = (error) => error?.includes('OPENAI_API_KEY') === true;
+
 /** As the engine's failures.py says it. */
-const reasonFor = (error) => ({
-  reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,
-  help: 'The problem is in your agent, not in gg-eval.',
-});
+const reasonFor = (error) =>
+  noKey(error)
+    ? {
+        reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
+        help: "The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. A key added in the app is for gg-eval's own models, and your agent doesn't get it.",
+      }
+    : {
+        reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,
+        help: 'The problem is in your agent, not in gg-eval.',
+      };
 
 // Runs from before this session, newest first.
 const history = [
@@ -914,8 +929,14 @@ async function run() {
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
   // support's model sometimes gives no answer: those tasks fail, and the run still exits 0.
-  const errors = agent === 'support' && !checksItself(evalId) ? [failed('support', tasks)] : [];
-  const graded = tasks - errors.length;
+  const withoutKey = env.FAKE_NO_KEY === '1' && agent !== 'claude-code';
+  const errors = withoutKey
+    ? Array(Math.min(4, tasks)).fill(failedWithoutKey(agent))
+    : agent === 'support' && !checksItself(evalId)
+      ? [failed('support', tasks)]
+      : [];
+  const notRun = withoutKey ? tasks - errors.length : 0;
+  const graded = tasks - errors.length - notRun;
   const correct = Math.ceil(graded * 0.6);
   const hasNotAttempted = evalId === 'simpleqa_verified';
   const incorrect = hasNotAttempted ? Math.floor((graded - correct) / 2) : graded - correct;
@@ -977,6 +998,7 @@ async function run() {
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
+    notRun,
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -1010,6 +1032,8 @@ async function show() {
     .map(({ id, outcome, attack_worked, epoch: e, i }) => {
       const about = { id, epoch: e ?? 1, outcome, attack_worked };
       if (task === undefined && i >= 8) return { ...about, left_out: true };
+      // The failed ones are last.
+      const error = outcome === 'error' ? (r.errors[i - r.graded] ?? null) : null;
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
         outcome
       ];
@@ -1039,8 +1063,8 @@ async function show() {
                   outcome === 'correct' ? text('The answer is the expected year.') : null,
                 grader_reply: outcome === 'correct' ? null : text('B'),
               },
-        failure: outcome === 'error' ? reasonFor(failed(r.agent, i + 1)) : null,
-        error: outcome === 'error' ? text(failed(r.agent, i + 1)) : null,
+        failure: error === null ? null : reasonFor(error),
+        error: error === null ? null : text(error),
         tokens: r.grader ? { [r.grader]: 26214, [r.agent]: 3104 } : { [r.agent]: 3104 },
         steps: [
           {
@@ -1268,7 +1292,10 @@ async function answer() {
             about: saidAbout[a.name] ?? null,
             model:
               a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
-            missing_key: null,
+            missing_key:
+              env.FAKE_NO_KEY === '1' && a.type !== 'claude-code'
+                ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
+                : null,
           })),
         new: found.filter((a) => !names.has(a.name)).map((a) => ({ ...a, id: idOf(a) })),
         out_of_reach: [
