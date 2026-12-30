@@ -545,19 +545,27 @@ def test_finds_what_a_class_gives_when_nothing_needs_arguments(code, names):
 
 
 def test_a_file_with_many_classes_is_read_no_more_often(monkeypatch):
-    done = []
-    for name in ("_Reader", "_asks"):
-        was = getattr(find_python, name)
-        monkeypatch.setattr(find_python, name, lambda *a, was=was, name=name, **k: done.append(name) or was(*a, **k))
+    done = {"_Reader": 0, "_asks": 0}
 
-    def reads(classes: int) -> list[str]:
-        done.clear()
+    def counted(name, was):
+        def count(*args, **more):
+            done[name] += 1
+            return was(*args, **more)
+
+        return count
+
+    for name in done:
+        monkeypatch.setattr(find_python, name, counted(name, getattr(find_python, name)))
+
+    def reads(classes: int) -> tuple[int, int]:
+        done.update({"_Reader": 0, "_asks": 0})
         lines = (f"class C{n}:\n    def __init__(self):\n        self.a = create_deep_agent()" for n in range(classes))
         [agents, _] = found("from deepagents import create_deep_agent\n" + "\n".join(lines))
         assert len(agents) == classes
-        return [*done]
+        return done["_Reader"], done["_asks"]
 
-    assert reads(30) == reads(2)
+    (few, asked), (more, asked_more), (most, asked_most) = reads(2), reads(32), reads(62)
+    assert few == more == most and asked_more - asked == asked_most - asked_more
 
 
 def test_only_the_imports_that_making_a_class_runs_count_for_it():
@@ -576,7 +584,7 @@ def project(**files: str) -> dict[str, File]:
         module, _, called = name.lstrip(".").rpartition(".")
         return (made[module], called) if module in made else None
 
-    made.update({name: File(code.encode(), look) for name, code in files.items()})
+    made.update({name: File(code.encode, look) for name, code in files.items()})
     return made
 
 
@@ -614,7 +622,7 @@ LACKS = "flow has no `messages` in its state, which is where the question goes"
 def test_a_state_is_followed_into_the_file_it_comes_from(imports, files, why):
     code = f"from langgraph.graph import StateGraph\n{imports}\nflow = StateGraph(State).add_node('a', a).compile()"
     flow = project(flow=code, **files)["flow"]
-    in_file = read(flow.source, flow.look)
+    in_file = read(flow.source(), flow.look)
     assert [o.why for o in in_file.out_of_reach] == why and len(in_file.agents) == (not why)
     assert cant_answer(flow, "flow") == (why[0].removeprefix("flow ") if why else "")
 
@@ -636,6 +644,7 @@ def test_a_named_graph_that_another_file_builds_is_looked_up_there():
 
 
 ASKS = "def ask(state):\n    interrupt('OK?')\n"
+INPUT = "def ask(state):\n    return input('OK?')\ndef tell(state): ...\n"
 
 
 @pytest.mark.parametrize(
@@ -652,6 +661,12 @@ ASKS = "def ask(state):\n    interrupt('OK?')\n"
         ("def ask(state):\n    return input('OK?')\nbuilder.add_node('ask', ask)", {}, True),
         ("@tool\ndef ask(q):\n    return input(q)", {}, True),
         ("def ask(q):\n    return input(q)\ntools = [ask]", {}, True),
+        # Given to the graph here, and written in another file.
+        ("from steps import ask as do\nbuilder.add_node('ask', do)", {"steps": INPUT}, True),
+        ("import steps\nbuilder.add_node('ask', steps.ask)", {"steps": INPUT}, True),
+        ("from . import steps\ntools = [steps.ask]", {"steps": INPUT}, True),
+        ("import steps\nbuilder.add_node('tell', steps.tell)", {"steps": INPUT}, False),
+        ("from steps import ask", {"steps": INPUT}, False),
         # A chat in the terminal, beside the graph.
         ("def chat():\n    graph.invoke(input('> '))", {}, False),
         ("if __name__ == '__main__':\n    graph.invoke(input('> '))", {}, False),
@@ -659,5 +674,67 @@ ASKS = "def ask(state):\n    interrupt('OK?')\n"
 )
 def test_whether_a_graph_may_ask_a_person(code, files, asks):
     flow = project(flow=f"{STATE_GRAPH}graph = builder.compile()\n{code}\n", **files)["flow"]
-    assert [a.asks_a_person for a in read(flow.source, flow.look).agents if a.name == "graph"] == [asks]
+    assert [a.asks_a_person for a in read(flow.source(), flow.look).agents if a.name == "graph"] == [asks]
     assert cant_answer(flow, "graph").startswith("may stop to ask a person") == asks
+
+
+FLOWS = "from langgraph.graph import MessagesState, StateGraph\nfrom langgraph.types import interrupt\n"
+FLOWS += "from deepagents import create_deep_agent\n"
+# Each has a step called `ask`, which only the one of `bold` stops in.
+MAKES = "def {0}():\n    flow = StateGraph(MessagesState)\n    flow.add_node('ask', {1})\n    return flow.compile()\n"
+
+
+@pytest.mark.parametrize(
+    ("code", "asking"),
+    [
+        ("calm = create_deep_agent()\nbold = create_deep_agent(interrupt_on={'send': True})", {"bold"}),
+        (f"{ASKS}calm = create_deep_agent(tools=[])\nbold = create_deep_agent(tools=[ask])", {"bold"}),
+        # Through other variables and functions, and what is added to them.
+        (
+            f"{ASKS}def tell(): ...\ntools = []\ntools.append(tell)\nothers = []\nothers.append(ask)\n"
+            "calm = create_deep_agent(tools=tools)\nbold = create_deep_agent(tools=[*others])",
+            {"bold"},
+        ),
+        (
+            f"{ASKS}def tell(): ...\none = StateGraph(MessagesState)\none.add_node('a', tell)\ncalm = one.compile()\n"
+            "two = StateGraph(MessagesState)\n_ = two.add_node('a', ask).add_edge('a', 'b')\nbold = two.compile()",
+            {"bold"},
+        ),
+        # What a function calls its own is nothing to another.
+        (f"{ASKS}def tell(): ...\n" + MAKES.format("calm", "tell") + MAKES.format("bold", "ask"), {"bold"}),
+        ("from .human import ask, tell\ncalm = create_deep_agent([tell])\nbold = create_deep_agent([ask])", {"bold"}),
+        (
+            "from . import human\ncalm = create_deep_agent([human.tell])\nbold = create_deep_agent([human.ask])",
+            {"bold"},
+        ),
+        # In classes.
+        (
+            f"{ASKS}class A:\n    def __init__(self):\n        self.calm = create_deep_agent()\n"
+            "class B:\n    def __init__(self):\n        self.bold = self.make()\n"
+            "    def make(self):\n        return create_deep_agent([ask])",
+            {"B.bold"},
+        ),
+        (
+            "class A:\n    def __init__(self):\n        self.calm = create_deep_agent()\n"
+            "class B:\n    def __init__(self):\n        self.bold = create_deep_agent([self.ask, Kit.ask])\n"
+            "    def ask(self, what):\n        interrupt(what)\n"
+            "class Kit:\n    @staticmethod\n    def ask(what):\n        interrupt(what)",
+            {"B.bold"},
+        ),
+        # Both use it, or the code doesn't show which one does.
+        (f"{ASKS}tools = [ask]\ncalm = create_deep_agent(tools)\nbold = create_deep_agent(tools)", {"calm", "bold"}),
+        (f"{ASKS}calm = create_deep_agent()\nbold = create_deep_agent()", {"calm", "bold"}),
+        (
+            f"{ASKS}flow = StateGraph(MessagesState)\ncalm = flow.compile()\ndef add(to):\n    to.add_node('a', ask)\n"
+            "add(flow)\nbold = create_deep_agent([ask])",
+            {"calm", "bold"},
+        ),
+    ],
+)
+def test_which_graph_of_a_file_may_ask_a_person(code, asking):
+    human = f"from langgraph.types import interrupt\n{ASKS}def tell(): ..."
+    flow = project(flow=FLOWS + code, human=human)["flow"]
+    agents = read(flow.source(), flow.look).agents
+    assert len(agents) == 2 and {a.name for a in agents if a.asks_a_person} == asking
+    if "class" not in code:
+        assert {a.name for a in agents if cant_answer(flow, a.name)} == asking

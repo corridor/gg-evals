@@ -72,6 +72,15 @@ def test_an_agent_is_asked_and_its_answer_told(tmp_path):
     assert result.exit_code == 0 and result.stdout == "HELLO\n" and "Answered in " in result.stderr
 
 
+@pytest.mark.parametrize(("length", "cut"), [(20_000, False), (20_001, True)])
+def test_a_long_answer_is_cut_and_said_to_be(tmp_path, length, cut):
+    said = bot(tmp_path, f"return 'x' * {length}", python=sys.executable)
+    assert (len(said["answer"]), said["cut"]) == (20_000, cut)
+    result = gg_eval("try", tmp_path, "--agent", "bot")
+    assert result.stdout == "x" * 20_000 + "\n"
+    assert result.stderr.endswith(" seconds. Only the first 20,000 characters are shown.\n") == cut
+
+
 GRAPH = """
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage

@@ -453,7 +453,7 @@ def try_(
     """
     from gg_eval.agents import AgentError
     from gg_eval.propose import ProposalError
-    from gg_eval.trying import QUESTION, try_agent
+    from gg_eval.trying import MOST_ANSWER_CHARS, QUESTION, try_agent
 
     def warn(missing: dict[str, str]) -> None:
         typer.echo(
@@ -483,7 +483,8 @@ def try_(
         raise typer.Exit(1)
     typer.echo(tried.answer)
     by = f" by {', '.join(map(_shown, tried.models))}" if tried.models else ""
-    typer.echo(f"\nAnswered in {tried.seconds:.1f} seconds{by}.", err=True)
+    cut = f" Only the first {MOST_ANSWER_CHARS:,} characters are shown." if tried.cut else ""
+    typer.echo(f"\nAnswered in {tried.seconds:.1f} seconds{by}.{cut}", err=True)
 
 
 @app.command()

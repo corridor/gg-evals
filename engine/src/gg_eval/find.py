@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 import textwrap
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import chain, count
 from pathlib import Path, PurePath
@@ -59,6 +59,10 @@ PROJECT_FILES = ("pyproject.toml", "setup.py", "requirements.txt", ".venv/pyvenv
 
 # Generated code. No one writes an agent in a file this long.
 LONGEST_FILE = 1_000_000
+
+# How much of the files that others import is kept at once, in bytes of code. Once read it takes about a hundred times
+# as much.
+MOST_KEPT = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -215,7 +219,7 @@ def find_agents(repo: Path) -> Found:
                 found.new.append(agent)
                 found.about[name] = f"LangGraph, {graph} in {shown}"
                 found.places[name] = _place(repo, _shown(repo, target[0]) if target else shown)
-                file = look.file(target[0], path.parent) if target else None
+                file = look.file(target[0], path.parent, config.dependencies) if target else None
                 if target and file and (why := find_python.cant_answer(file, target[1])):
                     found.unsure[name] = f"It {why}."
 
@@ -326,29 +330,39 @@ def _worktree_of(folder: Path) -> str | None:
 
 
 class _Imports:
-    """Finds the repository's files that others of them import. Each is read once, and only those that are looked
-    through for agents: not what is ignored, a test or installed."""
+    """Finds the repository's files that others of them import. Only those that are looked through for agents: not what
+    is ignored, a test or installed."""
 
     def __init__(self, repo: Path, files: list[Path]) -> None:
         self.repo = repo.resolve()
         self.own = {self.repo / file.relative_to(repo) for file in files}
-        self.files: dict[tuple[Path, Path], find_python.File] = {}
+        self.files: dict[tuple[Path, Path, tuple[str, ...]], find_python.File] = {}
+        self.kept: dict[find_python.File, int] = {}
+        """The files that may still hold what was read of them, with their sizes. The one asked for last is last."""
+        self.size = 0
 
-    def file(self, path: Path, home: Path) -> find_python.File | None:
-        """A file, by where it is without links, of a project that runs in `home`."""
+    def file(self, path: Path, home: Path, folders: Sequence[str] = ()) -> find_python.File | None:
+        """A file, by where it is without links, of a project that runs in `home` and also imports from `folders`."""
         if path not in self.own:
             return None
-        home = home.resolve()
-        if (path, home) not in self.files:
-            try:
-                if not path.is_file() or path.stat().st_size > LONGEST_FILE:
-                    return None
-                self.files[path, home] = find_python.File(path.read_bytes(), self.for_file(path, home))
-            except OSError:
+        key = (path, home := home.resolve(), tuple(folders))
+        try:
+            if not path.is_file() or (size := path.stat().st_size) > LONGEST_FILE:
                 return None
-        return self.files[path, home]
+        except OSError:
+            return None
+        if key not in self.files:
+            self.files[key] = find_python.File(path.read_bytes, self.for_file(path, home, folders))
+        file = self.files[key]
+        self.size += size - self.kept.pop(file, 0)
+        self.kept[file] = size
+        while self.size > MOST_KEPT and len(self.kept) > 1:
+            oldest = next(iter(self.kept))
+            self.size -= self.kept.pop(oldest)
+            oldest.forget()
+        return file
 
-    def for_file(self, path: Path, home: Path) -> find_python.Look:
+    def for_file(self, path: Path, home: Path, folders: Sequence[str] = ()) -> find_python.Look:
         def look(name: str) -> tuple[find_python.File, str] | None:
             module, _, variable = name.lstrip(".").rpartition(".")
             level = len(name) - len(name.lstrip("."))
@@ -359,8 +373,8 @@ class _Imports:
             else:
                 # Then from the folders above it, nearest first, as what Python is given to look in isn't known here.
                 above = [str(folder) for folder in path.parents if folder.is_relative_to(self.repo)]
-                target = _target(self.repo, home, f"{module}:{variable}", above) if module else None
-            file = target and self.file(target[0], home)
+                target = _target(self.repo, home, f"{module}:{variable}", [*folders, *above]) if module else None
+            file = target and self.file(target[0], home, folders)
             return (file, target[1]) if target and file else None
 
         return look

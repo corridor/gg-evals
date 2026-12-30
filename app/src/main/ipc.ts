@@ -79,6 +79,8 @@ interface Tracked {
   slot?: string;
   /** Whether Claude Code is looking for an agent, or an agent is being tried, which the person can stop by itself. */
   doing?: 'proposing' | 'trying';
+  /** Hears that it's stopped, after which its engine may go on for a while. */
+  onStop?: () => void;
 }
 
 /** Calls waiting for the environment, which the person can still leave or stop before an engine starts. */
@@ -160,6 +162,7 @@ interface Options<T> {
   ifTooLong?: string;
   leaves?: string;
   doing?: Tracked['doing'];
+  onStop?: Tracked['onStop'];
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
 }
@@ -224,7 +227,8 @@ function call<T>(
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
   const answer = (async () => {
-    const tracked: Tracked = { leaves: options.leaves, slot, doing: options.doing };
+    const { leaves, doing, onStop } = options;
+    const tracked: Tracked = { leaves, slot, doing, onStop };
     const wait: Waiting = { ...tracked, cancelled: false };
     waiting.add(wait);
     try {
@@ -410,19 +414,24 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handleFrom(CHANNELS.propose, (sender, repo) =>
-    inRepo(repo, (r) =>
-      call(ctx, () => engineArgs.propose(r), {
+    inRepo(repo, (r) => {
+      let stopped = false;
+      return call(ctx, () => engineArgs.propose(r), {
         parse: parsePropose,
         reader: new ProgressReader(readLook, (progress) => {
-          sendProgress(sender, CHANNELS.onLookProgress, progress);
+          // The window would take what a stopped one still says for the progress of the next.
+          if (!stopped) sendProgress(sender, CHANNELS.onLookProgress, progress);
         }),
         // The engine gives Claude Code 10 minutes, and says so itself.
         timeoutMs: SUGGEST,
         leaves: r,
         doing: 'proposing',
+        onStop: () => {
+          stopped = true;
+        },
         slot: sameQuestion,
-      }),
-    ),
+      });
+    }),
   );
 
   handle(CHANNELS.accept, (repo, id) =>
@@ -578,6 +587,7 @@ export function registerIpc(ctx: IpcContext): void {
       if (!which(tracked)) continue;
       // A new question about this repository starts afresh rather than sharing the one being stopped.
       if (tracked.slot !== undefined) slots.delete(tracked.slot);
+      tracked.onStop?.();
       c.cancel();
     }
   };

@@ -58,8 +58,8 @@ MOST_LIKELY = 25
 # How the likeliest files are told, from the rest: what they import, what they make and what they are called. Only an
 # order to look in, so a miss costs time and nothing else.
 USES_A_MODEL = re.compile(
-    rb"^\s*(?:from|import)\s+(?:langgraph|langchain|deepagents|openai|anthropic|claude_agent_sdk|google\.(?:adk|genai)"
-    rb"|pydantic_ai|crewai|smolagents|litellm|autogen|llama_index|agents|ollama|agno|strands|dspy|mistralai|groq)\w*\b"
+    rb"^[ \t]*(?:from|import)\s+(?:langgraph|langchain|deepagents|openai|anthropic|claude_agent_sdk"
+    rb"|google\.(?:adk|genai)|pydantic_ai|crewai|smolagents|litellm|autogen|llama_index|agents|ollama|agno|strands|dspy|mistralai|groq)\w*\b"
     rb"|(?:from|require\()\s*['\"](?:@langchain|langchain|openai|@openai|@anthropic-ai|ai['\"]|@ai-sdk|@google/genai|@mastra)",
     re.MULTILINE,
 )
