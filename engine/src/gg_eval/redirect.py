@@ -183,7 +183,7 @@ def _watch_aiohttp(session, check, stop) -> None:
         url = whole(str_or_url) if whole else urljoin(str(getattr(self, "_base_url", None) or ""), str(str_or_url))
         to = urlsplit(str(url))
         if not whole and not to.hostname:
-            stop(f"{url} with a version of aiohttp that it can't read")
+            stop(f"{to.path} with a version of aiohttp that it can't read")
         check(method.upper(), to.hostname or "", to.port, to.path)
         return await request(self, method, str_or_url, **kwargs)
 

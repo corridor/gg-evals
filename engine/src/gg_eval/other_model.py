@@ -14,7 +14,7 @@ import secrets
 import socket
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, TypedDict
@@ -139,8 +139,10 @@ class OtherModel:
     stopped: str | None = None
     """Why the run can't have a score, once that is known. No more is asked of the model then."""
 
-    def stop(self, why: str, then: str = "It can only run on its own model.") -> None:
-        self.stopped = self.stopped or f"{self.agent} can't be scored on {short(self.name)}: {why} {then}"
+    def stop(self, why: str, env: Mapping[str, str] | None, then: str = "It can only run on its own model.") -> None:
+        """With the agent's environment, as the reason can have a secret of its in it."""
+        why = f"{redact(why, env)} {then}"
+        self.stopped = self.stopped or f"{self.agent} can't be scored on {short(self.name)}: {why}"
 
     def ask(self, launch: "Launch", ask_with: "Callable[[Launch], Ask]") -> "Ask":
         """How the agent is asked a question, given how it is with its own model."""
@@ -255,7 +257,9 @@ class Serving:
 
     async def _was_stopped(self, request: web.Request) -> web.Response:
         where = str((await request.json()).get("where"))
-        self.other.stop(f"it called {_shown(where)}, and gg-eval can't put that on another model.")
+        self.other.stop(
+            f"it called {self._shown(where)}, and gg-eval can't put that on another model.", self.launch.env
+        )
         return web.json_response({})
 
     async def _drop(self, _request: web.Request) -> web.Response:
@@ -264,8 +268,8 @@ class Serving:
     async def _not_served(self, request: web.Request) -> web.Response:
         # Reading, such as a list of models, does nothing that a score could be from.
         if request.method not in ("GET", "HEAD"):
-            what = f"it asked its model's service for {_shown(request.path)}"
-            self.other.stop(f"{what}, and gg-eval can only pass on questions to a model.")
+            what = f"it asked its model's service for {self._shown(request.path)}"
+            self.other.stop(f"{what}, and gg-eval can only pass on questions to a model.", self.launch.env)
         return _refused(self.other.stopped or "gg-eval doesn't have this.", 404)
 
     async def _answer(self, dialect: Dialect, request: web.Request) -> web.Response:
@@ -276,13 +280,15 @@ class Serving:
             body["model"] = body.get("model") or request.headers.get(DEPLOYMENT) or "unnamed"
             call = await dialect.read(body)
         except CantPassOn as err:
-            self.other.stop(f"{err}, and gg-eval can't pass that on to another model.")
+            self.other.stop(f"{err}, and gg-eval can't pass that on to another model.", self.launch.env)
             return _refused(str(self.other.stopped))
         except Exception as err:
-            self.other.stop(f"gg-eval couldn't read one of its calls to its model ({type(err).__name__}).")
+            self.other.stop(
+                f"gg-eval couldn't read one of its calls to its model ({type(err).__name__}).", self.launch.env
+            )
             return _refused(str(self.other.stopped))
         self.calls += 1
-        self.asked_for[_shown(call.model)] += 1
+        self.asked_for[self._shown(call.model)] += 1
         self.changed |= dict.fromkeys(call.changed)
         try:
             output = await self._ask(get_model(self.other.name), call)
@@ -314,7 +320,9 @@ class Serving:
         try:
             await asyncio.wait((asked, gone), return_when=asyncio.FIRST_COMPLETED)
             if not asked.done():
-                self.other.stop(f"the server at {urlsplit(url).netloc} stopped answering.", "Start it, and run again.")
+                self.other.stop(
+                    f"the server at {models.where(url)} stopped answering.", self.launch.env, "Start it, and run again."
+                )
                 raise RuntimeError(self.other.stopped)
             output = asked.result()
         finally:
@@ -336,6 +344,10 @@ class Serving:
         made = [[(c.id, c.function, c.arguments) for c in m.tool_calls or []] for m in (own, message)]
         return own if made[0] == made[1] else message
 
+    def _shown(self, text: str) -> str:
+        """What the agent wrote, without its secrets. They go first, as one that is cut short can't be told."""
+        return _shown(redact(text, self.launch.env))
+
     def take_used(self) -> ModelUsage | None:
         """The tokens since this was last asked."""
         used, self.used = self.used, ModelUsage()
@@ -351,7 +363,8 @@ class Serving:
         if not self.calls:
             self.other.stop(
                 "it answered a task without any call to a model that gg-eval could see, so the answer may be another "
-                "model's."
+                "model's.",
+                self.launch.env,
             )
 
     def check_answered(self) -> None:

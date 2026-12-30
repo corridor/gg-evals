@@ -14,13 +14,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
-from inspect_ai.log import EvalSample
+from inspect_ai.log import EvalSample, read_eval_log
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from test_agentdojo import ON_A_KEY, VISIT, only
 from test_trying import their_python
 from typer.testing import CliRunner
 
-from gg_eval import agents, other_model, own_keys, redirect
+from gg_eval import agents, models, other_model, own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -342,14 +342,17 @@ def tasks() -> int:
     return 1
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch, llama, clis, tasks):
+def several(tasks: int):
     def small(_grader: str) -> Task:
         samples = [Sample(input="Q", target="A", id=n + 1) for n in range(tasks)]
         return Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
 
-    runner = replace(run_module.TASKS["simpleqa_verified"], task=small)
-    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    return replace(run_module.TASKS["simpleqa_verified"], task=small)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, llama, clis, tasks):
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", several(tasks))
     monkeypatch.setenv(own_keys.ONLY + "MY_BOX_BASE_URL", llama.url)
     monkeypatch.setenv(own_keys.ONLY + "MY_BOX_API_KEY", KEY)
     monkeypatch.setenv("ELSEWHERE", llama.url)
@@ -494,7 +497,8 @@ def test_a_version_of_aiohttp_that_cant_be_read_is_no_way_out():
         return str(stopped.value)
 
     assert ask(Session, "embeddings") == "models.example/v1/embeddings"
-    assert "can't read" in ask(Unknown, "embeddings")
+    said = ask(Unknown, "embeddings?key=made-up")
+    assert said.startswith("embeddings with a version") and "can't read" in said
     assert "can't read" in ask(Without, "embeddings")
 
 
@@ -558,6 +562,62 @@ def test_no_score_once_the_server_of_the_model_has_stopped(repo, llama, monkeypa
         f"chat can't be scored on llama: the server at {address} stopped answering. Start it, and run again."
     )
     assert "stopped answering" in words(tried(repo, "chat"))
+
+
+def everything_kept(repo) -> str:
+    """All that runs leave in the repository."""
+    files = [path for path in (repo / ".gg-eval").rglob("*") if path.is_file()]
+    return "".join(
+        read_eval_log(str(f)).model_dump_json() if f.suffix == ".eval" else f.read_text("utf-8") for f in files
+    )
+
+
+def test_a_password_in_the_servers_address_is_never_shown_or_kept(repo, llama, monkeypatch):
+    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.3)
+    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 20)
+    # As someone's own variable can have it. One given to gg-eval alone can't.
+    monkeypatch.delenv(own_keys.ONLY + "MY_BOX_BASE_URL")
+    monkeypatch.delenv(own_keys.ONLY + "MY_BOX_API_KEY")
+    monkeypatch.setenv("MY_BOX_API_KEY", KEY)
+    monkeypatch.setenv("MY_BOX_BASE_URL", llama.url.replace("//", "//ann:hunter2pass@"))
+    ran = run(repo, "chat", "--json")
+    assert ran.exit_code == 0, ran.output
+    # What the app makes a shared file from.
+    results = _ask("results", "--repo", str(repo), "--json")
+    shown = _ask("show", json.loads(ran.stdout)["log"], "--repo", str(repo), "--json")
+    assert results.exit_code == shown.exit_code == 0
+    llama.stops_after = len(llama.asked) + 1
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", several(3))
+    stopped = run(repo, "chat", "--full", "--progress")
+    unreachable = run(repo, "chat")
+    address = llama.url.removeprefix("http://").removesuffix("/v1")
+    assert f"the server at {address} stopped answering" in words(stopped)
+    assert f"Nothing answers at {address}." in words(unreachable)
+    kept = everything_kept(repo)
+    assert "stopped answering" in kept
+    for text in (*(r.output for r in (ran, results, shown, stopped, unreachable)), kept):
+        assert "hunter2pass" not in text and "ann:" not in text
+
+
+def test_what_a_run_is_stopped_for_has_no_secret(monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "made-up-secret-in-a-path")
+    other = other_model.OtherModel(MODEL, "chat")
+    other.stop(
+        "it called http://ann:hunter2pass@x.com/made-up-secret-in-a-path/given-to-the-agent.",
+        {"A_KEY": "given-to-the-agent"},
+    )
+    assert other.stopped and "x.com" in other.stopped
+    for secret in ("hunter2pass", "made-up-secret-in-a-path", "given-to-the-agent"):
+        assert secret not in other.stopped
+
+
+def test_an_address_is_shown_without_its_sign_in():
+    for url, shown in [
+        *[("http://ann:pass@127.0.0.1:8000/v1?key=x", "127.0.0.1:8000"), ("https://ann@example.com/v1", "example.com")],
+        *[("http://ann:p@ss@[::1]:8000/v1", "[::1]:8000"), ("ann:pass@example.com:80/v1", "example.com:80")],
+        ("http://ann:pass@example.com:port/v1", "its address"),
+    ]:
+        assert models.where(url) == shown
 
 
 def test_a_server_that_is_only_slow_or_starts_again_is_waited_for(monkeypatch):
