@@ -27,7 +27,7 @@ from gg_eval.agents import (
 )
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import with_reason
-from gg_eval.find import _target
+from gg_eval.find import CODE, _target
 from gg_eval.run_on import on_a_subscription
 
 # Used when no model is named: the first whose CLI can be used. The newest Sonnet, as there is no score here that has to
@@ -39,11 +39,6 @@ MOST_PER_FILE = 20_000
 MOST_OF_A_README = 8_000
 MOST_IN_ALL = 60_000
 MOST_FILES = 8
-
-CODE = {
-    *(".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".scala", ".rb"),
-    *(".php", ".swift", ".m", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".ex", ".exs", ".clj", ".lua", ".r", ".jl"),
-}
 
 MOST_SUGGESTIONS = 5
 

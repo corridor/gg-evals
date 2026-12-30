@@ -391,3 +391,60 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(starts()).toHaveLength(1);
   });
 });
+
+describe('a question to an agent that the person has not agreed to', () => {
+  const ask = () => invoke(CHANNELS.tryAgent, repo, 'bot', 'Hi?');
+  const A = 'a'.repeat(32);
+  const address = 'https://agent.example.com/v1/chat/completions';
+  const agreements = () => starts().map((a) => a.filter((x) => x.startsWith('--agree=')));
+  const says = (what: object) => {
+    env.FAKE_AGREE = path.join(dir, 'agree.json');
+    fs.writeFileSync(env.FAKE_AGREE, JSON.stringify(what));
+  };
+
+  it('is asked once they agree to where it goes, and evals after it', async () => {
+    says({ agree: A, address, variables: ['ACME_API_KEY'] });
+    expect(await ask()).toMatchObject({ ok: true, value: { failure: null } });
+    expect(asked.options).toHaveLength(1);
+    expect(asked.options[0]).toMatchObject({
+      message: 'Send your question to agent.example.com?',
+      defaultId: NO,
+    });
+    expect(asked.options[0]?.detail).toContain(
+      `Your question goes to ${address}, and so do those of evals that you run on this agent.`,
+    );
+    expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
+    expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it('starts a command only when they say so', async () => {
+    says({ agree: A, command: ['node', 'my bot.js'], folder: 'apps' });
+    asked.answer = NO;
+    expect(await ask()).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(agreements()).toEqual([[]]);
+    expect(asked.options[0]?.message).toBe('Start this command?');
+    expect(asked.options[0]?.detail).toContain('node "my bot.js"\n');
+    expect(asked.options[0]?.detail).toContain('It starts for your question, and evals that');
+    asked.answer = YES;
+    says({ agree: A, command: ['node', 'a\nb'], folder: '.' });
+    expect(await ask()).toMatchObject({ ok: false, reason: 'engine' });
+    expect(asked.options).toHaveLength(1);
+  });
+
+  it.each([
+    ['cancelled', () => invoke(CHANNELS.cancelTry)],
+    ['left', () => invoke(CHANNELS.leaveRepo, repo)],
+  ])('is not sent when it is %s while they are asked', async (_, stop) => {
+    says({ agree: A, address, variables: [] });
+    let release = () => {};
+    asked.open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const outcome = ask();
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1), 4000);
+    await stop();
+    release();
+    expect(await outcome).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(agreements()).toEqual([[]]);
+  });
+});

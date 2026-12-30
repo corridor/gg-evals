@@ -292,10 +292,10 @@ function RunsOn({
   );
 }
 
-export const missingKeyText = ({ provider, variable }: MissingKey): string =>
+export const missingKeyText = ({ provider, variable }: MissingKey, then?: string): string =>
   provider === null
-    ? `It is sent ${variable} in a header, but that isn't set in your environment, so an eval won't start. A key added in this app isn't given to your agent.`
-    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, every task will fail. A key added in this app isn't given to your agent.`;
+    ? `It is sent ${variable} in a header, but that isn't set in your environment, so ${then ?? "an eval won't start"}. A key added in this app isn't given to your agent.`
+    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then ?? 'every task will fail'}. A key added in this app isn't given to your agent.`;
 
 function Row({
   label,

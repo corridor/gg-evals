@@ -28,12 +28,17 @@ const none: FindResult = {
 };
 const some = { ...none, found: [{ name: 'other', type: 'langgraph', about: null, model: null }] };
 
-const status = (claude: boolean, codex: boolean, signedIn = true): AddHelpState['status'] => {
+const status = (
+  claude: boolean,
+  codex: boolean,
+  signedIn = true,
+  billing: Status['clis']['claude']['billing'] = 'plan',
+): AddHelpState['status'] => {
   const one = (found: boolean): Status['clis']['claude'] => ({
     found,
     version: null,
     signedIn,
-    billing: null,
+    billing,
   });
   const clis = { claude: one(claude), codex: one(codex) };
   return { ok: true, value: { version: '1', clis, agentKeyProblem: null, keys: [], local: [] } };
@@ -102,9 +107,9 @@ describe('where no agent was found', () => {
     for (const shown of both({})) {
       expect(shown).toContain('No agents found in kiku');
       expect(shown).toContain('a project with no agent in it has nothing to evaluate');
-      expect(shown).toContain('Ask Claude Code to look');
+      expect(shown).toContain('Have Claude Code find it');
       expect(shown).toContain(
-        'This sends code from kiku to Claude, on your subscription, and a key written in the code would go with it.',
+        'Uses your Claude plan. Sends code from kiku, with any key written in it, to your Claude Code, on the newest Sonnet.',
       );
       expect(shown).toContain('Copy prompt');
       expect(shown).toContain('agents: - name: mine');
@@ -116,14 +121,28 @@ describe('where no agent was found', () => {
 
   it("offers Claude Code only where it can be used, and says why Codex isn't", () => {
     for (const shown of both({ status: status(false, true) })) {
-      expect(shown).not.toContain('Ask Claude Code');
+      expect(shown).not.toContain('Have Claude Code');
       expect(shown).toContain("Codex can't be limited to reading files");
       expect(shown).toContain('Copy prompt');
     }
     for (const shown of both({ status: status(true, false, false) }))
-      expect(shown).not.toContain('Ask Claude Code');
+      expect(shown).not.toContain('Have Claude Code');
     // Not held back while it isn't known.
-    for (const shown of both({ status: null })) expect(shown).toContain('Ask Claude Code to look');
+    for (const shown of both({ status: null })) expect(shown).toContain('Have Claude Code find it');
+  });
+
+  it('says that it costs money where Claude Code is on a key, or may be', () => {
+    for (const shown of both({ status: status(true, true, true, 'api_key') })) {
+      expect(shown).toContain(
+        'Uses the API key that Claude Code is signed in with, which costs money.',
+      );
+      expect(shown).not.toContain('plan');
+    }
+    for (const unknown of [null, status(true, true, true, null)])
+      for (const shown of both({ status: unknown }))
+        expect(shown).toContain(
+          'Uses your Claude plan, if that is how it is signed in. An API key costs money.',
+        );
   });
 
   it('can be stopped while Claude Code looks', () => {
@@ -163,6 +182,58 @@ describe('where no agent was found', () => {
       expect(shown).toContain('Ask Claude Code again');
       expect(shown).toContain('Dismiss');
     }
+  });
+});
+
+it('says which file Claude Code has open', () => {
+  const progress = { file: 'shop/bot.py', opened: 2 };
+  for (const shown of both({ looked: { at: 'looking', progress } }))
+    expect(shown).toContain('2 files opened, now shop/bot.py');
+});
+
+describe('where gg-eval is sure of none that it found', () => {
+  const doubt = 'It may stop to ask a person.';
+  const agents = some.found.map((a) => ({ ...a, sure: false, why: doubt }));
+  const unsure = { ...none, found: agents };
+
+  it('offers Claude Code first, unfolded, and says why of each', () => {
+    for (const shown of both({}, unsure)) {
+      expect(shown).toContain("gg-eval isn't sure which agent is yours in kiku");
+      expect(shown.indexOf('Have Claude Code find it')).toBeLessThan(shown.indexOf(doubt));
+      expect(shown).toContain('Uses your Claude plan.');
+      expect(shown).toContain(doubt);
+      expect(shown).not.toContain('Is your agent missing?');
+    }
+  });
+
+  it('keeps the groups in view, with no reason where the name of the group is one', () => {
+    const [a] = agents;
+    const example = { ...a, name: 'demo', file: 'examples/demo.py', example: true, why: null };
+    const claude = { ...a, name: 'cc', type: 'claude-code', file: 'CLAUDE.md', why: 'Not said.' };
+    const found = [...agents, example, claude] as FindResult['found'];
+    for (const shown of both({}, { ...none, found })) {
+      expect(shown).toContain("gg-eval isn't sure which agent is yours in kiku");
+      expect(shown).toMatch(/Tests, examples and old code 1 .* demo /);
+      expect(shown.split(doubt)).toHaveLength(2);
+      expect(shown).toContain('Not an agent in your code: Claude Code itself');
+      expect(shown).not.toContain('Not said.');
+    }
+    const only = { ...none, found: [example] as FindResult['found'] };
+    for (const shown of both({}, only)) expect(shown).toContain('Have Claude Code find it');
+  });
+
+  it('keeps it folded away once one is sure or saved', () => {
+    const sure = {
+      ...none,
+      found: [...agents, { ...agents[0], name: 'b', sure: true, why: null }],
+    };
+    const saved = { ...unsure, listed: [{ ...some.found[0], name: 'c' }] };
+    for (const result of [sure, saved] as FindResult[])
+      for (const shown of both({}, result)) {
+        expect(shown).not.toContain("isn't sure which agent is yours");
+        expect(shown).toContain('Is your agent missing?');
+        expect(shown).toContain(doubt);
+      }
   });
 });
 

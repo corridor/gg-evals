@@ -26,7 +26,7 @@ from typer.testing import CliRunner
 
 from gg_eval import agents, asking, own_keys, propose
 from gg_eval import run as run_module
-from gg_eval.agents import AgentError, CommandAgent, HttpAgent, PythonAgent, load_agents, parse_agents
+from gg_eval.agents import AgentError, CommandAgent, HttpAgent, load_agents, parse_agents
 from gg_eval.cli import app
 from gg_eval.failures import Failure, why
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -497,7 +497,6 @@ def test_what_an_agent_wrote_isnt_in_a_log_of_the_variables(tmp_path, monkeypatc
 def test_nor_what_a_python_agent_wrote_or_was_given(tmp_path, monkeypatch):
     monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
     monkeypatch.setenv("BOT_API_KEY", KEY)
-    agent = PythonAgent(name="bot", type="python", entry="bot:answer", python=sys.executable)
     launch = agents.Launch([sys.executable], tmp_path, {"GIVEN": KEY})
 
     endings = [agents._Ended(1, KEY, KEY), agents._Ended(0, f"{KEY} isn't JSON", KEY)]
@@ -508,13 +507,13 @@ def test_nor_what_a_python_agent_wrote_or_was_given(tmp_path, monkeypatch):
     monkeypatch.setattr(agents, "_run", run)
     while endings:
         with pytest.raises(AgentError) as failed:
-            anyio.run(agents._ask(agent, launch), "A question that shows.")
+            anyio.run(agents.ask_launched("bot", launch), "A question that shows.")
         assert "Aquestionthatshows." in logged(failed.value) and KEY not in logged(failed.value)
     monkeypatch.undo()
     monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
     monkeypatch.setenv("BOT_API_KEY", KEY)
     with pytest.raises(AgentError, match="couldn't start") as failed:
-        anyio.run(agents._ask(agent, replace(launch, command=["no-such-program"])), "q")
+        anyio.run(agents.ask_launched("bot", replace(launch, command=["no-such-program"])), "q")
     assert KEY not in logged(failed.value)
 
 
@@ -1113,6 +1112,103 @@ def test_a_command_starts_in_the_folder_that_was_agreed_to(tmp_path, small_eval,
         changing.setattr(CommandAgent, "runs_in", then_changes)
         assert run(repo, "--limit=1").exit_code == 0
     assert (repo / "a" / "started").exists() and not (repo / "b" / "started").exists()
+
+
+def try_(repo: Path, *args: str):
+    return gg_eval("try", "--agent", "bot", f"--repo={repo}", *args)
+
+
+def in_file(repo: Path, **entry) -> None:
+    """An agent that someone else wrote in gg-eval.yaml, and the user hasn't agreed to."""
+    written(repo, "gg-eval.yaml", json.dumps({"agents": [{"name": "bot"} | entry]}))
+
+
+def test_a_command_is_tried_once_the_user_agrees(tmp_path):
+    written(tmp_path, "bot.py", "import sys; open('started', 'w'); print(sys.stdin.read().upper())")
+    in_file(tmp_path, type="command", command=[sys.executable, "bot.py"])
+    for args in ((), ("--json",), ("--json", "--progress"), ("--json", "--progress", f"--agree={'0' * 32}")):
+        stopped = try_(tmp_path, *args)
+        assert stopped.exit_code == 1 and "haven't agreed to" in stopped.stderr
+    asked = json.loads(stopped.stdout)
+    assert (asked["event"], asked["command"], asked["folder"]) == ("agree", [sys.executable, "bot.py"], ".")
+    assert not (tmp_path / "started").exists()
+
+    said = try_(tmp_path, "--json", "--progress", "--question=-hi", f"--agree={asked['agree']}")
+    result = json.loads(said.stdout)
+    assert (result["event"], result["ok"], result["answer"]) == ("result", True, "-HI")
+    assert (result["models"], result["python"], result["failure"]) == ([], None, None)
+    # Remembered, and for a run too.
+    assert try_(tmp_path, "--question=again").stdout == "AGAIN\n"
+    in_file(tmp_path, type="command", command=[sys.executable, "bot.py", "--more"])
+    assert "haven't agreed to" in try_(tmp_path).stderr
+
+
+def test_an_address_is_tried_once_the_user_agrees(tmp_path, server, monkeypatch):
+    monkeypatch.setenv("BOT_ENTRY", KEY)
+    in_file(tmp_path, type="http", url=server.url, headers={"X-Api-Key": "{BOT_ENTRY}"})
+    stopped = try_(tmp_path, "--json", "--progress")
+    asked = json.loads(stopped.stdout)
+    assert (asked["address"], asked["variables"]) == (f"{server.url}/chat/completions", ["BOT_ENTRY"])
+    assert server.seen == []
+    answered = json.loads(try_(tmp_path, "--json", f"--agree={asked['agree']}").stdout)
+    assert answered["answer"] == "Here." and "event" not in answered
+    assert [seen["headers"]["X-Api-Key"] for seen in server.seen] == [KEY]
+
+
+def test_a_try_starts_in_the_folder_that_was_agreed_to(tmp_path, monkeypatch):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        written(tmp_path / name, "bot.py", f"print('{name}')")
+    in_file(tmp_path, type="command", command=[sys.executable, "bot.py"], folder="a")
+    agree = json.loads(try_(tmp_path, "--json", "--progress").stdout)["agree"]
+    look, looks = CommandAgent.runs_in, []
+
+    def another_the_next_time(agent: CommandAgent, repo: Path) -> Path:
+        looks.append(agent)
+        return look(agent, repo) if len(looks) == 1 else (repo / "b").resolve()
+
+    monkeypatch.setattr(CommandAgent, "runs_in", another_the_next_time)
+    assert try_(tmp_path, f"--agree={agree}").stdout == "a\n"
+
+
+def test_a_try_says_why_there_is_no_answer_as_a_run_does(tmp_path, clis, small_eval, server):
+    said = "[1] No luck.\nTry later."
+    commands = {"type": "command", "command": [sys.executable, "bot.py"]}
+    written(tmp_path, "bot.py", "import sys; print('Loading'); print('Error: no luck', file=sys.stderr); sys.exit(3)")
+    for entry, answer in (
+        (commands, None),
+        ({"type": "http", "url": server.url}, (401, said, {})),
+        ({"type": "http", "url": server.url}, (500, said, {})),
+        ({"type": "http", "url": server.url}, (200, "<html>", {})),
+    ):
+        in_file(tmp_path, **entry)
+        server.answer = lambda seen, answer=answer: answer
+        agree = [f"--agree={asks_to_agree(tmp_path)['agree']}"] if entry is commands else []
+        tried = json.loads(try_(tmp_path, "--json", *agree).stdout)
+        [failed] = json.loads(run(tmp_path, "--limit=1", "--json").stdout)["failures"]
+        assert tried["ok"] is False and tried["failure"] == {"reason": failed["reason"], "help": failed["help"]}
+        # All of it, unless the reason says it all already.
+        assert (tried["details"] or tried["failure"]["reason"]) == failed["error"]
+
+
+def test_a_try_takes_no_option_that_means_nothing_to_the_agent(tmp_path):
+    written(tmp_path, "bot.py", "def answer(q):\n    raise SystemExit")
+    in_file(tmp_path, type="python", entry="bot:answer")
+    assert "isn't a command or a web address" in try_(tmp_path, f"--agree={'0' * 32}").stderr
+    in_file(tmp_path, type="command", command=[sys.executable, "bot.py"])
+    assert "Leave out --agent-on" in try_(tmp_path, "--agent-on=api-key").stderr
+
+
+def test_with_an_agent_saved_find_doesnt_send_the_user_to_look_for_one(tmp_path):
+    written(tmp_path, "CLAUDE.md", "Be brief.")
+    written(tmp_path, "bot.py", "")
+    in_file(tmp_path, type="http", url="http://127.0.0.1:1")
+    hint = "If none of them is it"
+    assert hint not in gg_eval("find", f"--repo={tmp_path}").stderr
+    listed = json.loads(gg_eval("find", f"--repo={tmp_path}", "--json").stdout)["listed"]
+    assert [(agent["name"], agent["missing_key"]) for agent in listed] == [("bot", None)]
+    (tmp_path / "gg-eval.yaml").unlink()
+    assert hint in gg_eval("find", f"--repo={tmp_path}").stderr
 
 
 @pytest.mark.parametrize("eval_id", ["tau2_retail", "bfcl_multi_turn", "agentdojo"])

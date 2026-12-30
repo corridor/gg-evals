@@ -83,6 +83,8 @@ class Failure:
     """Whose problem it is and what to do, for an agent's."""
     setup: bool = False
     """Whether it's in how the agent is set up, so that every task would fail the same way."""
+    python: bool = False
+    """Whether it can come of the Python that the agent runs in, or of what is installed there."""
 
 
 def plain(error: str) -> str:
@@ -139,7 +141,10 @@ def why(error: str, agent: str) -> Failure:
         )
     if said.startswith("couldn't start:"):
         return Failure(
-            f"Your agent {_short(said)}", "Check its `python` and `folder` in gg-eval.yaml, then run again.", setup=True
+            f"Your agent {_short(said)}",
+            "Check its `python` and `folder` in gg-eval.yaml, then run again.",
+            setup=True,
+            python=True,
         )
     if NOT_STARTED.match(said):
         return Failure(f"Your agent {_short(said)}", CHECK_COMMAND, setup=True)
@@ -227,6 +232,7 @@ def _known(kind: str, message: str) -> Failure | None:
                 f"{STOPPED}the Python package {package[1]} isn't installed.",
                 f"{IN_THE_AGENT} Install it in {python}.",
                 setup=True,
+                python=True,
             )
         if module := MODULE.search(message):
             return Failure(
@@ -234,6 +240,7 @@ def _known(kind: str, message: str) -> Failure | None:
                 f"{IN_THE_AGENT} If it's a package, install it in {python}. If it's your own code, add its folder to"
                 " `python_path` there.",
                 setup=True,
+                python=True,
             )
     if model := next((found for pattern in NO_MODEL if (found := pattern.search(message))), None):
         return Failure(

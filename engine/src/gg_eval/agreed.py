@@ -1,5 +1,5 @@
-"""What the user agreed to have evals do: start a command, or send their questions, and with which keys, to an
-address. Kept in the user's own folder and not in the repository, where someone else could have put it."""
+"""What the user agreed to have evals and `gg-eval try` do: start a command, or send questions, and with which keys, to
+an address. Kept in the user's own folder and not in the repository, where someone else could have put it."""
 
 import hashlib
 import json
@@ -24,7 +24,10 @@ class NotAgreed(Exception):
         else:
             where = "on this computer" if agent.is_here else "which isn't on this computer"
             sent = f", and your {' and '.join(agent.variables)} with each" if agent.variables else ""
-            what = f"{agent.name} answers at {agent.address}, {where}. The eval's questions would be sent there{sent}. "
+            what = (
+                f"{agent.name} answers at {agent.address}, {where}. Your questions, and those of evals, would be sent"
+                f" there{sent}. "
+            )
         super().__init__(f"{what}If you agree, add --agree {self.shown['agree']}")
 
 

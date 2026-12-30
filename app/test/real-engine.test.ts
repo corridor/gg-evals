@@ -6,7 +6,8 @@ import { toAdd } from '../src/main/agent-to-add';
 import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
 import { splitCommand } from '../src/main/engine-command';
-import { parseRun, parseSuggest } from '../src/main/parse';
+import { parseFind, parseRun, parseSuggest, parseTry } from '../src/main/parse';
+import { ProgressReader } from '../src/main/progress';
 
 // Loading it would download Electron where it isn't installed, as in CI.
 vi.mock('electron', () => {
@@ -29,8 +30,12 @@ describe.runIf(command)('the real engine', () => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-real-'));
     fs.writeFileSync(
       path.join(repo, 'gg-eval.yaml'),
-      'agents:\n  - {name: research, type: claude-code, model: claude-sonnet-5-5}\n',
+      'agents:\n  - {name: research, type: claude-code, model: claude-sonnet-5-5}\n' +
+        '  - {name: -echo, type: python, entry: "echo:answer"}\n',
     );
+    // No model: it gives the question back.
+    fs.writeFileSync(path.join(repo, 'echo.py'), 'def answer(q):\n    return q\n');
+    fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'Be brief.\n');
   });
 
   afterAll(() => {
@@ -84,4 +89,51 @@ describe.runIf(command)('the real engine', () => {
     expect(saved).toContain('url: https://a.example.com/v1 model: --m');
     expect(saved).toContain('Authorization: Bearer {A_KEY}');
   }, 300_000);
+
+  it('says what a command would do before it starts it, and starts it once that is agreed to', async () => {
+    const file = path.join(repo, 'by-hand');
+    fs.mkdirSync(file);
+    fs.writeFileSync(
+      path.join(file, 'say.js'),
+      "require('fs').writeFileSync('started', ''); process.stdin.pipe(process.stdout);\n",
+    );
+    const command = JSON.stringify([process.execPath, 'say.js']);
+    fs.writeFileSync(
+      path.join(file, 'gg-eval.yaml'),
+      `agents:\n  - {name: say, type: command, command: ${command}}\n`,
+    );
+    const ask = async (agree: string | null) => {
+      const reader = new ProgressReader(
+        () => null,
+        () => {},
+      );
+      const options = { cwd: os.homedir(), parse: parseTry, reader, timeoutMs: 120_000 };
+      const argv = engineArgs.tryAgent(file, 'say', 'Hi?', agree);
+      return { out: await callEngine(engine, argv, options).done, toAgree: reader.toAgree };
+    };
+    const { out, toAgree } = await ask(null);
+    expect(out.ok).toBe(false);
+    expect(toAgree).toMatchObject({ command: [process.execPath, 'say.js'], folder: '.' });
+    expect(fs.existsSync(path.join(file, 'started'))).toBe(false);
+    const agreed = await ask(toAgree?.agree ?? null);
+    expect(agreed.out).toMatchObject({ ok: true, value: { answer: 'Hi?', failure: null } });
+  }, 300_000);
+
+  it('answers what the app reads of a find and a try', async () => {
+    const ask = async <T>(argv: string[], parse: (doc: unknown) => T) => {
+      const options = { cwd: os.homedir(), parse, timeoutMs: 120_000 };
+      const out = await callEngine(engine, argv, options).done;
+      if (!out.ok) throw new Error(out.error);
+      return out.value;
+    };
+    const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?'), parseTry);
+    expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
+    const { listed, found } = await ask(engineArgs.find(repo), parseFind);
+    expect(listed.map((a) => a.name)).toEqual(['research', '-echo', '-b', 'c']);
+    for (const a of found)
+      expect(a).toMatchObject({
+        sure: false,
+        why: expect.stringContaining('working on the code') as string,
+      });
+  });
 });

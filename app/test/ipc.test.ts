@@ -129,12 +129,13 @@ function window() {
     send: (channel: string, payload: unknown) => sent.push([channel, payload]),
     isDestroyed: () => false,
   };
-  const run = (...args: unknown[]) => {
-    const handler = handlers.get(CHANNELS.run);
-    if (!handler) throw new Error('no run handler');
+  const invoke = (channel: string, ...args: unknown[]) => {
+    const handler = handlers.get(channel);
+    if (!handler) throw new Error(`no handler for ${channel}`);
     return handler({ sender }, ...args);
   };
-  return { sent, run };
+  const run = (...args: unknown[]) => invoke(CHANNELS.run, ...args);
+  return { sent, run, invoke };
 }
 
 function starts(): string[][] {
@@ -345,6 +346,50 @@ describe('ipc', () => {
     await invoke(CHANNELS.cancelPropose);
     expect(await looking).toMatchObject({ ok: false, reason: 'cancelled' });
     expect((await suggesting).ok).toBe(true);
+  });
+
+  it('says which files Claude Code opens as it looks', async () => {
+    const w = window();
+    const found = await w.invoke(CHANNELS.propose, repo);
+    expect(found).toMatchObject({ ok: true, value: { agents: [{ name: 'support' }] } });
+    expect(w.sent.map(([channel]) => channel)).toEqual(Array(4).fill(CHANNELS.onLookProgress));
+    expect(w.sent.at(-1)?.[1]).toEqual({ file: 'shop/tools.py', opened: 3 });
+  });
+
+  it("doesn't take what a stopped look still says for the next one's", async () => {
+    env = { FAKE_ENGINE_IGNORE_TERM: '1', FAKE_ENGINE_DELAY_MS: '600' };
+    const w = window();
+    const first = w.invoke(CHANNELS.propose, repo);
+    await vi.waitFor(() => expect(w.sent).toHaveLength(1), 5000);
+    await invoke(CHANNELS.cancelPropose);
+    env = {};
+    expect(await w.invoke(CHANNELS.propose, repo)).toMatchObject({ ok: true });
+    expect(await first).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(w.sent).toHaveLength(1 + 4);
+  });
+
+  it('asks an agent a question, and stops that and nothing else', async () => {
+    env = {};
+    expect(await invoke(CHANNELS.tryAgent, repo, 'research', '')).toMatchObject({
+      ok: true,
+      value: { answer: 'I answer research questions by searching the web.' },
+    });
+    // That an agent didn't answer is an answer about it.
+    env = { FAKE_TRY: 'fail' };
+    expect(await invoke(CHANNELS.tryAgent, repo, 'research', 'Hi?')).toMatchObject({
+      ok: true,
+      value: { answer: null, details: "ModuleNotFoundError: No module named 'tavily'" },
+    });
+    expect(await invoke(CHANNELS.tryAgent, '/etc', 'research', '')).toMatchObject({
+      reason: 'invalid',
+    });
+    env = { FAKE_ENGINE_DELAY_MS: '1000' };
+    const trying = invoke(CHANNELS.tryAgent, repo, 'research', '');
+    const looking = invoke(CHANNELS.propose, repo);
+    await new Promise((r) => setTimeout(r, 200));
+    await invoke(CHANNELS.cancelTry);
+    expect(await trying).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect((await looking).ok).toBe(true);
   });
 
   it('takes a folder off the list, after which nothing is done in it', async () => {

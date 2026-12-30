@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseRun } from '../src/main/parse';
-import { ProgressReader, readProgress } from '../src/main/progress';
+import { ProgressReader, readLook, readProgress } from '../src/main/progress';
 import type { RunProgress } from '../src/shared/api';
 
 const run = { evalId: 'simpleqa_verified', agent: 'research' };
@@ -17,7 +17,11 @@ const task = {
 
 function reader(maxLine?: number) {
   const heard: RunProgress[] = [];
-  const r = new ProgressReader(run, (p) => heard.push(p), maxLine);
+  const r = new ProgressReader(
+    (doc) => readProgress(doc, run),
+    (p) => heard.push(p),
+    maxLine,
+  );
   const push = (...pieces: (string | Buffer)[]) => {
     for (const p of pieces) r.push(typeof p === 'string' ? Buffer.from(p) : p);
   };
@@ -209,5 +213,24 @@ describe('a long result', () => {
     r.end();
     expect(r.tooLong).toBe(false);
     expect(r.answer().length).toBe(text.length);
+  });
+});
+
+describe('readLook', () => {
+  it('reads which file Claude Code opens, and drops anything else', () => {
+    expect(readLook({ event: 'start', files: 40 })).toEqual({ file: null, opened: 0 });
+    expect(readLook({ event: 'look', file: 'a.py', opened: 1 })).toEqual({
+      file: 'a.py',
+      opened: 1,
+    });
+    expect(readLook({ event: 'look', file: null, opened: 1 })).toEqual({ file: null, opened: 1 });
+    for (const bad of [
+      { event: 'task' },
+      { event: 'look', file: 7, opened: 1 },
+      { event: 'look', file: 'a.py', opened: -1 },
+      { event: 'look', file: 'a'.repeat(5000), opened: 1 },
+      'look',
+    ])
+      expect(readLook(bad)).toBeNull();
   });
 });

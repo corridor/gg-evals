@@ -11,11 +11,11 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { ModelLists, Outcome, RunProgress, RunResult, SharePreview } from '../shared/api';
+import type { ModelLists, Outcome, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
-import { runQuestion } from './agent-to-add';
+import { agreeQuestion } from './agent-to-add';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
 import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
@@ -34,8 +34,9 @@ import {
   parseShow,
   parseStatus,
   parseSuggest,
+  parseTry,
 } from './parse';
-import { ProgressReader, type ToAgree } from './progress';
+import { ProgressReader, readLook, readProgress, type ToAgree } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -79,8 +80,10 @@ interface Tracked {
   leaves?: string;
   /** The slot this call answers for, freed when it settles or is left. */
   slot?: string;
-  /** Whether Claude Code is looking for an agent, which the person can stop by itself. */
-  proposing?: boolean;
+  /** Whether Claude Code is looking for an agent, or an agent is being tried, which the person can stop by itself. */
+  doing?: 'proposing' | 'trying';
+  /** Hears that it's stopped, after which its engine may go on for a while. */
+  onStop?: () => void;
 }
 
 /** Calls waiting for the environment, which the person can still leave or stop before an engine starts. */
@@ -161,7 +164,8 @@ interface Options<T> {
   timeoutMs?: number;
   ifTooLong?: string;
   leaves?: string;
-  proposing?: boolean;
+  doing?: Tracked['doing'];
+  onStop?: Tracked['onStop'];
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
 }
@@ -226,7 +230,8 @@ function call<T>(
   const shared = slot === undefined ? undefined : slots.get(slot);
   if (shared) return shared as Promise<Outcome<T>>;
   const answer = (async () => {
-    const tracked: Tracked = { leaves: options.leaves, slot, proposing: options.proposing };
+    const { leaves, doing, onStop } = options;
+    const tracked: Tracked = { leaves, slot, doing, onStop };
     const wait: Waiting = { ...tracked, cancelled: false };
     waiting.add(wait);
     try {
@@ -274,10 +279,8 @@ function tooOld(outcome: Outcome<unknown>): Outcome<never> | null {
     : null;
 }
 
-function sendProgress(to: WebContents | undefined, progress: RunProgress): void {
-  if (to && typeof to.send === 'function' && !to.isDestroyed()) {
-    to.send(CHANNELS.onRunProgress, progress);
-  }
+function sendProgress(to: WebContents | undefined, channel: string, progress: unknown): void {
+  if (to && typeof to.send === 'function' && !to.isDestroyed()) to.send(channel, progress);
 }
 
 export function registerIpc(ctx: IpcContext): void {
@@ -418,21 +421,66 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => addOther(r, agent, (argv) => write(r, () => argv))),
   );
 
-  handle(CHANNELS.propose, (repo) =>
-    inRepo(repo, (r) =>
-      call(ctx, () => engineArgs.propose(r), {
+  handleFrom(CHANNELS.propose, (sender, repo) =>
+    inRepo(repo, (r) => {
+      let stopped = false;
+      return call(ctx, () => engineArgs.propose(r), {
         parse: parsePropose,
+        reader: new ProgressReader(readLook, (progress) => {
+          // The window would take what a stopped one still says for the progress of the next.
+          if (!stopped) sendProgress(sender, CHANNELS.onLookProgress, progress);
+        }),
         // The engine gives Claude Code 10 minutes, and says so itself.
         timeoutMs: SUGGEST,
         leaves: r,
-        proposing: true,
+        doing: 'proposing',
+        onStop: () => {
+          stopped = true;
+        },
         slot: sameQuestion,
-      }),
-    ),
+      });
+    }),
   );
 
   handle(CHANNELS.accept, (repo, id) =>
     inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
+  );
+
+  handle(CHANNELS.tryAgent, (repo, agent, asked) =>
+    inRepo(repo, async (r) => {
+      for (let agree: string | null = null; ; ) {
+        const given = agree;
+        const reader = new ProgressReader(
+          () => null,
+          () => {},
+        );
+        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given), {
+          parse: parseTry,
+          reader,
+          // The engine gives the agent 10 minutes, and says so itself.
+          timeoutMs: SUGGEST,
+          leaves: r,
+          doing: 'trying',
+          slot: sameQuestion,
+        });
+        // As for a run below.
+        const { toAgree } = reader;
+        if (toAgree === null || outcome.ok || outcome.reason === 'cancelled') return outcome;
+        const question = agreeQuestion(r, toAgree, 'try');
+        if (question === null) return outcome;
+        // So that leaving or stopping it while the person is asked counts.
+        const wait: Waiting = { leaves: r, doing: 'trying', cancelled: false };
+        waiting.add(wait);
+        try {
+          const agreed = await askPerson(question);
+          if (agreed === null) return ASKING;
+          if (!agreed || wait.cancelled) return STOPPED;
+        } finally {
+          waiting.delete(wait);
+        }
+        agree = toAgree.agree;
+      }
+    }),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
@@ -571,6 +619,7 @@ export function registerIpc(ctx: IpcContext): void {
       if (!which(tracked)) continue;
       // A new question about this repository starts afresh rather than sharing the one being stopped.
       if (tracked.slot !== undefined) slots.delete(tracked.slot);
+      tracked.onStop?.();
       c.cancel();
     }
   };
@@ -578,7 +627,10 @@ export function registerIpc(ctx: IpcContext): void {
     stopCalls((t) => t.leaves !== undefined && t.leaves === repo);
   });
   handle(CHANNELS.cancelPropose, () => {
-    stopCalls((t) => t.proposing === true);
+    stopCalls((t) => t.doing === 'proposing');
+  });
+  handle(CHANNELS.cancelTry, () => {
+    stopCalls((t) => t.doing === 'trying');
   });
 
   handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader, how) =>
@@ -598,10 +650,14 @@ export function registerIpc(ctx: IpcContext): void {
       runCancelled = false;
       const once = async (): Promise<[Outcome<RunResult>, ToAgree | null]> => {
         let c: EngineCall<RunResult> | Outcome<never> | null = null;
-        const reader = new ProgressReader(names, (progress) => {
-          // Only the run still going is told about; a stopped one's last lines go nowhere.
-          if (c !== null && currentRun === c) sendProgress(sender, progress);
-        });
+        const reader = new ProgressReader(
+          (doc) => readProgress(doc, names),
+          (progress) => {
+            // Only the run still going is told about; a stopped one's last lines go nowhere.
+            if (c !== null && currentRun === c)
+              sendProgress(sender, CHANNELS.onRunProgress, progress);
+          },
+        );
         c = start(ctx, argv, { parse: parseRun, reader });
         if (!('done' in c)) return [c, null];
         currentRun = c;
@@ -628,7 +684,7 @@ export function registerIpc(ctx: IpcContext): void {
         if (toAgree === null || (!outcome.ok && outcome.reason === 'cancelled')) return outcome;
         // What the engine read in gg-eval.yaml, and nothing that the window said. It runs only that: when the file has
         // changed by then, it stops again, and the person is asked about what is there now.
-        const question = runQuestion(r, toAgree);
+        const question = agreeQuestion(r, toAgree, 'run');
         // The engine's own words then, which have all of it.
         if (question === null) return outcome;
         const agreed = await waitFor(askPerson(question));

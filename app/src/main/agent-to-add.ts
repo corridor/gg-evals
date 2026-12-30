@@ -43,43 +43,55 @@ export const shownCommand = (command: string[]): string =>
     .join(' ');
 
 /** What the person is asked before evals start a command. Fails for one that the dialog couldn't show whole and as it is. */
-function commandQuestion(repo: string, command: string[], folder: string, yes: string): Question {
+function commandQuestion(
+  repo: string,
+  command: string[],
+  folder: string,
+  yes: string,
+  why: 'run' | 'try' = 'run',
+): Question {
   const shown = seen(shownCommand(command), 'command');
   const where = seen(path.join(path.basename(repo), folder), 'folder');
   if (shown.length > MAX_COMMAND || where.length > MAX_COMMAND)
     throw tooLong('command', MAX_COMMAND);
   return {
-    message: 'Let evals start this command?',
+    message: why === 'try' ? 'Start this command?' : 'Let evals start this command?',
     detail:
-      `${shown}\n\nEvals that you run on this agent start it once for each question, in ${where}, ` +
-      'with your own rights and environment. Only agree if you know what it does.',
+      `${shown}\n\n${why === 'try' ? 'It starts for your question, and evals' : 'Evals'} that you run on this agent ` +
+      `start it once for each question, in ${where}, with your own rights and environment. ` +
+      'Only agree if you know what it does.',
     yes,
   };
 }
 
-/** What the person is asked before a run, or null for what can't be shown to them as it is. */
-export function runQuestion(repo: string, what: ToAgree): Question | null {
-  if ('address' in what) return sendQuestion(what.address, what.variables);
+/**
+ * What the person is asked before a run or a question of their own, or null for what can't be shown to them as it is.
+ * Either way it is for both, as the engine remembers it for both.
+ */
+export function agreeQuestion(repo: string, what: ToAgree, why: 'run' | 'try'): Question | null {
+  if ('address' in what) return sendQuestion(what.address, what.variables, why);
   try {
-    return commandQuestion(repo, what.command, what.folder, 'Start It');
+    return commandQuestion(repo, what.command, what.folder, 'Start It', why);
   } catch (err) {
     if (err instanceof InvalidArgument) return null;
     throw err;
   }
 }
 
-/** What the person is asked before evals send questions to an address, by what the main process knows of it. */
-function sendQuestion(address: string, variables: string[]): Question {
+/** What the person is asked before questions go to an address, by what the main process knows of it. */
+function sendQuestion(address: string, variables: string[], why: 'run' | 'try' = 'run'): Question {
   const keys =
     variables.length > 0
       ? ` With each goes the key in ${variables.join(' and ')}, from your environment.`
       : '';
   return {
-    message: `Send evals' questions to ${shownHost(address)}?`,
+    message: `Send ${why === 'try' ? 'your question' : "evals' questions"} to ${shownHost(address)}?`,
     detail:
-      `Evals that you run on this agent send their questions to ${address}.${keys} ` +
-      'Only agree to an address you trust with them.',
-    yes: 'Send Them There',
+      (why === 'try'
+        ? `Your question goes to ${address}, and so do those of evals that you run on this agent.`
+        : `Evals that you run on this agent send their questions to ${address}.`) +
+      `${keys} Only agree to an address you trust with them.`,
+    yes: why === 'try' ? 'Send It There' : 'Send Them There',
   };
 }
 

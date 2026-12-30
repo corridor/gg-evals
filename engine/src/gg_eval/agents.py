@@ -122,7 +122,11 @@ class PythonAgent(_RunsInPython):
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
     def connect(self, repo: Path) -> Ask:
-        return _ask(self, _launch(self, repo, "python", self.entry))
+        return ask_launched(self.name, self.launch(repo))
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
+        return _launch(self, repo, "python", self.entry)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -156,11 +160,18 @@ class LangGraphAgent(_RunsInPython):
     """A LangGraph graph. Deep Agents are LangGraph graphs too."""
 
     type: Literal["langgraph"]
-    graph: str = Field(description="A name in langgraph.json, path/to/file.py:variable or module:variable")
+    graph: str = Field(
+        description="A name in langgraph.json, path/to/file.py:variable or module:variable. What a class has once it's"
+        " made with no arguments is written as Class.variable"
+    )
 
     def connect(self, repo: Path) -> Ask:
+        return ask_launched(self.name, self.launch(repo))
+
+    def launch(self, repo: Path) -> "Launch":
+        """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _ask(self, _launch(self, repo, "langgraph", entry, folders=folders, env=env))
+        return _launch(self, repo, "langgraph", entry, folders=folders, env=env)
 
     def with_tools_launch(self, repo: Path) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
@@ -201,6 +212,8 @@ class Launch:
     folder: Path
     env: dict[str, str] | None = field(repr=False)
     """Variables to add to the user's own."""
+    new_file: tuple[str, str] | None = None
+    """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
 
     def environment(self) -> dict[str, str]:
         return own_keys.for_agents() | (self.env or {})
@@ -315,23 +328,24 @@ def _asks(told: Callable[[str], Awaitable[Answer | AgentError]]) -> Ask:
     return ask
 
 
-def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
+def ask_launched(name: str, launch: Launch) -> Ask:
     async def told(question: str) -> Answer | AgentError:
+        asked = {"question": question, "new_file": launch.new_file} if launch.new_file else question
         try:
             async with concurrency("agents", inspects.default_max_subprocesses()):
                 with anyio.fail_after(TASK_TIMEOUT_S):
-                    ended = await _run(launch, json.dumps(question))
+                    ended = await _run(launch, json.dumps(asked))
         except TimeoutError:
-            return _too_long(agent.name)
+            return _too_long(name)
         except OSError as err:
-            return AgentError(f"{agent.name} couldn't start: {redact(str(err), launch.env)}")
+            return AgentError(f"{name} couldn't start: {redact(str(err), launch.env)}")
         if ended.code != 0:
-            return AgentError(f"{agent.name} failed:\n{for_an_error(ended.printed, launch.env)}")
+            return AgentError(f"{name} failed:\n{for_an_error(ended.printed, launch.env)}")
         try:
             answer = json.loads(own_keys.without_models_keys(ended.said, launch.env))
             return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
         except (ValueError, KeyError, TypeError, RecursionError):
-            return _failed(agent.name, "It ended without an answer that gg-eval can read", ended.said, launch.env)
+            return _failed(name, "It ended without an answer that gg-eval can read", ended.said, launch.env)
 
     return _asks(told)
 
