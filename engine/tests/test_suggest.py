@@ -113,7 +113,7 @@ def test_it_suggests_evals_with_a_reason_and_how_to_run_each(repo, clis):
         " builds it with an eval's tools)\n"
         "  AgentBench OS: It uses a shell. (gg-eval can't run it yet)\n"
     ) in result.stdout
-    assert "Suggested by claude-code/claude-sonnet-5-5, which read shop/bot.py, " in result.stderr
+    assert "Suggested by claude-code/sonnet, which read shop/bot.py, " in result.stderr
     [run] = clis.runs
     assert run["cli"] == "claude" and run["args"][-2:] == ["--tools", ""] and run["files"] == {}
     assert "Help the customer, within the refund policy." in run["prompt"] and "SECRET" not in run["prompt"]

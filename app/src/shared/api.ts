@@ -35,6 +35,15 @@ export interface KeyProvider {
   insteadOf?: 'shell' | 'dotenv' | null;
 }
 
+/** The models there are now, by who has them. Only for the providers whose key is set and the CLIs that are here. */
+export interface ModelLists {
+  /** By provider, the newest first, each as PROVIDER/MODEL. */
+  keys: Record<string, string[]>;
+  /** The providers whose list couldn't be read. */
+  failed: string[];
+  clis: Partial<Record<CliName, string[]>>;
+}
+
 /** A server of models that answers on this computer, such as Ollama. */
 export interface LocalServer {
   name: string;
@@ -73,6 +82,8 @@ export type RunOn = (typeof RUN_ON)[number];
 export interface RunHow {
   /** Only for a Claude Code agent. Null for its sign-in, which is what the engine uses when it isn't told. */
   agentOn: AgentOn | null;
+  /** Only for a Claude Code agent that names no model, which has the engine's choice without it. */
+  agentModel?: string | null;
   /** Only for an eval that could look adversarial, which needs it. */
   runOn: RunOn | null;
   /** Whether the person looked at what an agent that chooses its own model uses, for such an eval. */
@@ -375,6 +386,8 @@ export type RunProgress =
 export interface GgEvalApi extends ConnectApi {
   /** `repo` is the repository that is open, or null for none yet. */
   status(repo: string | null): Promise<Outcome<Status>>;
+  /** The models there are now. Each provider whose key is set is asked for its own, so it takes seconds. */
+  models(repo: string | null): Promise<Outcome<ModelLists>>;
   catalog(): Promise<Outcome<CatalogEntry[]>>;
   recentRepos(): Promise<string[]>;
   /** Opens the folder dialog. Resolves to null when the person cancels. */
@@ -454,15 +467,31 @@ export const DEFAULT_GRADERS: Record<CliName, string> = {
   codex: 'codex/gpt-6.1-terra',
 };
 
+/**
+ * Claude Code's names for its newest model of each kind, as the engine has them. The first is what the engine runs a
+ * Claude Code agent on when nothing says.
+ */
+export const CLAUDE_NAMES = ['sonnet', 'opus', 'haiku', 'fable'] as const;
+
 /** Whether the engine picks this grader by itself. */
 export const isDefaultGrader = (model: string): boolean =>
-  Object.values(DEFAULT_GRADERS).includes(model);
+  Object.values(DEFAULT_GRADERS).some((own) => sameModel(own, model));
 
 /** What a model is called now: runs from before gg-eval ran the CLIs itself have both of theirs as gg-login/MODEL. */
 export function newName(model: string): string {
   const old = /^gg-login\/(.*)$/is.exec(model)?.[1];
   if (old === undefined) return model;
   return `${old.startsWith('gpt-') ? 'codex' : 'claude-code'}/${old}`;
+}
+
+/**
+ * Whether two runs were on the same model, by the names that they have. A name without a date can be any version of its
+ * model, so it is the same as each of them, but two dates are two versions.
+ */
+export function sameModel(a: string, b: string): boolean {
+  const [one, other] = [newName(a), newName(b)];
+  const undated = (name: string) => name.replace(/[-@](\d{8}|\d{4}-\d{2}-\d{2})$/, '');
+  return one === other || one === undated(other) || undated(one) === other;
 }
 
 /**
@@ -487,6 +516,13 @@ export function graderModelProblem(name: string): string | null {
   if (cliOf(name) !== null && !CLI_MODEL.test(name))
     return 'Write it as claude-code/MODEL or codex/MODEL, such as claude-code/claude-sonnet-5-5.';
   return modelProblem(name);
+}
+
+/** Why a model can't be given to a Claude Code agent, or null when it can. */
+export function agentModelProblem(name: string): string | null {
+  return CLI_MODEL.test(`claude-code/${name}`)
+    ? null
+    : 'Write only the model, such as opus or claude-opus-5-6.';
 }
 
 function modelProblem(name: string): string | null {

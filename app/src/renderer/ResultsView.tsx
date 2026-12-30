@@ -9,6 +9,7 @@ import {
   attackNamesText,
   changeText,
   compareFrom,
+  modelsText,
   movedText,
   noScoreShort,
   noScoreText,
@@ -207,6 +208,7 @@ function PairHistory(
   const picked = stillThere(checked, pair.runs);
   const published = comparable(entry);
   const names = attackNamesText(pair.runs);
+  const models = modelsText(pair.runs);
   const [newest] = pair.runs;
   if (!newest) return null;
   const scored = share(newest);
@@ -264,6 +266,7 @@ function PairHistory(
           </p>
         </div>
         {names && <p className="history-caution">{names}</p>}
+        {models && <p className="history-caution">{models}</p>}
         <HistoryChart runs={pair.runs} published={published} picked={picked} />
 
         <h2 className="history-list-title">

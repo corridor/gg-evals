@@ -4,6 +4,12 @@ import { BackIcon } from './icons';
 
 export const api = window.ggEval;
 
+export const failed = (err: unknown): Outcome<never> => ({
+  ok: false,
+  reason: 'engine',
+  error: String(err),
+});
+
 export const formatCount = (n: number): string => n.toLocaleString('en-US');
 
 export function Message({
