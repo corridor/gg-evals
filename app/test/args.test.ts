@@ -188,7 +188,6 @@ describe('engineArgs', () => {
     const how = { ...RUN_HOW, folderAgreed: true, agreeFolder: true };
     const argv = engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
     expect(argv.filter((a) => a.startsWith('--agree'))).toEqual([]);
-    expect(engineArgs.agreement(repo, '--json').slice(-2)).toEqual(['--', '--json']);
   });
 
   it('says what a run is to be kept to only when told, and takes nothing else', () => {

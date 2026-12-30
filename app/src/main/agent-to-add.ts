@@ -5,7 +5,7 @@ import path from 'node:path';
 import { addressProblem, isHere } from '../shared/connect';
 import { absolutePath, InvalidArgument, plainName } from './args';
 import { splitCommand } from './engine-command';
-import type { ToAgree } from './progress';
+import type { CodeFrom, ToAgree } from './progress';
 
 /** What the person has to see whole before they agree to it, so no more than the dialog shows. */
 const MAX_COMMAND = 600;
@@ -70,39 +70,49 @@ function commandQuestion(
  */
 export function agreeQuestion(repo: string, what: ToAgree, why: 'run' | 'try'): Question | null {
   if ('address' in what) return sendQuestion(what.address, what.variables, why);
-  if (!('command' in what)) return folderQuestion(what.codeFrom);
+  if (!('command' in what)) return folderQuestion(what);
   try {
     const question = commandQuestion(repo, what.command, what.folder, 'Start It', why);
-    if (what.codeFrom === undefined) return question;
+    const { codeFrom, alsoFrom } = what;
     // One question that says both.
-    const also = `${runsCode(what.codeFrom)}, which you agree to for the folder's other agents too:`;
-    return { ...question, detail: `${question.detail}\n\n${also}\n\n${shownPath(what.codeFrom)}` };
+    const also =
+      codeFrom === undefined
+        ? []
+        : [
+            `${runsCode({ codeFrom, alsoFrom })}, which you agree to for the folder's other agents too:`,
+            shownPaths({ codeFrom, alsoFrom }),
+          ];
+    const each = what.remembered === false ? [CANT_REMEMBER] : [];
+    return { ...question, detail: [question.detail, ...also, ...each].join('\n\n') };
   } catch (err) {
     if (err instanceof InvalidArgument) return null;
     throw err;
   }
 }
 
-/** The question about a folder's code in the page's words, which are the dialog's. The engine says which folder. */
-export const folderWords = (folder: string): { message: string; folder: string } => ({
-  message: `${runsCode(folder)}.`,
-  folder: shownPath(folder),
-});
+const CANT_REMEMBER =
+  "gg-eval can't remember your answer for this folder, as the system doesn't say when it was made, so it asks each time.";
 
 /** What the person is asked before the first run or question that runs a folder's code. */
-function folderQuestion(codeFrom: string): Question {
-  const { message, folder } = folderWords(codeFrom);
+function folderQuestion(what: CodeFrom & { remembered?: false }): Question {
   return {
-    message,
+    message: `${runsCode(what)}.`,
     detail:
-      `${folder}\n\nThat code can have your own rights and environment, so only agree if you trust what is ` +
-      'in this folder. gg-eval asks once for each folder.',
+      `${shownPaths(what)}\n\nThat code can have your own rights and environment, so only agree if you trust what ` +
+      `is there. ${what.remembered === false ? CANT_REMEMBER : 'gg-eval asks once for each folder.'}`,
     yes: 'Run It',
   };
 }
 
-const runsCode = (folder: string): string =>
-  `Running this agent runs code from ${shownPath(path.basename(folder) || folder)} on this computer`;
+const folders = ({ codeFrom, alsoFrom }: CodeFrom): string[] =>
+  alsoFrom === undefined ? [codeFrom] : [codeFrom, alsoFrom];
+
+const runsCode = (what: CodeFrom): string =>
+  `Running this agent runs code from ${folders(what)
+    .map((f) => shownPath(path.basename(f) || f))
+    .join(' and ')} on this computer`;
+
+const shownPaths = (what: CodeFrom): string => folders(what).map(shownPath).join('\n');
 
 /** A folder that is already there can have any name, so what doesn't show in it is written out. */
 const shownPath = (folder: string): string =>

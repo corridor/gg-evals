@@ -674,26 +674,6 @@ def try_(
 
 
 @app.command()
-def agreement(
-    agent: Annotated[str, typer.Argument(metavar="AGENT", help="The agent's name in gg-eval.yaml.")],
-    repo: Repo = Path("."),
-    as_json: Json = False,
-) -> None:
-    """Show what `run` and `try` would ask you to agree to before they start one of your agents. Starts nothing."""
-    from gg_eval import agreed
-    from gg_eval.agents import AgentError, load_agent
-
-    try:
-        asks = agreed.asks(load_agent(repo.resolve(), agent), repo.resolve())
-    except (AgentError, ValidationError) as err:
-        typer.echo(str(err), err=True)
-        raise typer.Exit(1) from None
-    if as_json:
-        return _print_json({"asks": asks and asks.shown})
-    typer.echo(str(asks) if asks else f"Nothing: {agent} needs no agreement, or you agreed before.")
-
-
-@app.command()
 def suggest(
     agent: Annotated[str, typer.Argument(metavar="AGENT", help="The agent's name in gg-eval.yaml.")],
     repo: Repo = Path("."),
@@ -955,10 +935,16 @@ def _once_agreed[T](
                 typer.echo(str(err), err=True)
                 raise typer.Exit(1) from None
             typer.echo(err.question.rstrip(), err=True)
-            if not typer.confirm("\nDo you agree?", err=True):
+            if not _agrees():
                 raise typer.Exit(1) from None
             # Only for what they were shown: when that has changed by now, they are asked about what is there.
             agree = err.shown["agree"]
+
+
+def _agrees() -> bool:
+    # Not typer.confirm, which writes a space to standard output even when it asks on standard error.
+    typer.echo("\nDo you agree? [y/N]: ", nl=False, err=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
 def _in_a_terminal() -> bool:

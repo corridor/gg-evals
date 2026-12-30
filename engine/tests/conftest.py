@@ -238,7 +238,7 @@ def agreed_folders(request, monkeypatch):
     if "asks_for_folders" not in request.fixturenames:
         from gg_eval import agreed
 
-        monkeypatch.setattr(agreed, "folder_agreed", lambda repo: True)
+        monkeypatch.setattr(agreed, "folder_agreed", lambda at: True)
 
 
 def assert_tasks_add_up(result) -> None:

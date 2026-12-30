@@ -266,14 +266,6 @@ export const engineArgs = {
       '--progress',
     ];
   },
-  /** What a run on the agent would ask the person first. Starts nothing. */
-  agreement: (repo: string, agent: unknown): string[] => [
-    'agreement',
-    `--repo=${absolutePath(repo)}`,
-    '--json',
-    '--',
-    plainName(agent, 'agent'),
-  ],
   suggest: (repo: string, agent: unknown, again: unknown, model: unknown = null): string[] => {
     const reads = graderModel(model, null);
     return [

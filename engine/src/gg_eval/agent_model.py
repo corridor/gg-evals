@@ -230,6 +230,10 @@ class AgentModel(ModelAPI):
             self._fail(f"The eval sent {self.model_name} nothing to start with.")
         key = uuid.uuid4().hex
         store().set(RUNNER, key)
+        try:
+            self.launch.still()
+        except AgentError as err:
+            self._fail(str(err))
         errors = tempfile.TemporaryFile()
         try:
             process = await anyio.open_process(

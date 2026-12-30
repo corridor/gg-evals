@@ -127,23 +127,28 @@ def try_agent(
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
     if agent_on and not isinstance(agent, ClaudeCodeAgent):
         raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
-    home = agreed.check(agent, repo, agree, agree_folder=agree_folder)
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
             claude_codex.check("claude", agent.model or claude_codex.AGENT_MODEL, repo, tools=True, api_key=on_key)
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, failure=why(str(err), agent.name))
-        return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
-    if isinstance(agent, CommandAgent | HttpAgent):
-        ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        ask = agent.connect(repo, api_key=on_key)
+        # It runs on copies of the folder's files, which were read just now.
+        now.still()
         return _asked(agent, repo, ask, question)
-    launch = agent.launch(repo)
+    if isinstance(agent, CommandAgent | HttpAgent):
+        ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        return _asked(agent, repo, ask, question)
+    launch = replace(agent.launch(repo), still=now.still)
     if warn and (missing := missing_key(repo, agent)):
         warn(missing)
     if proposal is not None:
         # Python would keep what it compiled next to the project's own code.
         launch = replace(launch, new_file=new_file, env={**(launch.env or {}), "PYTHONDONTWRITEBYTECODE": "1"})
+    # _interpreter starts the folder's own Python.
+    now.still()
     return _asked(agent, repo, ask_launched(agent.name, launch), question, _interpreter(agent, repo, launch))
 
 
@@ -161,6 +166,8 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
     error, answer = "", None
     try:
         answer = anyio.run(ask, question)
+    except agreed.Replaced:
+        raise
     except (AgentError, claude_codex.CliError) as err:
         error = str(err)
     except (OSError, ValueError, KeyError) as err:

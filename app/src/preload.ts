@@ -31,9 +31,8 @@ const api: GgEvalApi = {
   },
   suggest: (repo, agent, again, model) =>
     ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again, model),
-  folderToAgree: (repo, agent) => ipcRenderer.invoke(CHANNELS.folderToAgree, repo, agent),
-  run: (repo, evalId, agent, tasks, userModel, grader, how, clicked) =>
-    ipcRenderer.invoke(CHANNELS.run, repo, evalId, agent, tasks, userModel, grader, how, clicked),
+  run: (repo, evalId, agent, tasks, userModel, grader, how) =>
+    ipcRenderer.invoke(CHANNELS.run, repo, evalId, agent, tasks, userModel, grader, how),
   // The page gets the checked progress alone, never the event, which would reach into Electron.
   onRunProgress: (listener) => {
     const heard = (_event: IpcRendererEvent, progress: RunProgress) => {

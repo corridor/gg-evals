@@ -7,7 +7,7 @@ import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
 import { splitCommand } from '../src/main/engine-command';
 import { parseFind, parseRun, parseSuggest, parseTry } from '../src/main/parse';
-import { ProgressReader, parseAgreement } from '../src/main/progress';
+import { ProgressReader } from '../src/main/progress';
 
 // Loading it would download Electron where it isn't installed, as in CI.
 vi.mock('electron', () => {
@@ -140,16 +140,10 @@ describe.runIf(command)('the real engine', () => {
     const first = { cwd: os.homedir(), parse: parseTry, reader, timeoutMs: 120_000 };
     const stopped = await callEngine(engine, engineArgs.tryAgent(repo, '-echo', 'Hi?'), first).done;
     expect(stopped.ok).toBe(false);
-    const { toAgree } = reader;
-    expect(await ask(engineArgs.agreement(repo, '-echo'), parseAgreement)).toEqual(toAgree);
-    expect(toAgree).toEqual({
-      agree: toAgree?.agree,
-      codeFrom: fs.realpathSync.native(repo),
-    });
-    const agree = toAgree?.agree ?? null;
+    const agree = reader.toAgree?.agree ?? null;
+    expect(reader.toAgree).toEqual({ agree, codeFrom: fs.realpathSync.native(repo) });
     const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?', agree), parseTry);
     expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
-    expect(await ask(engineArgs.agreement(repo, '-echo'), parseAgreement)).toBeNull();
     fs.appendFileSync(
       path.join(repo, 'gg-eval.yaml'),
       '  - {name: -b, type: command, command: [node, bot.js]}\n' +

@@ -19,7 +19,7 @@ from inspect_ai.model import ChatMessageAssistant, ModelOutput, ModelUsage, mode
 from inspect_ai.model._model import ModelAPI
 from typer.testing import CliRunner
 
-from gg_eval import agent_model
+from gg_eval import agent_model, agreed
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, parse_agents
 from gg_eval.cli import app
@@ -715,6 +715,23 @@ def test_an_agent_without_with_tools_cant_be_started_with_them(tmp_path):
     assert agent.type == "python"
     with pytest.raises(AgentError, match="a needs `with_tools`"):
         agent.with_tools_launch(tmp_path)
+
+
+def test_no_agent_is_started_in_a_folder_that_was_replaced_since_the_yes(repo, monkeypatch, started):
+    check, made = agreed.check, agreed._made
+
+    def then_replaced(*args, **more):
+        try:
+            return check(*args, **more)
+        finally:
+            monkeypatch.setattr(agreed, "_made", lambda *folder: f"{made(*folder)} later")
+
+    monkeypatch.setattr(agreed, "check", then_replaced)
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", "make_chat", "--user-model", "customer/one-turn"]
+    result = CliRunner().invoke(app, [*args, "--full", "--json"])
+    assert result.exit_code == 1 and result.stdout == ""
+    assert f"{repo.name} isn't the folder that you agreed to any more" in result.stderr
+    assert started == []
 
 
 def json_run(repo, agent, *args):

@@ -1,10 +1,12 @@
 """The question about running a folder's code, which comes once for each folder."""
 
 import json
+import os
 import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -13,9 +15,9 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from typer.testing import CliRunner
 
-from gg_eval import agreed, asking, claude_codex, cli
+from gg_eval import agreed, asking, claude_codex, cli, trying
 from gg_eval import run as run_module
-from gg_eval.agents import ClaudeCodeAgent, CommandAgent, HttpAgent, PythonAgent
+from gg_eval.agents import AgentError, ClaudeCodeAgent, CommandAgent, HttpAgent, PythonAgent
 from gg_eval.cli import app
 
 pytestmark = pytest.mark.usefixtures("asks_for_folders")
@@ -114,45 +116,17 @@ def test_nothing_in_a_folder_runs_before_the_user_agrees_and_then_it_isnt_asked_
     assert gg_eval(again, repo, other).exit_code == 0
 
 
-def test_what_a_run_would_ask_is_known_before_it(repo, small_eval):
-    def agreement(agent: str) -> dict | None:
-        said = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "--json", "--", agent])
-        assert said.exit_code == 0 and not started(repo), said.output
-        return json.loads(said.stdout)["asks"]
-
-    for agent in ("bot", "graph", "command", "http", "claude"):
-        if agent != "claude" or sys.platform != "win32":
-            # Asking doesn't agree to it.
-            assert {"event": "agree", **(agreement(agent) or {})} == asked("run", repo, agent)
-    in_words = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "bot"]).stdout
-    assert "Running this agent runs code from my-project on this computer." in in_words
-    shown = agreement("bot")
-    assert shown and gg_eval("run", repo, "bot", f"--agree={shown['agree']}").exit_code == 0
-    (repo / "started").unlink()
-    assert agreement("bot") is None and agreement("graph") is None
-    unknown = CliRunner().invoke(app, ["agreement", f"--repo={repo}", "nobody"])
-    assert unknown.exit_code == 1 and "nobody" in unknown.stderr
-
-
 def test_an_answer_is_only_to_the_question_that_was_shown(repo, tmp_path):
-    shown = agreed.asks(BOT_AGENT, repo)
+    shown = refused(BOT_AGENT, repo)
     assert shown
     agree = shown.shown["agree"]
-    # Another agent under the name, a command, and another folder in its place.
-    assert refused(BOT_AGENT.model_copy(update={"entry": "bot:other"}), repo, agree)
+    # A command, and another folder in its place.
     command = refused(CommandAgent.model_validate(COMMAND | {"name": "bot"}), repo, agree)
     assert command and command.shown["code_from"] == str(repo.resolve())
     repo.rename(tmp_path / "old")
     project(repo)
     assert refused(BOT_AGENT, repo, agree)
-    assert not agreed.folder_agreed(repo) and not agreed.folder_agreed(tmp_path / "old")
-
-
-def test_the_model_chosen_for_a_run_doesnt_change_the_question(repo, monkeypatch):
-    monkeypatch.setattr(claude_codex, "PLATFORM", "darwin")
-    claude = ClaudeCodeAgent.model_validate(CLAUDE)
-    shown = agreed.asks(claude, repo)
-    assert shown and not refused(claude.model_copy(update={"model": "opus"}), repo, shown.shown["agree"])
+    assert refused(BOT_AGENT, repo) and refused(BOT_AGENT, tmp_path / "old")
 
 
 @pytest.mark.parametrize("how", ["run", "try"])
@@ -296,22 +270,25 @@ def test_in_a_terminal_it_asks_and_only_a_yes_starts_it(repo, small_eval, monkey
     assert str(repo.resolve()) in said.stderr and "Do you agree? [y/N]" in said.stderr and "--agree" not in said.stderr
     # A program that reads the result can't answer.
     assert "--agree-folder" in gg_eval(how, repo, "bot", "--json", says="y\n").stderr and not started(repo)
-    assert gg_eval(how, repo, "bot", says="y\n").exit_code == 0
+    # Only the answer goes to standard output, which can lead to a file.
+    assert said.stdout == ""
+    agreed_to = gg_eval(how, repo, "bot", says="y\n")
+    assert agreed_to.exit_code == 0 and not agreed_to.stdout[0].isspace()
     assert "Do you agree?" not in gg_eval(how, repo, "graph").stderr
 
 
 def test_in_a_terminal_a_command_that_changed_meanwhile_is_asked_about_again(repo, monkeypatch):
     monkeypatch.setattr(cli, "_in_a_terminal", lambda: True)
-    confirm, answers = cli.typer.confirm, []
+    agrees, answers = cli._agrees, []
 
-    def changes_it(*args, **more):
+    def changes_it():
         if not answers:
             changed = {**COMMAND, "command": [*COMMAND["command"], "--more"]}
             (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [changed]}), encoding="utf-8")
-        answers.append(confirm(*args, **more))
+        answers.append(agrees())
         return answers[-1]
 
-    monkeypatch.setattr(cli.typer, "confirm", changes_it)
+    monkeypatch.setattr(cli, "_agrees", changes_it)
     said = gg_eval("try", repo, "command", says="y\nn\n")
     assert answers == [True, False] and said.exit_code == 1 and not started(repo)
     assert "script.py --more" in said.stderr
@@ -332,3 +309,166 @@ def test_a_folders_name_is_shown_with_what_doesnt_show_written_out(tmp_path):
         pytest.skip("This system won't make a folder with that name.")
     said = str(refused(BOT_AGENT, folder))
     assert "Zürich \\u202e日本" in said and "\u202e" not in said
+
+
+@pytest.fixture
+def replaced(monkeypatch) -> list[bool]:
+    """Put something in it, and every folder is one that was made later."""
+    made, later = agreed._made, []
+    monkeypatch.setattr(agreed, "_made", lambda *folder: f"{made(*folder)}{' later' if later else ''}")
+    return later
+
+
+@pytest.mark.parametrize("agent", ["bot", "graph", "command"])
+def test_a_run_stops_when_its_folder_is_replaced_while_it_goes_on(repo, small_eval, monkeypatch, replaced, agent):
+    samples = [Sample(input=f"What is {n} plus 2?", target="4", id=n) for n in range(1, 7)]
+    task = Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer())
+    runner = replace(run_module.TASKS["simpleqa_verified"], task=lambda _grader: task)
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", runner)
+    monkeypatch.setattr(run_module, "TASKS_AT_ONCE", 1)
+
+    def grade(spec: dict) -> str:
+        replaced.append(True)
+        return "A"
+
+    small_eval.answer = grade
+    event = asked("run", repo, agent)
+    said = gg_eval("run", repo, agent, f"--agree={event['agree']}", "--full")
+    assert said.exit_code == 1 and said.stdout == ""
+    assert "my-project isn't the folder that you agreed to any more" in said.stderr
+    assert str(repo.resolve()) in said.stderr and "Traceback" not in said.stderr
+    assert (repo / "started").read_text() == "x" and len(small_eval.runs) == 1
+
+
+@pytest.mark.parametrize("how", ["run", "try"])
+@pytest.mark.parametrize("agent", ["bot", "graph", "command", "claude"])
+def test_nothing_starts_in_a_folder_that_was_replaced_since_the_yes(
+    repo, small_eval, monkeypatch, replaced, how, agent
+):
+    if agent == "claude" and sys.platform == "win32":
+        pytest.skip("Claude Code can't run commands there")
+    event = asked(how, repo, agent)
+    check = agreed.check
+
+    def then_replaced(*args, **more):
+        try:
+            return check(*args, **more)
+        finally:
+            replaced.append(True)
+
+    monkeypatch.setattr(agreed, "check", then_replaced)
+    # That Python can be the folder's own.
+    versions = []
+    monkeypatch.setattr(trying, "_interpreter", lambda *args: versions.append(args))
+    said = gg_eval(how, repo, agent, f"--agree={event['agree']}")
+    assert said.exit_code == 1 and "isn't the folder that you agreed to any more" in said.stderr
+    assert not started(repo) and small_eval.runs == [] and versions == []
+
+
+def test_the_same_number_on_another_disk_is_another_folder(repo, monkeypatch):
+    agreed.check(BOT_AGENT, repo, None, agree_folder=True)
+    stat, here = Path.stat, repo.resolve()
+
+    def on_another_disk(path, **more):
+        found = stat(path, **more)
+        if path != here:
+            return found
+        born = getattr(found, "st_birthtime", None)
+        return SimpleNamespace(st_ino=found.st_ino, st_dev=found.st_dev + 1, st_mode=found.st_mode, st_birthtime=born)
+
+    monkeypatch.setattr(Path, "stat", on_another_disk)
+    assert refused(BOT_AGENT, repo)
+
+
+def test_a_folder_that_doesnt_say_when_it_was_made_is_asked_about_each_time(repo, monkeypatch, own_cache):
+    monkeypatch.setattr(agreed, "_made", lambda *folder: None)
+    command = CommandAgent.model_validate(COMMAND)
+    for agent in (BOT_AGENT, command):
+        said = refused(agent, repo)
+        assert said and "can't remember your answer" in str(said) and "asks once" not in str(said)
+        assert said.shown["remembered"] is False
+        agreed.check(agent, repo, said.shown["agree"])
+        assert refused(agent, repo)
+    agreed.check(BOT_AGENT, repo, None, agree_folder=True)
+    agreed.keep(command, repo, command.runs_in(repo))
+    assert refused(BOT_AGENT, repo) and refused(command, repo)
+    assert not (own_cache / "gg-eval" / "agreed").exists()
+
+
+def test_a_wrong_code_is_refused_even_where_nothing_would_be_asked(repo, monkeypatch):
+    agreed.check(BOT_AGENT, repo, None, agree_folder=True)
+    wrong = "0" * 32
+    assert refused(BOT_AGENT, repo, wrong) and refused(BOT_AGENT, repo, wrong, agree_folder=True)
+    monkeypatch.setattr(claude_codex, "PLATFORM", "win32")
+    claude = ClaudeCodeAgent.model_validate(CLAUDE)
+    assert not refused(claude, repo) and not refused(claude, repo, None, agree_folder=True)
+    with pytest.raises(AgentError, match="claude needs no agreement here. Leave out --agree."):
+        agreed.check(claude, repo, wrong)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can't be read")
+def test_agreements_that_cant_be_read_are_none(repo, own_cache):
+    command, address = CommandAgent.model_validate(COMMAND), HttpAgent.model_validate(HTTP)
+    agreed.check(BOT_AGENT, repo, None, agree_folder=True)
+    agreed.keep(command, repo, command.runs_in(repo))
+    agreed.keep(address, repo, None)
+    kept = own_cache / "gg-eval" / "agreed"
+    kept.chmod(0)
+    try:
+        assert all(refused(agent, repo) for agent in (BOT_AGENT, command, address))
+    finally:
+        kept.chmod(0o700)
+    assert not any(refused(agent, repo) for agent in (BOT_AGENT, command, address))
+
+
+def link_to(folder: Path, link: Path) -> None:
+    if link.is_symlink():
+        link.unlink()
+    try:
+        link.symlink_to(folder, target_is_directory=True)
+    except OSError:
+        pytest.skip("This system won't make links.")
+
+
+def test_a_folder_outside_that_an_agent_runs_in_is_named_and_agreed_to_as_well(repo, tmp_path):
+    outside, other, link = project(tmp_path / "outside"), project(tmp_path / "other"), repo / "link"
+    link_to(outside, link)
+    agents = [PYTHON, PYTHON | {"name": "linked", "folder": "link"}]
+    (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": agents}), encoding="utf-8")
+    said = gg_eval("try", repo, "linked").stderr
+    assert "runs code from my-project and outside on this computer" in said
+    assert str(repo.resolve()) in said and str(outside.resolve()) in said and "--agree-folder" not in said
+    event = asked("try", repo, "linked")
+    assert (event["code_from"], event["also_from"]) == (str(repo.resolve()), str(outside.resolve()))
+
+    # The option names only --repo, and a yes to each folder alone isn't one to both.
+    agreed.check(BOT_AGENT, outside, None, agree_folder=True)
+    assert asked("try", repo, "linked", "--agree-folder") == event
+    assert gg_eval("try", repo, "bot").exit_code == 0
+    assert asked("try", repo, "linked") == event and not started(outside)
+    assert gg_eval("try", repo, "linked", f"--agree={event['agree']}").stdout == "4\n"
+    assert started(outside) and gg_eval("try", repo, "linked").exit_code == 0
+
+    link_to(other, link)
+    now = asked("try", repo, "linked")
+    assert now["also_from"] == str(other.resolve())
+    assert asked("try", repo, "linked", f"--agree={event['agree']}") == now and not started(other)
+
+
+def test_a_link_that_leads_elsewhere_since_the_yes_starts_nothing(repo, tmp_path, monkeypatch):
+    outside, inside, link = project(tmp_path / "outside"), project(repo / "inside"), repo / "link"
+    link_to(inside, link)
+    agents = [PYTHON | {"folder": "link"}]
+    (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": agents}), encoding="utf-8")
+    check = agreed.check
+
+    def then_elsewhere(*args, **more):
+        try:
+            return check(*args, **more)
+        finally:
+            link_to(outside, link)
+
+    monkeypatch.setattr(agreed, "check", then_elsewhere)
+    said = gg_eval("try", repo, "bot", "--agree-folder")
+    assert said.exit_code == 1 and "isn't the folder that you agreed to any more" in said.stderr
+    assert not started(outside) and not started(inside)

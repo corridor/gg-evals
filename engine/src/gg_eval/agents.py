@@ -214,6 +214,8 @@ class Launch:
     """Variables to add to the user's own."""
     new_file: tuple[str, str] | None = None
     """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
+    still: Callable[[], None] = lambda: None
+    """Called right before each start, to fail if this is no longer what the user agreed to. See agreed.py."""
 
     def environment(self) -> dict[str, str]:
         return own_keys.for_agents() | (self.env or {})
@@ -381,6 +383,7 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
 
     Not by Inspect's `subprocess`, which adds all of gg-eval's environment to what it is given, own_keys.py's included.
     """
+    launch.still()
     started = await start(launch.command, cwd=launch.folder, env=launch.environment())
     process = started.process
     assert process.stdin and process.stdout and process.stderr
@@ -624,9 +627,11 @@ class CommandAgent(BaseModel):
     def _inside_the_repository(cls, folder: str) -> str:
         return _folder_inside(folder)
 
-    def connect(self, repo: Path, home: Path | None = None) -> Ask:
-        """`home` is what `runs_in` gave before, when the user agreed to that."""
+    def connect(self, repo: Path, home: Path | None = None, still: Callable[[], None] | None = None) -> Ask:
+        """`home` is what `runs_in` gave before, when the user agreed to that, and `still` as in Launch."""
         launch = self._launch(repo, home or self.runs_in(repo))
+        if still:
+            launch = replace(launch, still=still)
 
         async def told(question: str) -> Answer | AgentError:
             try:

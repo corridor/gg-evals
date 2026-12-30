@@ -11,18 +11,17 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { FolderToAgree, ModelLists, Outcome, RunResult, SharePreview } from '../shared/api';
+import type { ModelLists, Outcome, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
-import { agreeQuestion, folderWords } from './agent-to-add';
+import { agreeQuestion } from './agent-to-add';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
 import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
 import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
-import { FolderClicks } from './folder-clicks';
 import { addOther } from './other-agents';
 import {
   parseCatalog,
@@ -37,7 +36,7 @@ import {
   parseSuggest,
   parseTry,
 } from './parse';
-import { ProgressReader, parseAgreement, readLook, readProgress, type ToAgree } from './progress';
+import { ProgressReader, readLook, readProgress, type ToAgree } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -624,9 +623,7 @@ export function registerIpc(ctx: IpcContext): void {
       c.cancel();
     }
   };
-  const clicks = new FolderClicks();
   handle(CHANNELS.leaveRepo, (repo) => {
-    clicks.forget(repo);
     stopCalls((t) => t.leaves !== undefined && t.leaves === repo);
   });
   handle(CHANNELS.cancelPropose, () => {
@@ -636,23 +633,7 @@ export function registerIpc(ctx: IpcContext): void {
     stopCalls((t) => t.doing === 'trying');
   });
 
-  handle(CHANNELS.folderToAgree, (repo, agent) =>
-    inRepo(repo, async (r): Promise<Outcome<FolderToAgree | null>> => {
-      const outcome = await call(ctx, () => engineArgs.agreement(r, agent), {
-        parse: parseAgreement,
-        timeoutMs: SHORT,
-        leaves: r,
-      });
-      if (!outcome.ok) return outcome;
-      const asks = outcome.value;
-      if (asks === null || 'command' in asks || 'address' in asks) return { ok: true, value: null };
-      // Checked by engineArgs.agreement above.
-      const token = clicks.offer({ repo: r, agent: agent as string, agree: asks.agree });
-      return { ok: true, value: { ...folderWords(asks.codeFrom), token } };
-    }),
-  );
-
-  handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader, how, clicked) =>
+  handleFrom(CHANNELS.run, (sender, repo, evalId, agent, tasks, userModel, grader, how) =>
     inRepo(repo, async (r) => {
       if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
@@ -666,9 +647,6 @@ export function registerIpc(ctx: IpcContext): void {
       }
       // Validated by engineArgs.run above.
       const names = { evalId: evalId as string, agent: agent as string };
-      // The engine takes it only if the question would still be the same, and else says what to ask in the dialog.
-      const agreed = clicks.take(clicked, r, names.agent);
-      if (agreed !== null) argv = argvFor(agreed);
       runCancelled = false;
       const once = async (): Promise<[Outcome<RunResult>, ToAgree | null]> => {
         let c: EngineCall<RunResult> | Outcome<never> | null = null;

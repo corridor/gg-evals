@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connections } from '../src/main/connections';
 import type { RepoStore } from '../src/main/repos';
-import type { FolderToAgree, Outcome } from '../src/shared/api';
+import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
@@ -62,9 +62,7 @@ beforeEach(() => {
       env: { ...process.env, ...env },
       viaUv: false,
     }),
-    repos: {
-      allowed: (r: unknown) => (r === repo || r === path.join(dir, 'other') ? r : null),
-    } as unknown as RepoStore,
+    repos: { allowed: (r: unknown) => (r === repo ? repo : null) } as unknown as RepoStore,
     connections: { forEngine: () => ({}), added: () => null } as unknown as Connections,
     trusted: () => trusted,
     onWindowState: () => {},
@@ -386,6 +384,27 @@ describe('a run on an agent that the person has not agreed to', () => {
     );
   });
 
+  it('names a folder that a link leads out to, and says when it has to ask each time', async () => {
+    const outside = path.join(dir, 'outside');
+    says({ agree: A, code_from: repo, also_from: outside, remembered: false });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options[0]?.message).toBe(
+      'Running this agent runs code from kiku and outside on this computer.',
+    );
+    expect(asked.options[0]?.detail).toContain(`${repo}\n${outside}\n\n`);
+    expect(asked.options[0]?.detail).toContain("can't remember your answer for this folder");
+    expect(asked.options[0]?.detail).not.toContain('asks once');
+    says({
+      agree: A,
+      command: ['node', 'bot.js'],
+      folder: '.',
+      code_from: repo,
+      remembered: false,
+    });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options[1]?.detail).toContain("can't remember your answer for this folder");
+  });
+
   it("starts nothing that it can't show as it is", async () => {
     for (const last of ['\u202egnp.js', 'a'.repeat(700), 'a\nb']) {
       says({ agree: A, command: ['node', last], folder: '.' });
@@ -435,133 +454,6 @@ describe('a run on an agent that the person has not agreed to', () => {
     release();
     expect(await first).toMatchObject({ reason: 'cancelled' });
     expect(starts()).toHaveLength(1);
-  });
-});
-
-describe("a click next to the question about a folder's code", () => {
-  const A = 'a'.repeat(32);
-  const B = 'b'.repeat(32);
-  let other: string;
-  const says = (what: object) => {
-    env.FAKE_AGREE = path.join(dir, 'agree.json');
-    fs.writeFileSync(env.FAKE_AGREE, JSON.stringify(what));
-  };
-  const toAgree = async (folder = repo, agent = 'research') =>
-    (await invoke(CHANNELS.folderToAgree, folder, agent)) as Outcome<FolderToAgree | null>;
-  const offered = async (folder?: string, agent?: string): Promise<string> => {
-    const said = await toAgree(folder, agent);
-    if (!said.ok || said.value === null) throw new Error('nothing was offered');
-    return said.value.token;
-  };
-  const run = (clicked: unknown, folder = repo, agent = 'research') =>
-    invoke(CHANNELS.run, folder, 'simpleqa_verified', agent, 5, null, null, null, clicked);
-  /** What each run was given, without the calls that only look. */
-  const agreements = () =>
-    starts()
-      .filter((a) => a[0] === 'run')
-      .map((a) => a.filter((x) => x.startsWith('--agree')));
-
-  beforeEach(() => {
-    other = path.join(dir, 'other');
-    fs.mkdirSync(other);
-    says({ agree: A, code_from: repo });
-    asked.answer = NO;
-  });
-
-  it('is the yes to just what the engine asked, and no dialog comes', async () => {
-    const said = await toAgree();
-    expect(said).toEqual({
-      ok: true,
-      value: {
-        message: 'Running this agent runs code from kiku on this computer.',
-        folder: repo,
-        token: expect.any(String) as string,
-      },
-    });
-    // The page never has what the engine takes.
-    expect(JSON.stringify(said)).not.toContain(A);
-    expect(asked.options).toEqual([]);
-    expect(await run(said.ok ? said.value?.token : null)).toMatchObject({ ok: true });
-    expect(asked.options).toEqual([]);
-    expect(agreements()).toEqual([[`--agree=${A}`]]);
-  });
-
-  it.each([
-    ['made up', () => Promise.resolve('x'.repeat(32))],
-    ['none', () => Promise.resolve(null)],
-    ['not text', () => Promise.resolve({ token: 'x' })],
-    [
-      'used before',
-      async () => {
-        const token = await offered();
-        await run(token);
-        return token;
-      },
-    ],
-    [
-      'older than the newest',
-      async () => {
-        const token = await offered();
-        await offered();
-        return token;
-      },
-    ],
-    ['from another folder', () => offered(other)],
-    ['for another agent', () => offered(repo, 'support')],
-    [
-      'from before the folder was left',
-      async () => {
-        const token = await offered();
-        await invoke(CHANNELS.leaveRepo, repo);
-        return token;
-      },
-    ],
-  ])('leaves it to the dialog with a token that is %s', async (_, token) => {
-    const clicked = await token();
-    const before = agreements().length;
-    expect(asked.options).toEqual([]);
-    expect(await run(clicked)).toMatchObject({ ok: false, reason: 'cancelled' });
-    expect(asked.options).toHaveLength(1);
-    expect(asked.options[0]?.message).toBe(
-      'Running this agent runs code from kiku on this computer.',
-    );
-    expect(agreements().slice(before)).toEqual([[]]);
-  });
-
-  it('leaves it to the dialog when the folder has changed since', async () => {
-    const token = await offered();
-    says({ agree: B, code_from: repo });
-    asked.answer = YES;
-    expect(await run(token)).toMatchObject({ ok: true });
-    expect(asked.options).toHaveLength(1);
-    expect(agreements()).toEqual([[`--agree=${A}`], [`--agree=${B}`]]);
-  });
-
-  it.each([
-    ['command', { command: ['node', 'bot.js'], folder: '.' }, 'Let evals start this command?'],
-    [
-      'address',
-      { address: 'https://agent.example.com/v1', variables: [] },
-      "Send evals' questions to agent.example.com?",
-    ],
-  ])('is never one to a %s', async (_, what, message) => {
-    const token = await offered();
-    says({ agree: B, ...what });
-    expect(await toAgree()).toEqual({ ok: true, value: null });
-    // With its folder's code too, for a command.
-    if ('command' in what) says({ agree: B, ...what, code_from: repo });
-    expect(await toAgree()).toEqual({ ok: true, value: null });
-    // The agent was another when the page asked.
-    expect(await run(token)).toMatchObject({ ok: false, reason: 'cancelled' });
-    expect(asked.options.map((o) => o.message)).toEqual([message]);
-    expect(agreements()).toEqual([[`--agree=${A}`]]);
-  });
-
-  it('has nothing to say when nothing is left to agree to, or of a folder that was not chosen', async () => {
-    delete env.FAKE_AGREE;
-    expect(await toAgree()).toEqual({ ok: true, value: null });
-    expect(await toAgree(path.join(dir, 'elsewhere'))).toMatchObject({ reason: 'invalid' });
-    expect(await toAgree(repo, '')).toMatchObject({ reason: 'invalid' });
   });
 });
 

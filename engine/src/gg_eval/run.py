@@ -8,7 +8,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cache
 from importlib.metadata import version
@@ -40,6 +40,7 @@ from gg_eval.agents import (
     HttpAgent,
     LangGraphAgent,
     PythonAgent,
+    ask_launched,
     cant_take_tools,
     load_agent,
 )
@@ -535,9 +536,10 @@ def run(
     elif agent_on or agent_model:
         option = "--agent-on" if agent_on else "--agent-model"
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
-    home = agreed.check(agent, repo, agree, agree_folder=agree_folder)
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     paid_by = PaidBy()
     first = FirstTasks(agent.name)
+    still = first.stop_if(now.still)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -549,7 +551,7 @@ def run(
             user_model = _check_customer(e, user_model)
             paid_by["customer"] = models.payer(user_model)
         assert isinstance(agent, PythonAgent | LangGraphAgent)
-        model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
+        model, api = as_a_model(agent.name, replace(agent.with_tools_launch(repo), still=still))
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
@@ -576,8 +578,14 @@ def run(
                 keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps),
                 api_key=agent_on == "api-key",
             )
+            # It runs on copies of the folder's files, which were read just now.
+            still()
+        elif isinstance(agent, CommandAgent):
+            ask = agent.connect(repo, now.home, still)
+        elif isinstance(agent, HttpAgent):
+            ask = agent.connect(repo)
         else:
-            ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
+            ask = ask_launched(agent.name, replace(agent.launch(repo), still=still))
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
@@ -624,6 +632,8 @@ def run(
         if grader is not None:
             raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
+    if first.replaced:
+        raise first.replaced
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
