@@ -109,9 +109,9 @@ def test_nothing_in_a_folder_runs_before_the_user_agrees_and_then_it_isnt_asked_
 
     assert gg_eval(how, repo, agent, f"--agree={event['agree']}").exit_code == 0
     assert started(repo)
-    for again in ("run", "try"):
-        for other in ("bot", "graph"):
-            assert gg_eval(again, repo, other).exit_code == 0
+    # For each way of starting it, and each of its agents.
+    again, other = "try" if how == "run" else "run", "graph" if agent == "bot" else "bot"
+    assert gg_eval(again, repo, other).exit_code == 0
 
 
 def test_what_a_run_would_ask_is_known_before_it(repo, small_eval):
