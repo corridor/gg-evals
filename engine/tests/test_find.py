@@ -423,9 +423,9 @@ agents:
 def test_the_nearest_environment_runs_the_agent(tmp_path):
     agent = LangGraphAgent(name="a", type="langgraph", graph="agent", folder="apps/support")
     write(tmp_path, {".venv/bin/python": "", "apps/support/langgraph.json": "{}"})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / ".venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / ".venv/bin/python")
     write(tmp_path, {"apps/support/.venv/bin/python": ""})
-    assert _interpreter(agent, tmp_path) == str(tmp_path / "apps/support/.venv/bin/python")
+    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / "apps/support/.venv/bin/python")
 
 
 def test_commands(tmp_path):
