@@ -851,10 +851,11 @@ button.blank:active {
   display: flow-root;
 }
 
+/* The number always has its width, and what is beside it wraps in the rest. */
 .run-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto;
+  align-items: start;
   gap: 16px;
   padding: 18px 28px 0;
 }
@@ -904,10 +905,10 @@ button.blank:active {
 
 .run-side {
   display: flex;
-  flex: none;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  margin-bottom: 14px;
   text-align: right;
 }
 
@@ -924,6 +925,11 @@ button.blank:active {
   .count-of {
     font-size: 24px;
   }
+}
+
+.run-folder {
+  max-width: 180px;
+  overflow-wrap: anywhere;
 }
 
 .run-clock {

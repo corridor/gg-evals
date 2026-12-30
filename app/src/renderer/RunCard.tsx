@@ -89,7 +89,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
               <When run={run} result={result} />
             )}
             {run && run.repo !== openRepo && (
-              <span className="muted" title={run.repo}>
+              <span className="run-folder muted" title={run.repo}>
                 in {folderName(run.repo)}
               </span>
             )}
