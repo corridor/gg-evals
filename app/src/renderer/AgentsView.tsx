@@ -15,7 +15,7 @@ import { PairRow } from './PairRow';
 import { at, band, comparable } from './published';
 import { finished, forgotten, NOT_SAVING, type Saving, started, toSend } from './saving';
 import { TryAgent } from './TryAgent';
-import { api, BackButton, Failure, Loading, Message } from './ui';
+import { api, BackButton, Failure, Loading, Message, Whole } from './ui';
 
 interface Props {
   repo: string | null;
@@ -126,9 +126,11 @@ export function AgentsView(props: Props) {
           <h1 className="title">Agents</h1>
           <p role="status">
             {result && finding ? refreshText(finding) : folderName(repo)}
-            {result &&
-              !finding &&
-              `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${foundText(unsaved)}` : ''}`}
+            {result && !finding && (
+              <Whole>
+                {`, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${foundText(unsaved)}` : ''}`}
+              </Whole>
+            )}
           </p>
         </div>
         <button
@@ -279,6 +281,7 @@ function AgentCard(props: CardProps) {
             <button
               type="button"
               className="agent-card-open"
+              title={agent.name}
               onClick={() => {
                 props.onOpen(agent.name);
               }}

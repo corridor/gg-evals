@@ -1,6 +1,4 @@
 .run-view {
-  max-width: 892px;
-  margin: 0 auto;
   padding-top: clamp(32px, 8vh, 92px);
   container-type: inline-size;
 }
@@ -9,7 +7,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.14em;
+  gap: 0.22em;
   margin-bottom: 0.62em;
   font-family: var(--font-display);
   font-size: clamp(38px, 7.4cqi, 62px);
@@ -34,7 +32,7 @@
 .question-last {
   display: flex;
   align-items: center;
-  gap: 0.08em;
+  gap: 0.13em;
   min-width: 0;
   max-width: 100%;
 }
@@ -692,7 +690,7 @@ button.blank:active {
 @media (max-width: 1120px) {
   .chosen-facts {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(190px, max-content));
   }
 }
 
@@ -772,6 +770,7 @@ button.blank:active {
   padding-top: 16px;
   color: var(--ink-3);
   font-size: 13px;
+  text-wrap: pretty;
 }
 
 /* Before an eval can run. */
@@ -850,10 +849,11 @@ button.blank:active {
   display: flow-root;
 }
 
+/* The number always has its width, and what is beside it wraps in the rest. */
 .run-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto;
+  align-items: start;
   gap: 16px;
   padding: 18px 28px 0;
 }
@@ -871,12 +871,15 @@ button.blank:active {
 
 .count {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 14px;
+  gap: 4px 14px;
+  min-width: 0;
   margin: 0 0 20px;
 }
 
 .count .number {
+  white-space: nowrap;
   font-size: clamp(96px, 17cqi, 140px);
   line-height: 0.86;
   letter-spacing: -0.02em;
@@ -894,22 +897,44 @@ button.blank:active {
   font-size: 30px;
   font-weight: var(--display-weight);
   letter-spacing: -0.025em;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
 .run-side {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px 14px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 14px;
   text-align: right;
+}
+
+/* Over the time, so that it stays where it is when the text under it changes. */
+.run-side .pill {
+  order: -1;
+}
+
+@container (max-width: 640px) {
+  .count {
+    column-gap: 10px;
+  }
+
+  .count-of {
+    font-size: 24px;
+  }
+}
+
+.run-folder {
+  max-width: 180px;
+  overflow-wrap: anywhere;
 }
 
 .run-clock {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  max-width: 220px;
+  max-width: 280px;
 }
 
 .elapsed {

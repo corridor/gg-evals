@@ -1,9 +1,5 @@
 /* Results: each agent on each eval, one pair's runs over time, and two runs side by side. */
 
-.results-view {
-  max-width: 1120px;
-}
-
 .result-group {
   margin-bottom: 30px;
 }
@@ -12,7 +8,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 0 0 12px 4px;
+  margin: 0 0 12px;
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: var(--display-weight);
@@ -43,7 +39,7 @@
 
 .pair-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.1fr) 86px minmax(160px, 2fr) minmax(150px, 1.4fr) 20px;
+  grid-template-columns: minmax(96px, 1fr) 72px minmax(140px, 2fr) 20px;
   align-items: center;
   gap: 18px;
   width: 100%;
@@ -82,10 +78,13 @@
 }
 
 .pair-name-text {
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .pair-sub,
@@ -94,8 +93,18 @@
   font-size: 12.5px;
 }
 
+.pair-who {
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+/* Under the bar. */
 .pair-note {
+  grid-row: 2;
+  grid-column: 3;
   align-items: flex-start;
+  margin-top: -6px;
+  text-wrap: balance;
 }
 
 .pair-model {
@@ -127,6 +136,8 @@
 
 .pair-go {
   display: grid;
+  grid-row: 1;
+  grid-column: 4;
   color: var(--ink-3);
   transform: rotate(-90deg);
   transition: transform var(--quick) var(--ease);
@@ -337,10 +348,8 @@
   align-items: center;
   gap: 6px;
   border-radius: 16px;
-  transition: background var(--quick) var(--ease);
 }
 
-.history-runs-list li:hover,
 .history-runs-list li.picked {
   background: var(--hover);
 }
@@ -353,13 +362,18 @@
   gap: 14px;
   min-width: 0;
   min-height: 52px;
-  padding: 6px 4px 6px 16px;
+  padding: 6px 16px;
+  border-radius: 16px;
+  transition: background var(--quick) var(--ease);
+}
+
+.history-pick:hover {
+  background: var(--hover);
 }
 
 .history-pick:has(:focus-visible) {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
-  border-radius: 16px;
 }
 
 .check-box {
@@ -415,13 +429,6 @@
 .pill.quiet {
   height: 32px;
   margin-right: 8px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-2);
-}
-
-.history-runs-list .pill.quiet:hover {
-  background: var(--sheet);
 }
 
 .push-right {
@@ -637,6 +644,7 @@ button.blank.filled.other[aria-expanded="true"] {
 
 .compare-fact dt {
   color: var(--ink-3);
+  text-wrap: balance;
 }
 
 .compare-fact dd {
@@ -646,10 +654,9 @@ button.blank.filled.other[aria-expanded="true"] {
 }
 
 .compare-who {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+  position: relative;
+  display: block;
+  padding-left: 30px;
   font-weight: 600;
 }
 
@@ -658,6 +665,9 @@ button.blank.filled.other[aria-expanded="true"] {
 }
 
 .compare-swatch {
+  position: absolute;
+  top: 5.5px;
+  left: 0;
   width: 22px;
   height: 10px;
   border-radius: 999px;
@@ -685,29 +695,6 @@ button.blank.filled.other[aria-expanded="true"] {
 
   .history-note {
     display: none;
-  }
-}
-
-@media (max-width: 1120px) {
-  .pair-row {
-    grid-template-columns: minmax(96px, 1fr) 72px minmax(140px, 2fr) 20px;
-  }
-
-  .pair-who {
-    grid-row: 1 / span 2;
-    align-self: start;
-  }
-
-  /* The note goes under the bar. */
-  .pair-note {
-    grid-row: 2;
-    grid-column: 3;
-    margin-top: -6px;
-  }
-
-  .pair-go {
-    grid-row: 1;
-    grid-column: 4;
   }
 }
 

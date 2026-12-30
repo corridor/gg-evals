@@ -2,7 +2,7 @@
 
 .page-head {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 4px 18px;
   margin-bottom: 18px;
@@ -13,6 +13,11 @@
   margin: 6px 0 0;
   color: var(--ink-3);
   font-size: 16px;
+}
+
+/* Level with the title, however many lines are under it. */
+.page-head > .pill {
+  margin-top: 10px;
 }
 
 .page-lede {

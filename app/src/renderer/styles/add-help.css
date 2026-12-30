@@ -3,6 +3,7 @@
 .add-help > p,
 .add-by-hand p {
   max-width: 560px;
+  text-wrap: pretty;
   margin-bottom: 16px;
   color: var(--ink-2);
 }
@@ -77,19 +78,21 @@
 }
 
 .agents-view > .nothing-sure {
+  max-width: none;
   margin-bottom: 24px;
 }
 
 .agent-unsure {
   color: var(--ink-2);
+  text-wrap: pretty;
 }
 
 /* Asking a saved agent one question. */
 
 .try-form {
   display: flex;
+  align-items: center;
   gap: 8px;
-  max-width: 560px;
 }
 
 .try-form input {
@@ -108,6 +111,7 @@
 
 .try-agent .add-note {
   margin: 10px 0 14px;
+  text-wrap: pretty;
   color: var(--ink-3);
   font-size: 13px;
 }
