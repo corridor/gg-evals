@@ -44,7 +44,7 @@ export function AgentGroups({
   );
 }
 
-/** What an agent is, and under it where. */
+/** What an agent is, and under it where, and why it may not be the one that the person means. */
 export function AgentWhere({
   agent,
   saved,
@@ -64,21 +64,24 @@ export function AgentWhere({
       {note ? (
         <span className="agent-note">{note}</span>
       ) : (
-        agent.file && (
-          <code className="agent-file" title={agent.file}>
-            {agent.file.split('/').map((part, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a path never change order, and can repeat.
-              <Fragment key={i}>
-                {i > 0 && (
-                  <>
-                    /<wbr />
-                  </>
-                )}
-                {part}
-              </Fragment>
-            ))}
-          </code>
-        )
+        <>
+          {agent.file && (
+            <code className="agent-file" title={agent.file}>
+              {agent.file.split('/').map((part, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a path never change order, and can repeat.
+                <Fragment key={i}>
+                  {i > 0 && (
+                    <>
+                      /<wbr />
+                    </>
+                  )}
+                  {part}
+                </Fragment>
+              ))}
+            </code>
+          )}
+          {!saved && agent.why && <span className="agent-unsure">{agent.why}</span>}
+        </>
       )}
     </>
   );

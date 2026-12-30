@@ -34,7 +34,7 @@ describe('agentGroups', () => {
       ['shop', 2, false],
       ['research', 1, false],
       ['Claude Code', 1, false],
-      ['Tests and examples', 1, true],
+      ['Tests, examples and old code', 1, true],
       ['shop-fix', 1, true],
     ]);
     expect(groups.at(-1)?.note).toContain('A git worktree of shop');
@@ -91,13 +91,13 @@ describe('agentGroups', () => {
 
   it('says how many there are of each kind, when there is more than one', () => {
     expect(foundText(MANY)).toBe(
-      '6 more found: 3 in your code, Claude Code and 2 in tests, examples or worktrees',
+      '6 more found: 3 in your code, Claude Code and 2 in tests, examples, old code or worktrees',
     );
     expect(foundText([agent('a.py'), copy('b/a.py')])).toBe(
       '2 more found: 1 in your code and 1 in worktrees',
     );
     expect(foundText([agent('a.py'), example('b/a.py')])).toBe(
-      '2 more found: 1 in your code and 1 in tests or examples',
+      '2 more found: 1 in your code and 1 in tests, examples or old code',
     );
     expect(foundText([agent('a.py'), agent('b.py')])).toBe('2 more found');
   });

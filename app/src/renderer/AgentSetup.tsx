@@ -6,6 +6,7 @@ import { agentGroups, toSaveAll } from './agent-groups';
 import { canSave, type FindReason, refreshText } from './finding';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
+import { NothingSure, nothingSure } from './NothingSure';
 import { Failure } from './ui';
 
 interface Props {
@@ -187,9 +188,11 @@ function SaveAgents({
       </button>
     </li>
   );
+  const unsure = nothingSure(result);
   return (
     <div className="setup">
-      <h2>Which of these is yours?</h2>
+      {unsure && <NothingSure repo={repo} help={result.help} />}
+      <h2>{unsure ? 'Is it one of these?' : 'Which of these is yours?'}</h2>
       <p role="status">
         {finding
           ? refreshText(finding)
@@ -217,7 +220,7 @@ function SaveAgents({
           </button>
         </div>
       )}
-      <MissingAgent repo={repo} help={result.help} />
+      {!unsure && <MissingAgent repo={repo} help={result.help} />}
     </div>
   );
 }

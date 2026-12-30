@@ -1,5 +1,5 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
-import type { GgEvalApi, RunProgress } from './shared/api';
+import type { GgEvalApi, LookProgress, RunProgress } from './shared/api';
 import { CHANNELS } from './shared/channels';
 import { parseCommand } from './shared/window';
 
@@ -17,6 +17,17 @@ const api: GgEvalApi = {
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),
+  tryAgent: (repo, agent, question) => ipcRenderer.invoke(CHANNELS.tryAgent, repo, agent, question),
+  cancelTry: () => ipcRenderer.invoke(CHANNELS.cancelTry),
+  onLookProgress: (listener) => {
+    const heard = (_event: IpcRendererEvent, progress: LookProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(CHANNELS.onLookProgress, heard);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.onLookProgress, heard);
+    };
+  },
   suggest: (repo, agent, again, model) =>
     ipcRenderer.invoke(CHANNELS.suggest, repo, agent, again, model),
   run: (repo, evalId, agent, tasks, userModel, grader, how) =>

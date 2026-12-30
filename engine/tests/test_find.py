@@ -2,12 +2,14 @@ import contextlib
 import json
 import os
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from gg_eval import find, find_python
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
 from gg_eval.find import OutOfReach, Place, _target, add_agents, by_hand, find_agents, identity, remove_agents
@@ -225,12 +227,17 @@ def test_tells_examples_from_the_agents_that_people_use(tmp_path):
         "lib/__fixtures__/d.py",
         "e_example.py",
         "demo_f.py",
+        "legacy/g.py",
+        "old_docs/h.py",
+        "bot/evals/i.py",
+        "legacy_j.py",
     ]
-    real = ["support/agent.py", "test-writer/agent.py", "sample-tracker/agent.py", "latest/g.py"]
+    real = ["support/agent.py", "test-writer/agent.py", "sample-tracker/agent.py", "latest/g.py", "docs_agent.py"]
     write(tmp_path, dict.fromkeys(examples + real, DEEP_AGENT))
-    places = find_agents(tmp_path).places.values()
-    assert {p.file for p in places if p.example} == set(examples)
-    assert {p.file for p in places if not p.example} == set(real)
+    found = find_agents(tmp_path)
+    assert {p.file for p in found.places.values() if p.example} == set(examples)
+    assert {found.places[a.name].file for a in found.new if found.sure(a.name)} == set(real)
+    assert found.unsure == {}
 
 
 def test_tells_a_worktree_from_its_repository(tmp_path):
@@ -248,7 +255,9 @@ def test_tells_a_worktree_from_its_repository(tmp_path):
             "module/agent.py": DEEP_AGENT,
         },
     )
-    places = find_agents(tmp_path).places.values()
+    found = find_agents(tmp_path)
+    places = found.places.values()
+    assert {found.places[a.name].worktree for a in found.new if found.sure(a.name)} == {None}
     assert {p.file: p.worktree for p in places} == {
         "shop/agent.py": None,
         "shop-fix/bots/agent.py": ("shop-fix", "shop"),
@@ -734,6 +743,26 @@ EARLY += (
             "pkg/bot.py:agent",
             [],
         ),
+        # One that the agent comes out of does too, in a class or not.
+        (
+            {
+                "pkg/__init__.py": "",
+                "pkg/bot.py": "from deepagents import create_deep_agent\nclass Bot:\n    def __init__(self):\n"
+                "        self.graph = self.make()\n    def make(self):\n        from .models import model\n"
+                "        return create_deep_agent(model)\n",
+            },
+            "pkg.bot:Bot.graph",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make()\n"}, "pkg.bot:agent", []),
+        ({"pkg/__init__.py": "", "pkg/bot.py": LATE + "def main():\n    return make()\n"}, "pkg.bot:main", []),
+        # Unless something else may be the agent.
+        (
+            {"pkg/__init__.py": "", "pkg/bot.py": LATE + "agent = make() if __package__ else None\n"},
+            "pkg/bot.py:agent",
+            [],
+        ),
+        ({"pkg/__init__.py": "", "pkg/bot.py": EARLY + "agent = make()\n"}, "pkg/bot.py:agent", []),
         # A function that may hand back an agent before it gets to its import.
         ({"pkg/__init__.py": "", "pkg/bot.py": EARLY}, "pkg/bot.py:make", []),
         # A package of the same name in `src` isn't this one, which Python finds first.
@@ -1037,3 +1066,180 @@ def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     found = find_agents(tmp_path)
     assert found.skipped == ["langgraph.json"] and found.problems == []
+
+
+LACKS = "It has no `messages` in its state, which is where the question goes."
+ASKS = "It may stop to ask a person, and nobody is there to answer during an eval."
+FLOW = "from langgraph.graph import StateGraph\n{}\ngraph = StateGraph(State).add_node('a', a).compile()\n"
+STATE = "class State(TypedDict):\n    topic: str\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "unsure"),
+    [
+        ({"agent.py": DEEP_AGENT}, {}),
+        # Followed through the project's own imports, by name, with a dot, and from a folder next to the project's.
+        (
+            {
+                "langgraph.json": graphs(agent="src/flow/graph.py:graph"),
+                "src/flow/graph.py": FLOW.format("from flow.state import State"),
+                "src/flow/state.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow/graph.py:graph"),
+                "flow/graph.py": FLOW.format("from .state import State"),
+                "flow/state/__init__.py": "from .own import State\n",
+                "flow/state/own.py": STATE,
+            },
+            {"agent": LACKS},
+        ),
+        (
+            {
+                "langgraph.json": graphs(agent="flow.py:graph"),
+                "flow.py": FLOW.format("from langgraph.graph import MessagesState as State\nfrom steps import ask"),
+                "steps.py": "from langgraph.types import interrupt\ndef ask(state):\n    interrupt('OK?')\n",
+            },
+            {"agent": ASKS},
+        ),
+        # A folder that langgraph.json says to import from as well.
+        (
+            {
+                "langgraph.json": json.dumps({"graphs": {"agent": "flow.py:graph"}, "dependencies": [".", "./shared"]}),
+                "flow.py": FLOW.format("from state import State"),
+                "shared/state.py": STATE.replace("TypedDict", "Base") + "from base import Base\n",
+                "shared/base.py": STATE.replace("State", "Base"),
+            },
+            {"agent": LACKS},
+        ),
+    ],
+)
+def test_says_which_finds_it_is_not_sure_of(tmp_path, files, unsure):
+    found = find_agents(write(tmp_path, files))
+    assert (len(found.new), found.unsure) == (1, unsure)
+
+
+def test_only_the_graphs_of_langgraph_json_import_from_its_folders(tmp_path):
+    config = json.dumps({"graphs": {"one": "one.py:graph"}, "dependencies": ["./shared"]})
+    flow = FLOW.format("from parts import State")
+    write(tmp_path, {"langgraph.json": config, "one.py": flow, "two.py": flow, "shared/state.py": STATE})
+    write(tmp_path, {"parts.py": "from state import State\n"})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["one", "graph"] and found.unsure == {"one": LACKS}
+
+
+def readings(monkeypatch) -> list[int]:
+    """How much is held of what was read, in files, each time that another file is."""
+    held, there, was = [], weakref.WeakSet(), find_python._Reader
+
+    def reader(*args, **more):
+        made = was(*args, **more)
+        there.add(made)
+        held.append(len(there))
+        return made
+
+    monkeypatch.setattr(find_python, "_Reader", reader)
+    return held
+
+
+def test_only_so_much_of_what_is_imported_is_kept_at_once(tmp_path, monkeypatch):
+    steps = "".join(f"def step_{n}(state):\n    return state\n" for n in range(50))
+    files = {f"steps_{n}.py": steps for n in range(12)}
+    imports = "".join(f"from steps_{n} import step_1 as step_{n}\n" for n in range(12))
+    write(tmp_path, files | {f"flow_{n}.py": f"{imports}{DEEP_AGENT}" for n in range(3)})
+    monkeypatch.setattr(find, "MOST_KEPT", 3 * len(steps))
+    held = readings(monkeypatch)
+    assert len(find_agents(tmp_path).new) == 3
+    # The file of the agent, the 3 kept and the one that is read next. Each is read once, not again for each agent.
+    assert max(held) <= 5 and len(held) == 12 + 3
+
+
+def test_a_class_made_from_itself_across_files_that_are_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(find, "MOST_KEPT", 0)
+    write(
+        tmp_path, {"flow.py": FLOW.format("from a import State"), "a.py": "from b import Base\nclass State(Base): ..."}
+    )
+    write(tmp_path, {"b.py": "from a import State\nclass Base(State): ..."})
+    held = readings(monkeypatch)
+    assert [a.name for a in find_agents(tmp_path).new] == ["graph"]
+    assert len(held) < 50
+
+
+def test_tells_why_an_agent_may_not_be_the_one(tmp_path):
+    write(tmp_path, {"examples/one.py": DEEP_AGENT, "fix/.git": "gitdir: /srv/tools.git/worktrees/fix\n"})
+    write(tmp_path, {"fix/two.py": DEEP_AGENT.replace("agent =", "other =")})
+    told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert "looking for:\n  agent  It's in examples/one.py, which looks like a test, an example or old" in told.stdout
+    assert "\n  other  It's in fix, a git worktree of tools.\n" in told.stdout
+    assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
+
+
+def test_a_state_in_another_file_puts_a_graph_in_code_out_of_reach(tmp_path):
+    write(tmp_path, {"flow/graph.py": FLOW.format("from .state import State"), "flow/state.py": STATE})
+    found = find_agents(tmp_path)
+    assert found.new == [] and [o.why for o in found.out_of_reach] == [f"graph {LACKS[3:-1]}"]
+
+
+def test_claude_code_is_sure_only_where_there_is_no_code(tmp_path):
+    write(tmp_path, {"CLAUDE.md": "Answer in verse.", "notes.txt": "x", "tests/test_a.py": ""})
+    assert find_agents(tmp_path).unsure == {}
+    # Nor do an ignored file and a test make it a project.
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\nrun.sh.py\n", "made/a.js": "", "run.sh.py": "", "test_bot.py": ""})
+    assert find_agents(tmp_path).unsure == {}
+    write(tmp_path, {"app/Main.swift": ""})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["claude-code"] and "working on the code" in found.unsure["claude-code"]
+    told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
+    assert "\nThese may not be what you're looking for:\n  claude-code  It's Claude Code with" in told.stdout
+    assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
+    # Not once there is one to be sure of.
+    write(tmp_path, {"agent.py": DEEP_AGENT})
+    assert "gg-eval propose" not in CliRunner().invoke(app, ["find", "--repo", str(tmp_path)]).stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_a_state_is_not_followed_out_of_the_repository(tmp_path):
+    outside = write(tmp_path / "outside", {"state.py": STATE})
+    repo = write(tmp_path / "repo", {"flow/graph.py": FLOW.format("from .state import State")})
+    (repo / "flow/state.py").symlink_to(outside / "state.py")
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+    write(repo, {"flow/graph.py": FLOW.format("from .....outside.state import State")})
+    assert [a.name for a in find_agents(repo).new] == ["graph"]
+
+
+def test_an_agent_in_a_class_is_called_after_the_class(tmp_path):
+    code = "from deepagents import create_deep_agent\nclass Support:\n    def build(self):\n"
+    write(tmp_path, {"bot.py": code + "        return create_deep_agent()\n"})
+    found = find_agents(tmp_path)
+    assert found.new == [LangGraphAgent(name="Support", type="langgraph", graph="bot.py:Support.build")]
+    assert found.about == {"Support": "Deep Agents, Support.build in bot.py"}
+    id_ = identity(tmp_path, found.new[0])
+    assert id_ != identity(tmp_path, found.new[0].model_copy(update={"graph": "bot.py:Support.other"}))
+    result = CliRunner().invoke(app, ["add", "Support", "--id", id_, "--repo", str(tmp_path)])
+    assert result.exit_code == 0
+    found = find_agents(tmp_path)
+    assert found.new == [] and [identity(tmp_path, a) for a in found.listed] == [id_]
+    assert found.places == {"Support": Place("bot.py")} and by_hand(found, found.listed[0]) == []
+    remove_agents(tmp_path, ["Support"])
+    assert [identity(tmp_path, a) for a in find_agents(tmp_path).new] == [id_]
+
+
+@pytest.mark.parametrize(
+    "state", ["made/state.py", "tests/state.py", "env/state.py", "flow/test_state.py", "flow/conftest.py"]
+)
+def test_what_is_not_looked_through_is_not_followed_either(tmp_path, state):
+    module = state.removesuffix(".py").replace("/", ".")
+    flow = FLOW.format(f"from {module} import State")
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, {".gitignore": "made/\n", "env/pyvenv.cfg": "", "flow/graph.py": flow, state: STATE})
+    # So its state isn't known, which is nothing against it.
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["graph"] and found.unsure == {}
+    write(tmp_path, {"langgraph.json": graphs(agent="flow/graph.py:graph")})
+    found = find_agents(tmp_path)
+    assert [a.name for a in found.new] == ["agent"] and found.unsure == {}
+    write(tmp_path, {"flow/graph.py": FLOW.format("from flow.state import State"), "flow/state.py": STATE})
+    assert find_agents(tmp_path).unsure == {"agent": LACKS}

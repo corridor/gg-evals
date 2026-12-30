@@ -14,6 +14,8 @@ export const CHANNELS = {
   propose: 'gg-eval:propose',
   cancelPropose: 'gg-eval:cancel-propose',
   accept: 'gg-eval:accept',
+  tryAgent: 'gg-eval:try-agent',
+  cancelTry: 'gg-eval:cancel-try',
   suggest: 'gg-eval:suggest',
   run: 'gg-eval:run',
   results: 'gg-eval:results',
@@ -33,5 +35,6 @@ export const CHANNELS = {
   checkConnection: 'gg-eval:check-connection',
   // The channels the other way: the main process sends on them, the window only listens.
   onRunProgress: 'gg-eval:run-progress',
+  onLookProgress: 'gg-eval:look-progress',
   onCommand: 'gg-eval:command',
 } as const satisfies Record<keyof GgEvalApi, string>;

@@ -6,7 +6,7 @@
 // FAKE_ENGINE_ARGV: a file to write the arguments it got to, as JSON
 // FAKE_ENGINE_LOG: a file to add a line to, with the arguments as JSON, each time it starts
 // FAKE_ENGINE_PIDS: with hang, a file to write its own and its child's process ids to
-// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it
+// FAKE_ENGINE_IGNORE_TERM=1: with hang, ignore SIGTERM so that only SIGKILL stops it. `propose` goes on to its end
 // FAKE_ENGINE_CHILD_IGNORES_TERM=1: with hang, the child it starts ignores SIGTERM
 // FAKE_ENGINE_DELAY_MS: how long `suggest` takes, and `run` before its first task, as the dataset loads (default 0)
 // FAKE_ENGINE_TASK_MS: how long each task of `run` takes (default 0)
@@ -19,11 +19,13 @@
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_AGENTS=unsure: `find` is sure of none of the agents it finds
 // FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
 // FAKE_FIND_MS: how long `find` takes (default 0)
 // FAKE_ADD=moved: the names of the agents found mean other agents by the time that `add` looks
 // FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
+// FAKE_TRY=fail: an agent that is asked a question with `try` doesn't answer. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
@@ -84,6 +86,7 @@ const option = (name) => options.find((a) => a.startsWith(`--${name}=`))?.slice(
 const repo = option('repo') ?? process.cwd();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const printLine = (doc) => process.stdout.write(`${JSON.stringify(doc)}\n`);
 const print = (doc) => process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
 const old = env.FAKE_ENGINE_OLD === '1';
 
@@ -130,16 +133,22 @@ const found =
         deepAgent('shop-returns-support-agent', 'shop-returns/support/agent.py', inWorktree),
         claudeCode,
       ]
-    : [
-        {
-          name: 'research',
-          type: 'langgraph',
-          about: 'LangGraph, research in langgraph.json',
-          ...inPlace('research/graph.py'),
-        },
-        deepAgent('support', 'apps/support/agent.py'),
-        claudeCode,
-      ];
+    : env.FAKE_AGENTS === 'unsure'
+      ? [
+          deepAgent('triage', 'flows/triage.py'),
+          deepAgent('quickstart', 'examples/quickstart/agent.py', { example: true }),
+          claudeCode,
+        ]
+      : [
+          {
+            name: 'research',
+            type: 'langgraph',
+            about: 'LangGraph, research in langgraph.json',
+            ...inPlace('research/graph.py'),
+          },
+          deepAgent('support', 'apps/support/agent.py'),
+          claudeCode,
+        ];
 
 const idOf = (a) => createHash('sha256').update(`${a.name} ${a.file}`).digest('hex');
 /** What saving a saved agent again wouldn't write. */
@@ -1223,6 +1232,13 @@ function keys() {
   ];
 }
 
+const WHY = {
+  'claude-code':
+    "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on the code. " +
+    "If the code has an agent of its own, that's another one.",
+  triage: 'It may stop to ask a person, and nobody is there to answer during an eval.',
+};
+
 /** Made up, and newer than those that `status` has. */
 const NEWEST = {
   openai: ['gpt-9-sol', 'gpt-9-luna', 'gpt-8-sol', 'gpt-8-luna', 'gpt-7-sol', 'gpt-7-luna'],
@@ -1309,7 +1325,12 @@ async function answer() {
                 ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
                 : null,
           })),
-        new: found.filter((a) => !names.has(a.name)).map((a) => ({ ...a, id: idOf(a) })),
+        new: found
+          .filter((a) => !names.has(a.name))
+          .map((a) => {
+            const why = WHY[a.name] ?? null;
+            return { ...a, id: idOf(a), sure: !why && !a.example && !a.worktree, why };
+          }),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1351,13 +1372,46 @@ async function answer() {
     }
     case 'results':
       return print([...state().runs, ...(env.FAKE_ENGINE_HISTORY === 'off' ? [] : history)]);
-    case 'propose':
-      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+    case 'propose': {
+      const files = ['README.md', 'shop/bot.py', 'shop/tools.py'];
+      const tell = args.includes('--progress');
+      if (env.FAKE_ENGINE_IGNORE_TERM === '1') process.on('SIGTERM', () => {});
+      if (tell) printLine({ event: 'start', files: 40 });
+      for (const [i, file] of files.entries()) {
+        await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0) / files.length);
+        if (tell) printLine({ event: 'look', file, opened: i + 1 });
+      }
       if (env.FAKE_PROPOSAL === 'fail') {
         process.stderr.write("Claude Code: You've hit your usage limit. It resets at 3pm.\n");
         process.exit(1);
       }
-      return print(env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL);
+      const said = env.FAKE_PROPOSAL === 'none' ? NO_AGENT : PROPOSAL;
+      return tell ? printLine({ event: 'result', ...said }) : print(said);
+    }
+    case 'try': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const failed = env.FAKE_TRY === 'fail';
+      return print({
+        agent: option('agent'),
+        question: option('question') ?? 'What can you help with? Answer in one or two sentences.',
+        ok: !failed,
+        answer: failed ? null : 'I answer research questions by searching the web.',
+        cut: false,
+        seconds: 2.4,
+        models: failed ? [] : ['gpt-6.1-terra'],
+        failure: failed
+          ? {
+              reason: "Your agent stopped with an error: Python can't find the module tavily.",
+              help:
+                "The problem is in your agent, not in gg-eval. If it's a package, install it in the Python that your " +
+                'agent runs in, or set `python` in gg-eval.yaml to one that has it. gg-eval ran it with ' +
+                '/usr/bin/python3, which is Python 3.9.6. The project has no .venv, so that is the one on your PATH.',
+            }
+          : null,
+        details: failed ? "ModuleNotFoundError: No module named 'tavily'" : null,
+        python: { path: '/usr/bin/python3', version: '3.9.6', from: 'path' },
+      });
+    }
     case 'accept': {
       if (positional[0] !== PROPOSAL.id) {
         process.stderr.write("That proposal isn't here any more. Ask Claude Code to look again.\n");

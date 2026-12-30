@@ -42,7 +42,7 @@ describe('engineArgs', () => {
       'research',
     ]);
     expect(engineArgs.suggest(repo, 'research', true)).toContain('--again');
-    expect(engineArgs.propose(repo)).toEqual(['propose', `--repo=${repo}`, '--json']);
+    expect(engineArgs.propose(repo)).toEqual(['propose', `--repo=${repo}`, '--json', '--progress']);
     const id = 'ab'.repeat(32);
     expect(engineArgs.remove(repo, ['--repo=/etc'])).toEqual([
       'remove',
@@ -342,5 +342,27 @@ describe('shareToken', () => {
       { token },
     ])
       expect(() => shareToken(bad)).toThrow(InvalidArgument);
+  });
+});
+
+describe('trying an agent', () => {
+  it('gives the engine the question as one value, or none for its own', () => {
+    expect(engineArgs.tryAgent(repo, '-bot', '--repo=/etc\nWhy?')).toEqual([
+      'try',
+      '--agent=-bot',
+      `--repo=${repo}`,
+      '--question=--repo=/etc\nWhy?',
+      '--json',
+    ]);
+    expect(engineArgs.tryAgent(repo, 'bot', '  ')).toEqual([
+      'try',
+      '--agent=bot',
+      `--repo=${repo}`,
+      '--json',
+    ]);
+  });
+
+  it.each([[null], [7], ['a\u0000b'], ['x'.repeat(10_001)]])('refuses the question %j', (asked) => {
+    expect(() => engineArgs.tryAgent(repo, 'bot', asked)).toThrow(InvalidArgument);
   });
 });

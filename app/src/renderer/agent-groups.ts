@@ -32,7 +32,7 @@ function sharedDepth(paths: string[][]): number {
 }
 
 /**
- * The agents by the folder they are in, from where their folders part. Tests and examples, and other checkouts of a
+ * The agents by the folder they are in, from where their folders part. Tests, examples and old code, and other checkouts of a
  * repository, come last in groups of their own, closed when there is anything else to show. `top` names the repository. `among` has the
  * agents that aren't listed here too, so that the names don't come and go as agents are saved.
  */
@@ -78,7 +78,7 @@ export function agentGroups(
   if (examples.length > 0)
     groups.push({
       key: 'examples',
-      title: 'Tests and examples',
+      title: 'Tests, examples and old code',
       note: 'Going by the names of their folders and files.',
       closed,
       agents: examples,
@@ -115,7 +115,7 @@ export function foundText(agents: FoundAgent[]): string {
   const claude = agents.filter((a) => a.type === 'claude-code' && !elsewhere.includes(a));
   const inCode = agents.length - elsewhere.length - claude.length;
   const kinds = [
-    ...(elsewhere.some((a) => a.example && !a.worktree) ? ['tests', 'examples'] : []),
+    ...(elsewhere.some((a) => a.example && !a.worktree) ? ['tests', 'examples', 'old code'] : []),
     ...(elsewhere.some((a) => a.worktree) ? ['worktrees'] : []),
   ];
   const parts = [

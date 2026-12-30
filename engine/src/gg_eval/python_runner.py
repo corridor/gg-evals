@@ -4,7 +4,7 @@ Started as a script by that environment's interpreter, so it may only use the st
 needs, and must not import gg_eval.
 
 For one question (kinds `langgraph` and `python`), it reads the question from stdin and writes the answer to stdout,
-both as JSON.
+both as JSON. An agent that needs a file that isn't saved comes with it: {"question": str, "new_file": [path, text]}.
 
 For a conversation with an eval's tools (kinds `langgraph-tools` and `python-tools`), it stays running for one task and
 the two sides send each other JSON, one message to a line:
@@ -32,6 +32,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -63,6 +64,11 @@ def main() -> None:
         return
 
     question = json.loads(sys.stdin.buffer.read())
+    if isinstance(question, dict):
+        sys.meta_path.insert(0, NotSaved(*question["new_file"]))
+        # Before Python 3.13, an error is shown with lines from saved files only, unless this module writes it.
+        sys.excepthook = traceback.print_exception
+        question = question["question"]
     target = load(entry)
     if kind == "langgraph":
         text, usage, models = asyncio.run(ask_graph(target, question))
@@ -74,11 +80,37 @@ def main() -> None:
         out.write(json.dumps({"text": text, "usage": usage, "models": models}).encode())
 
 
+class NotSaved(importlib.machinery.SourceFileLoader):
+    """Finds and loads a module that isn't saved yet, as if its file were there."""
+
+    def __init__(self, path: str, text: str):
+        super().__init__(os.path.splitext(os.path.basename(path))[0], path)
+        self.text = text
+
+    def find_spec(self, name, path=None, target=None):
+        return importlib.util.spec_from_file_location(name, self.path, loader=self) if name == self.name else None
+
+    def path_stats(self, path):
+        # So that nothing compiled is looked for or kept.
+        raise OSError
+
+    def get_data(self, path):
+        return self.text.encode()
+
+
 def load(entry: str):
-    """`entry` is module:name or path/to/file.py:name."""
+    """`entry` is module:name or path/to/file.py:name. A name such as `Bot.graph` is what a new Bot has by it."""
     source, _, name = entry.rpartition(":")
+    first, *rest = name.split(".")
+    found = getattr(module_of(source), first)
+    for part in rest:
+        found = getattr(found() if inspect.isclass(found) else found, part)
+    return found
+
+
+def module_of(source: str):
     if not source.endswith(".py"):
-        return getattr(importlib.import_module(source), name)
+        return importlib.import_module(source)
     module_name = "".join(c if c.isalnum() else "_" for c in source)
     spec = importlib.util.spec_from_file_location(module_name, source)
     if spec is None or spec.loader is None:
@@ -86,7 +118,7 @@ def load(entry: str):
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
-    return getattr(module, name)
+    return module
 
 
 def ask_function(function, question: str):

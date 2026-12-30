@@ -147,12 +147,16 @@ export interface FoundAgent {
   model: string | null;
   /** The file it is in, relative to the repository. Null when that isn't clear. */
   file?: string | null;
-  /** Whether it is likely a test, a fixture, an example or a playground, by the names of its folders and file. */
+  /** Whether it is likely a test, an example, a benchmark or old code, by the names of its folders and file. */
   example?: boolean;
   /** The git worktree it is in: its folder, and the name of the repository it is another checkout of. */
   worktree?: { folder: string; of: string } | null;
   /** The fields of a saved agent that saving it again wouldn't write, or null when it wouldn't be found again. */
   byHand?: string[] | null;
+  /** For one that isn't saved, whether it is likely the agent that the repository is about, and answers. Missing when unknown. */
+  sure?: boolean;
+  /** Why not, when that is for more than where it is. */
+  why?: string | null;
   /** For a saved agent whose code uses this provider's models, when it has no key for them as far as gg-eval sees. */
   missingKey?: MissingKey;
 }
@@ -203,6 +207,28 @@ export interface Proposal {
   file: { path: string; text: string } | null;
   /** Whether there was too much code for it to be given all of it. */
   leftOut: boolean;
+}
+
+/** What Claude Code has opened so far of the code it was given, as it looks for an agent. */
+export interface LookProgress {
+  /** The file it opens now, or null while it searches them all. */
+  file: string | null;
+  opened: number;
+}
+
+/** How one question to an agent went. */
+export interface Tried {
+  /** Null when it didn't answer. */
+  answer: string | null;
+  /** Whether the answer was longer than what is here. */
+  cut: boolean;
+  seconds: number;
+  /** The models that it says answered. */
+  models: string[];
+  /** Null when it answered. */
+  failure: WhyFailed | null;
+  /** The end of what it printed as it failed. */
+  details: string | null;
 }
 
 export interface Suggestion {
@@ -452,8 +478,13 @@ export interface GgEvalApi extends ConnectApi {
   /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
   propose(repo: string): Promise<Outcome<Proposal>>;
   cancelPropose(): Promise<void>;
+  /** Calls `listener` as Claude Code opens files. Returns a function that stops it. */
+  onLookProgress(listener: (progress: LookProgress) => void): () => void;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
+  /** Asks a saved agent one question the way a run would. An empty question is the engine's own. */
+  tryAgent(repo: string, agent: string, question: string): Promise<Outcome<Tried>>;
+  cancelTry(): Promise<void>;
   /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
   suggest(
     repo: string,
@@ -510,6 +541,7 @@ export const TASKS_AT_ONCE = 4;
 export const FIRST_LOOK = 20;
 export const MAX_TASKS = 1_000_000;
 export const MAX_MODEL_NAME = 200;
+export const MAX_QUESTION = 10_000;
 
 /** The CLI that runs a model of the person's own Claude Code or Codex, or null for any other model. */
 export function cliOf(model: string): CliName | null {

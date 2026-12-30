@@ -292,8 +292,11 @@ function RunsOn({
   );
 }
 
-export const missingKeyText = ({ provider, variable }: MissingKey): string =>
-  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, every task will fail. A key added in this app isn't given to your agent.`;
+export const missingKeyText = (
+  { provider, variable }: MissingKey,
+  then = 'every task will fail',
+): string =>
+  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then}. A key added in this app isn't given to your agent.`;
 
 function Row({
   label,
