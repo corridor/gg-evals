@@ -1,4 +1,4 @@
-import type { RunResult } from '../shared/api';
+import type { RunResult, TaskOutcomeName } from '../shared/api';
 import type { Progress } from './progress';
 
 /** How one task ended. `ungraded` is a task that ended with neither a grade nor a failure. */
@@ -64,6 +64,20 @@ export function resultCounts(r: RunResult, ran = 0): TileCounts {
   counts.ungraded += r.tasks?.filter((t) => t.outcome === 'not_graded').length ?? 0;
   counts.ungraded += Math.max(0, ran - total(counts));
   return counts;
+}
+
+const TILE_OF: Record<TaskOutcomeName, Tile> = {
+  correct: 'correct',
+  incorrect: 'wrong',
+  not_attempted: 'skipped',
+  error: 'failed',
+  not_graded: 'ungraded',
+};
+
+/** A finished run's tiles, in the order of its tasks, so it looks the same just finished as read from its log. */
+export function resultTiles(r: RunResult, counts: TileCounts): Tile[] {
+  if (r.tasks === null || r.tasks.length !== total(counts)) return nextTiles([], counts);
+  return r.tasks.map((t) => TILE_OF[t.outcome]);
 }
 
 export const total = (counts: TileCounts): number =>

@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { PublishedScore } from '../shared/api';
-import { at, placeFlags, publishedText } from './published';
+import { dotAt, placeFlags, publishedText } from './published';
 import { RangeBar } from './RangeBar';
 
 const ROWS = 4;
@@ -28,7 +28,7 @@ export function Flags({ published }: { published: PublishedScore[] }) {
             <li
               key={index}
               className={`flag flag-${side}`}
-              style={{ left: at(s.score), '--row': row } as CSSProperties}
+              style={{ left: dotAt(s.score, 4), '--row': row } as CSSProperties}
             >
               <span>
                 {s.who} <strong>{publishedText(s)}</strong>

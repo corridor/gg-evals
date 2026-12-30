@@ -21,7 +21,9 @@ import { EVAL_SEARCH, EvalSearch } from './EvalSearch';
 import { roughTokens, taskOptions, taskSteps, tokenSource, tokensPerTask } from './evals';
 import { Flags } from './Flags';
 import type { FindReason } from './finding';
+import { shortDate } from './format';
 import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
+import { HowItWorks } from './HowItWorks';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
 import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
@@ -30,6 +32,7 @@ import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
 import { startsRun } from './shortcut';
+import { aboutTime, earlierTime } from './time-left';
 import { Failure, formatCount } from './ui';
 
 export interface Draft {
@@ -300,6 +303,7 @@ export function Composer(props: ComposerProps) {
             </button>
           )
         }
+        names={{ agent: (!needsAgent && choice.agent) || '', evalName: entry?.title ?? '' }}
       />
 
       <form
@@ -453,7 +457,9 @@ function Chosen({
 }) {
   const estimate = tokensPerTask(results, entry.id, agent, entry.publishedUserModel !== null);
   const count = tasks === 'all' ? entry.tasks : tasks;
+  const earlier = earlierTime(results, entry.id, agent, count);
   const published = bestFirst(entry.published);
+  const ofThem = tasks === 'all' ? 'All of them' : `${formatCount(count)} of them`;
   return (
     <div className="chosen">
       <p className="chosen-about">{entry.description}</p>
@@ -461,9 +467,21 @@ function Chosen({
         <div>
           <dt>Tasks</dt>
           <dd>{formatCount(entry.tasks)}</dd>
+          <dd className="chosen-small">
+            {entry.kind === 'question' ? 'questions' : 'jobs'} for your agent. <HowItWorks />
+          </dd>
         </div>
         <div>
-          <dt>{tasks === 'all' ? 'All of them use' : `${formatCount(count)} of them use`}</dt>
+          <dt>{ofThem} take</dt>
+          <dd>{earlier ? aboutTime(earlier.seconds) : 'not known yet'}</dd>
+          <dd className="chosen-small">
+            {earlier
+              ? `by your run of ${formatCount(earlier.tasks)} on ${shortDate(earlier.when)}`
+              : 'a first run will say'}
+          </dd>
+        </div>
+        <div>
+          <dt>{ofThem} use</dt>
           <dd>
             {estimate ? `about ${roughTokens(estimate.perTask * count)} tokens` : 'tokens unknown'}
           </dd>

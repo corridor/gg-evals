@@ -309,7 +309,11 @@ describe('a shared result', () => {
       repo,
       { repository: false },
     );
-    expect(odd.agent).toEqual({ name: 'an agent', type: null, model: 'a local model' });
+    expect(odd.agent).toEqual({
+      name: 'an agent',
+      type: null,
+      model: 'a model whose name is not shared',
+    });
     expect([odd.grader, odd.customer, odd.eval.version, odd.ggEval.ran, odd.ggEval.made]).toEqual([
       'a custom grader',
       'a local model',
@@ -319,17 +323,87 @@ describe('a shared result', () => {
     ]);
     for (const html of [shareHtml(odd), JSON.stringify(odd)])
       expect(html).not.toContain('test-person');
-    // Claude Code names its model alone; no other model is shared that way.
-    const model = (agentModel: string) =>
-      sharedRun({ ...result, agentModel }, entry, null, repo, { repository: false }).agent.model;
-    expect(model('claude-sonnet-5-5')).toBe('claude-sonnet-5-5');
-    for (const local of ['secret-tune', 'alice', 'vllm/alice/checkpoint'])
-      expect(model(local)).toBe('a local model');
     const http = { ...result, agentType: 'http', agentModel: 'acme-secret-tune' };
     expect(sharedRun(http, entry, null, repo, { repository: false }).agent).toMatchObject({
       type: 'http',
-      model: 'a model of its own',
+      model: 'a model whose name is not shared',
     });
+  });
+
+  it.each([
+    ['Claude Code said it ran', (m: string) => ({ agentModel: m })],
+    ['an agent said it called', (m: string) => ({ agentModels: [m] })],
+  ])('names a Claude model that %s only by the shape of a public name', (_, ran) => {
+    const shared = (name: string) =>
+      sharedRun({ ...result, ...ran(name) }, entry, null, repo, { repository: false });
+    for (const name of [
+      'claude-sonnet-5-5',
+      'claude-sonnet-5-5-20260901',
+      'claude-opus-4-20250514',
+      'claude-3-7-sonnet-20250219',
+      'claude-3-haiku-20240307',
+      'claude-3-5-sonnet-latest',
+      'claude-mythos-5',
+      'sonnet',
+      // Not out yet.
+      'claude-opus-9-1',
+      'claude-haiku-10',
+    ])
+      expect(shared(name).agent.model).toBe(name);
+    for (const name of [
+      'claude-alice',
+      'claude-sonnet-alice',
+      'claude-sonnet-5-5-alice',
+      'claude-sonnet-5-5-1',
+      'claude-sonnet-5-5-20260230',
+      'claude-sonnet-5-5-20260901-2',
+      'claude-sonnet-555',
+      'claude-3-7-alice-20250219',
+      'sonnet-20260901',
+      'secret-tune',
+      'vllm/alice/checkpoint',
+    ]) {
+      const one = shared(name);
+      expect(one.agent.model).toBe('a model whose name is not shared');
+      expect(shareHtml(one) + JSON.stringify(one)).not.toContain(name);
+    }
+  });
+
+  it('names the models an agent said it called only when they are surely public', () => {
+    const shared = (agentModels?: string[]) =>
+      sharedRun({ ...result, agentModels }, entry, null, repo, { repository: false });
+    const names = [
+      'gpt-4.1-2025-04-14',
+      'gpt-4o-mini',
+      'claude-sonnet-5-5',
+      'claude-haiku-4-5-20251001',
+      'gemini-2.5-pro',
+      'o3',
+    ];
+    expect(shared(names).agent.model).toBe(names.join(', '));
+    const unsure = [
+      'gpt-4.1-acme',
+      'ft:gpt-4.1:acme::x',
+      '/Users/test-person/m',
+      'claude-alice',
+      // Made of the parts of public names, and still a person's own.
+      'gpt-4.1-10.0.0.7',
+      'gpt-4.1-turbo-7',
+      'claude-sonnet-5-5-20260230',
+      'gpt-4.1-2026-13-01',
+      'gpt-10.0.0.7-2025-04-14',
+      'gpt-4.1-2025-04-14-2',
+    ];
+    for (const name of unsure) {
+      const one = shared([name]);
+      expect(one.agent.model).toBe('a model whose name is not shared');
+      expect(shareHtml(one) + JSON.stringify(one)).not.toContain(name);
+    }
+    expect(shareHtml(shared(['gpt-4.1']))).toContain('<h1>research (gpt-4.1) on ');
+    // Not known, it is said to be, and the title has the agent alone.
+    const unknown = shareHtml(shared());
+    expect(unknown).toContain('<dt>Model</dt><dd>Not known</dd>');
+    expect(unknown).toContain('<h1>research on ');
   });
 
   it('says once whose grader or customer the published scores used, and leaves each row as written', () => {
@@ -429,7 +503,7 @@ describe('a shared result', () => {
       "2026-12-20, 8 of the eval's 1,000 tasks",
       '67%',
       '4 of 6 graded tasks correct',
-      'Likely 23% to 88% on the whole eval',
+      'On all 1,000 tasks it would likely score 23% to 88%.',
       'Correct 4',
       'Wrong 1',
       'Not attempted 1',

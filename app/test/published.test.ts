@@ -4,7 +4,6 @@ import {
   bestFirst,
   countWithin,
   groupMarks,
-  placeAmong,
   placeFlags,
   publishedPercent,
   reach,
@@ -199,14 +198,6 @@ describe('reach', () => {
 describe('a run among the published scores', () => {
   const sorted = [0.9, 0.6, 0.6, 0.3].map((score) => at('A', score));
 
-  it('goes before the first that is not above it', () => {
-    expect(placeAmong(sorted, 0.95)).toBe(0);
-    expect(placeAmong(sorted, 0.6)).toBe(1);
-    expect(placeAmong(sorted, 0.5)).toBe(3);
-    expect(placeAmong(sorted, 0.1)).toBe(4);
-    expect(placeAmong([], 0.1)).toBe(0);
-  });
-
   it('counts the ones inside its likely range, the ends too', () => {
     expect(countWithin(sorted, [0.3, 0.6])).toBe(3);
     expect(countWithin(sorted, [0.91, 1])).toBe(0);
@@ -244,6 +235,20 @@ describe('placeFlags', () => {
 
   it('names the top score when the one before it would cover its line, as in τ² retail', () => {
     expect(placeFlags([0.862, 0.816, 0.614], [0.3, 0.14, 0.25], 4)).toHaveLength(3);
+  });
+
+  it('leaves room between two names in a row, as BrowseComp needs in a narrow window', () => {
+    // Without it, OpenAI o1's name would end 0.0035 before Deep Research's starts.
+    const all = [0.922, 0.904, 0.844, 0.515, 0.099, 0.019, 0.006];
+    const widths = [0.2875, 0.2125, 0.1625, 0.2375, 0.175, 0.2875, 0.1375];
+    const placed = placeFlags(all, widths, 4).map(({ index, row, side }) => {
+      const [x, w] = [all[index] ?? 0, widths[index] ?? 0];
+      return { row, from: side === 'right' ? x : x - w, to: side === 'right' ? x + w : x };
+    });
+    expect(placed).toHaveLength(7);
+    for (const a of placed)
+      for (const b of placed)
+        if (a.row === b.row && a.from < b.from) expect(b.from - a.to).toBeGreaterThan(0.03);
   });
 
   it('leaves a mark without a name when the rows are full', () => {

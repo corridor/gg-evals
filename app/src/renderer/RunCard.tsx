@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { CatalogEntry, RunResult } from '../shared/api';
 import { moreTasks } from './evals';
-import { attacksWorked, correctCount, dateTime, folderName, rangeLabel } from './format';
-import { graderNote } from './grader';
+import {
+  attacksWorked,
+  correctCount,
+  dateTime,
+  duration,
+  folderName,
+  modelNames,
+  modelOf,
+  rangeLabel,
+} from './format';
+import { HowButton, HowDialog } from './HowItWorks';
 import { noScoreShort, noScoreText } from './history';
 import { announcement, fractionDone, type Progress, progressText, STARTING } from './progress';
 import { Filled, Question } from './Question';
@@ -10,8 +19,9 @@ import { RunDetails } from './RunDetails';
 import type { SessionRun } from './recent';
 import { ShareButton } from './ShareDialog';
 import { Tally, Tiles } from './Tiles';
-import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
-import { api, Failure, formatCount, Message } from './ui';
+import { countsOf, MAX_TILES, resultCounts, resultTiles, total } from './task-tiles';
+import { timeLeft } from './time-left';
+import { api, Failure, formatCount, Message, Whole } from './ui';
 
 interface Props {
   /** A run of this session, or null for one read from its log. */
@@ -28,6 +38,7 @@ interface Props {
 
 /** A run from its first task to its result, in one card: the count, a tile for each task, then what it says. */
 export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther }: Props) {
+  const [how, setHow] = useState(false);
   const evalId = run?.evalId ?? result?.evalId ?? '';
   const agent = run?.agent ?? result?.agent ?? '';
   const live = run !== null && run.outcome === null;
@@ -39,17 +50,27 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);
   const failure = run?.outcome && !run.outcome.ok ? run.outcome : null;
   const more = result ? moreTasks(total(counts), result.evalTasks) : null;
-  const note = result
-    ? result.grader !== null && graderNote(result.grader, result.publishedGrader)
-    : run && graderNote(run.grader, entry?.publishedGrader ?? null);
+  const model = result
+    ? modelOf(result)
+    : (run?.agentModel ?? modelNames(run?.progress.agentModels));
+  const title = entry?.title ?? evalId;
 
   return (
     <>
       <Question
         agent={<Filled>{agent}</Filled>}
-        evalName={<Filled>{entry?.title ?? evalId}</Filled>}
+        evalName={<Filled>{title}</Filled>}
+        names={{ agent, evalName: title }}
       />
       <article className="sheet run-card">
+        <p className="run-who">
+          <strong>{agent}</strong>
+          {model === null ? (
+            `, model not known${live ? ' yet' : ''}`
+          ) : (
+            <Whole>{` on ${model}`}</Whole>
+          )}
+        </p>
         <div className="run-top">
           <Count
             progress={run?.progress ?? null}
@@ -60,11 +81,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           <div className="run-side">
             {run && live ? (
               <>
-                <Elapsed since={run.startedAt} />
+                <Clock run={run} tasks={tasks} />
                 <CancelButton />
               </>
             ) : (
-              <span className="muted">{when(run, result)}</span>
+              <When run={run} result={result} />
             )}
             {run && run.repo !== openRepo && (
               <span className="muted" title={run.repo}>
@@ -75,13 +96,26 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
         </div>
 
         <Tiles
-          tiles={tasks !== null && tasks <= MAX_TILES ? nextTiles(run?.tiles ?? [], counts) : []}
+          tiles={
+            tasks !== null && tasks <= MAX_TILES
+              ? result
+                ? resultTiles(result, counts)
+                : (run?.tiles ?? [])
+              : []
+          }
           counts={counts}
           tasks={tasks}
           live={live}
         />
         {live && run.progress.tasks === null ? (
-          <p className="tally muted">Loading the eval&apos;s tasks, which can take a minute</p>
+          <p className="tally muted">
+            Loading the eval&apos;s tasks, which can take a minute
+            <HowButton
+              onOpen={() => {
+                setHow(true);
+              }}
+            />
+          </p>
         ) : (
           <Tally
             counts={counts}
@@ -94,7 +128,13 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
           />
         )}
 
-        {note && <p className="grader-note">{note}</p>}
+        {how && (
+          <HowDialog
+            onClose={() => {
+              setHow(false);
+            }}
+          />
+        )}
         {run && live && <ProgressBar progress={run.progress} />}
         {run && <Announcer run={run} />}
         {failure && <Failure outcome={failure} />}
@@ -139,9 +179,20 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   );
 }
 
-function when(run: SessionRun | null, result: RunResult | null): string {
-  const at = dateTime(result?.when ?? new Date(run?.startedAt ?? 0).toISOString());
-  return run?.finishedAt ? `${at}, took ${elapsed(run.finishedAt - run.startedAt)}` : at;
+/** When it started and how long it took: by the result when there is one, which says the same later from its log. */
+function When({ run, result }: { run: SessionRun | null; result: RunResult | null }) {
+  const watched = run?.finishedAt ? (run.finishedAt - run.startedAt) / 1000 : undefined;
+  const took = result ? result.seconds : watched;
+  return (
+    <span className="muted">
+      {dateTime(result?.when ?? new Date(run?.startedAt ?? 0).toISOString())}
+      {took !== undefined && (
+        <>
+          , <span className="nowrap">took {duration(took)}</span>
+        </>
+      )}
+    </span>
+  );
 }
 
 /** The very large number: tasks done while it runs, then the score, in the same place. */
@@ -229,13 +280,8 @@ function Announcer({ run }: { run: SessionRun }) {
   );
 }
 
-function elapsed(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  const m = Math.floor(s / 60);
-  return m > 0 ? `${String(m)} min ${String(s % 60)} s` : `${String(s)} s`;
-}
-
-function Elapsed({ since }: { since: number }) {
+/** How long it has run, and about how long it still will. */
+function Clock({ run, tasks }: { run: SessionRun; tasks: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => {
@@ -245,7 +291,12 @@ function Elapsed({ since }: { since: number }) {
       clearInterval(t);
     };
   }, []);
-  return <span className="elapsed">{elapsed(Math.max(0, now - since))}</span>;
+  return (
+    <span className="run-clock">
+      <span className="elapsed">{duration(Math.max(0, now - run.startedAt) / 1000)}</span>
+      <span className="muted">{timeLeft(run.timing, tasks, run.expected, now)}</span>
+    </span>
+  );
 }
 
 function CancelButton() {

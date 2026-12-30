@@ -552,6 +552,11 @@ describe('parseShow', () => {
       steps: [],
       input: null,
     });
+    const asked = { ...left, input: { text: 'What is 2 plus 2?', cut: false } };
+    expect(parseShow({ ...doc, tasks: [asked] }).tasks[0]).toMatchObject({
+      leftOut: true,
+      input: { text: 'What is 2 plus 2?', cut: false },
+    });
   });
 
   it('refuses what the engine never gives', () => {
@@ -594,6 +599,18 @@ describe("what a run's log recorded", () => {
       null,
     ]);
     expect(() => parseRun({ ...run, agent_type: 7 })).toThrow(ShapeError);
+  });
+
+  it('reads the models the agent called and how long the run took, absent when not known', () => {
+    const known = parseRun({ ...run, agent_models: ['gpt-4.1'], seconds: 113 });
+    expect([known.agentModels, known.seconds]).toEqual([['gpt-4.1'], 113]);
+    const unknown = parseRun({ ...run, agent_models: null, seconds: null });
+    for (const name of ['agentModels', 'seconds']) {
+      expect(unknown).not.toHaveProperty(name);
+      expect(parseRun(run)).not.toHaveProperty(name);
+    }
+    for (const wrong of [{ agent_models: 'gpt-4.1' }, { seconds: -1 }, { seconds: '113' }])
+      expect(() => parseRun({ ...run, ...wrong })).toThrow(ShapeError);
   });
 
   it('reads what the agent ran on and who paid, or null from an engine that gives neither', () => {

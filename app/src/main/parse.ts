@@ -447,12 +447,19 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     // Missing from an older engine.
     agentType: optionalText(o.agent_type, f('agent_type')),
     agentModel: optionalText(o.agent_model, f('agent_model')),
+    ...given('agentModels', optional(list(name))(o.agent_models, f('agent_models'))),
     evalVersion: optionalText(o.eval_version, f('eval_version')),
     ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
     runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
     paidBy: paidBy(o.paid_by, f('paid_by')),
+    ...given('seconds', optional(seconds)(o.seconds, f('seconds'))),
   };
+}
+
+function seconds(v: unknown, at: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(at, 'a number of seconds');
+  return v;
 }
 
 function paidBy(v: unknown, at: string): RunResult['paidBy'] {
@@ -468,7 +475,7 @@ export const parseResults = (doc: unknown): RunResult[] =>
 // it counts at most this many.
 const MAX_LOG_TEXT = 20_000;
 const MAX_STEPS = 500;
-const MAX_NAME = 200;
+export const MAX_NAME = 200;
 const MAX_MODELS = 20;
 
 function logText(v: unknown, at: string): LogText {
@@ -518,7 +525,7 @@ function transcript(v: unknown, at: string): TaskTranscript {
     return {
       ...about,
       leftOut: true,
-      input: null,
+      input: optionalLogText(o.input, `${at}.input`),
       answer: null,
       target: null,
       score: null,

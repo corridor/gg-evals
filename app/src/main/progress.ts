@@ -2,6 +2,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { RunProgress } from '../shared/api';
 import { addressProblem } from '../shared/connect';
 import type { StdoutReader } from './engine';
+import { MAX_NAME } from './parse';
 
 /** Far more tasks than any eval has: a count past it is a broken engine, not a big run. */
 const MAX_COUNT = 10_000_000;
@@ -12,6 +13,9 @@ type Fields = Record<string, unknown>;
 
 const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_COUNT;
+
+const isNames = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string' && [...name].length <= MAX_NAME);
 
 function isObject(v: unknown): v is Fields {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -48,7 +52,20 @@ export function readProgress(
   if (done < 1 || done > tasks || correct + incorrect + (notAttempted ?? 0) + errors > done)
     return null;
   const attacks = attacksWorked === null ? {} : { attacksWorked };
-  return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
+  const models = doc.agent_models ?? null;
+  if (models !== null && !isNames(models)) return null;
+  const called = models === null ? {} : { agentModels: models };
+  return {
+    event: 'task',
+    done,
+    tasks,
+    correct,
+    incorrect,
+    notAttempted,
+    ...attacks,
+    errors,
+    ...called,
+  };
 }
 
 /** What the person has to agree to before a run starts, and what tells the engine that they agreed to just that. */

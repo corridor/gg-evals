@@ -303,7 +303,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
             return AgentError(f"{agent.name} failed:\n{redact_part(ended.printed, launch.env)[-MOST_ERROR_CHARS:]}")
         try:
             answer = json.loads(own_keys.without_models_keys(ended.said, launch.env))
-            return Answer(answer["text"], reported_usage(answer["usage"]))
+            return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
         except (ValueError, KeyError, TypeError, RecursionError):
             return _failed(agent.name, "It ended without an answer that gg-eval can read", ended.said, launch.env)
 

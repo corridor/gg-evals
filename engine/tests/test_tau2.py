@@ -91,6 +91,7 @@ class Adder(BaseChatModel):
         else:
             message = AIMessage("Which numbers?")
         message.usage_metadata = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+        message.response_metadata = {"model_name": "adder-1"}
         return ChatResult(generations=[ChatGeneration(message=message)])
 """
 
@@ -587,11 +588,13 @@ def test_run_and_results_agree(repo):
         "log": run["log"],
         "agent_type": "langgraph",
         "agent_model": None,
+        "agent_models": ["adder-1"],
         "eval_version": run["eval_version"],
         "gg_eval_version": run["gg_eval_version"],
         "run_on": None,
         "agent_on": None,
         "paid_by": {"customer": "api_key"},
+        "seconds": run["seconds"],
     }
     # tau2-bench's own, as Inspect Evals gives it.
     assert run["eval_version"] and run["eval_version"][0].isdigit()
@@ -663,6 +666,8 @@ def test_progress_counts_tasks_that_run_at_once(repo):
 )
 def test_progress_and_the_result_agree(repo, agent, customer, counts):
     *_, last, result = map(json.loads, json_lines(repo, agent, "--limit", "2", "--progress", customer=customer))
+    # The model it called, once it has said, and the same as in the result.
+    assert last.pop("agent_models", None) == result["agent_models"]
     assert last == {"event": "task", "done": 2, "tasks": 2, **counts}
     assert (result["scores"], len(result["errors"])) == (
         {"correct": counts["correct"], "incorrect": counts["incorrect"]},
