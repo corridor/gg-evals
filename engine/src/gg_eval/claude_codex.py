@@ -4,6 +4,7 @@
 # https://github.com/corridor/gg-login
 """Finds and runs the user's own Claude Code and Codex, and offers them to Inspect as models."""
 
+import asyncio
 import errno
 import json
 import math
@@ -23,7 +24,7 @@ from typing import ClassVar, Literal
 from urllib.parse import urlsplit
 
 import anyio
-from anyio.abc import ByteReceiveStream, Process
+from anyio.abc import ByteReceiveStream, ObjectReceiveStream, Process
 from inspect_ai._util import dotenv as inspect_dotenv
 from inspect_ai.model import ChatMessage, GenerateConfig, ModelAPI, ModelOutput, ModelUsage, modelapi
 from inspect_ai.tool import ToolChoice, ToolInfo
@@ -132,6 +133,9 @@ CLIS = {
 }
 PLATFORM = sys.platform
 """Decides how Claude Code's sandbox is asked for. Windows has none, but for WSL2, where this is linux."""
+TALKING = {"CLAUDE_CODE_DISABLE_ATTACHMENTS": "1", "DISABLE_AUTO_COMPACT": "1"}
+"""What keeps Claude Code from adding to a conversation, such as a file that a message names after an @, and from
+summing it up once it is long."""
 SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")
 """Claude Code's tools that run commands."""
 SANDBOX_NEEDS = {"bwrap": "bubblewrap", "socat": "socat"}
@@ -476,6 +480,99 @@ async def ask(
     return answer
 
 
+class Conversation:
+    """A conversation with Claude Code under these instructions, which take the place of its own.
+
+    It is one process from the first message to `end`, so Claude Code has each side's words as that side's, as a model
+    behind an API would. It has no tools."""
+
+    def __init__(self, instructions: str, *, model: str) -> None:
+        _check_model(model)
+        self.model = model
+        self.instructions = instructions
+        self.env = environment(CLIS["claude"]) | TALKING
+        self.running: asyncio.Task[_Ended] | None = None
+        self._tell, self._told = anyio.create_memory_object_stream[str](math.inf)
+        self._hear, self._heard = anyio.create_memory_object_stream[dict](math.inf)
+
+    async def say(self, text: str) -> Answer:
+        while not _slots.acquire(blocking=False):
+            await anyio.sleep(0.1)
+        try:
+            return await self._say(text)
+        finally:
+            _slots.release()
+
+    async def _say(self, text: str) -> Answer:
+        title, said = CLIS["claude"].title, json.dumps(_message(text)) + "\n"
+        if self.running is None:
+            self.running = asyncio.create_task(self._run(said))
+        else:
+            self._tell.send_nowait(said)
+        lines: list[dict] = []
+        with anyio.move_on_after(RUN_TIMEOUT_S) as limit:
+            async for line in self._heard:
+                lines.append(line)
+                if line.get("type") == "result":
+                    break
+        folder = next((x["cwd"] for x in lines if isinstance(x.get("cwd"), str)), None)
+        message = next(filter(None, map(_failure_message, reversed(lines))), None)
+        message = message and Paths(folder)(_redacted(message))[:MOST_ERROR_CHARS]
+        if limit.cancelled_caught:
+            raise CliError(f"{title}: It took longer than {RUN_TIMEOUT_S // 60} minutes, so gg-eval stopped it.")
+        if message:
+            raise CliError(f"{title}: {message}")
+        if not lines or lines[-1].get("type") != "result":
+            raise CliError(f"{title}: {(await self.running).last_words()}")
+        answer, names = _claude_answer(lines), _spoke(lines)
+        # Without a model's message, Claude Code has answered by itself, as it does for a command of its own.
+        if answer is None or not names:
+            raise CliError(f"{title} finished without an answer")
+        answer.ran_on = names[-1]
+        return answer
+
+    async def _run(self, said: str) -> "_Ended":
+        def hear(raw: bytes) -> None:
+            self._hear.send_nowait(_decode(_without_keys(raw, self.env)))
+
+        name = "instructions.txt"
+        with self._hear:
+            return await _run(
+                CLIS["claude"],
+                _claude_talking_args(self.model, name),
+                hear,
+                env=self.env,
+                prompt=said,
+                files={name: self.instructions.encode("utf-8", errors="replace")},
+                seconds=math.inf,
+                more=self._told,
+            )
+
+    async def end(self) -> None:
+        """Ends the process, if there is one."""
+        if self.running is not None:
+            with anyio.CancelScope(shield=True):
+                self.running.cancel()
+                await asyncio.wait({self.running})
+            if not self.running.cancelled():
+                # Looked at, as asyncio complains of one that nobody has.
+                self.running.exception()
+
+
+def _message(text: str) -> dict:
+    """What Claude Code reads as the user's message, in two parts that together are the text.
+
+    It looks for its own commands, such as /help, and for files to add only in the last part. Split before its last
+    character, the text has neither there."""
+    cut = len(text.rstrip()) - 1
+    parts = [text[:cut], text[cut:]] if text[: max(cut, 0)].strip() else [text]
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": part} for part in parts]},
+        "parent_tool_use_id": None,
+    }
+
+
 def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     # Denied, which nothing can allow again, such as a skill's allowed-tools.
     denied = [*(() if web else ("WebFetch", "WebSearch")), *(() if agents_can_run_commands() else SHELL_TOOLS)]
@@ -500,6 +597,16 @@ def _claude_reading_args(model: str, copy_of: Path) -> list[str]:
         *("--permission-mode", "default", "--settings", _claude_settings(False, copy_of)),
         *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
         *("--tools", ",".join(READING_TOOLS), "--disallowedTools", ",".join(denied)),
+    ]
+
+
+def _claude_talking_args(model: str, instructions: str) -> list[str]:
+    return [
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", model),
+        # A file, as a shell on Windows would act on what is in them.
+        *("--system-prompt-file", instructions, "--tools", "", "--disable-slash-commands"),
+        *("--permission-mode", "default", "--settings", _claude_settings(False)),
+        *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
     ]
 
 
@@ -627,8 +734,10 @@ async def _run(
     files: dict[str, bytes] | None = None,
     programs: Collection[str] = (),
     some_will_do: bool = False,
+    more: ObjectReceiveStream[str] | None = None,
 ) -> _Ended:
     """Runs a CLI in a private folder of its own, under process_guard.py, and gives `hear` each line of its output.
+    With `more`, it reads whatever comes there after the prompt too.
 
     However this ends, or gg-eval itself does, the guard ends the CLI and deletes the folder. If the guard is killed as
     well, or never gets the job, the folder is left for _delete_old_folders.
@@ -642,9 +751,17 @@ async def _run(
     try:
         _write(folder, files or {}, programs, some_will_do)
         job = {"command": _command_line(path, args), "folder": str(folder), "env": env, "prompt": prompt}
+        job["talks"] = more is not None
         guard = await anyio.open_process([sys.executable, "-I", str(GUARD)], env=env, start_new_session=True)
         assert guard.stdin and guard.stdout and guard.stderr
-        stderr = bytearray()
+        stderr, talking = bytearray(), anyio.CancelScope()
+
+        async def pass_on(more: ObjectReceiveStream[str]) -> None:
+            with talking, suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
+                async for said in more:
+                    assert guard.stdin
+                    await guard.stdin.send(said.encode())
+
         async with anyio.create_task_group() as readers:
             readers.start_soon(_read_lines, guard.stdout, hear)
             readers.start_soon(_read_end, guard.stderr, stderr)
@@ -652,8 +769,11 @@ async def _run(
                 with anyio.move_on_after(seconds) as limit:
                     with suppress(anyio.BrokenResourceError):
                         await guard.stdin.send(json.dumps(job).encode() + b"\n")
+                    if more is not None:
+                        readers.start_soon(pass_on, more)
                     await _end_of(guard)
             finally:
+                talking.cancel()
                 await _stop(guard)
                 readers.cancel_scope.deadline = anyio.current_time() + DRAIN_S
         code = None if limit.cancelled_caught else guard.returncode
@@ -867,12 +987,17 @@ def _claude_answer(lines: list[dict]) -> Answer | None:
     return Answer(result["result"], usage)
 
 
-def _ran_on(lines: list[dict]) -> str | None:
-    """The model of the last message in Claude Code's own turns, and not of a subagent that it started."""
+def _spoke(lines: list[dict]) -> list[str]:
+    """The model of each message in Claude Code's own turns, and not of a subagent that it started."""
     messages = [x.get("message") for x in lines if x.get("type") == "assistant" and not x.get("parent_tool_use_id")]
     said = [m.get("model") for m in messages if isinstance(m, dict)]
     # A message that Claude Code wrote itself has <synthetic>, which isn't the name of one.
-    names = [name for name in said if isinstance(name, str) and MODEL.fullmatch(name)]
+    return [name for name in said if isinstance(name, str) and MODEL.fullmatch(name)]
+
+
+def _ran_on(lines: list[dict]) -> str | None:
+    """The model of the last message."""
+    names = _spoke(lines)
     if not names:
         first = next((x.get("model") for x in lines if x.get("type") == "system" and x.get("subtype") == "init"), None)
         first = first.removesuffix("[1m]") if isinstance(first, str) else ""

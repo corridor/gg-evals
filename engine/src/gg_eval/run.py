@@ -22,7 +22,7 @@ from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.event import ModelEvent
 from inspect_ai.hooks import Hooks, SampleEnd, SampleEvent, TaskStart, hooks
 from inspect_ai.log import EvalLog, EvalSample, read_eval_log_samples
-from inspect_ai.model import ModelOutput, ModelUsage, get_model
+from inspect_ai.model import Model, ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, grouped, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
@@ -34,6 +34,7 @@ from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
 from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
 from gg_eval.catalog import Eval, load_catalog
+from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.failures import grouped as grouped_failures
 from gg_eval.failures import plain
@@ -282,9 +283,16 @@ NO_COMMANDS = (
     " score can be lower than on another system. In WSL2 it can."
 )
 
-CLIS_CANT_BE_THE_CUSTOMER = (
-    "Claude Code and Codex can't play the customer: they take one message and give back text, and the customer needs"
-    " a system prompt, a conversation of many turns and, in some of these evals, tools of its own."
+CLAUDE_CODE_WAS_THE_CUSTOMER = (
+    "Claude Code played the customer. It can't be set to the temperature of 0 that the eval asks for, and it adds a"
+    " line that says it is a Claude agent, its model's name, the date and a few facts about the system to what the eval"
+    " tells the customer."
+)
+CLAUDE_CODE_CUSTOMER = GRADERS["claude"]
+"""What to suggest for the customer. A fixed version too, as its scores compare only with those of the same one."""
+ANOTHER_CUSTOMER = "Use a model that you have an API key for, or one on this computer: --user-model PROVIDER/MODEL."
+CODEX_CANT_BE_THE_CUSTOMER = (
+    "Codex can't play the customer: it adds instructions of its own to the eval's, and they can't be turned off."
 )
 
 
@@ -528,13 +536,23 @@ def run(
         if runner.customer:
             if user_model is not None:
                 check_model(e, run_on, "customer", user_model)
-            user_model = _check_customer(e, user_model)
+            user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
         assert not isinstance(agent, ClaudeCodeAgent)
         model, api = as_a_model(agent.name, agent.with_tools_launch(repo))
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
-        roles, solver_, cleanup = ({"user": user_model} if user_model else {}), None, api.end
+        roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
+        ends = [api.end]
+        if user_model and claude_codex.own_model(user_model):
+            roles["user"], customer = customer_model(user_model)
+            ends.append(customer.end)
+
+        async def cleanup(state: TaskState) -> None:
+            for end in ends:
+                await end(state)
+
+        solver_ = None
     else:
         if isinstance(agent, ClaudeCodeAgent):
             assert agent.model
@@ -644,16 +662,28 @@ def _check_tools(e: Eval, runner: Runner, agent: Agent, grader: str | None) -> N
         raise RunError(f"{e.title} hands the agent its own tools. {problem} See the README for how.")
 
 
-def _check_customer(e: Eval, user_model: str | None) -> str:
+def _check_customer(e: Eval, user_model: str | None, repo: Path) -> str:
     """The model that plays the customer."""
-    if user_model is None or user_model.partition("/")[0] in claude_codex.PROVIDERS:
-        published = e.published_user_model or "PROVIDER/MODEL"
+    own = claude_codex.own_model(user_model) if user_model else None
+    if user_model is None:
+        why = "or one on this computer" if e.customer_has_tools else "one on this computer, or your own Claude Code"
         raise RunError(
-            f"{e.title} needs a model to play the customer, one you have an API key for: --user-model PROVIDER/MODEL."
-            f" The published results used {published}. The customer's tokens are billed to your API key."
-            f"\n\n{CLIS_CANT_BE_THE_CUSTOMER}"
+            f"{e.title} has a customer who talks with your agent, and a model has to play them. Name one that you have"
+            f" an API key for, {why}: --user-model PROVIDER/MODEL. The published results used"
+            f" {e.published_user_model or 'another'}."
+            + ("" if e.customer_has_tools else f"\n\nTo use Claude Code, add --user-model {CLAUDE_CODE_CUSTOMER}.")
         )
-    _check_model(user_model, "play the customer")
+    if own is None:
+        _check_model(user_model, "play the customer")
+    elif own[0] != "claude":
+        raise RunError(f"{CODEX_CANT_BE_THE_CUSTOMER} {ANOTHER_CUSTOMER}")
+    elif e.customer_has_tools:
+        raise RunError(
+            f"Claude Code can't play the customer of {e.title}, who has tools of their own from the eval. gg-eval can't"
+            f" give Claude Code an eval's tools. {ANOTHER_CUSTOMER}"
+        )
+    else:
+        claude_codex.check(*own, repo)
     return user_model
 
 
@@ -980,7 +1010,9 @@ def _result(
     called = _Called()
     agent_ran_on: Counter[str] = Counter()
     grader_ran_on: Counter[str] = Counter()
+    customer_ran_on: Counter[str] = Counter()
     provider = (grader or "").partition("/")[0]
+    customers_provider = (user_model or "").partition("/")[0]
     for s in samples:
         calls = [event for event in s.events if isinstance(event, ModelEvent)] if runner.tools else []
         customer = [call for call in calls if call.role == "user"]
@@ -1006,6 +1038,10 @@ def _result(
         if provider in claude_codex.PROVIDERS:
             replies = [event.output for event in s.events if isinstance(event, ModelEvent) and event.model == grader]
             grader_ran_on.update(_models(reply.model for reply in replies if reply.choices))
+        if customers_provider in claude_codex.PROVIDERS:
+            customer_ran_on.update({*_models(call.output.model for call in customer if call.output.choices)})
+    if customer_ran_on:
+        user_model = f"{customers_provider}/{customer_ran_on.most_common(1)[0][0]}"
     if grader_ran_on:
         # What claude-code/sonnet names is another model once a new one is out.
         grader = f"{provider}/{grader_ran_on.most_common(1)[0][0]}"
@@ -1041,6 +1077,8 @@ def _result(
                     _no_model(log),
                     _several("The agent ran", agent_ran_on),
                     _several("The grader ran", grader_ran_on),
+                    CLAUDE_CODE_WAS_THE_CUSTOMER if customers_provider in claude_codex.PROVIDERS else None,
+                    _several("The customer ran", customer_ran_on),
                 ),
             )
         )

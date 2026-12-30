@@ -2,7 +2,8 @@
 
 It gets a line of JSON on standard input, with the command, its folder, its environment and what it reads. gg-eval then
 keeps standard input open for as long as it wants the command. That closes however gg-eval ends, even when it is killed
-and can't end anything itself. The command writes straight to this process's output.
+and can't end anything itself. The command writes straight to this process's output. In a job that `talks`, the command
+reads whatever else comes on standard input too.
 
 What the command started ends with it: its process group, whatever works in its folder and, when the command is stopped
 rather than ending by itself, everything under it. Something that has left all of these isn't found. The folder is
@@ -11,6 +12,7 @@ deleted after, unless this process is killed too.
 
 import json
 import os
+import queue
 import shutil
 import signal
 import stat
@@ -60,14 +62,18 @@ def _run(job: dict, folder: Path) -> int:
         start_new_session=True,
     )
 
+    more: queue.Queue[bytes] | None = queue.Queue() if job.get("talks") else None
+
     def listen() -> None:
-        while os.read(0, 4096):
-            pass
+        while chunk := os.read(0, 4096):
+            # Not written from here: a command that doesn't read would keep this from hearing that gg-eval is gone.
+            if more is not None:
+                more.put(chunk)
         asked.append(True)
 
     started: set[psutil.Process] = set()
     try:
-        for work in (listen, lambda: _give(command, job["prompt"])):
+        for work in (listen, lambda: _give(command, job["prompt"], more)):
             threading.Thread(target=work, daemon=True).start()
         while not asked and not _has_ended(command):
             time.sleep(0.02)
@@ -88,12 +94,15 @@ def _job() -> dict | None:
     return json.loads(line)
 
 
-def _give(command: subprocess.Popen, prompt: str) -> None:
+def _give(command: subprocess.Popen, prompt: str, more: queue.Queue[bytes] | None) -> None:
     assert command.stdin is not None
     # The command may end without reading it all.
     with suppress(OSError):
         with command.stdin as stdin:
             stdin.write(prompt.encode("utf-8", errors="replace"))
+            while more is not None:
+                stdin.flush()
+                stdin.write(more.get())
 
 
 def _has_ended(command: subprocess.Popen) -> bool:
