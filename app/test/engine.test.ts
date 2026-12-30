@@ -261,7 +261,7 @@ describe('callEngine', () => {
     expect(out).toEqual({
       ok: false,
       reason: 'engine',
-      error: expect.stringContaining('needs a model to play the customer'),
+      error: expect.stringContaining('a model has to play them'),
     });
     expect(heard).toEqual([]);
   });

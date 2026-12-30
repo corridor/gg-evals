@@ -655,6 +655,13 @@ anyio.run(main)
 """
 
 
+def deleted(folder: str) -> bool:
+    end = time.monotonic() + 10
+    while os.path.exists(folder) and time.monotonic() < end:
+        time.sleep(0.05)
+    return not os.path.exists(folder)
+
+
 @pytest.mark.parametrize("how", ["interrupt", "terminate", "kill"])
 def test_nothing_is_left_when_gg_eval_itself_is_stopped(clis, how):
     clis.answer = lambda spec: {"hang": True, "children": True}
@@ -668,10 +675,36 @@ def test_nothing_is_left_when_gg_eval_itself_is_stopped(clis, how):
         else:
             os.killpg(engine.pid, {"interrupt": 2, "terminate": 15, "kill": 9}[how])
     assert len(clis.children) == 3 and gone([clis.runs[0]["pid"], *clis.children])
-    end = time.monotonic() + 10
-    while os.path.exists(clis.runs[0]["folder"]) and time.monotonic() < end:
-        time.sleep(0.05)
-    assert not os.path.exists(clis.runs[0]["folder"])
+    assert deleted(clis.runs[0]["folder"])
+
+
+TALK = f"""
+import anyio
+from gg_eval.claude_codex import Conversation, for_agents_of
+
+for_agents_of(None)
+
+async def main():
+    talks = [Conversation("Play a customer.", model={CLAUDE!r}) for _ in range(2)]
+    for talk in talks:
+        await talk.say("Hi")
+    print("answered", flush=True)
+    await anyio.sleep_forever()
+
+anyio.run(main)
+"""
+
+
+@pytest.mark.parametrize("how", ["terminate", "kill"])
+def test_conversations_between_turns_end_with_gg_eval(clis, how):
+    with subprocess.Popen([sys.executable, "-c", TALK], start_new_session=True, stdout=subprocess.PIPE) as engine:
+        assert engine.stdout and engine.stdout.readline().strip() == b"answered"
+        assert len(clis.runs) == 2 and all(psutil.pid_exists(run["pid"]) for run in clis.runs)
+        if sys.platform == "win32":
+            engine.kill()
+        else:
+            os.killpg(engine.pid, {"terminate": 15, "kill": 9}[how])
+    assert gone([run["pid"] for run in clis.runs]) and all(deleted(run["folder"]) for run in clis.runs)
 
 
 def test_a_run_that_leaves_something_going_still_ends(clis):

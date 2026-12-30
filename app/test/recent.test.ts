@@ -83,6 +83,7 @@ describe('recentRuns', () => {
 describe('running a shown run again', () => {
   const retail = {
     id: 'retail',
+    kind: 'tools',
     cantRun: null,
     publishedUserModel: 'openai/gpt-4.1',
     couldLookAdversarial: null,
@@ -93,7 +94,8 @@ describe('running a shown run again', () => {
     here: true,
     sameAgent: true,
     running: false,
-    clisDown: false,
+    clis: null,
+    agentType: 'python',
     tasks: 5,
     grader: null,
     how: RUN_HOW,
@@ -109,8 +111,24 @@ describe('running a shown run again', () => {
   });
 
   it("can't with a customer model the engine would refuse", () => {
-    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(true);
+    const tools = { ...retail, customerHasTools: true };
+    expect(canRunAgain({ ...ok, entry: tools, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'codex/gpt-6.1-terra' })).toBe(false);
     expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
+  });
+
+  it("can't when Claude Code or Codex, as they are now, can't do what they did", () => {
+    const one = (signedIn: boolean) => ({ found: true, version: null, signedIn, billing: null });
+    const signedOut = { claude: one(false), codex: one(true) };
+    const byClaude = { ...ok, userModel: 'claude-code/claude-sonnet-5-5' };
+    expect(canRunAgain({ ...byClaude, clis: signedOut })).toBe(false);
+    expect(canRunAgain({ ...byClaude, clis: { ...signedOut, claude: one(true) } })).toBe(true);
+    expect(canRunAgain({ ...ok, clis: signedOut })).toBe(true);
+    const qa = { ...retail, kind: 'question', publishedUserModel: null };
+    const graded = { ...ok, entry: qa, userModel: null, clis: signedOut };
+    expect(canRunAgain({ ...graded, grader: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...graded, grader: 'codex/gpt-6.1-terra' })).toBe(true);
   });
 
   it("can't with a grader the engine would refuse", () => {
@@ -134,7 +152,8 @@ describe('running an eval that could look adversarial again', () => {
     here: true,
     sameAgent: true,
     running: false,
-    clisDown: false,
+    clis: null,
+    agentType: 'python',
     tasks: 5,
     grader: 'openai/gpt-4.1',
     how: { agentOn: null, runOn: 'api-key' as const, agentChecked: true },
