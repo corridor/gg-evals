@@ -639,7 +639,7 @@ def run(
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     if other and other.stopped:
-        raise RunError(f"{other.stopped} It can only run on its own model.")
+        raise RunError(other.stopped)
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
     location = str(Path(log.location))
     samples = read_eval_log_samples(

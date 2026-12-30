@@ -2,8 +2,10 @@
 computer."""
 
 import asyncio
+import contextlib
 import json
 import os
+import socket
 import sys
 import threading
 from dataclasses import replace
@@ -18,7 +20,7 @@ from test_agentdojo import ON_A_KEY, VISIT, only
 from test_trying import their_python
 from typer.testing import CliRunner
 
-from gg_eval import own_keys, redirect
+from gg_eval import agents, other_model, own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -285,6 +287,7 @@ class Llama:
         self.error = "Too long"
         self.url = ""
         self.over = threading.Event()
+        self.stops_after: int | None = None
 
     def answer(self, body: dict) -> dict:
         self.asked.append(body)
@@ -313,6 +316,11 @@ def llama(monkeypatch):
         def do_POST(self):
             fake.keys.add(self.headers["authorization"])
             said = fake.answer(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            if fake.stops_after and len(fake.asked) >= fake.stops_after:
+                http.shutdown()
+                http.socket.close()
+                if len(fake.asked) > fake.stops_after:
+                    return
             if "Take long" in json.dumps(fake.asked[-1]):
                 fake.over.wait(60)
                 return
@@ -536,6 +544,41 @@ def test_a_run_goes_on_when_the_model_only_fails(repo, llama):
     assert len(ran["errors"]) == 12 and ran["not_run"] == 0
     [failure] = ran["failures"]
     assert failure["reason"].startswith(f"{MODEL} didn't answer the agent: ") and "Too long" in failure["reason"]
+
+
+@pytest.mark.parametrize("tasks", [3])
+def test_no_score_once_the_server_of_the_model_has_stopped(repo, llama, monkeypatch):
+    """Inspect would ask it again for hours, and the agent would be blamed for taking so long."""
+    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.3)
+    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 20)
+    llama.stops_after = 1
+    ran = run(repo, "chat", "--full")
+    address = llama.url.removeprefix("http://").removesuffix("/v1")
+    assert ran.exit_code == 1 and words(ran).endswith(
+        f"chat can't be scored on llama: the server at {address} stopped answering. Start it, and run again."
+    )
+    assert "stopped answering" in words(tried(repo, "chat"))
+
+
+def test_a_server_that_is_only_slow_or_starts_again_is_waited_for(monkeypatch):
+    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.4)
+
+    async def waits(url: str) -> bool:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(other_model._until_gone(url), 1)
+            return False
+        return True
+
+    with socket.create_server(("127.0.0.1", 0)) as listens:
+        port = listens.getsockname()[1]
+        assert asyncio.run(waits(f"http://127.0.0.1:{port}/v1"))
+    assert not asyncio.run(waits(f"http://localhost:{port}/v1"))
+    # On another computer, a refusal can be from what is between.
+    assert asyncio.run(waits(f"http://models.example.com:{port}/v1"))
+
+    tries = iter([False, True] * 100)
+    monkeypatch.setattr(other_model, "_refuses", lambda _url: next(tries))
+    assert asyncio.run(waits(f"http://127.0.0.1:{port}/v1"))
 
 
 def test_a_task_that_its_customer_ended_first_says_nothing_of_the_agent():
