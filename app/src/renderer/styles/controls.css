@@ -107,12 +107,12 @@
   transition: background var(--quick) var(--ease);
 }
 
-.icon-button:hover {
+.icon-button:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
 }
 
-.icon-button:active {
+.icon-button:active:not(:disabled) {
   background: var(--pressed);
 }
 
@@ -129,8 +129,8 @@
   transition: text-decoration-color var(--quick) var(--ease);
 }
 
-.text-button:hover,
-.link:hover {
+.text-button:hover:not(:disabled),
+.link:hover:not(:disabled) {
   text-decoration-color: currentcolor;
 }
 
@@ -338,6 +338,49 @@ label:has(:checked) > .segment-count {
   color: var(--ink-2);
   font-weight: 500;
   text-align: left;
+}
+
+.folder-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.folder-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px 8px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+}
+
+.folder-pick:hover,
+.folder-row .icon-button:hover {
+  background: color-mix(in oklab, var(--ink) 8%, var(--raised));
+}
+
+.folder-pick .picker-hint {
+  white-space: nowrap;
+}
+
+.folder-note {
+  margin: 4px 0 0;
+  padding: 0 10px 0 34px;
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 .picker-action:hover {

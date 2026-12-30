@@ -35,12 +35,15 @@ export function shareOptions(value: unknown): ShareOptions {
   return { repository: o.repository };
 }
 
-/** A proposal's id, as the engine made it. */
-export function proposalId(value: unknown): string {
+/** An id as the engine makes them. */
+function engineId(value: unknown, problem: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value))
-    throw new InvalidArgument('That is not a proposal the engine made.');
+    throw new InvalidArgument(problem);
   return value;
 }
+
+export const proposalId = (value: unknown): string =>
+  engineId(value, 'That is not a proposal the engine made.');
 
 const MAX_NAME = 200;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
@@ -65,6 +68,19 @@ export function plainNames(value: unknown, what: string): string[] {
     throw new InvalidArgument(`Choose at least one ${what}.`);
   }
   return value.map((v) => plainName(v, what));
+}
+
+/** Agents to save, each a name and the id that the engine found it with. */
+function meantAgents(value: unknown): { names: string[]; ids: string[] } {
+  const agents = (Array.isArray(value) ? value : []) as unknown[];
+  const field = (key: 'name' | 'id') =>
+    agents.map((a) =>
+      typeof a === 'object' && a !== null ? (a as Record<string, unknown>)[key] : a,
+    );
+  return {
+    names: plainNames(field('name'), 'agent'),
+    ids: field('id').map((id) => engineId(id, 'That is not an agent the engine found.')),
+  };
 }
 
 export function absolutePath(value: unknown): string {
@@ -193,8 +209,18 @@ export const engineArgs = {
       log,
     ];
   },
-  add: (repo: string, names: unknown): string[] => [
-    'add',
+  add: (repo: string, agents: unknown): string[] => {
+    const { names, ids } = meantAgents(agents);
+    return [
+      'add',
+      `--repo=${absolutePath(repo)}`,
+      ...ids.map((id) => `--id=${id}`),
+      '--',
+      ...names,
+    ];
+  },
+  remove: (repo: string, names: unknown): string[] => [
+    'remove',
     `--repo=${absolutePath(repo)}`,
     '--',
     ...plainNames(names, 'agent'),

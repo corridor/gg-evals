@@ -15,7 +15,7 @@ import {
   type Status,
 } from '../shared/api';
 import type { OtherServer } from '../shared/connect';
-import { CLI_NAMES, cliNames, usableClis } from './cli-setup';
+import { CLI_NAMES, cliNames, readyFrom, usableClis } from './cli-setup';
 
 /** The parts of a run that a model can be chosen for here. */
 export type Role = 'grader' | 'customer';
@@ -37,6 +37,8 @@ export interface ModelChoice {
   about: string;
   /** Why it can't be used now, or null when it can. */
   problem: string | null;
+  /** What to do about the problem: something to set up, by its name, or what to choose instead. Null when it says so. */
+  fix: { setUp: string } | { instead: string } | null;
   recommended: boolean;
   /** One of many of a provider's, which only a search shows. */
   extra?: true;
@@ -289,7 +291,7 @@ export function agentRow(
 
 /** What a Claude Code agent can run on, for its picker. */
 export function agentChoices(status: Status, runOn: RunOn | null = null): ModelChoice[] {
-  const choice = { recommended: false };
+  const choice = { recommended: false, fix: null };
   return [
     {
       ...choice,
@@ -297,6 +299,7 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
       name: "Claude Code's own sign-in",
       about: `on ${cliPays('claude', status)}`,
       problem: runOn === null ? cliProblem('claude', status) : SIGN_IN_BARRED,
+      fix: runOn === null ? { setUp: 'Set up Claude Code' } : { instead: 'Choose an API key.' },
     },
     {
       ...choice,
@@ -304,6 +307,7 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
       name: 'Your Anthropic API key',
       about: `${status.agentKeyFrom ? `${KEY_FROM[status.agentKeyFrom]}, ` : ''}billed for each token`,
       problem: runOn === 'local' ? CLAUDE_CODE_NOT_HERE : status.agentKeyProblem,
+      fix: runOn === 'local' ? null : { setUp: 'Add a key' },
     },
     {
       ...choice,
@@ -311,13 +315,14 @@ export function agentChoices(status: Status, runOn: RunOn | null = null): ModelC
       name: 'A model on this computer',
       about: '',
       problem: "Anthropic doesn't support Claude Code with other companies' models.",
+      fix: { instead: 'Choose its own sign-in or an API key.' },
     },
   ];
 }
 
 /** The models of a Claude Code agent that names none. A model's full name is the same with an API key. */
 export function agentModels(lists: ModelLists | null): ModelChoice[] {
-  const choice = { problem: null, recommended: false };
+  const choice = { problem: null, fix: null, recommended: false };
   const exact = (lists?.keys.anthropic ?? []).map(modelOf);
   return [
     ...CLAUDE_NAMES.map((name, i) => ({
@@ -396,13 +401,26 @@ export function modelGroups(
   on: RunOn | null = null,
   lists: ModelLists | null = null,
 ): ModelGroup[] {
-  const choice = (name: string, about: string, problem: string | null): ModelChoice => ({
-    value: name,
-    name: shortName(name),
-    about,
-    problem: barred(name, status, on) ?? problem,
-    recommended: name === published,
-  });
+  const choice = (
+    name: string,
+    about: string,
+    problem: string | null,
+    fix: ModelChoice['fix'] = null,
+  ): ModelChoice => {
+    const kept = barred(name, status, on);
+    const instead =
+      on === 'local'
+        ? 'Choose one on this computer, or run it on an API key.'
+        : 'Choose one on an API key or on this computer.';
+    return {
+      value: name,
+      name: shortName(name),
+      about,
+      problem: kept ?? problem,
+      fix: kept !== null ? { instead } : problem === null ? null : fix,
+      recommended: name === published,
+    };
+  };
   const cli = (c: CliName): ModelChoice[] => {
     const problem = role === 'customer' ? CLIS_CANT_TALK : cliProblem(c, status);
     const unless = on === null && role === 'grader' ? defaultGrader(status) : null;
@@ -411,6 +429,9 @@ export function modelGroups(
         name,
         `${name === unless ? 'used unless you choose, ' : ''}on ${cliPays(c, status)}`,
         problem,
+        role === 'customer'
+          ? { instead: 'Choose one on an API key or on this computer.' }
+          : { setUp: `Set up ${CLI_NAMES[c]}` },
       ),
       name: `${CLI_NAMES[c]}, ${shortName(name)}`,
     });
@@ -441,6 +462,7 @@ export function modelGroups(
               name: k.title,
               about: `on ${keyPays(k)}. Name one of its models.`,
               problem: null,
+              fix: null,
               recommended: false,
             },
           ]
@@ -458,6 +480,7 @@ export function modelGroups(
               name: k.title,
               about: '',
               problem: keyProblem(k),
+              fix: { setUp: 'Add a key' },
               recommended: false,
             },
           ],
@@ -469,6 +492,7 @@ export function modelGroups(
         published,
         `in the published results, on ${first.pays ?? 'your API key'}`,
         first.problem ?? first.note,
+        { setUp: 'Add a key' },
       ),
     );
 
@@ -516,6 +540,54 @@ export const firstChoice = (
           status.keys.some((k) => k.set && c.value.startsWith(`${k.provider}/`)) ||
           connectedName(c.value, status)),
     ) ?? null;
+
+/** The model that reads an agent to suggest evals. */
+export interface Reader {
+  /** Null for the engine's own choice, which is the first of Claude Code and Codex that can be used. */
+  model: string | null;
+  name: string;
+  /** Which of its models, for Claude Code or Codex. */
+  on: string | null;
+  /** Who pays, as a sentence. */
+  uses: string;
+}
+
+/** The model that each reads on, as the engine has it when none is named. */
+const READS: Record<CliName, string> = {
+  claude: `claude-code/${CLAUDE_NAMES[0]}`,
+  codex: DEFAULT_GRADERS.codex,
+};
+
+/** Who would read an agent now, or null while nothing that can is connected. */
+export function readerOf(status: Outcome<Status> | null): Reader | null {
+  if (!status?.ok)
+    return readyFrom(status) === null
+      ? {
+          model: null,
+          name: 'your Claude Code or Codex',
+          on: null,
+          uses: 'Uses your Claude or ChatGPT plan.',
+        }
+      : null;
+  const [cli] = usableClis(status.value.clis);
+  if (cli !== undefined)
+    return {
+      // Named, as the engine could pick the other one by the time it's asked.
+      model: READS[cli],
+      name: `your ${CLI_NAMES[cli]}`,
+      on: cli === 'claude' ? `the ${shortName(READS[cli])}` : shortName(READS[cli]),
+      uses: `Uses ${cliPays(cli, status.value)}.`,
+    };
+  const first = firstChoice('grader', null, status.value);
+  if (first === null) return null;
+  const pays = named(first.value, status.value).pays ?? 'the model you connected';
+  return {
+    model: first.value,
+    name: first.name,
+    on: null,
+    uses: pays === HERE ? `Runs on ${HERE}.` : `Uses ${pays}.`,
+  };
+}
 
 const connectedName = (name: string, status: Status): boolean =>
   serverOf(name, status) !== undefined || addedServer(name, status) !== undefined;

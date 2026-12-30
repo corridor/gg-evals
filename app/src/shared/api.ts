@@ -138,12 +138,25 @@ export interface PublishedScore {
 
 export interface FoundAgent {
   name: string;
+  /** Another one once the name means another agent, as it can after a change to gg-eval.yaml or to the code. */
+  id?: string | null;
   type: string;
   /** For a saved agent, the person's own description, if they wrote one. */
   about: string | null;
   /** For a saved Claude Code agent. Another chooses its model in its own code. */
   model: string | null;
+  /** The file it is in, relative to the repository. Null when that isn't clear. */
+  file?: string | null;
+  /** Whether it is likely a test, a fixture, an example or a playground, by the names of its folders and file. */
+  example?: boolean;
+  /** The git worktree it is in: its folder, and the name of the repository it is another checkout of. */
+  worktree?: { folder: string; of: string } | null;
+  /** The fields of a saved agent that saving it again wouldn't write, or null when it wouldn't be found again. */
+  byHand?: string[] | null;
 }
+
+/** An agent to save, which the engine refuses if the name means another one by then. */
+export type Meant = Pick<FoundAgent, 'name' | 'id'>;
 
 export interface OutOfReach {
   file: string;
@@ -392,8 +405,14 @@ export interface GgEvalApi extends ConnectApi {
   recentRepos(): Promise<string[]>;
   /** Opens the folder dialog. Resolves to null when the person cancels. */
   chooseRepo(): Promise<string | null>;
+  /** Takes a folder off the list of recent ones, and nothing more. Gives the list that is left. */
+  forgetRepo(repo: string): Promise<string[]>;
   find(repo: string): Promise<Outcome<FindResult>>;
-  add(repo: string, names: string[]): Promise<Outcome<null>>;
+  add(repo: string, agents: Meant[]): Promise<Outcome<null>>;
+  /** Takes agents out of gg-eval.yaml. */
+  remove(repo: string, names: string[]): Promise<Outcome<null>>;
+  /** Opens the repository's gg-eval.yaml in the person's own editor. */
+  openAgentsFile(repo: string): Promise<void>;
   /** Has the person's Claude Code look for an agent. It can only read a copy of the code, and saves nothing. */
   propose(repo: string): Promise<Outcome<Proposal>>;
   cancelPropose(): Promise<void>;
@@ -437,6 +456,8 @@ export interface GgEvalApi extends ConnectApi {
   cancelRun(): Promise<void>;
   copyText(text: string): Promise<void>;
   openLink(url: string): Promise<void>;
+  /** Opens a new GitHub issue in the browser, with the app's version and the system filled in. */
+  sendFeedback(): Promise<void>;
   showLog(path: string): Promise<void>;
   /** Calls `listener` with each thing the menu bar asks of the window. Returns a function that stops it. */
   onCommand(listener: (command: WindowCommand) => void): () => void;

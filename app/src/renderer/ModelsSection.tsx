@@ -176,6 +176,7 @@ export function ModelsSection(props: ModelsProps) {
             <div className="model-pickers">
               {claude.model === null && props.onAgentModel && (
                 <ModelPicker
+                  onConnect={props.onConnect}
                   name="agent's model"
                   say="Model"
                   groups={[{ title: 'Claude Code', choices: agentModels(now), empty: null }]}
@@ -187,6 +188,7 @@ export function ModelsSection(props: ModelsProps) {
                 />
               )}
               <ModelPicker
+                onConnect={props.onConnect}
                 name="agent's payment"
                 say={claude.model === null ? 'Payment' : 'Change'}
                 groups={[
@@ -214,6 +216,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="grader"
               groups={modelGroups('grader', entry.publishedGrader, status, runOn, now)}
               selected={props.grader || (runOn === null ? (defaultGrader(status) ?? '') : '')}
@@ -232,6 +235,7 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="customer"
               groups={modelGroups('customer', entry.publishedUserModel, status, runOn, now)}
               selected={props.customer}

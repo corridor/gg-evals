@@ -16,6 +16,7 @@ export interface MenuHandlers {
   openFolder: () => void;
   openRecent: (folder: string) => void;
   recentChanged: () => void;
+  closeFolder: () => void;
   show: (section: SectionName) => void;
   start: () => void;
   cancel: () => void;
@@ -34,6 +35,9 @@ function obey(c: WindowCommand, h: MenuHandlers): void {
       return;
     case 'recent-changed':
       h.recentChanged();
+      return;
+    case 'close-folder':
+      h.closeFolder();
       return;
     case 'show-run':
     case 'show-evals':
