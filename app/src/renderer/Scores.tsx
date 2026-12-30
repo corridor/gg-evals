@@ -2,7 +2,7 @@ import { type CatalogEntry, FIRST_LOOK, type RunResult } from '../shared/api';
 import { Field, OwnRow } from './Field';
 import { failedAttacksText, likelyText, rangeSays } from './format';
 import { graderNote } from './grader';
-import { noScoreText } from './history';
+import { noScoreCounts, noScoreText } from './history';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst, comparable, countWithin } from './published';
 import { formatCount, Whole } from './ui';
@@ -22,7 +22,7 @@ export function YourRun({
   if (!r.likely)
     return (
       <div className="likely">
-        <p>{noScoreText(r, ran)}</p>
+        <p>{r.failures?.length ? noScoreCounts(r, ran) : noScoreText(r, ran)}</p>
         {failed && <p>{failed}</p>}
       </div>
     );

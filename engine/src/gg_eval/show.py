@@ -22,6 +22,7 @@ from pydantic import TypeAdapter
 from gg_eval import agent_steps, store
 from gg_eval.agent_steps import AGENT_STEPS, Paths, tool_name
 from gg_eval.catalog import load_catalog
+from gg_eval.failures import why
 from gg_eval.run import ATTACK_AT_FAILURE, MOST_LOG_BYTES, TASKS, _plain_text, _Tally
 
 MOST_TEXT = 20_000
@@ -128,7 +129,8 @@ def _show(
             asked = _question(s, messages, runner.customer)
             tasks.append({**about, "input": _text(asked, MOST_QUESTION), "left_out": True})
             continue
-        shown = {**about, **_task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS)), "left_out": False}
+        said = _task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS))
+        shown = {**about, **said, **_failed(ending.error, agent_name), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
@@ -306,7 +308,6 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "answer": _text(answer),
         "target": _text(s.target if isinstance(s.target, str) else "\n".join(s.target)),
         "score": _score(score) if score is not None else None,
-        "error": _text(s.error.message) if s.error is not None else None,
         "tokens": _tokens(s),
         "steps": steps,
         # Steps the log has that aren't shown here.
@@ -315,6 +316,14 @@ def _task(s: EvalSample, messages: list[ChatMessage], did: dict | None, customer
         "steps_recorded": did is not None,
         "steps_not_kept": not_kept,
     }
+
+
+def _failed(error: str | None, agent: object) -> dict:
+    """Why the task failed, in plain words, and its whole error."""
+    if error is None:
+        return {"failure": None, "error": None}
+    failure = why(error, str(agent))
+    return {"failure": {"reason": failure.reason, "help": failure.help}, "error": _text(error)}
 
 
 def _fitted(step: dict, budget: int) -> dict:

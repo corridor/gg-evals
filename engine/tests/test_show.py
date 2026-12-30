@@ -88,7 +88,7 @@ def test_each_task_with_its_question_answer_and_grade(repo, clis):
     assert first["score"]["answer"] == {"text": "2", "cut": False}
     # SimpleQA's scorer keeps only the grader's verdict, in the value.
     assert first["score"]["explanation"] is None
-    assert first["error"] is None
+    assert first["error"] is None and first["failure"] is None
     assert first["tokens"] == {"claude-code/claude-sonnet-5-5": 15}
     assert [(s["role"], s["text"]["text"]) for s in first["steps"]] == [
         ("user", "What is 1 plus 1?"),
@@ -101,7 +101,20 @@ def test_each_task_with_its_question_answer_and_grade(repo, clis):
 def test_only_what_the_tasks_said_and_never_how_models_were_called(repo, clis):
     found = shown(repo, run(repo))
     assert set(found) == {"log", "eval", "agent", "tasks"}
-    keys = {"id", "epoch", "outcome", "input", "answer", "target", "score", "error", "tokens", "steps", "steps_cut"}
+    keys = {
+        "id",
+        "epoch",
+        "outcome",
+        "input",
+        "answer",
+        "target",
+        "score",
+        "failure",
+        "error",
+        "tokens",
+        "steps",
+        "steps_cut",
+    }
     keys |= {"steps_recorded", "steps_not_kept"}
     assert set(found["tasks"][0]) == keys | {"left_out"}
     assert "events" not in json.dumps(found)

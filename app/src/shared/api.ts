@@ -153,6 +153,14 @@ export interface FoundAgent {
   worktree?: { folder: string; of: string } | null;
   /** The fields of a saved agent that saving it again wouldn't write, or null when it wouldn't be found again. */
   byHand?: string[] | null;
+  /** For a saved agent whose code uses this provider's models, when it has no key for them as far as gg-eval sees. */
+  missingKey?: MissingKey;
+}
+
+export interface MissingKey {
+  provider: string;
+  /** The variable that its libraries read the key from. */
+  variable: string;
 }
 
 /** An agent to save, which the engine refuses if the name means another one by then. */
@@ -262,6 +270,10 @@ export interface RunResult {
   /** Only for an eval that attacks the agent. */
   attacks?: Attacks;
   errors: string[];
+  /** The different ways that tasks failed, the first one first. Missing from an older engine. */
+  failures?: TaskFailure[];
+  /** The tasks that weren't started, as the first ones all failed the same way. */
+  notRun?: number;
   /** Null for an eval that checks the agent's work itself, such as τ²-bench. */
   grader: string | null;
   publishedGrader: string | null;
@@ -294,6 +306,20 @@ export interface RunResult {
   paidBy: { agent: Payer | null; grader: Payer | null; customer: Payer | null };
   /** How long its tasks took. Left out for a run from before it was recorded. */
   seconds?: number;
+}
+
+/** Why a task failed, in plain words. */
+export interface WhyFailed {
+  reason: string;
+  /** Whose problem it is and what to do about it, when that is the agent's. */
+  help: string | null;
+}
+
+export interface TaskFailure extends WhyFailed {
+  /** How many tasks failed so. */
+  tasks: number;
+  /** The first one's whole error. */
+  error: string;
 }
 
 /** What the person chose to put in a shared result, beyond what always goes in. */
@@ -353,6 +379,7 @@ export interface TaskTranscript {
     explanation: LogText | null;
     graderReply: LogText | null;
   } | null;
+  failure?: WhyFailed;
   error: LogText | null;
   /** Tokens each model used on the task, as far as the log knows. */
   tokens: { who: string; total: number }[];

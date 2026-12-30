@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from gg_eval import claude_codex, own_keys
 from gg_eval.claude_codex import Answer
+from gg_eval.failures import end_of, plain_lines
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
@@ -225,6 +226,15 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     return re.sub(r"\S+", _without_password, text)
 
 
+def for_an_error(text: str, env: Mapping[str, str] | None) -> str:
+    """The end of what an agent wrote, fit to go in an error."""
+    text = redact(text.strip()[-MOST_REDACTED_CHARS:], env)
+    if "\r\n" in text:
+        # Again, as it was before Windows printed each \n as \r\n, for a secret of several lines.
+        text = redact(text.replace("\r\n", "\n"), env)
+    return end_of(plain_lines(text), MOST_ERROR_CHARS)
+
+
 def _without_password(word: re.Match) -> str:
     """A word without the password of an address in it, such as postgres://user:password@host.
 
@@ -242,11 +252,15 @@ def _without_password(word: re.Match) -> str:
 def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
     async def ask(question: str) -> Answer:
         async with concurrency("agents", inspects.default_max_subprocesses()):
-            with anyio.fail_after(TASK_TIMEOUT_S):
-                code, said, printed = await _run(launch, json.dumps(question))
+            try:
+                with anyio.fail_after(TASK_TIMEOUT_S):
+                    code, said, printed = await _run(launch, json.dumps(question))
+            except TimeoutError:
+                raise AgentError(f"{agent.name} took longer than {TASK_TIMEOUT_S} seconds to answer.") from None
+            except OSError as err:
+                raise AgentError(f"{agent.name} couldn't start: {redact(str(err), launch.env)}") from None
         if code != 0:
-            printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
-            raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
+            raise AgentError(f"{agent.name} failed:\n{for_an_error(printed, launch.env)}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
         return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
 

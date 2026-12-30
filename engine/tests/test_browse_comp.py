@@ -96,7 +96,7 @@ def test_a_reply_with_no_verdict_is_not_graded(repo, clis):
     assert result.exit_code == 1
     assert "2 of 2 correct, 0 wrong\n" in result.output
     assert "would take" not in result.output
-    assert "1 tasks failed and were not graded. The first: The grader's reply had no verdict." in result.output
+    assert "1 task failed and was not graded.\n\nThe grader's reply had no verdict.\n" in result.output
 
 
 def test_progress_counts_a_reply_with_no_verdict_as_failed(repo, clis):
@@ -110,7 +110,6 @@ def test_progress_counts_a_reply_with_no_verdict_as_failed(repo, clis):
 
 def test_another_grader_needs_neither(repo):
     result = gg_eval(repo, "--agent", "bot", "--grader", "mockllm/model")
-    assert "Graded by mockllm/model." in result.output
     # mockllm's reply is not a verdict.
-    assert "0 of 0 correct, 0 wrong\n" in result.output
+    assert "No score, as no task was graded.\n" in result.output
     assert "3 tasks failed and were not graded" in result.output

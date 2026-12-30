@@ -9,8 +9,9 @@ import { PublishedResults, YourRun } from './Scores';
 import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message, Whole } from './ui';
 
-const failedTasks = (errors: string[]): string =>
-  `${formatCount(errors.length)} ${errors.length === 1 ? 'task' : 'tasks'} failed`;
+const tasksText = (n: number): string => `${formatCount(n)} ${n === 1 ? 'task' : 'tasks'}`;
+
+const failedTasks = (errors: string[]): string => `${tasksText(errors.length)} failed`;
 
 const label = (name: string): string => name.replaceAll('_', ' ');
 
@@ -27,29 +28,35 @@ interface Props {
 }
 
 export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = null }: Props) {
-  const { note, errors } = result;
+  const { errors } = result;
+  // Without a score there is nothing to compare, or to say how to read.
+  const scored = result.graded > 0;
+  const note = scored && result.note;
   if (!hero) {
     return (
       <>
         <Facts result={result} />
         {note && <p>{note}</p>}
-        {errors.length > 0 && <Failures errors={errors} />}
+        {errors.length > 0 && <Failures result={result} />}
       </>
     );
   }
   return (
     <div className="result-body">
       <YourRun result={result} ran={ran} />
-      {entry && entry.published.length > 0 && <PublishedResults result={result} entry={entry} />}
+      {scored && entry && entry.published.length > 0 && (
+        <PublishedResults result={result} entry={entry} />
+      )}
       {note && <p className="run-note">{note}</p>}
-      <Differs entry={entry} />
+      {/* For an attack, it also says when what is said of the failed tasks can be wrong. */}
+      {(scored || result.attacks) && <Differs entry={entry} />}
       {errors.length > 0 && (
-        <details className="disclosure" open={result.graded === 0}>
+        <details className="disclosure" open={!scored}>
           <summary className="pill">
             {failedTasks(errors)}
             <ChevronIcon />
           </summary>
-          <Failures errors={errors} />
+          <Failures result={result} />
         </details>
       )}
       <details className="disclosure">
@@ -174,7 +181,7 @@ function Facts({ result: r }: { result: RunResult }) {
         </dd>
       </dl>
 
-      {(grader || customer) && (
+      {r.graded > 0 && (grader || customer) && (
         <>
           <h3 className="facts-title">Published results</h3>
           <dl className="facts">
@@ -217,7 +224,28 @@ function Paid({ by, model }: { by: Payer | null; model: string | null }) {
   return words && <span className="muted"> {words}</span>;
 }
 
-function Failures({ errors }: { errors: string[] }) {
+function Failures({ result: { errors, failures } }: { result: RunResult }) {
+  if (failures?.length) {
+    const others = errors.length - failures.reduce((n, f) => n + f.tasks, 0);
+    return (
+      <Message tone="warning">
+        {failures.map((f) => (
+          <div className="failure" key={`${f.reason} ${f.error}`}>
+            <p>
+              <strong>{f.reason}</strong>
+              {failures.length > 1 && ` ${tasksText(f.tasks)}.`}
+            </p>
+            {f.help && <p>{f.help}</p>}
+            <details>
+              <summary>Full error</summary>
+              <pre className="plain">{f.error}</pre>
+            </details>
+          </div>
+        ))}
+        {others > 0 && <p>{tasksText(others)} failed in other ways.</p>}
+      </Message>
+    );
+  }
   return (
     <Message tone="warning">
       <p>

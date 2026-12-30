@@ -431,6 +431,20 @@ label:has(:checked) > .segment-count {
   color: var(--ink-2);
 }
 
+.failure > p {
+  margin: 0 0 4px;
+}
+
+.failure + .failure {
+  margin-top: 14px;
+}
+
+.failure summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
 .errors {
   margin: 8px 0 0;
   padding-left: 18px;
