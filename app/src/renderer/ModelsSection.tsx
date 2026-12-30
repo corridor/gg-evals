@@ -18,6 +18,7 @@ import {
   agentChoices,
   agentModels,
   agentRow,
+  customerRole,
   defaultGrader,
   firstChoice,
   listsNote,
@@ -25,6 +26,7 @@ import {
   modelGroups,
   modelRow,
 } from './models';
+import { customerHelp, customerNote } from './needs';
 import { api, failed, Whole } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
@@ -62,6 +64,8 @@ export interface ModelsProps {
   onCustomer: (model: string) => void;
   /** Opens the screen that connects a model. */
   onConnect: () => void;
+  /** Takes the eval away, to choose another. */
+  onAnother?: () => void;
 }
 
 export function modelRows(
@@ -87,7 +91,7 @@ export function modelRows(
     customer:
       o.entry.publishedUserModel === null
         ? null
-        : modelRow('customer', o.customer, o.status, o.customerChosen, o.runOn),
+        : modelRow(customerRole(o.entry), o.customer, o.status, o.customerChosen, o.runOn),
   };
 }
 
@@ -121,7 +125,8 @@ export function ModelsSection(props: ModelsProps) {
   ) => {
     const row = rows[role];
     if (!status || (!row?.problem && !row?.note)) return null;
-    const first = row.problem ? firstChoice(role, published, status, runOn) : null;
+    const as = role === 'customer' ? customerRole(entry) : role;
+    const first = row.problem ? firstChoice(as, published, status, runOn) : null;
     if (!first) return connect;
     return {
       say: `Use ${first.name}`,
@@ -132,6 +137,8 @@ export function ModelsSection(props: ModelsProps) {
     };
   };
   const note = rows.grader && graderNote(props.grader || null, entry.publishedGrader);
+  const played = rows.customer && customerNote(props.customer, entry.publishedUserModel);
+  const customerOffer = offer('customer', entry.publishedUserModel, props.onCustomer);
   return (
     <section className="models" aria-label="Models">
       <h2 className="models-title">Models</h2>
@@ -235,13 +242,28 @@ export function ModelsSection(props: ModelsProps) {
         <Row
           label="Customer"
           row={rows.customer}
-          offer={offer('customer', entry.publishedUserModel, props.onCustomer)}
+          note={played && <Whole>{played}</Whole>}
+          offer={customerOffer}
+          help={rows.customer.problem && status && customerHelp(entry, status, runOn)}
+          more={[
+            // Without a model to offer, the offer is to connect one.
+            ...(customerOffer && customerOffer !== connect
+              ? [{ ...connect, say: 'Add a key' }]
+              : []),
+            ...(props.onAnother ? [{ say: 'Choose another eval', onPick: props.onAnother }] : []),
+          ]}
         >
           {status && (
             <ModelPicker
               onConnect={props.onConnect}
               name="customer"
-              groups={modelGroups('customer', entry.publishedUserModel, status, runOn, now)}
+              groups={modelGroups(
+                customerRole(entry),
+                entry.publishedUserModel,
+                status,
+                runOn,
+                now,
+              )}
               selected={props.customer}
               onPick={props.onCustomer}
               check={customerModelProblem}
@@ -303,6 +325,8 @@ function Row({
   note = null,
   warning,
   offer = null,
+  help,
+  more = [],
   children,
 }: {
   label: string;
@@ -312,6 +336,10 @@ function Row({
   warning?: string;
   /** What to do about a problem, in one click. */
   offer?: { say: string; about?: string; onPick: () => void } | null;
+  /** What the part is and what can be done, when there is a problem. */
+  help?: string | null;
+  /** What else can be done then. */
+  more?: { say: string; onPick: () => void }[];
   children: ReactNode;
 }) {
   return (
@@ -329,12 +357,22 @@ function Row({
         {warning && <p className="model-problem">{warning}</p>}
         {row.note && <p className="model-note">{row.note}</p>}
         {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
+        {help && <p className="model-help">{help}</p>}
         {offer && (
           <p className="model-offer">
             <button type="button" className="text-button" onClick={offer.onPick}>
               {offer.say}
             </button>
             {offer.about && <span className="model-pays">{offer.about}</span>}
+          </p>
+        )}
+        {help && more.length > 0 && (
+          <p className="model-offer">
+            {more.map((m) => (
+              <button key={m.say} type="button" className="text-button" onClick={m.onPick}>
+                {m.say}
+              </button>
+            ))}
           </p>
         )}
       </div>

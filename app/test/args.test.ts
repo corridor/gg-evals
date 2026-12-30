@@ -128,7 +128,7 @@ describe('engineArgs', () => {
     'openai/gpt;rm -rf',
     'openai/$(whoami)',
     'openai/gpt\n4',
-    'claude-code/claude-sonnet-5-5',
+    'codex/gpt-6.1-terra',
     'gg-login/claude-sonnet-5-5',
     `openai/${'a'.repeat(200)}`,
   ])('refuses the customer model %j', (bad) => {
@@ -137,6 +137,7 @@ describe('engineArgs', () => {
 
   it.each([
     'openai/gpt-4.1-2025-04-14',
+    'claude-code/claude-sonnet-5-5',
     'anthropic/claude-sonnet-4-5',
     'openrouter/meta-llama/llama-3.1-70b-instruct',
     'bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0',

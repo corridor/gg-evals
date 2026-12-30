@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import type { CatalogEntry, Outcome, SuggestResult } from '../shared/api';
+import type { CatalogEntry, Outcome, Status, SuggestResult } from '../shared/api';
 import { type EvalRow, evalRows, firstSentence } from './evals';
 import { CloseIcon, KindIcon, SearchIcon } from './icons';
 import type { Reader } from './models';
+import { NeedLine } from './NeedLine';
 import { moveActive } from './popover-list';
 import { bestFirst } from './published';
 import { RangeBar } from './RangeBar';
@@ -17,6 +18,8 @@ interface Props {
   agent: string | null;
   suggestions: Outcome<SuggestResult> | null;
   asking: boolean;
+  /** What is connected, or null while that isn't known. */
+  status: Status | null;
   /** Who reads the agent to suggest evals, or null while nothing that can is connected. */
   reader: Reader | null;
   onSuggest: (again: boolean) => void;
@@ -96,6 +99,7 @@ export function EvalSearch(props: Props) {
               <span className="eval-row-text">
                 <span className="eval-row-title">{row.title}</span>
                 <span className="eval-row-about">{row.text}</span>
+                {row.entry && <NeedLine entry={row.entry} status={props.status} />}
                 {row.cantRun && (
                   <span className="eval-row-cant">Can&apos;t run: {row.cantRun}</span>
                 )}

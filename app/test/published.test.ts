@@ -113,6 +113,7 @@ describe('customerModelProblem', () => {
   it('takes PROVIDER/MODEL names', () => {
     for (const name of [
       'openai/gpt-4.1-2025-04-14',
+      'claude-code/claude-sonnet-5-5',
       'openrouter/meta-llama/llama-3.1-70b-instruct',
       'bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0',
     ]) {
@@ -123,8 +124,9 @@ describe('customerModelProblem', () => {
   it('says what is wrong with anything else', () => {
     expect(customerModelProblem('')).toMatch(/Enter the model/);
     expect(customerModelProblem('gpt-4.1')).toMatch(/PROVIDER\/MODEL/);
-    for (const own of ['claude-code/claude-sonnet-5-5', 'codex/gpt-6.1-terra', 'gg-login/sonnet'])
-      expect(customerModelProblem(own)).toMatch(/Claude Code and Codex can't/);
+    expect(customerModelProblem('codex/gpt-6.1-terra')).toMatch(/Codex can't play the customer/);
+    expect(customerModelProblem('gg-login/claude-sonnet-5-5')).toMatch(/now, so this is called/);
+    expect(customerModelProblem('claude-code/a b')).toMatch(/claude-code\/MODEL/);
     expect(customerModelProblem('openai/gpt 4')).toMatch(/PROVIDER\/MODEL/);
     expect(customerModelProblem('--full/x')).toMatch(/PROVIDER\/MODEL/);
     expect(customerModelProblem(`a/${'b'.repeat(250)}`)).toMatch(/too long/);
