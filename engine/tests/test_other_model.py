@@ -606,9 +606,10 @@ def test_what_a_run_is_stopped_for_has_no_secret(monkeypatch):
         "it called http://ann:hunter2pass@x.com/made-up-secret-in-a-path/given-to-the-agent.",
         {"A_KEY": "given-to-the-agent"},
     )
-    assert other.stopped and "x.com" in other.stopped
-    for secret in ("hunter2pass", "made-up-secret-in-a-path", "given-to-the-agent"):
-        assert secret not in other.stopped
+    assert other.stopped == (
+        "chat can't be scored on llama: it called http://ann:[password]@x.com/[SOME_API_KEY]/[A_KEY]. It can only "
+        "run on its own model."
+    )
 
 
 def test_an_address_is_shown_without_its_sign_in():
