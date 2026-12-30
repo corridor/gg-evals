@@ -1356,6 +1356,17 @@ def test_find_says_what_would_be_started_or_asked(tmp_path):
         "Asks https://agent.example.com/v1/chat/completions",
         "Mine.",
     ]
+    # Also of one that the person has described in their own words.
+    assert [a["runs"] for a in listed] == [
+        "node bot.js '{question}'",
+        "https://agent.example.com/v1/chat/completions",
+        "bot",
+    ]
+    long = {"name": "a", "type": "command", "command": ["node", "bot.js", "x" * 5000, "\x1b[2J"]}
+    (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [long]}))
+    [a] = json.loads(gg_eval("find", f"--repo={tmp_path}", "--json").stdout)["listed"]
+    assert len(a["about"]) == len("Starts ") + 201 and a["about"].endswith("x…")
+    assert len(a["runs"]) == 2001 and a["runs"].endswith("x…")
 
 
 def test_one_can_be_removed_and_says_that_it_wont_be_found_again(tmp_path):

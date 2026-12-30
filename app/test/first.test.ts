@@ -183,7 +183,7 @@ describe('the screen', () => {
     };
     const state: AddHelpState = {
       ...{ status: ok(status(true)), looked, saveError: null, onLook: nothing },
-      ...{ onCancel: nothing, onDismiss: nothing, onSave: nothing },
+      ...{ onCancel: nothing, onDismiss: nothing, onSave: nothing, onAdded: nothing },
     };
     const page = createElement(FirstScreen, props);
     return renderToStaticMarkup(createElement(AddHelpContext, { value: state }, page));
@@ -219,7 +219,7 @@ describe('the screen', () => {
 
   it('offers each of several agents, with the first chosen', () => {
     const html = screen({ found: foundWith({ found: [bot, agent('other')] }) });
-    const radios = html.match(/<input type="radio"[^>]*>/g) ?? [];
+    const radios = html.match(/<input type="radio"[^>]*name="first-agent"[^>]*>/g) ?? [];
     expect(radios.map((r) => r.includes('checked'))).toEqual([true, false]);
   });
 
@@ -244,6 +244,37 @@ describe('the screen', () => {
     expect(without).toContain('OPENAI_API_KEY');
     // It may get the key in a way that gg-eval doesn't see.
     expect(main(without)[0]).not.toContain('disabled');
+  });
+
+  it('takes a command or a web address wherever the agent that is meant was not found', () => {
+    for (const [found, choice] of [
+      [{ help }, null],
+      [{ found: [maybe], help }, null],
+      [{ found: [bot], help }, null],
+      [{ found: [bot, maybe], help }, 'maybe'],
+    ] as const) {
+      const html = screen({
+        found: foundWith({ ...found, found: 'found' in found ? [...found.found] : [] }),
+        choice: { agent: choice, evalId: null },
+      });
+      expect(html.match(/Use a command or web address/g)).toHaveLength(1);
+      expect(html).toContain('Write it by hand');
+    }
+  });
+
+  it('says which command starts, or where the questions go, before the run', () => {
+    const row = (more: Partial<FoundAgent>) =>
+      screen({
+        found: foundWith({
+          listed: [agent('bot', { about: `Starts ${more.runs ?? ''}`, ...more })],
+        }),
+      });
+    const command = row({ type: 'command', runs: 'node bot.js --fast' });
+    expect(command).toContain('Starts <code>node bot.js --fast</code>');
+    expect(command.match(/node bot\.js/g)).toHaveLength(1);
+    const address = row({ type: 'http', runs: 'https://agent.example.com/v1/chat/completions' });
+    expect(address).toContain('goes to <code>https://agent.example.com/v1/chat/completions</code>');
+    for (const html of [command, address]) expect(html).not.toContain('own code</strong>');
   });
 
   it("can't start while another run is going, or with nothing to grade it", () => {

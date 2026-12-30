@@ -379,8 +379,10 @@ export function App() {
   };
 
   const addHelp = useProposal(repo, status, finding !== null, {
-    onSaved: (folder) => {
-      if (openFolder.current === folder) find(folder, 'saved');
+    onSaved: (folder, names) => {
+      if (openFolder.current !== folder) return;
+      setAdding({ names, outcome: { ok: true, value: null } });
+      find(folder, 'saved');
     },
     onFailed: () => void checkStatus(true),
   });

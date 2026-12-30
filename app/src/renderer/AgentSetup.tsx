@@ -20,6 +20,8 @@ interface Props {
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
+  /** As for AddHelp. */
+  onAccept?: (name: string) => void;
 }
 
 /** What is being looked for, and after a while, that it still is. */
@@ -131,6 +133,7 @@ export function AgentSetup(props: Props) {
           help={found.value.help}
           others={found.value.listed.length > 0}
           onChoose={onChoose}
+          onAccept={props.onAccept}
           more={
             <>
               <button type="button" className="text-button" onClick={onFindAgain}>

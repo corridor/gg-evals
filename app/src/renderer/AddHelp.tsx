@@ -19,8 +19,8 @@ interface Props {
   onChoose?: () => void;
   /** What else the person can do from here, as text buttons. */
   more?: ReactNode;
-  /** Hears what Claude Code proposed, when the person has it saved. */
-  onAccept?: (proposal: Proposal) => void;
+  /** Hears the name of an agent that the person has saved here, or the first of several. */
+  onAccept?: ((name: string) => void) | undefined;
 }
 
 /**
@@ -107,7 +107,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
           </div>
         </details>
       )}
-      <OtherAgentForm repo={repo} />
+      <OtherAgentForm repo={repo} onSaved={onAccept} />
       {(onChoose || more) && (
         <div className="add-more">
           {onChoose && (
@@ -199,7 +199,7 @@ function Proposed({ proposal, onAccept }: { proposal: Proposal; onAccept: Props[
           className="go"
           disabled={saving}
           onClick={() => {
-            onAccept?.(proposal);
+            if (proposal.agents[0]) onAccept?.(proposal.agents[0].name);
             onSave();
           }}
         >
@@ -229,7 +229,7 @@ export function MissingAgent({ repo, help, onAccept }: Pick<Props, 'repo' | 'hel
         Is your agent missing?
         <ChevronIcon />
       </summary>
-      <AddHelp repo={repo} help={help} others>
+      <AddHelp repo={repo} help={help} others onAccept={onAccept}>
         <p>
           gg-eval finds LangGraph, Deep Agents and Claude Code agents by itself. You can add any
           other agent that a Python function or a command can start, or that has a web address.

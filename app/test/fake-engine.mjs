@@ -1406,6 +1406,7 @@ async function answer() {
         name,
         type,
         about: `${does} ${rest.join(' ')}`,
+        runs: rest.join(' '),
         model: option('model') ?? null,
         by_hand: null,
       };
