@@ -189,6 +189,7 @@ Repo = Annotated[Path, typer.Option(help="Your repository's folder.", file_okay=
 def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval import adding
+    from gg_eval.agent_key import missing_key
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import by_hand, find_agents, identity
 
@@ -205,6 +206,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
                     {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
                     | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
                     | _place(found.places.get(a.name))
+                    | {"missing_key": missing_key(repo.resolve(), a)}
                     for a in found.listed
                 ],
                 "new": [
@@ -453,16 +455,31 @@ def try_(
     from gg_eval.propose import ProposalError
     from gg_eval.trying import QUESTION, try_agent
 
+    def warn(missing: dict[str, str]) -> None:
+        typer.echo(
+            f"Its code uses {missing['provider']}, but {missing['variable']} isn't set in your environment or its .env."
+            " Unless its code gets the key some other way, it won't answer.\n",
+            err=True,
+        )
+
     try:
-        tried = try_agent(repo.resolve(), agent, question or QUESTION, proposal=proposal, agent_on=agent_on)
+        tried = try_agent(
+            repo.resolve(),
+            agent,
+            question or QUESTION,
+            proposal=proposal,
+            agent_on=agent_on,
+            warn=None if as_json else warn,
+        )
     except (AgentError, ProposalError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     if as_json:
         # That it didn't answer is in the result, so it isn't the failure of the command that it is without --json.
         return _print_json(tried.as_json())
-    if tried.reason:
-        typer.echo("\n\n".join(filter(None, (tried.details, tried.said))), err=True)
+    if tried.failure:
+        said = " ".join(filter(None, (tried.failure.reason, tried.failure.help)))
+        typer.echo("\n\n".join(filter(None, (tried.details, said))), err=True)
         raise typer.Exit(1)
     typer.echo(tried.answer)
     by = f" by {', '.join(map(_shown, tried.models))}" if tried.models else ""
@@ -581,7 +598,7 @@ def run(
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
     from gg_eval.claude_codex import CliError
-    from gg_eval.run import RunError, find_eval
+    from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
     from gg_eval.run_on import RunOnError
     from gg_eval.store import StoreError
@@ -612,6 +629,32 @@ def run(
     if as_json:
         # Tasks that failed are in the result, so this isn't the failure of the command that it is without --json.
         return _print_json({"event": "result", **result.as_json()} if progress else result.as_json())
+    if result.graded:
+        _say_score(result)
+    else:
+        typer.echo("No score, as no task was graded.")
+        if result.failed_attacks and result.errors:
+            typer.echo(_in_failed(result))
+            # It also says when that can be wrong.
+            _say_differs(result)
+    agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
+    if result.user_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
+    elif result.grader_tokens is not None:
+        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
+    else:
+        typer.echo(f"Tokens: agent {agent_tokens}")
+    if result.full_run_tokens:
+        whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
+        typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
+    typer.echo(f"Log: {result.log}")
+    if result.errors:
+        _say_failures(result)
+        raise typer.Exit(1)
+
+
+def _say_score(result: "Result") -> None:
+    """The score, and what is to be known to compare it with others."""
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
@@ -645,22 +688,32 @@ def run(
         )
     if result.note:
         typer.echo(result.note)
+    _say_differs(result)
+
+
+def _say_differs(result: "Result") -> None:
+    from gg_eval.run import find_eval
+
     if differs := find_eval(result.eval).differs:
         typer.echo(f"How a run here differs from the published ones: {differs}")
-    agent_tokens = "not reported" if result.agent_tokens is None else f"{result.agent_tokens:,}"
-    if result.user_tokens is not None:
-        typer.echo(f"Tokens: agent {agent_tokens}, customer {result.user_tokens:,}")
-    elif result.grader_tokens is not None:
-        typer.echo(f"Tokens: agent {agent_tokens}, grader {result.grader_tokens:,}")
-    else:
-        typer.echo(f"Tokens: agent {agent_tokens}")
-    if result.full_run_tokens:
-        whose = "" if result.agent_tokens is not None else " for the customer" if result.user_model else " for grading"
-        typer.echo(f"All {result.eval_tasks:,} tasks would take about {result.full_run_tokens:,} tokens{whose}.")
-    typer.echo(f"Log: {result.log}")
-    if result.errors:
-        typer.echo(f"{len(result.errors)} tasks failed and were not graded. The first: {result.errors[0]}", err=True)
-        raise typer.Exit(1)
+
+
+def _say_failures(result: "Result") -> None:
+    failed = len(result.errors)
+    said = f"{failed} task{'s' * (failed != 1)} failed and {'were' if failed != 1 else 'was'} not graded."
+    if result.not_run:
+        others = "one" if result.not_run == 1 else f"{result.not_run:,}"
+        said += f" As they all failed the same way, gg-eval didn't start the other {others}."
+    typer.echo(said, err=True)
+    failures = result.failures
+    for failure in failures:
+        count = f"{failure['tasks']} of them: " if len(failures) > 1 else ""
+        typer.echo(f"\n{count}{failure['reason']}", err=True)
+        if failure["help"]:
+            typer.echo(failure["help"], err=True)
+    if (left := failed - sum(failure["tasks"] for failure in failures)) > 0:
+        typer.echo(f"\n{left} more failed in other ways.", err=True)
+    typer.echo("\n`gg-eval show` with the log above has each task's whole error.", err=True)
 
 
 def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
@@ -746,6 +799,9 @@ def show(
             typer.echo(f"  Too much to show with the others. `--task {shlex.quote(name)}` shows it.\n")
             continue
         score = t["score"] or {}
+        reason = t["failure"]["reason"] if t["failure"] else ""
+        if reason:
+            typer.echo(f"  {reason}")
         for name, text in (
             ("Question", t["input"]),
             ("Answer", t["answer"]),
@@ -754,7 +810,8 @@ def show(
             ("Grader", score.get("explanation") or score.get("grader_reply")),
             ("Error", t["error"]),
         ):
-            if text and text["text"].strip():
+            # An error or a grader can say no more than the reason.
+            if text and text["text"].strip() not in ("", reason):
                 more = " [cut]" if text["cut"] else ""
                 typer.echo(f"  {name}: " + text["text"].strip().replace("\n", "\n    ") + more)
         # What a Claude Code agent did, a line for each message and tool call. `--json` has all of it.
@@ -782,7 +839,7 @@ def _step_lines(step: dict) -> list[str]:
 
 
 def _score(result: "Result") -> str:
-    score = f"{result.correct} of {result.graded} correct"
+    score = f"{result.correct} of {result.graded} correct" if result.graded else "no score"
     if result.likely:
         score += f", likely {result.likely[0]:.0%} to {result.likely[1]:.0%}"
     if result.attacks_likely:

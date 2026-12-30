@@ -13,7 +13,7 @@ import { AgentsView } from './AgentsView';
 import { Composer, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
-import { moreTasks } from './evals';
+import { askedFor, moreTasks } from './evals';
 import type { FindReason } from './finding';
 import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
@@ -434,7 +434,7 @@ export function App() {
     const agentName = shownRun?.agent ?? shownResult?.agent;
     if (evalId === undefined || agentName === undefined) return null;
     const ran = shownResult ? total(resultCounts(shownResult, shownRun?.progress.done)) : 0;
-    const tasks = shownRun?.tasks ?? (ran >= (shownResult?.evalTasks ?? 0) ? 'all' : ran);
+    const tasks = shownRun?.tasks ?? (shownResult ? askedFor(shownResult, ran) : 'all');
     const userModel = shownRun ? shownRun.userModel : (shownResult?.userModel ?? null);
     const entry = entries.find((e) => e.id === evalId) ?? null;
     // The person's own choice: a saved result names the model the engine picked, not that it picked it.
@@ -536,6 +536,7 @@ export function App() {
             hint: a.about ?? a.file ?? a.type,
             type: a.type,
             model: a.model,
+            missingKey: a.missingKey,
           }))}
           catalog={catalog}
           onReloadCatalog={loadCatalog}

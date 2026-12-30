@@ -25,7 +25,7 @@ const tried: Tried = {
   cut: false,
   seconds: 2.42,
   models: ['m-1', 'm-2'],
-  said: null,
+  failure: null,
   details: null,
 };
 const view = (more: Partial<Tried>) =>
@@ -67,6 +67,19 @@ describe('asking an agent a question', () => {
       );
   });
 
+  it('warns before it is asked of a key that it lacks', () => {
+    const agent = { name: 'bot', type: 'python', about: null, model: null };
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const form = (more: object) =>
+      said(
+        renderToStaticMarkup(createElement(TryAgent, { repo: '/x', agent: { ...agent, ...more } })),
+      );
+    expect(form({ missingKey })).toMatch(
+      /OPENAI_API_KEY isn't set in your environment.* it won't be able to answer\./,
+    );
+    expect(form({})).not.toContain('OPENAI_API_KEY');
+  });
+
   it('shows the answer as text, how long it took and the models', () => {
     expect(view({})).toContain('I answer &lt;b&gt;questions&lt;/b&gt;.');
     expect(said(view({}))).toContain('Answered in 2.4 seconds by m-1, m-2.');
@@ -76,9 +89,9 @@ describe('asking an agent a question', () => {
   });
 
   it('shows why there is no answer, with what the agent printed', () => {
-    const shown = said(view({ answer: null, said: 'It needs a key.', details: 'KeyError' }));
-    expect(shown).toContain('It needs a key.');
-    expect(shown).toMatch(/What it printed KeyError/);
+    const failure = { reason: 'It needs a key.', help: 'Set one.' };
+    const shown = said(view({ answer: null, failure, details: 'KeyError' }));
+    expect(shown).toMatch(/It needs a key\. +Set one\. +Full error KeyError/);
     expect(shown).not.toContain('Answered in');
   });
 });

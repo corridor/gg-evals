@@ -6,6 +6,7 @@ import {
   CLAUDE_NAMES,
   customerModelProblem,
   graderModelProblem,
+  type MissingKey,
   RUN_ON,
   type RunOn,
   type Status,
@@ -37,7 +38,7 @@ export interface ModelsProps {
   /** The folder that is open, whose own CLIs aren't asked for their models. */
   repo?: string | null;
   entry: CatalogEntry;
-  agent: { type: string; model: string | null } | null;
+  agent: { type: string; model: string | null; missingKey?: MissingKey } | null;
   agentOn: AgentOn | null;
   /** What the person chose for a Claude Code agent that names no model, or null for the engine's own choice. */
   agentModel?: string | null;
@@ -150,12 +151,15 @@ export function ModelsSection(props: ModelsProps) {
                 }
               : null
           }
+          warning={props.agent?.missingKey && missingKeyText(props.agent.missingKey)}
           note={
             claude ? (
               claude.model !== null &&
               'gg-eval.yaml names its model. Without one there, choose it here.'
             ) : runOn === null ? (
-              'The account or key it uses there pays.'
+              props.agent?.missingKey ? null : (
+                'The account or key it uses there pays.'
+              )
             ) : (
               <label className="model-confirm">
                 <input
@@ -288,16 +292,25 @@ function RunsOn({
   );
 }
 
+export const missingKeyText = (
+  { provider, variable }: MissingKey,
+  then = 'every task will fail',
+): string =>
+  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then}. A key added in this app isn't given to your agent.`;
+
 function Row({
   label,
   row,
   note = null,
+  warning,
   offer = null,
   children,
 }: {
   label: string;
   row: ModelRow;
   note?: ReactNode;
+  /** What is likely to go wrong, though the run can start. */
+  warning?: string;
   /** What to do about a problem, in one click. */
   offer?: { say: string; about?: string; onPick: () => void } | null;
   children: ReactNode;
@@ -314,6 +327,7 @@ function Row({
           // Nothing is wrong when there is another model to use.
           <p className={offer?.about ? 'model-note' : 'model-problem'}>{row.problem}</p>
         )}
+        {warning && <p className="model-problem">{warning}</p>}
         {row.note && <p className="model-note">{row.note}</p>}
         {!row.problem && !row.note && note && <p className="model-note">{note}</p>}
         {offer && (

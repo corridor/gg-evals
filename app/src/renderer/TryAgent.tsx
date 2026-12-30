@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { type FoundAgent, MAX_QUESTION, type Outcome, type Tried } from '../shared/api';
+import { missingKeyText } from './ModelsSection';
 import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
 import { api, Failure, Message } from './ui';
@@ -68,6 +69,11 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
           </button>
         )}
       </form>
+      {agent.missingKey && (
+        <p className="model-problem">
+          {missingKeyText(agent.missingKey, "it won't be able to answer")}
+        </p>
+      )}
       <p className="add-note" id="try-note">
         {agent.type === 'claude-code' ? (
           <>
@@ -95,13 +101,18 @@ export function TriedView({ tried }: { tried: Tried }) {
   if (tried.answer === null)
     return (
       <Message>
-        <p>{tried.said}</p>
-        {tried.details && (
-          <details>
-            <summary>What it printed</summary>
-            <pre className="plain">{tried.details}</pre>
-          </details>
-        )}
+        <div className="failure">
+          <p>
+            <strong>{tried.failure?.reason}</strong>
+          </p>
+          {tried.failure?.help && <p>{tried.failure.help}</p>}
+          {tried.details && (
+            <details>
+              <summary>Full error</summary>
+              <pre className="plain">{tried.details}</pre>
+            </details>
+          )}
+        </div>
       </Message>
     );
   const by = tried.models.length > 0 ? ` by ${tried.models.join(', ')}` : '';

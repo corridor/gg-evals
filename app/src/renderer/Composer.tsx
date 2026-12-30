@@ -4,6 +4,7 @@ import {
   type CatalogEntry,
   type FindResult,
   MAX_TASKS,
+  type MissingKey,
   type Outcome,
   type RunHow,
   type RunOn,
@@ -76,6 +77,7 @@ export interface ComposerProps {
     hint: string;
     type: string;
     model: string | null;
+    missingKey?: MissingKey;
   }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;

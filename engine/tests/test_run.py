@@ -112,10 +112,13 @@ def test_agent_tokens_count_when_grading_fails(repo, clis):
 def test_failed_tasks_are_reported_and_not_graded(repo, clis):
     result = gg_eval(repo, "--agent", "broken")
     assert result.exit_code == 1
-    assert "0 of 0 correct" in result.output
-    assert "would take" not in result.output
-    assert "3 tasks failed and were not graded" in result.output
-    assert "no key" in result.output
+    assert "No score, as no task was graded.\n" in result.output
+    # Which only mean something with a score.
+    for said in ("0 of 0 correct", "would take", "Fewer than", "published", "differs"):
+        assert said not in result.output
+    assert "3 tasks failed and were not graded." in result.output
+    assert "Your agent stopped with an error: RuntimeError: no key\n" in result.output
+    assert "Traceback" not in result.output and "AgentError" not in result.output
     assert clis.runs == []
 
 

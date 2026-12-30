@@ -112,6 +112,13 @@
   font-size: 13px;
 }
 
+.try-agent .model-problem {
+  max-width: 560px;
+  margin: 10px 0 0;
+  color: var(--problem);
+  font-size: 13px;
+}
+
 .try-agent .plain {
   user-select: text;
 }

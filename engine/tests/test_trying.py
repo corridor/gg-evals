@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from gg_eval import agents, own_keys
 from gg_eval.cli import app
+from gg_eval.failures import IN_THE_AGENT, STOPPED
 from gg_eval.trying import QUESTION
 
 BOT = "class Bot:\n    def reply(self, question):\n        return question.upper()\n"
@@ -61,12 +62,7 @@ def bot(tmp_path: Path, code: str, **more: str) -> dict:
 def test_an_agent_is_asked_and_its_answer_told(tmp_path):
     said = bot(tmp_path, "import time; time.sleep(0.2)\nreturn q.upper()", python=sys.executable)
     assert said["question"] == QUESTION and said["answer"] == QUESTION.upper()
-    assert said["ok"] is True and (said["reason"], said["said"], said["details"], said["models"]) == (
-        None,
-        None,
-        None,
-        [],
-    )
+    assert said["ok"] is True and (said["failure"], said["details"], said["models"]) == (None, None, [])
     assert 0.2 <= said["seconds"] < 60
     version = ".".join(map(str, sys.version_info[:3]))
     assert said["python"] == {"path": sys.executable, "version": version, "from": "settings"}
@@ -98,78 +94,65 @@ def test_a_graph_says_which_models_answered(tmp_path):
     assert (said["answer"], said["models"]) == ("b", ["big-1", "small-2"])
 
 
+NOT_THERE = " gg-eval ran it with {}. The project has no .venv, so that is the one on your PATH."
+
+
 @pytest.mark.parametrize(
-    ("code", "reason", "words"),
+    ("code", "reason", "python"),
     [
-        # The part before the last dot is there, or Python would have said that it isn't.
-        (
-            "raise ModuleNotFoundError(\"No module named 'google.genai'\")",
-            "package",
-            "Python has google, but couldn't find google.genai in it.",
-        ),
-        ("import tavily_made_up.search", "package", "needs the Python package tavily_made_up, which isn't installed"),
+        ("import made_up.search", STOPPED + "Python can't find the module made_up.", True),
         (
             "raise ImportError('Please run `pip install made-up-search`')",
-            "package",
-            "the Python package made-up-search,",
+            STOPPED + "the Python package made-up-search isn't installed.",
+            True,
         ),
-        (f"raise RuntimeError({OPENAI!r})", "key", "needs OPENAI_API_KEY, which isn't set for it"),
-        ("raise ValueError('Did not find made_up_api_key, add `MADE_UP_API_KEY`')", "key", "needs MADE_UP_API_KEY"),
-        ("raise TypeError('Could not resolve authentication method.')", "key", "needs an API key"),
-        ("import os; os.environ['SHOP_DATABASE_URL']", "key", "needs SHOP_DATABASE_URL"),
-        ("raise RuntimeError('Error code: 401 - Incorrect API key provided')", "refused_key", "refused the key"),
+        ("import os; os.environ['MADE_UP_API_KEY']", STOPPED + "MADE_UP_API_KEY isn't set.", False),
+        ("raise ValueError('no')", STOPPED + "ValueError: no", False),
         (
-            "raise RuntimeError('Error code: 404 - The model `gpt-99x` does not exist or you lack access to it.')",
-            "model",
-            "The model that it asks for, gpt-99x, wasn't found",
+            "return {'answer': q}",
+            "gg-eval couldn't run your agent: TypeError: bot:answer returned dict, not text",
+            False,
         ),
-        (
-            "raise RuntimeError(\"404 {'type': 'not_found_error', 'message': 'model: claude-x-9'}\")",
-            "model",
-            ", claude-x-9,",
-        ),
-        # An error can come of another, which is the one that says why. The code that failed says nothing.
-        ("raise ValueError('no')  # not api_key missing", "other", "It failed: ValueError: no"),
-        (
-            "try:\n    {}['q']\nexcept KeyError as e:\n    raise RuntimeError('agent failed') from e",
-            "other",
-            "agent failed",
-        ),
-        (
-            f"try:\n    raise ValueError({OPENAI!r})\nexcept ValueError as e:\n    raise RuntimeError('failed') from e",
-            "key",
-            "needs OPENAI_API_KEY",
-        ),
-        ("from typing import MadeUpName", "python", "doesn't run in the Python that gg-eval ran it with"),
-        ("import own", "other", "looks like the project's own code"),
-        ("return {'answer': q}", "other", "It failed: TypeError: bot:answer returned dict, not text"),
-        ("return ' '", "empty", "its answer was empty"),
-        ("import os; os._exit(3)", "other", "It failed"),
+        ("return ' '", "Your agent ran, and its answer was empty.", False),
+        ("import os; os._exit(3)", "Your agent stopped without saying why.", False),
     ],
 )
-def test_why_an_agent_did_not_answer_is_said_plainly(tmp_path, code, reason, words):
-    write(tmp_path, {"lib/x.py": "", "src/own.py": ""})
+def test_says_why_an_agent_did_not_answer_as_a_run_does(tmp_path, code, reason, python):
     said = bot(tmp_path, code)
-    assert (said["ok"], said["answer"], said["reason"]) == (False, None, reason) and words in said["said"], said
-    assert said["python"]["from"] == "path"
-    if reason in ("package", "python"):
-        # The likely cause is which Python it was, so that is said, and what to do.
-        assert (
-            said["python"]["path"] in said["said"] and "no .venv, so gg-eval used the one on your PATH" in said["said"]
-        )
+    assert (said["ok"], said["answer"], said["failure"]["reason"]) == (False, None, reason)
+    # The likely cause can be which Python it was, so then that is said too.
+    ran = NOT_THERE.format(f"{said['python']['path']}, which is Python {said['python']['version']}")
+    assert said["failure"]["help"].endswith(ran) is python and said["python"]["from"] == "path"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from typing import MadeUpName",
+        "raise TypeError(\"unsupported operand type(s) for |: 'type' and 'NoneType'\")",
+        # As an older Python says of one that came later, such as tomllib.
+        "raise ModuleNotFoundError(\"No module named 'tomllib'\")",
+        "exec('match = = 1')",
+    ],
+)
+def test_says_that_code_may_need_a_newer_python(tmp_path, code):
+    said = bot(tmp_path, code)
+    assert " Its code may need a newer one. Make a .venv with that, or set `python` in" in said["failure"]["help"]
 
 
 def test_a_python_that_the_project_does_not_ask_for_is_named(tmp_path):
     write(tmp_path, {"pyproject.toml": '[project]\nname = "x"\nrequires-python = "<3.9"\n'})
     said = bot(tmp_path, "import made_up")
-    assert said["reason"] == "python" and "The project asks for Python <3.9, and gg-eval ran it with " in said["said"]
+    assert said["failure"]["reason"] == "Your agent's project asks for Python <3.9."
+    assert said["failure"]["help"].startswith("gg-eval ran it with ")
     # What it lacks is no matter when the failure is about something else.
-    assert bot(tmp_path, "raise ValueError('no')")["reason"] == "other"
+    assert "ValueError: no" in bot(tmp_path, "raise ValueError('no')")["failure"]["reason"]
 
 
 def test_a_python_that_cannot_be_started_is_named(tmp_path):
     said = bot(tmp_path, "return q", python="./gone/python")
-    assert said["reason"] == "python" and "gg-eval couldn't start the Python" in said["said"]
+    assert said["failure"]["reason"].startswith("Your agent couldn't start: ")
+    assert "That is the one that `python` in gg-eval.yaml names." in said["failure"]["help"]
     assert said["python"]["version"] is None
 
 
@@ -189,25 +172,39 @@ def test_the_python_is_asked_its_version_where_the_agent_runs(tmp_path):
 def test_an_agent_that_takes_too_long_is_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 1)
     said = bot(tmp_path, "import time; time.sleep(60)")
-    assert said["reason"] == "timeout" and "gg-eval stopped it" in said["said"]
+    assert "took longer than 1 second to answer, so gg-eval stopped it" in said["failure"]["reason"]
 
 
 def test_a_key_that_is_only_for_gg_eval_is_said_to_be(tmp_path, monkeypatch):
     monkeypatch.setenv(own_keys.ONLY + "OPENAI_API_KEY", "made-up-key-0123456789")
     said = bot(tmp_path, "import os; os.environ['OPENAI_API_KEY']")
-    assert said["reason"] == "key" and "is for its own models, such as a grader, and not for your agent" in said["said"]
+    assert "OPENAI_API_KEY isn't set." in said["failure"]["reason"]
+    assert "is for gg-eval's own models, and your agent doesn't get it" in said["failure"]["help"]
+
+
+def test_warns_first_of_a_key_that_the_agent_lacks(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    code = "if q is None:\n    ChatOpenAI(model='gpt-4.1')\nreturn q"
+    assert bot(tmp_path, code)["ok"] is True
+    warns = "Its code uses OpenAI, but OPENAI_API_KEY isn't set in your environment or its .env."
+    result = gg_eval("try", tmp_path, "--agent", "bot", "--question", "hello")
+    assert (result.exit_code, result.stdout) == (0, "hello\n") and result.stderr.startswith(warns)
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=made-up\n")
+    assert warns not in gg_eval("try", tmp_path, "--agent", "bot").stderr
 
 
 def test_secrets_are_not_in_what_is_told(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "made-up-key-0123456789")
     said = bot(tmp_path, "import os; raise ValueError('bad: ' + os.environ['OPENAI_API_KEY'])")
-    assert "made-up-key" not in json.dumps(said) and said["said"] == "It failed: ValueError: bad: [OPENAI_API_KEY]"
+    assert "made-up-key" not in json.dumps(said)
+    assert said["failure"]["reason"] == "Your agent stopped with an error: ValueError: bad: [OPENAI_API_KEY]"
 
 
 def test_a_failure_without_json_fails(tmp_path):
     bot(tmp_path, "raise ValueError('no')")
     result = gg_eval("try", tmp_path, "--agent", "bot")
-    assert result.exit_code == 1 and result.stdout == "" and "It failed: ValueError: no" in result.stderr
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert f"{STOPPED}ValueError: no {IN_THE_AGENT}" in result.stderr
     assert "Traceback" in result.stderr
     result = gg_eval("try", tmp_path, "--agent", "other", "--json")
     assert result.exit_code == 1 and "No agent called other" in result.stderr
@@ -239,12 +236,13 @@ def test_a_claude_code_agent_is_asked_as_a_run_asks_it(tmp_path, clis, monkeypat
     assert tried(tmp_path, "--agent", "claude")["ok"] is True and clis.runs[-1]["model"] == "sonnet"
 
     clis.answer = lambda spec: {"error": "There's an issue with the selected model (claude-test). It may not exist."}
-    assert tried(tmp_path, "--agent", "claude")["reason"] == "model"
+    assert "selected model (claude-test)" in tried(tmp_path, "--agent", "claude")["failure"]["reason"]
     clis.answer = lambda spec: {"error": "You've hit your usage limit."}
-    assert tried(tmp_path, "--agent", "claude")["said"] == "Claude Code: You've hit your usage limit."
+    failure = {"reason": "Claude Code: You've hit your usage limit.", "help": None}
+    assert tried(tmp_path, "--agent", "claude")["failure"] == failure
     clis.signed_in = {"claude": False}
     said = tried(tmp_path, "--agent", "claude")
-    assert said["ok"] is False and "Claude Code isn't signed in" in said["said"]
+    assert said["ok"] is False and "Claude Code isn't signed in" in said["failure"]["reason"]
 
 
 def test_a_proposal_is_tried_without_saving_anything(tmp_path, clis):
@@ -276,5 +274,5 @@ def test_a_proposed_file_that_fails_shows_its_own_lines(tmp_path, clis):
     clis.answer = lambda spec: json.dumps({"reason": "It is.", "agents": [PROPOSED], "new_file": broken})
     proposal = json.loads(gg_eval("propose", repo, "--json").stdout)
     said = tried(repo, "--agent", "support", "--proposal", proposal["id"])
-    assert said["reason"] == "other" and "'Bot' object has no attribute 'answer'" in said["said"]
+    assert "'Bot' object has no attribute 'answer'" in said["failure"]["reason"]
     assert "return Bot().answer(question)" in said["details"] and "gg_eval_agent.py" not in os.listdir(repo)

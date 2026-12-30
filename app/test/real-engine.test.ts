@@ -68,7 +68,7 @@ describe.runIf(command)('the real engine', () => {
       return out.value;
     };
     const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?'), parseTry);
-    expect(tried).toMatchObject({ answer: '--json Why?', said: null });
+    expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
     const { listed, found } = await ask(engineArgs.find(repo), parseFind);
     expect(listed.map((a) => a.name)).toEqual(['research', '-echo']);
     for (const a of found)

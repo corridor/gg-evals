@@ -16,7 +16,7 @@ import {
   readerOf,
   shownGroups,
 } from '../src/renderer/models';
-import type { CatalogEntry, CliStatus, ModelLists, Status } from '../src/shared/api';
+import type { CatalogEntry, CliStatus, MissingKey, ModelLists, Status } from '../src/shared/api';
 import { withAdded } from '../src/shared/connect';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
@@ -536,7 +536,7 @@ describe('the Models section', () => {
   });
   const section = (
     entry: Partial<CatalogEntry>,
-    agent: { type: string; model: string | null },
+    agent: { type: string; model: string | null; missingKey?: MissingKey },
     more = {},
   ) =>
     renderToStaticMarkup(
@@ -571,6 +571,19 @@ describe('the Models section', () => {
     const tools = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null };
     expect(parts(section(tools, python))).toEqual(['Agent', 'Customer']);
     expect(parts(section({ ...tools, publishedUserModel: null }, python))).toEqual(['Agent']);
+  });
+
+  it("warns of a key that the agent's model needs and lacks", () => {
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const python = { type: 'python', model: null };
+    const warns = 'OPENAI_API_KEY isn&#x27;t set in your environment or its .env.';
+    expect(section({}, { ...python, missingKey })).toContain(warns);
+    expect(section({}, python)).not.toContain(warns);
+    // Beside what they are to confirm, for an eval that could look adversarial.
+    const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
+    const both = section(bait, { ...python, missingKey }, { runOn: 'api-key', grader: PUBLISHED });
+    expect(both).toContain(warns);
+    expect(both).toContain('type="checkbox"');
   });
 
   it('offers a choice for the agent only when it is a Claude Code agent', () => {
