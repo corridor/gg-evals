@@ -109,13 +109,22 @@ export function connections(status: Status): Connection[] {
   return [...clis, ...keys, ...broken, ...servers, ...local];
 }
 
+/** An address without what doesn't change who is asked, or null for none. */
+function plainAddress(address: string): string | null {
+  const url = URL.parse(address);
+  if (!url) return null;
+  const host = url.host.replace(/^localhost(?=:|$)/, '127.0.0.1');
+  return `${url.protocol}//${host}${url.pathname.replace(/\/+$/, '')}`;
+}
+
 /** The programs found on this computer that want their key first, but for any that was added with it since. */
 export const lockedServers = (status: Status): LocalServer[] =>
   status.local.filter(
     (s) =>
       s.needsKey &&
       !status.added?.servers.some(
-        (a) => a.here && new URL(a.address).port === s.address.split(':').at(-1),
+        (a) =>
+          a.hasKey && a.problem === null && plainAddress(a.address) === `http://${s.address}/v1`,
       ),
   );
 

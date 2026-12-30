@@ -68,6 +68,9 @@ def server():
                 self.end_headers()
                 self.wfile.write(json.dumps(fake.refuses[self.path]).encode())
                 return
+            if answer == "hang up":
+                self.close_connection = True
+                return
             if isinstance(answer, str):
                 self.send_response(302)
                 self.send_header("Location", answer)
@@ -273,9 +276,55 @@ def test_what_a_server_passes_on_to_another_service_isnt_on_this_computer(server
         models.prepare(f"openai-api/local-{server.port}/mistral-large")
 
 
+# As Ollama lists the same models at its two addresses. Only its own says which are asked for elsewhere, so one that was
+# given another name can't be told by that.
+OLLAMAS = [{"id": name, "owned_by": "library"} for name in ("qwen4:8b", "kimi-k4:cloud", "mine:latest")]
+OLLAMAS_OWN = [{"name": "qwen4:8b"}, {"name": "kimi-k4:cloud"}, {"name": "mine:latest", "remote_host": "ollama.com"}]
+
+
+def test_ollama_on_the_port_of_another_program_is_listed_once(server, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("Jan", server.port),))
+    monkeypatch.setenv("OLLAMA_BASE_URL", f"http://127.0.0.1:{server.port}/v1")
+    server.answers |= {"/v1/models": {"data": OLLAMAS}, "/api/tags": {"models": OLLAMAS_OWN}}
+    [found] = models.local_servers()
+    assert (found["name"], found["models"]) == ("Ollama", ["ollama/qwen4:8b"])
+
+
+def test_ollamas_cloud_models_arent_on_this_computer_wherever_it_listens(server, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("Jan", server.port),))
+    server.answers |= {"/v1/models": {"data": OLLAMAS}, "/api/tags": {"models": OLLAMAS_OWN}}
+    [found] = models.local_servers()
+    # It isn't Jan, which doesn't have Ollama's own address.
+    assert found["name"] == f"Server on port {server.port}"
+    assert found["models"] == [f"openai-api/local-{server.port}/qwen4:8b"]
+    # Nor can one be used by a name typed by hand.
+    for name in ("kimi-k4:cloud", "mine:latest"):
+        with pytest.raises(models.ModelError, match=f"doesn't have {name}"):
+            models.prepare(f"openai-api/local-{server.port}/{name}")
+    # When it can't say, it isn't listed.
+    server.answers["/api/tags"] = "hang up"
+    assert models.local_servers() == []
+
+
+def test_only_what_can_be_ollama_is_asked_as_ollama(server, monkeypatch):
+    """As others write each question that they don't know to their log."""
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("LM Studio", server.port),))
+    server.answers["/v1/models"] = {"data": [{"id": "qwen/qwen4", "owned_by": "organization_owner"}]}
+    assert models.local_servers()[0]["name"] == "LM Studio" and server.asked == ["/v1/models"]
+
+
+def test_a_name_that_says_cloud_is_never_on_this_computer(monkeypatch):
+    monkeypatch.setenv("MY_BOX_BASE_URL", "http://127.0.0.1:1/v1")
+    for start in ("openai-api/local-1337", "openai-api/my-box"):
+        assert models.payer(f"{start}/kimi-k4:cloud") == models.payer(f"{start}/gpt-oss:120b-cloud") == "elsewhere"
+        assert models.payer(f"{start}/qwen4:8b") == "local"
+
+
 def test_a_server_that_wants_a_key_says_so_and_where_to_give_it(server, clis, monkeypatch):
     monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port, "vllm"),))
-    server.refuses["/v1/models"] = {"error": {"message": "API key required", "type": "authentication_error"}}
+    # Word for word what oMLX 0.4.4 answers.
+    no = {"message": "API key required", "type": "authentication_error", "param": None, "code": None}
+    server.refuses["/v1/models"] = {"error": no}
     [found] = status()["local"]
     assert (found["name"], found["models"], found["needs_key"]) == (f"Server on port {server.port}", [], True)
     for said in ("wants its API key", f"http://127.0.0.1:{server.port}/v1", "GG_EVAL_ONLY_MINE_API_KEY"):
@@ -287,7 +336,13 @@ def test_a_server_that_wants_a_key_says_so_and_where_to_give_it(server, clis, mo
     assert set(server.asked) == {"/v1/models"}
 
 
-@pytest.mark.parametrize("no", [{"detail": "Not signed in"}, "x", []])
+@pytest.mark.parametrize(
+    "no",
+    [
+        *({"detail": "Not signed in"}, "x", [], {"status": 401, "error": "Unauthorized"}),
+        *({"error": {"message": "Sign in first"}}, {"error": {"type": "auth", "code": 401, "message": None}}),
+    ],
+)
 def test_a_refusal_that_isnt_as_openais_is_no_server_of_models(server, monkeypatch, no):
     monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port),))
     server.refuses["/v1/models"] = no

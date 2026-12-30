@@ -230,25 +230,28 @@ def local_servers() -> list[dict]:
             }
         )
     for port, asked in others.items():
-        if (there := asked.result()) is not None:
+        if there is not None and port == _ollama_port():
+            continue
+        if (server := asked.result()) is not None:
             found.append(
                 {
-                    "name": _called(port, there.owners),
+                    "name": _called(port, server),
                     "address": f"{HERE}:{port}",
-                    "models": [f"openai-api/local-{port}/{name}" for name in there.models],
-                    "problem": f"It {_wants_key(port)}" if there.needs_key else None,
-                    "needs_key": there.needs_key,
+                    "models": [f"openai-api/local-{port}/{name}" for name in server.models],
+                    "problem": f"It {_wants_key(port)}" if server.needs_key else None,
+                    "needs_key": server.needs_key,
                 }
             )
     return found
 
 
-def _called(port: int, owners: set[str]) -> str:
-    said = {next((p.name for p in PROGRAMS if p.says == owner), None) for owner in owners}
+def _called(port: int, server: "_Server") -> str:
+    said = {next((p.name for p in PROGRAMS if p.says == owner), None) for owner in server.owners}
     if len(said) == 1 and (name := said.pop()):
         return name
     at_port = [p for p in PROGRAMS if p.port == port]
-    return at_port[0].name if len(at_port) == 1 and at_port[0].says is None else f"Server on port {port}"
+    alone = len(at_port) == 1 and at_port[0].says is None and not server.as_ollama
+    return at_port[0].name if alone else f"Server on port {port}"
 
 
 def _wants_key(port: int) -> str:
@@ -278,13 +281,17 @@ def _ollama_port() -> int:
 def _ollama() -> dict[str, bool] | None:
     """The models Ollama has, and whether each runs on another computer, as its cloud models do. None if it isn't
     running."""
-    said = _get(_ollama_port(), "/api/tags")
-    models = said.get("models") if isinstance(said, dict) else None
+    there = _ollamas(*_ask(_ollama_port(), "/api/tags"))
+    return None if there is None else dict([*there.items()][:MOST_MODELS])
+
+
+def _ollamas(status: int, said: object) -> dict[str, bool] | None:
+    models = said.get("models") if status == 200 and isinstance(said, dict) else None
     if not isinstance(models, list):
         return None
     return {
         m["name"]: bool(m.get("remote_host") or m.get("remote_model")) or _is_cloud(m["name"])
-        for m in models[:MOST_MODELS]
+        for m in models
         if isinstance(m, dict) and _is_name(m.get("name"))
     }
 
@@ -300,6 +307,8 @@ class _Server:
     models: list[str]
     owners: set[str]
     """Whom it says they are owned by, which can be the program itself."""
+    as_ollama: bool = False
+    """Whether it can also be asked as Ollama is."""
     needs_key: bool = False
 
 
@@ -307,14 +316,27 @@ def _look(port: int) -> _Server | None:
     status, said = _ask(port, "/v1/models")
     if not isinstance(said, dict):
         return None
-    if status == 401 and "error" in said:
-        # Anything can be on these ports, but this is how OpenAI refuses.
-        return _Server([], set(), needs_key=True)
+    if status == 401:
+        # Anything can be on these ports, and many programs refuse with an error. Only this is how OpenAI does.
+        no = said.get("error")
+        as_openai = isinstance(no, dict) and isinstance(no.get("message"), str) and {"type", "code"} <= no.keys()
+        return _Server([], set(), needs_key=True) if as_openai else None
     models = said.get("data")
     if status != 200 or not isinstance(models, list):
         return None
-    here = [m for m in models[:MOST_MODELS] if isinstance(m, dict) and m.get("owned_by") != ELSEWHERE]
-    return _Server([m["id"] for m in here if _is_name(m.get("id"))], {str(m.get("owned_by")) for m in here})
+    listed = [m for m in models if isinstance(m, dict) and _is_name(m.get("id"))]
+    ollamas = None
+    # Ollama can be on any port, and its names all have a tag. Only at its own address does it say what it asks
+    # elsewhere for. Others aren't asked, as some write each question that they don't know to their log.
+    if any(":" in m["id"] for m in listed):
+        status, said = _ask(port, "/api/tags")
+        if not status:
+            return None
+        ollamas = _ollamas(status, said)
+    away = {name for name, remote in (ollamas or {}).items() if remote}
+    here = [m for m in listed if m.get("owned_by") != ELSEWHERE and m["id"] not in away and not _is_cloud(m["id"])]
+    here = here[:MOST_MODELS]
+    return _Server([m["id"] for m in here], {str(m.get("owned_by")) for m in here}, as_ollama=ollamas is not None)
 
 
 def _is_name(value: object) -> bool:
@@ -322,14 +344,9 @@ def _is_name(value: object) -> bool:
     return isinstance(value, str) and MODEL_NAME.fullmatch(value) is not None and "embed" not in value.lower()
 
 
-def _get(port: int, path: str) -> object:
-    status, said = _ask(port, path)
-    return said if status == 200 else None
-
-
 def _ask(port: int, path: str) -> tuple[int, object]:
-    """The status and the JSON that a server on this computer answers with, or 0 and None. Straight to it: no proxy, and
-    nowhere that it redirects to."""
+    """The status that a server on this computer answers with, or 0 without an answer, and the JSON, or None. Straight
+    to it: no proxy, and nowhere that it redirects to."""
     connection, out_of_time = http.client.HTTPConnection(HERE, port, timeout=LOOK_TIMEOUT_S), None
     try:
         connection.connect()
@@ -339,8 +356,13 @@ def _ask(port: int, path: str) -> tuple[int, object]:
         connection.request("GET", path, headers={"Accept": "application/json"})
         response = connection.getresponse()
         data = response.read(MOST_BYTES + 1)
-        return (response.status, json.loads(data)) if len(data) <= MOST_BYTES else (0, None)
-    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        if len(data) > MOST_BYTES:
+            return 0, None
+        try:
+            return response.status, json.loads(data)
+        except (ValueError, RecursionError):
+            return response.status, None
+    except (OSError, http.client.HTTPException):
         return 0, None
     finally:
         if out_of_time:
@@ -379,13 +401,15 @@ def payer(name: str) -> Payer:
         has = _ollama() or {}
         return "elsewhere" if has.get(model) or has.get(f"{model}:latest") else "local"
     if LOCAL_SERVER.fullmatch(name):
-        return "local"
+        return "elsewhere" if _is_cloud(name) else "local"
     if provider in RUNS_HERE:
         there = _address_for(provider)
         return "local" if there is None or is_here(there[1]) else "elsewhere"
     if provider in SERVICES:
         there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
-        return "local" if there and is_here(there[1]) else "api_key"
+        if there and is_here(there[1]):
+            return "elsewhere" if _is_cloud(name) else "local"
+        return "api_key"
     return "elsewhere" if other_address(provider, model) else "api_key"
 
 

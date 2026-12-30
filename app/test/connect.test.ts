@@ -338,8 +338,8 @@ describe('what is found on this computer', () => {
     ...{ name: 'Server on port 8000', address: '127.0.0.1:8000', models: [] },
     ...{ problem: 'It wants its API key.', needsKey: true as const },
   };
-  const added = (address: string, here = true) => {
-    const servers = [server({ address, here })];
+  const added = (address: string, more: Partial<OtherServer> = {}) => {
+    const servers = [server({ address, here: true, ...more })];
     return lockedServers(status({ local: [locked], added: { saves: true, keys: [], servers } }));
   };
 
@@ -348,7 +348,13 @@ describe('what is found on this computer', () => {
     expect(added('http://127.0.0.1:8000/v1')).toEqual([]);
     expect(added('http://localhost:8000/v1')).toEqual([]);
     expect(added('http://127.0.0.1:8001/v1')).toEqual([locked]);
-    expect(added('https://models.example.com:8000/v1', false)).toEqual([locked]);
+    expect(added('https://models.example.com:8000/v1', { here: false })).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1/')).toEqual([]);
+    // Another place on it, or one without a key that can be used.
+    expect(added('http://127.0.0.1:8000/other/v1')).toEqual([locked]);
+    expect(added('https://127.0.0.1:8000/v1')).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1', { hasKey: false })).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1', { problem: "It can't be read." })).toEqual([locked]);
   });
 
   it("doesn't say of one that wants its key that it has no model", () => {
