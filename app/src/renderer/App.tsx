@@ -10,11 +10,13 @@ import type {
   TaskCount,
 } from '../shared/api';
 import { AgentsView } from './AgentsView';
-import { Composer, type Draft } from './Composer';
+import { Composer, type ComposerProps, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
 import { askedFor, moreTasks } from './evals';
 import type { FindReason } from './finding';
+import { FirstScreen } from './first/FirstScreen';
+import { runScreen as screenFor } from './first/moments';
 import { folderName } from './format';
 import { againGrader } from './grader';
 import { partnerOf } from './history';
@@ -37,7 +39,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
-import { meant } from './saving';
+import { type Adding, meant } from './saving';
 import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { earlierTime, NOT_TIMED, timed } from './time-left';
@@ -92,6 +94,10 @@ export function App() {
   // A folder just taken off the list: chosen from Open Recent and no longer there, or removed by the person.
   const [gone, setGone] = useState<{ folder: string; missing: boolean } | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
+  // Whether the Run screen of the open folder is the one with every choice, whatever its runs.
+  const [every, setEvery] = useState(false);
+  const firstNow = useRef(true);
+  const [adding, setAdding] = useState<Adding | null>(null);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
   choiceNow.current = choice;
@@ -197,15 +203,18 @@ export function App() {
     setPlace({ at: 'list' });
     setAgentOpen(null);
     setGone(null);
+    if (left !== folder) setAdding(null);
     return left;
   }, []);
 
   const openRepo = useCallback(
     (folder: string) => {
+      const first = firstNow.current;
       const left = leaveFor(folder);
-      const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
-      setChoice(kept.choice);
-      setDraft(kept.draft);
+      const now = choiceInFolder(left, folder, choiceNow.current, draftNow.current, first);
+      setChoice(now.choice);
+      setDraft(now.draft);
+      if (left !== folder && now.choice.evalId === null) setEvery(false);
       if (left !== folder) void look(folder);
       find(folder, 'open');
       loadResults(folder);
@@ -219,6 +228,8 @@ export function App() {
     leaveFor(null);
     setFinding(null);
     setChoice({ agent: null, evalId: null });
+    setDraft(NEW_DRAFT);
+    setEvery(false);
     setSection('run');
     void look(null);
   };
@@ -276,6 +287,16 @@ export function App() {
   // With one agent there is nothing to choose.
   const agent = chosen ?? (listed.length === 1 ? (listed[0]?.name ?? null) : null);
   const running = runs.find((r) => r.outcome === null) ?? null;
+  const screen = screenFor({
+    ...{ repo, results, listed: listed.length, every },
+    ranHere: runs.some((r) => r.repo === repo),
+    chosen: (catalog?.ok && catalog.value.find((e) => e.id === choice.evalId)) || null,
+  });
+  firstNow.current = screen !== 'every';
+  // Once it was up, it stays, whatever is chosen on it.
+  useEffect(() => {
+    if (screen === 'every') setEvery(true);
+  }, [screen]);
 
   const startRun = (
     evalId: string,
@@ -326,7 +347,13 @@ export function App() {
 
   const addAgents = async (names: string[]) => {
     if (!repo) return null;
-    const outcome = await api.add(repo, meant(names, found?.ok ? found.value.found : []));
+    const mine: Adding = { names, outcome: null };
+    setAdding(mine);
+    const outcome = await api
+      .add(repo, meant(names, found?.ok ? found.value.found : []))
+      .catch(failed);
+    // Unless another was begun, or another folder opened.
+    setAdding((now) => (now === mine ? { names, outcome } : now));
     if (openFolder.current === repo) {
       if (outcome.ok) find(repo, 'saved');
       // The engine may have refused as the list is from before a change.
@@ -339,6 +366,7 @@ export function App() {
     if (!repo) return null;
     const outcome = await api.remove(repo, [name]).catch(failed);
     if (outcome.ok && openFolder.current === repo) {
+      setAdding(null);
       // Off the list at once, and among those found once they are looked for again.
       setFound((f) =>
         f?.ok
@@ -382,8 +410,12 @@ export function App() {
   const saved = results?.ok ? results.value : [];
   const recentList = recentRuns(runs, saved);
 
-  /** To the composer, with what is already decided filled in. */
-  const compose = (next: Partial<RunChoice>) => {
+  /**
+   * To the Run screen, with what is already decided filled in. It is the one with every choice, as the first has no place
+   * for most of them, unless `all` is false.
+   */
+  const compose = (next: Partial<RunChoice>, all = true) => {
+    if (all) setEvery(true);
     setChoice((c) => ({ ...c, ...next }));
     setShown(null);
     setSection('run');
@@ -503,63 +535,83 @@ export function App() {
         onOther={() => {
           compose({ agent: sameAgent, evalId: null });
         }}
+        onAsk={
+          here && listedAgent
+            ? () => {
+                setAgentOpen(agentName);
+                setSection('agents');
+              }
+            : null
+        }
       />
     );
   };
 
   const runScreen = () => {
     if (shownRun === null && shownResult === null) {
+      const props: ComposerProps = {
+        starting,
+        repo,
+        recent,
+        onOpenRepo: openRepo,
+        onChooseRepo: () => void chooseRepo(),
+        found,
+        finding,
+        onFindAgain: () => {
+          if (repo) find(repo, 'again');
+        },
+        onAdd: addAgents,
+        onAgents: () => {
+          goTo('agents');
+        },
+        agents: listed.map((a) => ({
+          name: a.name,
+          id: a.id ?? null,
+          hint: a.about ?? a.file ?? a.type,
+          type: a.type,
+          model: a.model,
+          missingKey: a.missingKey,
+        })),
+        catalog,
+        onReloadCatalog: loadCatalog,
+        choice: { agent, evalId: choice.evalId },
+        onChoice: (next) => {
+          setChoice((c) => ({ ...c, ...next }));
+        },
+        draft,
+        onDraft: (next) => {
+          setDraft((d) => ({ ...d, ...next }));
+        },
+        results: saved,
+        suggestions: repo && agent ? (suggestions[suggestKey(repo, agent)] ?? null) : null,
+        asking: repo !== null && agent !== null && asking[suggestKey(repo, agent)] === true,
+        onSuggest: suggest,
+        status,
+        checking,
+        onCheck: () => void checkStatus(),
+        onPoll: checkQuietly,
+        onConnected: checkChanged,
+        guideAsked,
+        onGuideAsked: setGuideAsked,
+        running: running !== null,
+        onShowRunning: () => {
+          if (running) setShown({ id: running.id });
+        },
+        onStart: startRun,
+        onCanStart,
+      };
+      if (screen === 'every') return <Composer {...props} />;
       return (
-        <Composer
-          starting={starting}
-          repo={repo}
-          recent={recent}
-          onOpenRepo={openRepo}
-          onChooseRepo={() => void chooseRepo()}
-          found={found}
-          finding={finding}
-          onFindAgain={() => {
-            if (repo) find(repo, 'again');
+        <FirstScreen
+          key={repo ?? ''}
+          {...props}
+          starting={starting || screen === 'wait'}
+          // One not saved yet too, which the other screen has no place for.
+          choice={choice}
+          adding={adding}
+          onEveryChoice={(name, evalId) => {
+            compose({ agent: name, evalId });
           }}
-          onAdd={addAgents}
-          onAgents={() => {
-            goTo('agents');
-          }}
-          agents={listed.map((a) => ({
-            name: a.name,
-            id: a.id ?? null,
-            hint: a.about ?? a.file ?? a.type,
-            type: a.type,
-            model: a.model,
-            missingKey: a.missingKey,
-          }))}
-          catalog={catalog}
-          onReloadCatalog={loadCatalog}
-          choice={{ agent, evalId: choice.evalId }}
-          onChoice={(next) => {
-            setChoice((c) => ({ ...c, ...next }));
-          }}
-          draft={draft}
-          onDraft={(next) => {
-            setDraft((d) => ({ ...d, ...next }));
-          }}
-          results={saved}
-          suggestions={repo && agent ? (suggestions[suggestKey(repo, agent)] ?? null) : null}
-          asking={repo !== null && agent !== null && asking[suggestKey(repo, agent)] === true}
-          onSuggest={suggest}
-          status={status}
-          checking={checking}
-          onCheck={() => void checkStatus()}
-          onPoll={checkQuietly}
-          onConnected={checkChanged}
-          guideAsked={guideAsked}
-          onGuideAsked={setGuideAsked}
-          running={running !== null}
-          onShowRunning={() => {
-            if (running) setShown({ id: running.id });
-          }}
-          onStart={startRun}
-          onCanStart={onCanStart}
         />
       );
     }
@@ -636,7 +688,7 @@ export function App() {
                 if (lost.recheck) void checkStatus();
                 else {
                   setGuideAsked(true);
-                  compose({});
+                  compose({}, false);
                 }
               }}
             >
@@ -650,7 +702,8 @@ export function App() {
             catalog={catalog}
             onReload={loadCatalog}
             onRun={(evalId) => {
-              compose({ evalId });
+              // Until there is an agent, the first screen has the next step.
+              compose({ evalId }, listed.length > 0);
             }}
             results={saved}
             agent={agent}
@@ -682,7 +735,7 @@ export function App() {
               compose({ agent: name, evalId: null });
             }}
             onRun={(name) => {
-              compose({ agent: name });
+              compose({ agent: name }, false);
             }}
             onChoose={() => void chooseRepo()}
           />
