@@ -126,6 +126,8 @@ const entry: CatalogEntry = {
 
 const text = (html: string) =>
   html
+    // Where a name can break, it is still one name.
+    .replace(/(<\/span>)?<wbr\/>(<span class="whole">)?/g, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&#x27;/g, "'")
     .replace(/\s+/g, ' ');
@@ -362,7 +364,7 @@ describe('RunCard', () => {
   });
 
   it('says what each different failure was, and how many tasks failed so', () => {
-    const odd = { reason: 'The model is overloaded.', help: null, tasks: 1, error: 'Overloaded' };
+    const odd = { reason: 'The model is overloaded', help: null, tasks: 1, error: 'Overloaded' };
     const failures = [{ ...NO_KEY, tasks: 2, error: KEYLESS }, odd];
     const errors = [KEYLESS, KEYLESS, 'Overloaded', 'other'];
     const shown = text(card(null, { ...tau2, errors, failures }));

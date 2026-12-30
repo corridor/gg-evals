@@ -18,7 +18,8 @@ export interface Connection {
   added: Target | null;
 }
 
-const countOf = (n: number, what: string): string => `${String(n)} ${what}${n === 1 ? '' : 's'}`;
+const countOf = (n: number, what: string): string =>
+  `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`;
 
 const FROM = { shell: 'your shell', dotenv: 'a .env file' };
 
