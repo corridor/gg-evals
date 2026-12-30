@@ -276,6 +276,12 @@ def make_late_keyless_chat(tools, system_prompt):
 
     return respond
 
+def make_windows_error_chat(tools, system_prompt):
+    def respond(message):
+        raise ValueError("no luck\\r\\nat all")
+
+    return respond
+
 def make_long_error_chat(tools, system_prompt):
     def respond(message):
         raise ValueError("no luck " + "x" * 5000)
@@ -365,6 +371,7 @@ def repo(tmp_path, tasks_file, started):
         "make_keyless_chat",
         "make_late_keyless_chat",
         "make_long_error_chat",
+        "make_windows_error_chat",
         "make_impatient_chat",
         "make_slow_chat",
         "make_parent_chat",
@@ -486,6 +493,15 @@ def test_a_run_goes_on_once_an_agent_has_answered(repo, tasks_file, started):
     result = gg_eval(repo, "make_late_keyless_chat", "--user-model", "customer/two-turns", "--full")
     assert "6 tasks failed and were not graded.\n" in result.output
     assert len(started) == 6
+
+
+def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(repo):
+    run = json_run(repo, "make_windows_error_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    [error] = run["errors"]
+    assert error.endswith("ValueError: no luck\nat all") and "?" not in error
+    # In the log too, and not only once it is read.
+    logged = only_sample(f"Log: {run['log']}").error
+    assert logged and "no luck\\nat all" in logged.message
 
 
 def test_the_start_of_a_long_error_is_kept(repo):

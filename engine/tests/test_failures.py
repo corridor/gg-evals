@@ -55,6 +55,7 @@ def said_of(raised: str) -> str:
             "GOOGLE_API_KEY isn't set.",
         ),
         ("KeyError: 'TAVILY_API_KEY'", "TAVILY_API_KEY isn't set."),
+        ("KeyError: 'TAVILY_API_KEY'\nDuring task with name 'model' and id '1a2b'", "TAVILY_API_KEY isn't set."),
         ("RuntimeError: MY_SERVICE_TOKEN environment variable is not set", "MY_SERVICE_TOKEN isn't set."),
         (
             'TypeError: "Could not resolve authentication method. Expected one of api_key, auth_token, or credentials'
@@ -172,6 +173,8 @@ def test_other_ways_to_fail(error, reason):
         (repr(ValueError("odd")), "ValueError: odd"),
         (repr(FileNotFoundError(2, "No such file")), "FileNotFoundError: No such file"),
         (repr(TimeoutError()), "TimeoutError"),
+        # As lines end on Windows.
+        ("AgentError('bot failed:\\r\\nValueError: odd')", "bot failed:\nValueError: odd"),
         # Not one, or cut short.
         ("AgentError('bot failed", "AgentError('bot failed"),
         ("print(this)", "print(this)"),

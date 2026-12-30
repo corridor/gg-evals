@@ -79,7 +79,7 @@ class Failure:
 def plain(error: str) -> str:
     """An error as text. Inspect logs most of them as Python shows them, such as AgentError('bot failed:\\n...')."""
     if not (shown := AS_PYTHON_SHOWS_IT.fullmatch(error.strip())):
-        return error
+        return plain_lines(error)
     name, inside = shown.groups()
     try:
         said = ast.literal_eval(f"({inside},)") if inside.strip() else ()
@@ -87,8 +87,13 @@ def plain(error: str) -> str:
         return error
     text = ": ".join([part for part in said if isinstance(part, str)] or [str(part) for part in said])
     if name in OWN and text:
-        return text
-    return f"{name}: {text}" if text else name
+        return plain_lines(text)
+    return plain_lines(f"{name}: {text}") if text else name
+
+
+def plain_lines(text: str) -> str:
+    """With the ends that lines have on Windows made plain ones."""
+    return text.replace("\r\n", "\n")
 
 
 def end_of(printed: str, most: int) -> str:
@@ -163,7 +168,7 @@ def _known(kind: str, message: str) -> Failure | None:
     refused = REFUSED_KEY.search(message)
     missing = None if refused else next((found for said in MISSING_KEY if (found := said.search(message))), None)
     if kind == "KeyError":
-        missing = re.fullmatch(rf"'({KEY_NAME})'", message)
+        missing = re.fullmatch(rf"'({KEY_NAME})'", _first(message))
     if missing:
         return Failure(f"{STOPPED}{missing[1]} isn't set.", _set_a_key(missing[1]), setup=True)
     if NO_KEY.search(message):

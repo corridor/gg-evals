@@ -81,6 +81,20 @@ def test_the_start_of_a_long_error_is_kept(tmp_path):
         ask(tmp_path, "bot:answer")
 
 
+def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck\\r\\nat all\\r\\n')\n"})
+    with pytest.raises(AgentError) as failed:
+        ask(tmp_path, "bot:answer")
+    assert "ValueError: no luck\nat all" in str(failed.value) and "\r" not in str(failed.value)
+
+
+@pytest.mark.parametrize(("ends", "printed"), [("\n", "\n"), ("\n", "\r\n"), ("\r\n", "\r\n")])
+def test_a_secret_of_several_lines_is_left_out_however_they_end(ends, printed):
+    lines = ["made-up-line-one", "made-up-line-two"]
+    text = agents.for_an_error(f"ValueError: {printed.join(lines)}", {"MADE_UP_SECRET": ends.join(lines)})
+    assert text == "ValueError: [MADE_UP_SECRET]"
+
+
 def test_one_that_cant_be_started_is_an_error_of_the_agents(tmp_path, monkeypatch):
     async def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")

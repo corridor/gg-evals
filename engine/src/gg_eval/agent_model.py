@@ -40,8 +40,7 @@ from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
 from gg_eval import own_keys
-from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
-from gg_eval.failures import end_of
+from gg_eval.agents import AgentError, Launch, for_an_error, redact, reported_usage
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
@@ -90,7 +89,7 @@ class _Runner:
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
-        return end_of(redact(text.strip()[-MOST_REDACTED_CHARS:], self.env), MOST_ERROR_CHARS)
+        return for_an_error(text, self.env)
 
     async def close(self) -> None:
         # The agent's own ending first, such as the exit of a graph's context manager. A child that never reads could
