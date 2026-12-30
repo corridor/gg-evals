@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseCatalog,
   parseFind,
+  parseModels,
   parsePropose,
   parseResults,
   parseRun,
@@ -181,6 +182,26 @@ describe('parseResults', () => {
     expect(parseResults([])).toEqual([]);
     expect(() => parseResults([run, { ...run, when: null }])).toThrow(/results\[1\]\.when/);
     expect(() => parseResults(run)).toThrow(ShapeError);
+  });
+});
+
+describe('parseModels', () => {
+  it("keeps a provider's own names that can go on a command line, and no other", () => {
+    const names = ['openai/gpt-7', 'anthropic/x', 'openai/a b', 'openai/--x;', '--grader=x', 'x'];
+    const said = {
+      keys: { openai: names, google: [] },
+      failed: ['deepseek'],
+      clis: { codex: ['codex/gpt-7', 'codex/a/b', 'claude-code/opus'] },
+    };
+    expect(parseModels(said)).toEqual({
+      keys: { openai: ['openai/gpt-7'], google: [] },
+      failed: ['deepseek'],
+      clis: { codex: ['codex/gpt-7'] },
+    });
+    const many = Array.from({ length: 1500 }, (_, i) => `openai/m${String(i)}`);
+    expect(parseModels({ ...said, keys: { openai: many } }).keys.openai).toHaveLength(1000);
+    for (const wrong of [null, [], {}, { ...said, keys: { openai: 'gpt-7' } }])
+      expect(() => parseModels(wrong)).toThrow(ShapeError);
   });
 });
 
@@ -380,6 +401,28 @@ describe('parseFind', () => {
     expect(f.outOfReach[0]?.line).toBe(3);
   });
 
+  it('reads where each agent is, which an older engine does not say', () => {
+    const worktree = { folder: 'shop-fix', of: 'shop' };
+    const agent = { name: 'a', type: 'langgraph', about: null };
+    const where = { file: 'shop-fix/tests/a.py', example: true, worktree, id: 'ab' };
+    const { found } = parseFind({ listed: [], new: [{ ...agent, ...where }, agent] });
+    expect(found[0]).toMatchObject(where);
+    expect(found[1]).toMatchObject({ file: null, example: false, worktree: null });
+    const bad = { ...agent, worktree: { folder: 'shop-fix' } };
+    expect(() => parseFind({ listed: [], new: [bad] })).toThrow(ShapeError);
+  });
+
+  it('reads what removing a saved agent would lose', () => {
+    const agent = { name: 'a', type: 'langgraph', about: null };
+    const listed = [
+      { ...agent, by_hand: ['about'] },
+      { ...agent, by_hand: null },
+    ];
+    expect(parseFind({ listed, new: [] }).listed.map((a) => a.byHand)).toEqual([['about'], null]);
+    const bad = { ...agent, by_hand: 'about' };
+    expect(() => parseFind({ listed: [bad], new: [] })).toThrow(ShapeError);
+  });
+
   it('refuses the wrong shape', () => {
     expect(() => parseFind({ listed: 'research' })).toThrow(ShapeError);
     expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
@@ -401,7 +444,12 @@ describe('parsePropose', () => {
   const said = {
     id: 'ab'.repeat(32),
     reason: 'It answers.',
-    agents: [{ name: 'support', type: 'python', about: null, model: null }],
+    agents: [
+      {
+        ...{ name: 'support', type: 'python', about: null, model: null },
+        ...{ file: null, example: false, worktree: null, id: null, byHand: [] },
+      },
+    ],
     addition: 'agents: []\n',
     file: { path: 'gg_eval_agent.py', text: 'x = 1\n' },
     left_out: true,
@@ -505,6 +553,11 @@ describe('parseShow', () => {
       steps: [],
       input: null,
     });
+    const asked = { ...left, input: { text: 'What is 2 plus 2?', cut: false } };
+    expect(parseShow({ ...doc, tasks: [asked] }).tasks[0]).toMatchObject({
+      leftOut: true,
+      input: { text: 'What is 2 plus 2?', cut: false },
+    });
   });
 
   it('refuses what the engine never gives', () => {
@@ -549,6 +602,18 @@ describe("what a run's log recorded", () => {
     expect(() => parseRun({ ...run, agent_type: 7 })).toThrow(ShapeError);
   });
 
+  it('reads the models the agent called and how long the run took, absent when not known', () => {
+    const known = parseRun({ ...run, agent_models: ['gpt-4.1'], seconds: 113 });
+    expect([known.agentModels, known.seconds]).toEqual([['gpt-4.1'], 113]);
+    const unknown = parseRun({ ...run, agent_models: null, seconds: null });
+    for (const name of ['agentModels', 'seconds']) {
+      expect(unknown).not.toHaveProperty(name);
+      expect(parseRun(run)).not.toHaveProperty(name);
+    }
+    for (const wrong of [{ agent_models: 'gpt-4.1' }, { seconds: -1 }, { seconds: '113' }])
+      expect(() => parseRun({ ...run, ...wrong })).toThrow(ShapeError);
+  });
+
   it('reads what the agent ran on and who paid, or null from an engine that gives neither', () => {
     const paid = parseRun({
       ...run,
@@ -577,13 +642,15 @@ describe('what was found, and trying it', () => {
     parseFind({ listed: [], new: [{ ...agent, ...more }], out_of_reach: [], problems: [] }).found;
 
   it('has why the engine is not sure of an agent, and nothing for the others', () => {
-    expect(found({ sure: false, why: 'In examples.' })[0]).toMatchObject({
-      unsure: 'In examples.',
-    });
+    // Where it is can be all there is against one, which has no words here.
+    for (const said of [
+      { sure: false, why: 'It asks.' },
+      { sure: false, why: null },
+      { sure: true, why: null },
+    ])
+      expect(found(said)[0]).toMatchObject(said);
     // An older engine says nothing of it.
-    for (const more of [{}, { sure: true, why: null }])
-      expect(found(more)[0]).not.toHaveProperty('unsure');
-    expect(() => found({ sure: false })).toThrow(ShapeError);
+    expect(found({})[0]).not.toHaveProperty('sure');
     expect(() => found({ sure: 'no' })).toThrow(ShapeError);
   });
 

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -10,7 +11,7 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import type { Outcome, RunResult, SharePreview } from '../shared/api';
+import type { ModelLists, Outcome, RunResult, SharePreview } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
@@ -23,6 +24,7 @@ import {
   parseCatalog,
   parseCheckModel,
   parseFind,
+  parseModels,
   parsePropose,
   parseResults,
   parseRun,
@@ -57,6 +59,7 @@ export interface IpcContext {
   onWindowState?: (state: WindowState) => void;
   /** Hears that the list of recent repositories changed. */
   onReposChanged?: () => void;
+  sendFeedback?: () => void;
 }
 
 const SHORT = 60_000;
@@ -64,6 +67,8 @@ export const FIND = 5 * 60_000;
 // The first call after launch may wait while uv installs the engine.
 const SETUP = 10 * 60_000;
 const SUGGEST = 15 * 60_000;
+/** How long the lists of models are kept, as asking each provider for its own takes seconds. */
+export const KEEP_LISTS = 10 * 60_000;
 /** More engines than this at once are refused as busy. */
 export const MAX_ENGINES = 8;
 
@@ -89,6 +94,8 @@ const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stoppe
 let starting = false;
 let runCancelled = false;
 let currentRun: EngineCall<unknown> | null = null;
+/** How many times everything was stopped, for a change to gg-eval.yaml that waits for another one. */
+let stops = 0;
 /** Until the first engine call after launch settles, short calls get the setup's time. */
 let setupStarted = false;
 let setupDone = false;
@@ -97,6 +104,7 @@ const logs = new Set<string>();
 
 /** Asks every running engine to stop, as when the window closes. */
 export function stopAll(): void {
+  stops += 1;
   for (const w of waiting) w.cancelled = true;
   if (starting) runCancelled = true;
   for (const c of calls.keys()) c.cancel();
@@ -297,13 +305,31 @@ export function registerIpc(ctx: IpcContext): void {
     return said.ok ? { ...said, value: withAdded(said.value, ctx.connections.added()) } : said;
   };
   handle(CHANNELS.status, (repo = null) => (repo === null ? status(null) : inRepo(repo, status)));
+  let lists = new Map<string | null, { until: number; said: Outcome<ModelLists> }>();
+  const models = async (repo: string | null) => {
+    // Another map once a key has changed, so that an answer from before isn't kept.
+    const kept = lists;
+    const last = kept.get(repo);
+    if (last && Date.now() < last.until) return last.said;
+    const said = await call(ctx, () => engineArgs.models(repo), {
+      parse: parseModels,
+      timeoutMs: SHORT,
+      slot: sameQuestion,
+    });
+    // One that a provider is missing from is asked for again.
+    if (said.ok && said.value.failed.length === 0)
+      kept.set(repo, { until: Date.now() + KEEP_LISTS, said });
+    return said;
+  };
+  handle(CHANNELS.models, (repo = null) => (repo === null ? models(null) : inRepo(repo, models)));
   registerConnect({
     handle,
     connections: ctx.connections,
-    // A status or a check still being asked for is from before.
+    // A status, a check or the lists of models still being asked for are from before.
     changed: () => {
+      lists = new Map();
       for (const slot of slots.keys())
-        if (/^\[\["(status|check-model)"/.test(slot)) slots.delete(slot);
+        if (/^\[\["(status|check-model|models)"/.test(slot)) slots.delete(slot);
     },
     check: (name) =>
       call(ctx, () => engineArgs.checkModel(name()), {
@@ -330,6 +356,12 @@ export function registerIpc(ctx: IpcContext): void {
     return chosen;
   });
 
+  handle(CHANNELS.forgetRepo, (repo) => {
+    const left = ctx.repos.forget(repo);
+    ctx.onReposChanged?.();
+    return left;
+  });
+
   handle(CHANNELS.find, (repo) =>
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.find(r), {
@@ -342,10 +374,40 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Not stopped by leaving the repository, so gg-eval.yaml is never left half written.
-  handle(CHANNELS.add, (repo, names) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
+  const writing = new Map<string, Promise<Outcome<null>>>();
+  /**
+   * A change to gg-eval.yaml. One at a time in each repository, as each reads the file before it writes it. Not stopped
+   * by leaving the repository, so that the file is never left half written. Once the window closes, those still
+   * waiting for another don't start.
+   */
+  const write = (r: string, args: () => string[]): Promise<Outcome<null>> => {
+    const asked = stops;
+    const answer = (writing.get(r) ?? Promise.resolve())
+      .then(() => (stops === asked ? call<null>(ctx, args) : STOPPED))
+      .finally(() => {
+        // A find still going may have read the file before this.
+        for (const slot of slots.keys()) if (slot.startsWith('[["find"')) slots.delete(slot);
+        if (writing.get(r) === answer) writing.delete(r);
+      });
+    writing.set(r, answer);
+    return answer;
+  };
+  handle(CHANNELS.add, (repo, agents) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.add(r, agents))),
   );
+  handle(CHANNELS.remove, (repo, names) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.remove(r, names))),
+  );
+
+  handle(CHANNELS.openAgentsFile, async (repo) => {
+    const allowed = ctx.repos.allowed(repo);
+    if (allowed === null) return;
+    const file = path.join(allowed, 'gg-eval.yaml');
+    const seen = fs.lstatSync(file, { throwIfNoEntry: false });
+    // A link could lead to anything, and some systems have no program for this kind of file.
+    if (seen && (!seen.isFile() || (await shell.openPath(file)) !== ''))
+      shell.showItemInFolder(file);
+  });
 
   handleFrom(CHANNELS.propose, (sender, repo) =>
     inRepo(repo, (r) =>
@@ -363,9 +425,8 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Like `add`, not stopped by leaving the repository.
   handle(CHANNELS.accept, (repo, id) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
+    inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
   handle(CHANNELS.tryAgent, (repo, agent, question) =>
@@ -582,6 +643,7 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(CHANNELS.openLink, (url) => openHttps(url));
+  handle(CHANNELS.sendFeedback, () => ctx.sendFeedback?.());
 
   // A folder the window names must be one the person chose, as for every other call.
   handle(CHANNELS.windowState, (value) => {

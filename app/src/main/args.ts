@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   AGENT_ON,
   type AgentOn,
+  agentModelProblem,
   customerModelProblem,
   graderModelProblem,
   MAX_QUESTION,
@@ -35,12 +36,15 @@ export function shareOptions(value: unknown): ShareOptions {
   return { repository: o.repository };
 }
 
-/** A proposal's id, as the engine made it. */
-export function proposalId(value: unknown): string {
+/** An id as the engine makes them. */
+function engineId(value: unknown, problem: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value))
-    throw new InvalidArgument('That is not a proposal the engine made.');
+    throw new InvalidArgument(problem);
   return value;
 }
+
+export const proposalId = (value: unknown): string =>
+  engineId(value, 'That is not a proposal the engine made.');
 
 const MAX_NAME = 200;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: it finds control characters.
@@ -65,6 +69,19 @@ export function plainNames(value: unknown, what: string): string[] {
     throw new InvalidArgument(`Choose at least one ${what}.`);
   }
   return value.map((v) => plainName(v, what));
+}
+
+/** Agents to save, each a name and the id that the engine found it with. */
+function meantAgents(value: unknown): { names: string[]; ids: string[] } {
+  const agents = (Array.isArray(value) ? value : []) as unknown[];
+  const field = (key: 'name' | 'id') =>
+    agents.map((a) =>
+      typeof a === 'object' && a !== null ? (a as Record<string, unknown>)[key] : a,
+    );
+  return {
+    names: plainNames(field('name'), 'agent'),
+    ids: field('id').map((id) => engineId(id, 'That is not an agent the engine found.')),
+  };
 }
 
 export function absolutePath(value: unknown): string {
@@ -110,13 +127,20 @@ export function runHow(value: unknown): RunHow {
   if (value === null || value === undefined) return RUN_HOW;
   if (typeof value !== 'object') throw new InvalidArgument('Not a way to run an eval.');
   const o = value as Record<string, unknown>;
-  const { agentOn = null, runOn = null, agentChecked = false } = o;
+  const { agentOn = null, agentModel = null, runOn = null, agentChecked = false } = o;
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
+  if (agentModel !== null) {
+    if (typeof agentModel !== 'string')
+      throw new InvalidArgument("The agent's model is not a name.");
+    const problem = agentModelProblem(agentModel);
+    if (problem) throw new InvalidArgument(problem);
+  }
   if (runOn !== null && !RUN_ON.includes(runOn as RunOn))
     throw new InvalidArgument("The eval can't run on that.");
   return {
     agentOn: agentOn as AgentOn | null,
+    ...(agentModel === null ? {} : { agentModel }),
     runOn: runOn as RunOn | null,
     agentChecked: flag(agentChecked),
   };
@@ -176,6 +200,11 @@ export const engineArgs = {
     ...(repo === null ? [] : [`--repo=${absolutePath(repo)}`]),
     '--json',
   ],
+  models: (repo: string | null = null): string[] => [
+    'models',
+    ...(repo === null ? [] : [`--repo=${absolutePath(repo)}`]),
+    '--json',
+  ],
   catalog: (): string[] => ['catalog', '--json'],
   find: (repo: string): string[] => ['find', `--repo=${absolutePath(repo)}`, '--json'],
   results: (repo: string): string[] => ['results', `--repo=${absolutePath(repo)}`, '--json'],
@@ -190,8 +219,18 @@ export const engineArgs = {
       log,
     ];
   },
-  add: (repo: string, names: unknown): string[] => [
-    'add',
+  add: (repo: string, agents: unknown): string[] => {
+    const { names, ids } = meantAgents(agents);
+    return [
+      'add',
+      `--repo=${absolutePath(repo)}`,
+      ...ids.map((id) => `--id=${id}`),
+      '--',
+      ...names,
+    ];
+  },
+  remove: (repo: string, names: unknown): string[] => [
+    'remove',
     `--repo=${absolutePath(repo)}`,
     '--',
     ...plainNames(names, 'agent'),
@@ -245,7 +284,7 @@ export const engineArgs = {
     const count = taskCount(tasks);
     const customer = customerModel(userModel);
     const grading = graderModel(grader, customer);
-    const { agentOn, runOn, agentChecked } = runHow(how);
+    const { agentOn, agentModel, runOn, agentChecked } = runHow(how);
     return [
       'run',
       `--agent=${plainName(agent, 'agent')}`,
@@ -254,6 +293,7 @@ export const engineArgs = {
       ...(customer === null ? [] : [`--user-model=${customer}`]),
       ...(grading === null ? [] : [`--grader=${grading}`]),
       ...(agentOn === null ? [] : [`--agent-on=${agentOn}`]),
+      ...(agentModel == null ? [] : [`--agent-model=${agentModel}`]),
       ...(runOn === null ? [] : [`--run-on=${runOn}`]),
       ...(agentChecked ? ['--agent-checked'] : []),
       '--json',

@@ -18,6 +18,7 @@ from gg_eval.catalog import Eval, load_catalog
 from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
+    from gg_eval.find import Place
     from gg_eval.run import Result
 
 DEFAULT_LIMIT = 5
@@ -132,6 +133,27 @@ def check_model(
         raise typer.Exit(1)
 
 
+@app.command("models")
+def list_models(
+    repo: Annotated[
+        Path | None, typer.Option(help="Your repository's folder. A CLI in it isn't taken for your own.")
+    ] = None,
+    as_json: Json = False,
+) -> None:
+    """List the models there are now, from each provider whose key is set, Claude Code and Codex. No model is run."""
+    from gg_eval import claude_codex, newest
+
+    claude_codex.for_agents_of(repo)
+    found = newest.lists()
+    if as_json:
+        return _print_json(found)
+    for listed in (*found["clis"].values(), *found["keys"].values()):
+        for name in listed:
+            typer.echo(name)
+    for name in found["failed"]:
+        typer.echo(f"Couldn't read the list of models from {name}.", err=True)
+
+
 @app.command()
 def catalog(as_json: Json = False) -> None:
     """List the evals, how an agent plugs into each, and their licenses."""
@@ -168,7 +190,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval import adding
     from gg_eval.agents import AGENTS_FILE, AgentError
-    from gg_eval.find import find_agents
+    from gg_eval.find import by_hand, find_agents, identity
 
     try:
         found = find_agents(repo.resolve())
@@ -181,11 +203,14 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             {
                 "listed": [
                     {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
+                    | _place(found.places.get(a.name))
                     for a in found.listed
                 ],
                 "new": [
-                    {"name": a.name, "type": a.type, "about": found.about[a.name]}
-                    | {"sure": a.name not in found.unsure, "why": found.unsure.get(a.name)}
+                    {"name": a.name, "type": a.type, "about": found.about[a.name], "id": identity(repo.resolve(), a)}
+                    | {"sure": found.sure(a.name), "why": found.unsure.get(a.name)}
+                    | _place(found.places[a.name])
                     for a in found.new
                 ],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
@@ -202,10 +227,13 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo(f"{name:<{width}}{about}")
     if not rows:
         typer.echo("No agents found that gg-eval can run.")
-    if found.unsure:
+    unsure = {
+        a.name: found.unsure.get(a.name) or _aside(found.places[a.name]) for a in found.new if not found.sure(a.name)
+    }
+    if unsure:
         typer.echo("\nThese may not be what you're looking for:")
-        width = max(map(len, found.unsure)) + 2
-        for name, why in found.unsure.items():
+        width = max(map(len, unsure)) + 2
+        for name, why in unsure.items():
             typer.echo(f"  {name:<{width}}{why}")
     if found.out_of_reach:
         typer.echo("\nCode that builds an agent, but not one gg-eval can run as it is:")
@@ -233,7 +261,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo(f"\n{hint}", err=True)
     if found.new:
         typer.echo(f"\nSave the ones you want to {AGENTS_FILE} with `gg-eval add NAME`{same_repo}.", err=True)
-        if not found.listed and len(found.unsure) == len(found.new):
+        if not found.listed and len(unsure) == len(found.new):
             typer.echo(
                 f"If none of them is it, `gg-eval propose`{same_repo} has your Claude Code look for it.", err=True
             )
@@ -246,21 +274,59 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         )
 
 
+def _aside(place: "Place") -> str:
+    if place.worktree:
+        return f"It's in {place.worktree[0]}, a git worktree of {place.worktree[1]}."
+    return f"It's in {place.file}, which looks like a test, an example or old code by its name."
+
+
+def _place(place: "Place | None") -> dict[str, Any]:
+    if place is None:
+        return {"file": None, "example": False, "worktree": None}
+    worktree = place.worktree and {"folder": place.worktree[0], "of": place.worktree[1]}
+    return {"file": place.file, "example": place.example, "worktree": worktree}
+
+
 @app.command()
 def add(
     names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
     repo: Repo = Path("."),
+    ids: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--id",
+            help="The agent's id from `gg-eval find --json`, to save it only if its name still means that agent."
+            " Once for each NAME, in the same order.",
+        ),
+    ] = None,
 ) -> None:
     """Save agents that `gg-eval find` found to gg-eval.yaml."""
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import add_agents
 
     try:
-        add_agents(repo.resolve(), names)
+        add_agents(repo.resolve(), names, ids)
     except (AgentError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Added {', '.join(dict.fromkeys(names))} to {repo / AGENTS_FILE}.")
+
+
+@app.command()
+def remove(
+    names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Take agents out of gg-eval.yaml. Their code and results stay."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.find import remove_agents
+
+    try:
+        remove_agents(repo.resolve(), names)
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Removed {', '.join(dict.fromkeys(names))} from {repo / AGENTS_FILE}.")
 
 
 @app.command()
@@ -476,6 +542,13 @@ def run(
             help="The model that plays the customer, for evals that have one, such as τ²-bench. It needs an API key."
         ),
     ] = None,
+    agent_model: Annotated[
+        str | None,
+        typer.Option(
+            help="The model of a Claude Code agent whose entry in gg-eval.yaml names none, such as opus or"
+            " claude-opus-5-6. sonnet, Claude Code's newest Sonnet, if not given."
+        ),
+    ] = None,
     agent_on: Annotated[
         Literal["sign-in", "api-key"] | None,
         typer.Option(
@@ -524,6 +597,7 @@ def run(
                 grader=grader,
                 limit=None if full else limit or DEFAULT_LIMIT,
                 user_model=user_model,
+                agent_model=agent_model,
                 agent_on=agent_on,
                 run_on=run_on,
                 agent_checked=agent_checked,

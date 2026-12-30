@@ -2,11 +2,15 @@ import type { GgEvalApi } from './api';
 
 export const CHANNELS = {
   status: 'gg-eval:status',
+  models: 'gg-eval:models',
   catalog: 'gg-eval:catalog',
   recentRepos: 'gg-eval:recent-repos',
   chooseRepo: 'gg-eval:choose-repo',
+  forgetRepo: 'gg-eval:forget-repo',
   find: 'gg-eval:find',
   add: 'gg-eval:add',
+  remove: 'gg-eval:remove',
+  openAgentsFile: 'gg-eval:open-agents-file',
   propose: 'gg-eval:propose',
   cancelPropose: 'gg-eval:cancel-propose',
   accept: 'gg-eval:accept',
@@ -22,6 +26,7 @@ export const CHANNELS = {
   cancelRun: 'gg-eval:cancel-run',
   copyText: 'gg-eval:copy-text',
   openLink: 'gg-eval:open-link',
+  sendFeedback: 'gg-eval:send-feedback',
   showLog: 'gg-eval:show-log',
   windowState: 'gg-eval:window-state',
   saveKey: 'gg-eval:save-key',

@@ -80,9 +80,8 @@
   margin-bottom: 24px;
 }
 
-.agent-card-name .agent-unsure {
-  display: block;
-  overflow: visible;
+.agent-unsure {
+  color: var(--ink-2);
 }
 
 /* Asking a saved agent one question. */

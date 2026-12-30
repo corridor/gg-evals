@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { type FoundAgent, MAX_QUESTION, type Outcome, type Tried } from '../shared/api';
-import { claudeUses } from './models';
+import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
 import { api, Failure, Message } from './ui';
 
@@ -69,9 +69,17 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
         )}
       </form>
       <p className="add-note" id="try-note">
-        {agent.type === 'claude-code'
-          ? `This runs your Claude Code in a copy of the project, and uses ${claudeUses(status)}.`
-          : "This runs your agent's own code on this computer, with the models and tools it uses, which can cost money."}
+        {agent.type === 'claude-code' ? (
+          <>
+            <strong>{claudeUses(status)}</strong> Runs your Claude Code in a copy of the project, on{' '}
+            {claudeOn(agent.model)}.
+          </>
+        ) : (
+          <>
+            <strong>Runs your agent&apos;s own code</strong> on this computer, with the models and
+            tools it uses, which can cost money.
+          </>
+        )}
       </p>
       {asking && (
         <div className="indeterminate" role="status" aria-label={`Asking ${agent.name}`} />

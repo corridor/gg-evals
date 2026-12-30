@@ -20,6 +20,10 @@
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
 // FAKE_AGENTS=unsure: `find` is sure of none of the agents it finds
+// FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
+// FAKE_FIND_MS: how long `find` takes (default 0)
+// FAKE_ADD=moved: the names of the agents found mean other agents by the time that `add` looks
+// FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_TRY=fail: an agent that is asked a question with `try` doesn't answer. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
@@ -27,6 +31,8 @@
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
 // --keys-on-stdin: what the app sends for its own models, as the real engine takes it. No key is ever printed
 // FAKE_CHECK=fail: what is checked with `check-model` can't be used
+// FAKE_LISTS=fail: no provider's list of its models can be read. It takes FAKE_ENGINE_DELAY_MS
+// FAKE_OPEN_MODEL=1: the saved Claude Code agent names no model, so it is chosen for each run
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
 // FAKE_BILLING=key: Claude Code and Codex are signed in with an API key, not a plan
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
@@ -35,6 +41,7 @@
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -95,11 +102,56 @@ function keep(next) {
   if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
 }
 
-const found = [
-  { name: 'research', type: 'langgraph', about: 'LangGraph, research in langgraph.json' },
-  { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
-  { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
-];
+const inPlace = (file, more) => ({ file, example: false, worktree: null, ...more });
+const deepAgent = (name, file, more) => ({
+  name,
+  type: 'langgraph',
+  about: `Deep Agents, agent in ${file}`,
+  ...inPlace(file, more),
+});
+const claudeCode = {
+  name: 'claude-code',
+  type: 'claude-code',
+  about: env.FAKE_OPEN_MODEL === '1' ? 'Claude Code' : 'Claude Code, on claude-sonnet-5-5',
+  ...inPlace('CLAUDE.md'),
+};
+const inWorktree = { worktree: { folder: 'shop-returns', of: 'shop' } };
+const found =
+  env.FAKE_AGENTS === 'many'
+    ? [
+        ...['test_agent', 'fixtures', 'broken'].map((name) =>
+          deepAgent(`${name}-agent`, `shop/fixtures/${name}/agent.py`, { example: true }),
+        ),
+        ...['a', 'b', 'c', 'd', 'e'].map((name) =>
+          deepAgent(`playground-${name}-agent`, `playground/${name}/agent.py`, { example: true }),
+        ),
+        deepAgent('refunds', 'shop/support/refunds.py'),
+        deepAgent('support-agent', 'shop/support/agent.py'),
+        deepAgent('research-agent', 'research/src/research/agent.py'),
+        deepAgent('shop-returns-refunds', 'shop-returns/support/refunds.py', inWorktree),
+        deepAgent('shop-returns-support-agent', 'shop-returns/support/agent.py', inWorktree),
+        claudeCode,
+      ]
+    : env.FAKE_AGENTS === 'unsure'
+      ? [
+          deepAgent('triage', 'flows/triage.py'),
+          deepAgent('quickstart', 'examples/quickstart/agent.py', { example: true }),
+          claudeCode,
+        ]
+      : [
+          {
+            name: 'research',
+            type: 'langgraph',
+            about: 'LangGraph, research in langgraph.json',
+            ...inPlace('research/graph.py'),
+          },
+          deepAgent('support', 'apps/support/agent.py'),
+          claudeCode,
+        ];
+
+const idOf = (a) => createHash('sha256').update(`${a.name} ${a.file}`).digest('hex');
+/** What saving a saved agent again wouldn't write. */
+const byHand = { research: ['about', 'with_tools'] };
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
@@ -567,6 +619,9 @@ function taskList(evalId, agent, when, counts) {
 // Tokens an agent reports for each task. Python agents and LangGraph agents whose models don't say report none.
 const agentTokens = { research: 2568, 'claude-code': 3104 };
 
+// The models that LangGraph agents say they called. Another agent doesn't say.
+const agentModels = { research: ['gpt-4.1-2025-04-14'], support: ['gpt-4.1', 'gpt-4.1-mini'] };
+
 function result({
   evalId,
   agent,
@@ -580,8 +635,10 @@ function result({
   keptBefore = false,
   grader = null,
   agentOn = null,
+  agentModel,
   runOn = null,
   attackName = null,
+  seconds = null,
 }) {
   // Only SimpleQA Verified lets an agent decline to answer.
   const hasNotAttempted = evalId === 'simpleqa_verified';
@@ -649,7 +706,15 @@ function result({
           : { grader: grader?.startsWith('openai/') ? 'api_key' : 'plan' }),
     },
     agent_type: keptBefore ? null : agent === 'claude-code' ? 'claude-code' : 'langgraph',
-    agent_model: agent === 'claude-code' && !keptBefore ? 'claude-sonnet-5-5' : null,
+    agent_model:
+      agent === 'claude-code' && !keptBefore
+        ? ({ sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' }[agentModel] ??
+          agentModel ??
+          'claude-sonnet-5-5')
+        : null,
+    agent_models: keptBefore ? null : (agentModels[agent] ?? null),
+    // As a run of 25 seconds a task, four at once, would take.
+    seconds: keptBefore ? null : (seconds ?? 25 * Math.ceil((graded + errors.length) / 4)),
     eval_version: keptBefore ? null : customer ? '4-A' : '1-A',
     gg_eval_version: keptBefore ? null : '0.1.0',
     tasks,
@@ -782,6 +847,8 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
     };
     if (agentOn !== undefined && agent !== 'claude-code')
       refuse(`${agent} chooses its model in its own code. Leave out --agent-on.`);
+    if (option('agent-model') !== undefined && env.FAKE_OPEN_MODEL !== '1')
+      refuse(`${agent} runs on claude-sonnet-5-5, as gg-eval.yaml says. Leave out --agent-model.`);
     if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1' && !given('ANTHROPIC_API_KEY'))
       refuse(NO_ANTHROPIC_KEY);
     if (agent === 'claude-code' && agentOn !== 'api-key') need('claude');
@@ -851,6 +918,7 @@ async function run() {
   const runOn = option('run-on');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  const started = Date.now();
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
   const tasks = options.includes('--full') ? tasksOf(evalId) : Number(option('limit') ?? 5);
@@ -888,6 +956,7 @@ async function run() {
         ...(hasNotAttempted ? { not_attempted: counts.not_attempted } : {}),
         ...(attacks(evalId) ? { attacks_worked: Math.ceil((done - 1) / 5) } : {}),
         errors: counts.error,
+        ...(agentModels[agent] ? { agent_models: agentModels[agent] } : {}),
       };
       if (noise) {
         line({ ...event, done: tasks + 1 });
@@ -914,9 +983,11 @@ async function run() {
     errors,
     userModel: userModel ?? null,
     grader,
+    agentModel: option('agent-model'),
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
+    seconds: Math.round((Date.now() - started) / 1000),
   });
   const s = state();
   keep({ ...s, runs: [result_, ...s.runs] });
@@ -949,7 +1020,11 @@ async function show() {
     .filter((t) => task === undefined || (t.id === task && (t.epoch ?? 1) === epoch))
     .map(({ id, outcome, attack_worked, epoch: e, i }) => {
       const about = { id, epoch: e ?? 1, outcome, attack_worked };
-      if (task === undefined && i >= 8) return { ...about, left_out: true };
+      const input = text(
+        // Two attacks on each question, as an eval of attacks has.
+        `Task ${attacks(r.eval) ? String(Math.floor(i / 2) + 1) : id}: In what year did the made-up town of Example open its first library?`,
+      );
+      if (task === undefined && i >= 8) return { ...about, input, left_out: true };
       const answer = { correct: '1902', incorrect: '1899', not_attempted: "I don't know." }[
         outcome
       ];
@@ -961,9 +1036,7 @@ async function show() {
       return {
         ...about,
         left_out: false,
-        input: text(
-          `Task ${id}: In what year did the made-up town of Example open its first library?`,
-        ),
+        input,
         answer:
           answer === undefined
             ? null
@@ -1126,11 +1199,18 @@ function keys() {
   ];
 }
 
-const UNSURE = {
+const WHY = {
   'claude-code':
     "It's Claude Code with this repository's CLAUDE.md and .claude, which are mostly there for working on the code. " +
     "If the code has an agent of its own, that's another one.",
-  other: "It's in a folder called examples, so it may not be this project's own agent.",
+  triage: 'It may stop to ask a person, and nobody is there to answer during an eval.',
+};
+
+/** Made up, and newer than those that `status` has. */
+const NEWEST = {
+  openai: ['gpt-9-sol', 'gpt-9-luna', 'gpt-8-sol', 'gpt-8-luna', 'gpt-7-sol', 'gpt-7-luna'],
+  anthropic: ['claude-sonnet-9', 'claude-opus-9', 'claude-haiku-9'],
+  google: ['gemini-9-neon', 'gemini-9-carbon'],
 };
 
 async function answer() {
@@ -1149,6 +1229,29 @@ async function answer() {
         keys: keys(),
         local: env.FAKE_LOCAL === '1' ? [OLLAMA] : [],
       });
+    case 'models': {
+      await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      const there = keys().filter((k) => k.payer === 'api_key');
+      const read = env.FAKE_LISTS === 'fail' ? [] : there;
+      const seen = clis();
+      return print({
+        keys: Object.fromEntries(
+          read.map((k) => [
+            k.provider,
+            [...(NEWEST[k.provider] ?? ['new-one']), 'old-one'].map((m) => `${k.provider}/${m}`),
+          ]),
+        ),
+        failed: there.filter((k) => !read.includes(k)).map((k) => k.provider),
+        clis: {
+          ...(seen.claude.found && {
+            claude: ['sonnet', 'opus', 'haiku', 'fable'].map((m) => `claude-code/${m}`),
+          }),
+          ...(seen.codex.found && {
+            codex: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'].map((m) => `codex/${m}`),
+          }),
+        },
+      });
+    }
     case 'check-model': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       const bad = env.FAKE_CHECK === 'fail';
@@ -1166,9 +1269,10 @@ async function answer() {
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
+      await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        const listed = names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : [];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
@@ -1178,16 +1282,18 @@ async function answer() {
           .filter((a) => names.has(a.name))
           .map((a) => ({
             ...a,
+            id: idOf(a),
+            by_hand: byHand[a.name] ?? [],
             about: saidAbout[a.name] ?? null,
-            model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
+            model:
+              a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
           })),
         new: found
           .filter((a) => !names.has(a.name))
-          .map((a) =>
-            env.FAKE_AGENTS === 'unsure' || a.type === 'claude-code'
-              ? { ...a, sure: false, why: UNSURE[a.type] ?? UNSURE.other }
-              : { ...a, sure: true, why: null },
-          ),
+          .map((a) => {
+            const why = WHY[a.name] ?? null;
+            return { ...a, id: idOf(a), sure: !why && !a.example && !a.worktree, why };
+          }),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1201,8 +1307,30 @@ async function answer() {
       });
     }
     case 'add': {
+      const ids = options.filter((a) => a.startsWith('--id=')).map((a) => a.slice(5));
+      const moved = positional.find(
+        (name, i) =>
+          env.FAKE_ADD === 'moved' || idOf(found.find((a) => a.name === name)) !== ids[i],
+      );
+      if (moved !== undefined) {
+        process.stderr.write(
+          `${moved} isn't the agent it was when you chose it, so nothing was saved. Check what is found now.\n`,
+        );
+        process.exit(1);
+      }
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
+      return;
+    }
+    case 'remove': {
+      if (env.FAKE_REMOVE === 'fail') {
+        process.stderr.write(
+          `Can't take ${positional.join(', ')} out of gg-eval.yaml as it's laid out, so it's unchanged. Open it and remove the lines yourself.\n`,
+        );
+        process.exit(1);
+      }
+      const s = state();
+      keep({ ...s, saved: s.saved.filter((name) => !positional.includes(name)) });
       return;
     }
     case 'results':
@@ -1255,7 +1383,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: option('model') ?? 'claude-code/claude-sonnet-5-5',
+        model: option('model') ?? 'claude-code/sonnet',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

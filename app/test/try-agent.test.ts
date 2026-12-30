@@ -33,8 +33,12 @@ const view = (more: Partial<Tried>) =>
 
 describe('asking an agent a question', () => {
   it('says first what it runs and what that uses', () => {
-    const form = (type: string, billing?: 'plan' | 'api_key' | null) => {
-      const agent = { name: 'bot', type, about: null, model: null };
+    const form = (
+      type: string,
+      billing?: 'plan' | 'api_key' | null,
+      model: string | null = null,
+    ) => {
+      const agent = { name: 'bot', type, about: null, model };
       const page = createElement(TryAgent, { repo: '/x', agent });
       const cli = { found: true, version: null, signedIn: true, billing: billing ?? null };
       const value = {
@@ -49,14 +53,17 @@ describe('asking an agent a question', () => {
       };
       return said(renderToStaticMarkup(createElement(AddHelpContext, { value: state }, page)));
     };
-    expect(form('python')).toContain("runs your agent's own code on this computer");
-    expect(form('claude-code', 'plan')).toContain('and uses your Claude plan.');
+    expect(form('python')).toContain("Runs your agent's own code on this computer");
+    expect(form('claude-code', 'plan')).toContain(
+      'Uses your Claude plan. Runs your Claude Code in a copy of the project, on the newest Sonnet.',
+    );
+    expect(form('claude-code', 'plan', 'claude-opus-9')).toContain('project, on claude-opus-9.');
     const onKey = form('claude-code', 'api_key');
     expect(onKey).toContain('the API key that Claude Code is signed in with, which costs money.');
     expect(onKey).not.toContain('plan');
     for (const billing of [undefined, null])
       expect(form('claude-code', billing)).toContain(
-        'what Claude Code is signed in with: your plan, or an API key, which costs money.',
+        'Uses your Claude plan, if that is how it is signed in. An API key costs money.',
       );
   });
 

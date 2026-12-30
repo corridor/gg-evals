@@ -18,19 +18,23 @@ function context(
   const sent: WindowCommand[] = [];
   const opened: string[] = [];
   let cleared = 0;
+  let feedback = 0;
   const ctx: MenuContext = {
     platform: 'darwin',
     packaged: true,
     recent: ['/Users/a/agents', '/Users/a/other'],
     send: (c) => sent.push(c),
     openLink: (url) => opened.push(url),
+    sendFeedback: () => {
+      feedback++;
+    },
     clearRecent: () => {
       cleared++;
     },
     ...over,
     state: { ...NO_WINDOW, ...over.state },
   };
-  return { ctx, sent, opened, cleared: () => cleared };
+  return { ctx, sent, opened, cleared: () => cleared, feedback: () => feedback };
 }
 
 const sub = (item: Item | undefined): Item[] => (item?.submenu ?? []) as Item[];
@@ -121,6 +125,15 @@ describe('the menu bar', () => {
     ]);
   });
 
+  it('closes the folder that is open, back to the first screen', () => {
+    const { ctx, sent } = context({ state: { folder: '/Users/a/agents' } });
+    const close = find(menuTemplate(ctx), 'Close Folder');
+    expect(close?.enabled).toBe(true);
+    click(close);
+    expect(sent).toEqual([{ command: 'close-folder' }]);
+    expect(find(menuTemplate(context().ctx), 'Close Folder')?.enabled).toBe(false);
+  });
+
   it('clears the recent folders unless only the open one is left', () => {
     const some = context({ state: { folder: '/Users/a/agents' } });
     const clear = find(menuTemplate(some.ctx), 'Clear Menu');
@@ -193,10 +206,11 @@ describe('the menu bar', () => {
   });
 
   it('opens only the fixed GitHub pages, and the Evals screen for the licenses', () => {
-    const { ctx, sent, opened } = context();
+    const { ctx, sent, opened, feedback } = context();
     const help = sub(top(menuTemplate(ctx), 'help'));
     for (const item of help) click(item);
-    expect(opened).toEqual([LINKS.repo, LINKS.newIssue]);
+    expect(opened).toEqual([LINKS.repo]);
+    expect(feedback()).toBe(1);
     for (const url of opened)
       expect(url.startsWith('https://github.com/corridor/gg-evals')).toBe(true);
     expect(sent).toEqual([{ command: 'show-evals' }]);

@@ -39,6 +39,7 @@ describe.runIf(command)('the real engine', () => {
   };
 
   it('reads names that look like options as names', async () => {
+    const id = 'a'.repeat(64);
     expect(await error(engineArgs.run(repo, '--full', 'research', 1), parseRun)).toMatch(
       /No eval called --full\./,
     );
@@ -48,10 +49,15 @@ describe.runIf(command)('the real engine', () => {
     expect(await error(engineArgs.suggest(repo, '--again', false), parseSuggest)).toMatch(
       /No agent called --again /,
     );
-    expect(await error(engineArgs.add(repo, ['--repo=/etc']))).toMatch(
+    expect(await error(engineArgs.add(repo, [{ name: '--repo=/etc', id }]))).toMatch(
       /agent called --repo=\/etc\./,
     );
-    expect(await error(engineArgs.add(repo, [' padded ']))).toMatch(/agent called {2}padded \./);
+    expect(await error(engineArgs.remove(repo, ['--repo=/etc']))).toMatch(
+      /No agent called --repo=\/etc in/,
+    );
+    expect(await error(engineArgs.add(repo, [{ name: ' padded ', id }]))).toMatch(
+      /agent called {2}padded \./,
+    );
   }, 300_000);
 
   it('answers what the app reads of a find and a try', async () => {
@@ -65,6 +71,10 @@ describe.runIf(command)('the real engine', () => {
     expect(tried).toMatchObject({ answer: '--json Why?', said: null });
     const { listed, found } = await ask(engineArgs.find(repo), parseFind);
     expect(listed.map((a) => a.name)).toEqual(['research', '-echo']);
-    for (const a of found) expect(a.unsure).toContain('working on the code');
+    for (const a of found)
+      expect(a).toMatchObject({
+        sure: false,
+        why: expect.stringContaining('working on the code') as string,
+      });
   });
 });

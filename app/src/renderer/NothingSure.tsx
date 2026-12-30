@@ -5,7 +5,7 @@ import { folderName } from './format';
 
 /** Whether gg-eval found agents, none saved yet, and none that it can say is the person's own. */
 export const nothingSure = ({ found, listed }: FindResult): boolean =>
-  listed.length === 0 && found.length > 0 && found.every((a) => a.unsure !== undefined);
+  listed.length === 0 && found.length > 0 && found.every((a) => a.sure === false);
 
 /** What to do when what was found may well not be the person's agent, before the list of it. */
 export function NothingSure({

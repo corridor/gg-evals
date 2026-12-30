@@ -11,6 +11,7 @@ export const COMMANDS = [
   'open-folder',
   'open-recent',
   'recent-changed',
+  'close-folder',
   'show-run',
   'show-evals',
   'show-agents',

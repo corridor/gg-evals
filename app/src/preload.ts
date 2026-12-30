@@ -5,11 +5,15 @@ import { parseCommand } from './shared/window';
 
 const api: GgEvalApi = {
   status: (repo) => ipcRenderer.invoke(CHANNELS.status, repo),
+  models: (repo) => ipcRenderer.invoke(CHANNELS.models, repo),
   catalog: () => ipcRenderer.invoke(CHANNELS.catalog),
   recentRepos: () => ipcRenderer.invoke(CHANNELS.recentRepos),
   chooseRepo: () => ipcRenderer.invoke(CHANNELS.chooseRepo),
+  forgetRepo: (repo) => ipcRenderer.invoke(CHANNELS.forgetRepo, repo),
   find: (repo) => ipcRenderer.invoke(CHANNELS.find, repo),
   add: (repo, names) => ipcRenderer.invoke(CHANNELS.add, repo, names),
+  remove: (repo, names) => ipcRenderer.invoke(CHANNELS.remove, repo, names),
+  openAgentsFile: (repo) => ipcRenderer.invoke(CHANNELS.openAgentsFile, repo),
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),
@@ -47,6 +51,7 @@ const api: GgEvalApi = {
   cancelRun: () => ipcRenderer.invoke(CHANNELS.cancelRun),
   copyText: (text) => ipcRenderer.invoke(CHANNELS.copyText, text),
   openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
+  sendFeedback: () => ipcRenderer.invoke(CHANNELS.sendFeedback),
   showLog: (path) => ipcRenderer.invoke(CHANNELS.showLog, path),
   // Only a command on the fixed list reaches the page.
   onCommand: (listener) => {

@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   type AgentOn,
+  agentModelProblem,
   type CatalogEntry,
+  CLAUDE_NAMES,
   customerModelProblem,
   graderModelProblem,
   RUN_ON,
@@ -9,16 +11,20 @@ import {
   type Status,
 } from '../shared/api';
 import { graderNote, hasGrader } from './grader';
+import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
 import {
   agentChoices,
+  agentModels,
   agentRow,
   defaultGrader,
   firstChoice,
+  listsNote,
   type ModelRow,
   modelGroups,
   modelRow,
 } from './models';
+import { api, failed, Whole } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
 export interface ModelRows {
@@ -28,9 +34,13 @@ export interface ModelRows {
 }
 
 export interface ModelsProps {
+  /** The folder that is open, whose own CLIs aren't asked for their models. */
+  repo?: string | null;
   entry: CatalogEntry;
   agent: { type: string; model: string | null } | null;
   agentOn: AgentOn | null;
+  /** What the person chose for a Claude Code agent that names no model, or null for the engine's own choice. */
+  agentModel?: string | null;
   /** Empty for the engine's own choice. */
   grader: string;
   customer: string;
@@ -46,6 +56,7 @@ export interface ModelsProps {
   onRunOn: (on: RunOn) => void;
   onAgentChecked: (yes: boolean) => void;
   onAgentOn: (on: AgentOn) => void;
+  onAgentModel?: (model: string) => void;
   onGrader: (model: string) => void;
   onCustomer: (model: string) => void;
   /** Opens the screen that connects a model. */
@@ -58,6 +69,7 @@ export function modelRows(
     | 'entry'
     | 'agent'
     | 'agentOn'
+    | 'agentModel'
     | 'grader'
     | 'graderChosen'
     | 'customer'
@@ -67,7 +79,7 @@ export function modelRows(
   >,
 ): ModelRows {
   return {
-    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn),
+    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.agentModel),
     grader: hasGrader(o.entry)
       ? modelRow('grader', o.grader, o.status, o.graderChosen, o.runOn)
       : null,
@@ -80,7 +92,21 @@ export function modelRows(
 
 /** Which model does each part of the run and who pays for it, with a way to change those that gg-eval chooses. */
 export function ModelsSection(props: ModelsProps) {
-  const { entry, status, runOn } = props;
+  const { entry, status, runOn, repo = null } = props;
+  const [{ lists, asking }, setListed] = useState<Listed>({ lists: null, asking: false });
+  const repoNow = useRef(repo);
+  repoNow.current = repo;
+  const [looks] = useState(() =>
+    listLooks(() => api.models(repoNow.current).catch(failed), setListed),
+  );
+  const keys = listsFrom(repo, status);
+  useEffect(() => {
+    if (keys !== null) looks.keysAre(keys);
+  }, [looks, keys]);
+  const now = lists?.ok ? lists.value : null;
+  // Each time a picker opens. The main process keeps the answer for a while.
+  const listed = { onOpen: looks.look, note: status && listsNote(lists, asking && !now, status) };
+  const claude = props.agent?.type === 'claude-code' ? props.agent : null;
   const adversarial = entry.couldLookAdversarial;
   const rows = modelRows(props);
   // What each can be depends on the choice, so that comes first.
@@ -125,7 +151,10 @@ export function ModelsSection(props: ModelsProps) {
               : null
           }
           note={
-            props.agent?.type === 'claude-code' ? null : runOn === null ? (
+            claude ? (
+              claude.model !== null &&
+              'gg-eval.yaml names its model. Without one there, choose it here.'
+            ) : runOn === null ? (
               'The account or key it uses there pays.'
             ) : (
               <label className="model-confirm">
@@ -143,21 +172,38 @@ export function ModelsSection(props: ModelsProps) {
             )
           }
         >
-          {status && props.agent?.type === 'claude-code' && (
-            <ModelPicker
-              name="agent's payment"
-              groups={[
-                {
-                  title: 'What the agent runs on',
-                  choices: agentChoices(status, runOn),
-                  empty: null,
-                },
-              ]}
-              selected={props.agentOn ?? 'sign-in'}
-              onPick={(on) => {
-                props.onAgentOn(on as AgentOn);
-              }}
-            />
+          {status && claude && (
+            <div className="model-pickers">
+              {claude.model === null && props.onAgentModel && (
+                <ModelPicker
+                  onConnect={props.onConnect}
+                  name="agent's model"
+                  say="Model"
+                  groups={[{ title: 'Claude Code', choices: agentModels(now), empty: null }]}
+                  selected={props.agentModel ?? CLAUDE_NAMES[0]}
+                  onPick={props.onAgentModel}
+                  check={agentModelProblem}
+                  example="MODEL"
+                  {...listed}
+                />
+              )}
+              <ModelPicker
+                onConnect={props.onConnect}
+                name="agent's payment"
+                say={claude.model === null ? 'Payment' : 'Change'}
+                groups={[
+                  {
+                    title: 'What the agent runs on',
+                    choices: agentChoices(status, runOn),
+                    empty: null,
+                  },
+                ]}
+                selected={props.agentOn ?? 'sign-in'}
+                onPick={(on) => {
+                  props.onAgentOn(on as AgentOn);
+                }}
+              />
+            </div>
           )}
         </Row>
       )}
@@ -165,16 +211,18 @@ export function ModelsSection(props: ModelsProps) {
         <Row
           label="Grader"
           row={rows.grader}
-          note={note}
+          note={note && <Whole>{note}</Whole>}
           offer={offer('grader', entry.publishedGrader, props.onGrader)}
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="grader"
-              groups={modelGroups('grader', entry.publishedGrader, status, runOn)}
+              groups={modelGroups('grader', entry.publishedGrader, status, runOn, now)}
               selected={props.grader || (runOn === null ? (defaultGrader(status) ?? '') : '')}
               onPick={props.onGrader}
               check={graderModelProblem}
+              {...listed}
             />
           )}
         </Row>
@@ -187,11 +235,13 @@ export function ModelsSection(props: ModelsProps) {
         >
           {status && (
             <ModelPicker
+              onConnect={props.onConnect}
               name="customer"
-              groups={modelGroups('customer', entry.publishedUserModel, status, runOn)}
+              groups={modelGroups('customer', entry.publishedUserModel, status, runOn, now)}
               selected={props.customer}
               onPick={props.onCustomer}
               check={customerModelProblem}
+              {...listed}
             />
           )}
         </Row>

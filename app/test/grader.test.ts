@@ -26,6 +26,7 @@ describe('graderNote', () => {
     expect(graderNote(null, PUBLISHED)).toMatch(/may not compare/);
     expect(graderNote('claude-code/claude-sonnet-5-5', PUBLISHED)).toMatch(/may not compare/);
     expect(graderNote(PUBLISHED, PUBLISHED)).toBeNull();
+    expect(graderNote('openai/gpt-4.1', PUBLISHED)).toBeNull();
     expect(graderNote(null, null)).toBeNull();
   });
 });
@@ -130,6 +131,8 @@ describe('againGrader', () => {
       'gg-login/claude-sonnet-5-5',
       'codex/gpt-6.1-terra',
       'gg-login/gpt-6.1-terra',
+      // As Claude Code can say it.
+      'claude-code/claude-sonnet-5-5-20260901',
     ])
       expect(againGrader(own)).toBeNull();
   });
@@ -164,5 +167,15 @@ describe('sameGrader', () => {
     expect(sameGrader('gg-login/gpt-6.1-terra', 'openai/gpt-6.1-terra')).toBe(false);
     expect(sameGrader(null, null)).toBe(true);
     expect(sameGrader(null, PUBLISHED)).toBe(false);
+  });
+
+  it('takes a name without a date for any version of that model, and two dates for two', () => {
+    const [plain, first, second] = ['', '-20260901', '-20261101'].map(
+      (date) => `claude-code/claude-sonnet-5-5${date}`,
+    ) as [string, string, string];
+    expect([sameGrader(plain, first), sameGrader(second, plain)]).toEqual([true, true]);
+    expect([sameGrader(first, first), sameGrader(first, second)]).toEqual([true, false]);
+    expect(sameGrader('openai/gpt-4.1', PUBLISHED)).toBe(true);
+    expect(sameGrader('claude-code/claude-sonnet-5', plain)).toBe(false);
   });
 });

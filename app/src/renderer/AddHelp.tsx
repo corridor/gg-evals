@@ -3,7 +3,7 @@ import { AGENTS_FILE_URL, type AgentHelp, type LookProgress, type Proposal } fro
 import { usableClis } from './cli-setup';
 import { folderName } from './format';
 import { ChevronIcon } from './icons';
-import { claudeUses } from './models';
+import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
 import { CopyButton, Failure, LinkButton } from './ui';
 
@@ -145,8 +145,13 @@ function Ways({
         {help && <CopyButton text={help.prompt} label="Copy prompt" />}
       </div>
       <p className="add-note" id="add-help-look">
+        {canLook && (
+          <>
+            <strong>{claudeUses(status)}</strong>{' '}
+          </>
+        )}
         {canLook
-          ? `This sends code from ${name} to Claude, and uses ${claudeUses(status)}. A key written in the code would go with it. Claude Code can only read, and you decide what is saved. `
+          ? `Sends code from ${name}, with any key written in it, to your Claude Code, on ${claudeOn(null)}. It can only read, and you decide what is saved. `
           : clis?.includes('codex')
             ? "Codex can't be limited to reading files, so gg-eval doesn't start it for this. "
             : ''}

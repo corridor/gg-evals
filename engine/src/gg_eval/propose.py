@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from itertools import count
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import anyio
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
@@ -23,11 +23,9 @@ from gg_eval import claude_codex, find_python, store
 from gg_eval.adding import NEW_FILE, what_to_add
 from gg_eval.agents import (
     AGENTS_FILE,
-    LANGGRAPH_FILE,
     Agent,
     AgentError,
     LangGraphAgent,
-    LangGraphFile,
     PythonAgent,
     _leads_inside,
     load_agents,
@@ -36,10 +34,11 @@ from gg_eval.agents import (
 from gg_eval.find import (
     CODE,
     LONGEST_FILE,
-    _target,
+    _entry_of,
+    _in_examples,
+    _leads_to,
     _unused_name,
     addition,
-    aside,
     check_folder,
     own_files,
     save_agents,
@@ -344,7 +343,7 @@ def likeliest(files: dict[str, bytes]) -> list[str]:
         uses, makes = bool(USES_A_MODEL.search(data)), len(set(MAKES_AN_AGENT.findall(data)))
         if uses or makes:
             points[path] = 3 * uses + 4 * min(makes, 4) + 3 * bool(CALLED_LIKE_ONE.search(path)) - path.count("/") / 2
-            points[path] -= 8 * bool(aside(Path(path)))
+            points[path] -= 8 * _in_examples(PurePath(path))
     return sorted(points, key=lambda path: (-points[path], path))[:MOST_LIKELY]
 
 
@@ -466,31 +465,10 @@ def _python_of(repo: Path, home: Path, python_path: list[str]) -> str | None:
     return Path(os.path.relpath(own, home)).as_posix() if own else None
 
 
-def _entry_of(agent: PythonAgent | LangGraphAgent) -> str:
-    return agent.entry if isinstance(agent, PythonAgent) else agent.graph
-
-
 def _source(agent: Agent) -> str:
     """The module or file in an agent's entry."""
     assert isinstance(agent, PythonAgent | LangGraphAgent)
     return _entry_of(agent).rpartition(":")[0]
-
-
-def _leads_to(repo: Path, agent: Agent) -> tuple[Path, str] | None:
-    """The file and variable that an agent is in, if they are the repository's own."""
-    if not isinstance(agent, PythonAgent | LangGraphAgent):
-        return None
-    home, entry, folders = repo / agent.folder, _entry_of(agent), agent.python_path
-    if ":" not in entry:
-        # A name in langgraph.json, which says where the graph is.
-        try:
-            if not _leads_inside(home / LANGGRAPH_FILE, repo):
-                return None
-            config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
-            entry, folders = config.entry(entry), config.dependencies
-        except (OSError, ValidationError, KeyError):
-            return None
-    return _target(repo, home, entry, folders, True)
 
 
 def _check_there(agent: PythonAgent | LangGraphAgent, leads_to: tuple[Path, str] | None) -> None:

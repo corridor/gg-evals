@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RepoStore } from '../src/main/repos';
-import type { Outcome, Status } from '../src/shared/api';
+import type { ModelLists, Outcome, Status } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
@@ -158,22 +158,23 @@ describe('connecting over IPC', () => {
     await invoke(CHANNELS.saveServer, SERVER);
     await invoke(CHANNELS.catalog);
     await invoke(CHANNELS.find, repo);
-    await invoke(CHANNELS.add, repo, ['research']);
+    await invoke(CHANNELS.add, repo, [{ name: 'research', id: 'a'.repeat(64) }]);
     await invoke(CHANNELS.results, repo);
     await invoke(CHANNELS.propose, repo);
     await invoke(CHANNELS.status, null);
     await invoke(CHANNELS.suggest, repo, 'research', false, 'openai/gpt-6.2-sol');
     await invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1, null, 'openai/x');
     await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
+    await invoke(CHANNELS.models, repo);
     const box = { address: SERVER.address, key: KEY };
     const all = { OPENAI: { key: KEY }, MY_BOX: box };
     expect(sentTo()).toEqual({
       ...{ catalog: null, find: null, add: null, results: null, propose: null },
       // Only which there are, and where.
       status: { OPENAI: { key: true }, MY_BOX: { ...box, key: true } },
-      ...{ suggest: all, run: all, 'check-model': all },
+      ...{ suggest: all, run: all, 'check-model': all, models: all },
     });
-    expect(lines('argv')).toHaveLength(9);
+    expect(lines('argv')).toHaveLength(10);
     expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
     expect(lines('argv').find((a) => a[1] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
   });
@@ -198,6 +199,33 @@ describe('connecting over IPC', () => {
       reason: 'invalid',
     });
     expect(lines('argv')).toHaveLength(2);
+  });
+
+  it('asks for the models there are now once, and again after a key changes or a list fails', async () => {
+    const asked = () => lines('argv').filter((a) => a.includes('models')).length;
+    const models = async () =>
+      ((await invoke(CHANNELS.models, repo)) as { value: ModelLists }).value.keys;
+    expect(await models()).toEqual({});
+    expect(await models()).toEqual({});
+    expect(asked()).toBe(1);
+    env.FAKE_LISTS = 'fail';
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    expect(await models()).toEqual({});
+    delete env.FAKE_LISTS;
+    expect((await models()).openai?.[0]).toBe('openai/gpt-9-sol');
+    await models();
+    expect(asked()).toBe(3);
+    // One that is still coming is from before the change, so it isn't kept.
+    await invoke(CHANNELS.saveKey, 'openai', `${KEY}-next`, null);
+    env.FAKE_ENGINE_DELAY_MS = '300';
+    const old = invoke(CHANNELS.models, repo);
+    await vi.waitFor(() => expect(asked()).toBe(4), 5000);
+    await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
+    // Asked for while the old one is still coming.
+    expect(await models()).toEqual({});
+    await old;
+    expect(await models()).toEqual({});
+    expect(await invoke(CHANNELS.models, '/elsewhere')).toMatchObject({ reason: 'invalid' });
   });
 
   it('refuses what is wrong without repeating a key', async () => {

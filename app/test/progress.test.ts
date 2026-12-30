@@ -49,6 +49,19 @@ describe('readProgress', () => {
     expect(readProgress(rest, run)).toMatchObject({ notAttempted: null });
   });
 
+  it('reads the models the agent has said it called, and leaves them out before', () => {
+    expect(readProgress({ ...task, agent_models: ['gpt-4.1'] }, run)).toMatchObject({
+      agentModels: ['gpt-4.1'],
+    });
+    expect(readProgress(task, run)).not.toHaveProperty('agentModels');
+  });
+
+  it("counts a model's name in characters, as the result does", () => {
+    const names = (name: string) => ({ ...task, agent_models: [name] });
+    expect(readProgress(names('\u{1F600}'.repeat(200)), run)).toMatchObject({ done: 3 });
+    expect(readProgress(names('\u{1F600}'.repeat(201)), run)).toBeNull();
+  });
+
   it('counts a task that ended with no grade and no failure as done', () => {
     expect(readProgress({ ...task, correct: 0, errors: 0 }, run)).toMatchObject({ done: 3 });
   });
@@ -60,6 +73,8 @@ describe('readProgress', () => {
     ['a negative count', { incorrect: -1 }],
     ['a fraction', { correct: 0.5 }],
     ['a count as text', { errors: '1' }],
+    ['models that are not names', { agent_models: [1] }],
+    ['a model on its own', { agent_models: 'gpt-4.1' }],
     ['a huge count', { tasks: 1e12 }],
     ['not attempted as text', { not_attempted: 'none' }],
     ['a missing count', { incorrect: undefined }],

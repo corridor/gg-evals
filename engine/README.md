@@ -10,4 +10,6 @@ For an eval that attacks the agent, AgentDojo so far, each task also has `attack
 
 `tasks` is `null` when the tasks aren't known, for a result kept before gg-eval kept them (format 1). An empty list is a run with no tasks.
 
+The run's `agent_model` is the exact model that Claude Code says a Claude Code agent ran on, and `null` for any other agent. Its `agent_models` are the models that a LangGraph agent's messages say it called, and `null` when any of its answers didn't say or there were more than 20. A run never has both, and a plain Python function has no way to say either. `seconds` is how long the run took. Both are `null` for a result kept before format 6.
+
 Ids are the evals' own, so a task has the same id in every run: SimpleQA Verified's `original_index`, a hash of BrowseComp's encrypted question and of DeepSearchQA's question, and τ²-bench's task ids. A run with `--limit` takes the first tasks of one fixed shuffle, so a smaller run's tasks are the first of a larger one's.

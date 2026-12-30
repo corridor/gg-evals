@@ -79,7 +79,7 @@ class Tried:
     cut: bool = False
     """Whether the answer was longer than is kept here."""
     models: tuple[str, ...] = ()
-    """The models that it says answered. A plain Python agent doesn't say."""
+    """The models that answered, when it says every one. A plain Python agent doesn't."""
     reason: Reason | None = None
     """What kind of failure it was, or None when it answered."""
     said: str | None = None
@@ -115,7 +115,7 @@ def try_agent(
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
-            claude_codex.check("claude", agent.model, repo, tools=True, api_key=on_key)
+            claude_codex.check("claude", agent.model or claude_codex.AGENT_MODEL, repo, tools=True, api_key=on_key)
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, reason="other", said=str(err))
         return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
@@ -160,7 +160,8 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
         reason, said = _why(error, agent, repo, python)
         return Tried(agent.name, question, seconds, reason=reason, said=said, details=details, python=python)
     # What it was run with can be anyone's, so the names it gives are kept short and plain.
-    models = tuple(m[:MOST_NAME_CHARS] for m in answer.models if isinstance(m, str) and m.isprintable())[:MOST_MODELS]
+    named = [answer.ran_on] if answer.ran_on else answer.models or []
+    models = tuple(m[:MOST_NAME_CHARS] for m in named if m.isprintable())[:MOST_MODELS]
     if not answer.text.strip():
         said = "It ran, and its answer was empty."
         return Tried(agent.name, question, seconds, models=models, reason="empty", said=said, python=python)

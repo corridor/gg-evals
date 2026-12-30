@@ -48,14 +48,13 @@ OWN_API = {
 """Where each service's own API is, as Inspect has them."""
 OPENAIS_OWN = ("OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_ADMIN_KEY", "OPENAI_CUSTOM_HEADERS")
 """What OpenAI's library adds to every question, whoever it asks. Most of Inspect's providers use it: see models.py."""
+GOOGLES_OTHERS = ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE", "GOOGLE_USE_ADC")
+"""What has Google's models asked for at another service, or signed in to without the key, when it's switched on."""
 # What else decides who is asked and who pays: another way to sign in, or the account that a key is used for.
 GOES_WITH = {
     "ANTHROPIC": ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
     "OPENAI": OPENAIS_OWN,
-    "GOOGLE": (
-        *("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"),
-        *("GOOGLE_USE_ADC", "GOOGLE_CLOUD_QUOTA_PROJECT"),
-    ),
+    "GOOGLE": (*GOOGLES_OTHERS, "GOOGLE_CLOUD_QUOTA_PROJECT"),
 }
 # Names that mean something already, to Inspect, to a provider's library or to gg-eval. A server can't have one.
 PROVIDERS = {

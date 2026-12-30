@@ -1,8 +1,9 @@
 import { FIRST_LOOK, type PublishedScore } from '../shared/api';
-import { percent, scoreText, share, shortDate } from './format';
+import { likelyText, modelOf, percent, scoreText, share, shortDate } from './format';
 import { aboutTheSame, changeText, noScoreShort, type Pair } from './history';
 import { ChevronIcon } from './icons';
 import { RangeBar } from './RangeBar';
+import { Whole } from './ui';
 
 interface Props {
   pair: Pair;
@@ -31,6 +32,9 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
           <span className="pair-name-text">{name}</span>
           {tag && <span className="chip">{tag}</span>}
         </span>
+        <span className="pair-sub pair-model">
+          <Whole>{modelOf(newest) ?? 'model not known'}</Whole>
+        </span>
         <span className="pair-sub">
           {shortDate(newest.when)}
           {pair.runs.length > 1 && `, ${String(pair.runs.length)} runs`}
@@ -51,7 +55,10 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
           <span>{noScoreShort(newest)}</span>
         ) : (
           <>
-            <span className="pair-count">{scoreText(newest)}</span>
+            <span className="pair-count">
+              {scoreText(newest)}
+              {newest.likely && `, ${likelyText(newest.likely)}`}
+            </span>
             {moved && (
               <span className={before && aboutTheSame(newest, before) ? '' : 'pair-moved'}>
                 {moved}

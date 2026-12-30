@@ -55,7 +55,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
     ...state,
   };
   const found = { ok: true, value: result } as const;
-  const shared = { repo: '/x/kiku', found, finding: false, onChoose: nothing };
+  const shared = { repo: '/x/kiku', found, finding: null, onChoose: nothing };
   const screens = [
     createElement(AgentSetup, {
       ...shared,
@@ -75,6 +75,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
       onOpen: nothing,
       onFindAgain: nothing,
       onAdd: async () => null,
+      onRemove: () => Promise.resolve(null),
       onSuggest: nothing,
       onRun: nothing,
       onOpenPair: nothing,
@@ -105,7 +106,7 @@ describe('where no agent was found', () => {
       expect(shown).toContain('a project with no agent in it has nothing to evaluate');
       expect(shown).toContain('Have Claude Code find it');
       expect(shown).toContain(
-        'This sends code from kiku to Claude, and uses your Claude plan. A key written in the code would go with it.',
+        'Uses your Claude plan. Sends code from kiku, with any key written in it, to your Claude Code, on the newest Sonnet.',
       );
       expect(shown).toContain('Copy prompt');
       expect(shown).toContain('agents: - name: mine');
@@ -128,14 +129,14 @@ describe('where no agent was found', () => {
   it('says that it costs money where Claude Code is on a key, or may be', () => {
     for (const shown of both({ status: status(true, true, true, 'api_key') })) {
       expect(shown).toContain(
-        'uses the API key that Claude Code is signed in with, which costs money.',
+        'Uses the API key that Claude Code is signed in with, which costs money.',
       );
       expect(shown).not.toContain('plan');
     }
     for (const unknown of [null, status(true, true, true, null)])
       for (const shown of both({ status: unknown }))
         expect(shown).toContain(
-          'uses what Claude Code is signed in with: your plan, or an API key, which costs money.',
+          'Uses your Claude plan, if that is how it is signed in. An API key costs money.',
         );
   });
 
@@ -186,22 +187,41 @@ it('says which file Claude Code has open', () => {
 });
 
 describe('where gg-eval is sure of none that it found', () => {
-  const doubt = "It's in a folder called examples.";
-  const agents = some.found.map((a) => ({ ...a, unsure: doubt }));
+  const doubt = 'It may stop to ask a person.';
+  const agents = some.found.map((a) => ({ ...a, sure: false, why: doubt }));
   const unsure = { ...none, found: agents };
 
   it('offers Claude Code first, unfolded, and says why of each', () => {
     for (const shown of both({}, unsure)) {
       expect(shown).toContain("gg-eval isn't sure which agent is yours in kiku");
       expect(shown.indexOf('Have Claude Code find it')).toBeLessThan(shown.indexOf(doubt));
-      expect(shown).toContain('and uses your Claude plan');
+      expect(shown).toContain('Uses your Claude plan.');
       expect(shown).toContain(doubt);
       expect(shown).not.toContain('Is your agent missing?');
     }
   });
 
+  it('keeps the groups in view, with no reason where the name of the group is one', () => {
+    const [a] = agents;
+    const example = { ...a, name: 'demo', file: 'examples/demo.py', example: true, why: null };
+    const claude = { ...a, name: 'cc', type: 'claude-code', file: 'CLAUDE.md', why: 'Not said.' };
+    const found = [...agents, example, claude] as FindResult['found'];
+    for (const shown of both({}, { ...none, found })) {
+      expect(shown).toContain("gg-eval isn't sure which agent is yours in kiku");
+      expect(shown).toMatch(/Tests, examples and old code 1 .* demo /);
+      expect(shown.split(doubt)).toHaveLength(2);
+      expect(shown).toContain('Not an agent in your code: Claude Code itself');
+      expect(shown).not.toContain('Not said.');
+    }
+    const only = { ...none, found: [example] as FindResult['found'] };
+    for (const shown of both({}, only)) expect(shown).toContain('Have Claude Code find it');
+  });
+
   it('keeps it folded away once one is sure or saved', () => {
-    const sure = { ...none, found: [...agents, { ...agents[0], name: 'b', unsure: undefined }] };
+    const sure = {
+      ...none,
+      found: [...agents, { ...agents[0], name: 'b', sure: true, why: null }],
+    };
     const saved = { ...unsure, listed: [{ ...some.found[0], name: 'c' }] };
     for (const result of [sure, saved] as FindResult[])
       for (const shown of both({}, result)) {
