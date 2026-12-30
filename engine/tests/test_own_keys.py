@@ -862,7 +862,7 @@ def test_nor_one_that_a_provider_repeats(repo, clis, monkeypatch, box):
 def test_a_server_that_isnt_running_is_said_before_the_run(repo, clis, monkeypatch):
     give(monkeypatch, MY_BOX_BASE_URL="http://127.0.0.1:9/v1")
     ran = run(repo, "bot", "--grader", "openai-api/my-box/llama")
-    assert ran.exit_code == 1 and "Nothing answers at http://127.0.0.1:9/v1" in ran.output
+    assert ran.exit_code == 1 and "Nothing answers at 127.0.0.1:9." in ran.output
     assert not (repo / "env.json").exists()
 
 

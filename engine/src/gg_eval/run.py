@@ -14,7 +14,7 @@ from functools import cache
 from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NoReturn, NotRequired, TypedDict
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
@@ -28,7 +28,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import agreed, claude_codex, models, store
+from gg_eval import agreed, claude_codex, local_server, models, store
 from gg_eval.agent_model import AGENT_MODELS, CALLS
 from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
@@ -48,7 +48,7 @@ from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.failures import grouped as grouped_failures
 from gg_eval.failures import plain
-from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks
+from gg_eval.first_tasks import ENDED, TASKS_AT_ONCE, FirstTasks
 from gg_eval.pinned import DatasetError
 from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
 
@@ -566,6 +566,8 @@ def run(
         customer = None
         if user_model and claude_codex.own_model(user_model):
             roles["user"], customer = customer_model(user_model)
+        elif user_model:
+            roles["user"] = _until_it_stops(user_model, "play the customer", first)
 
         async def cleanup(state: TaskState) -> None:
             try:
@@ -600,7 +602,12 @@ def run(
             )
         else:
             ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
-        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
+        model, roles, solver_, cleanup = (
+            None,
+            {"grader": _until_it_stops(grader, "grade", first)},
+            ask_agent(ask, agent.name, first),
+            None,
+        )
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
@@ -646,6 +653,8 @@ def run(
         if grader is not None:
             raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
+    if first.ended:
+        raise RunError(first.ended)
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
@@ -656,6 +665,24 @@ def run(
     result = _result(log, samples, e, grader, agent.name, location, user_model)
     _keep(repo, result, Path(location))
     return result
+
+
+def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:
+    """A grader or customer, as one that ends the run once its server has stopped if it is on this computer."""
+    if claude_codex.own_model(name):
+        return name
+    # Not one that Inspect kept from before, which can have another address.
+    model = get_model(name, memoize=False)
+    if not local_server.is_here(model):
+        return name
+
+    def gone(where: str) -> NoReturn:
+        tasks.end(
+            f"The server at {where} stopped, so {name} can't {does} and the run has no score. Start the server, then "
+            "run again."
+        )
+
+    return local_server.Watched(model, gone)
 
 
 def _check_model(name: str, does: str) -> None:
@@ -744,6 +771,9 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     user_model = said.get("user_model") or getattr(roles.get("user"), "model", None)
     name = (said.get("agent") or {}).get("name")
     if not (e and log.status == "success" and isinstance(name, str)):
+        return None
+    stops = log.results.early_stopping if log.results else None
+    if stops and ENDED in stops.metadata:
         return None
     if not _checked_as_it_is(TASKS[e.id], grader, user_model):
         return None
