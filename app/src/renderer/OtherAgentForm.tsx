@@ -43,7 +43,10 @@ function Fields({ repo }: { repo: string }) {
           ? { type: kind, ...shared, command: typed('command'), folder: typed('folder') }
           : {
               ...{ type: kind, ...shared, address: typed('address'), model: typed('model') },
-              ...{ body: typed('body'), variable: typed('variable').trim() },
+              ...{
+                body: asked === 'own' ? typed('body') : null,
+                variable: typed('variable').trim(),
+              },
             };
       return api.addOther(repo, agent);
     },

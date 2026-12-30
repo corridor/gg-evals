@@ -328,18 +328,9 @@ def add_http(
         typer.Option(help="Another header to send, such as 'X-Api-Key: {MY_KEY}' with the key's environment variable."),
     ] = None,
     about: About = None,
-    agreed: Annotated[
-        bool,
-        typer.Option(
-            "--agreed",
-            help="For an address that isn't on this computer: say that evals may send it their questions, and the keys"
-            " you named. Otherwise the first run says how.",
-        ),
-    ] = False,
 ) -> None:
     """Save an agent that answers at a web address to gg-eval.yaml."""
-    from gg_eval import agreed as agreements
-    from gg_eval import asking
+    from gg_eval import agreed, asking
     from gg_eval.agents import AGENTS_FILE, HttpAgent
 
     headers = {}
@@ -359,23 +350,26 @@ def add_http(
         sent = json.loads(body) if body is not None else None
     except (ValueError, RecursionError):
         raise typer.BadParameter("--body isn't JSON") from None
+    if body is not None and not isinstance(sent, dict):
+        raise typer.BadParameter('--body has to be a JSON object, such as \'{"input": "{question}"}\'')
     agent = _add_described(
         repo,
         {"name": name, "type": "http", "url": url, "model": model, "body": sent, "answer": answer}
         | {"headers": headers, "about": about},
     )
     assert isinstance(agent, HttpAgent)
-    if agreed and not agent.is_here:
-        agreements.keep(agent, repo)
-    later = "" if agreed or agent.is_here else " The first run asks if questions may go there."
-    typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was sent.{later}")
+    # As whoever adds it has just written where it is.
+    agreed.keep(agent, repo)
+    typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was sent.")
+    sent_too = f", and your {' and '.join(agent.variables)} with each" if agent.variables else ""
+    typer.echo(f"Evals that you run on it send their questions to {agent.address}{sent_too}.")
 
 
 def _add_described(repo: Path, said: dict[str, Any]) -> "Agent":
     from pydantic import TypeAdapter
 
     from gg_eval import asking
-    from gg_eval.agents import Agent, AgentError
+    from gg_eval.agents import Agent, AgentError, CommandAgent
     from gg_eval.find import add_agent
 
     try:
@@ -385,6 +379,8 @@ def _add_described(repo: Path, said: dict[str, Any]) -> "Agent":
         if problem := asking.key_problem(json.dumps(value, ensure_ascii=False) for value in said.values()):
             raise AgentError(f"{problem} The agent can read it from your environment.")
         agent = TypeAdapter(Agent).validate_python(said)
+        if isinstance(agent, CommandAgent):
+            agent.runs_in(repo)
         add_agent(repo.resolve(), agent)
         return agent
     except ValidationError as err:
@@ -576,8 +572,8 @@ def run(
         str | None,
         typer.Option(
             metavar="CODE",
-            help="For an agent that is a command, or a web address on another computer: say that evals may start it, or"
-            " send it their questions. `run` shows what it would do, with the code to give. gg-eval remembers it.",
+            help="For an agent that is a command or a web address: say that evals may start it, or send it their"
+            " questions. `run` shows what it would do, with the code to give. gg-eval remembers it.",
         ),
     ] = None,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,

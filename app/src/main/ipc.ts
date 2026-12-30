@@ -14,13 +14,14 @@ import type { Outcome, RunProgress, RunResult, SharePreview } from '../shared/ap
 import { CHANNELS } from '../shared/channels';
 import { withAdded } from '../shared/connect';
 import { parseWindowState, type WindowState } from '../shared/window';
+import { runQuestion } from './agent-to-add';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
 import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
 import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
-import { addOther, runQuestion } from './other-agents';
+import { addOther } from './other-agents';
 import {
   parseCatalog,
   parseCheckModel,

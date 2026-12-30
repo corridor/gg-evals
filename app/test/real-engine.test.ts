@@ -1,12 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { toAdd } from '../src/main/agent-to-add';
 import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
 import { splitCommand } from '../src/main/engine-command';
-import { toAdd } from '../src/main/other-agents';
 import { parseRun, parseSuggest } from '../src/main/parse';
+
+// Loading it would download Electron where it isn't installed, as in CI.
+vi.mock('electron', () => {
+  throw new Error('this test runs without Electron');
+});
 
 // Runs only with a real engine, such as GG_EVAL_ENGINE="uv run --project /full/path/to/engine gg-eval".
 // Each call fails on the name before it would reach a model.
@@ -15,7 +20,10 @@ const command = process.env.GG_EVAL_ENGINE;
 describe.runIf(command)('the real engine', () => {
   let repo: string;
   const [file = '', ...args] = splitCommand(command ?? '');
-  const engine = { file, args, env: { ...process.env, UV_OFFLINE: '1' }, viaUv: false };
+  // What it keeps of the person's own, such as what they agreed to, isn't for a test to write to.
+  const cache = path.join(os.tmpdir(), `gg-eval-real-cache-${String(process.pid)}`);
+  const env = { ...process.env, UV_OFFLINE: '1', XDG_CACHE_HOME: cache };
+  const engine = { file, args, env, viaUv: false };
 
   beforeAll(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-real-'));
@@ -27,6 +35,7 @@ describe.runIf(command)('the real engine', () => {
 
   afterAll(() => {
     fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(cache, { recursive: true, force: true });
   });
 
   const error = async (argv: string[], parse?: (doc: unknown) => unknown) => {
@@ -56,7 +65,12 @@ describe.runIf(command)('the real engine', () => {
     const command = 'node "my bot.js" --repo=/etc -x {question}';
     const bot = toAdd(repo, { ...shared, type: 'command', command, folder: '' });
     expect(await error(bot.argv)).toBe('');
-    const chat = { address: 'https://a.example.com/v1', model: '--m', body: '', variable: 'A_KEY' };
+    const chat = {
+      address: 'https://a.example.com/v1',
+      model: '--m',
+      body: null,
+      variable: 'A_KEY',
+    };
     expect(await error(toAdd(repo, { ...shared, ...chat, type: 'http', name: 'c' }).argv)).toBe('');
     const saved = fs.readFileSync(path.join(repo, 'gg-eval.yaml'), 'utf8').replace(/\s+/g, ' ');
     expect(saved).toContain("command: - node - my bot.js - --repo=/etc - -x - '{question}'");

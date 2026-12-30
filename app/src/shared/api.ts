@@ -152,8 +152,8 @@ export type OtherAgent = {
       address: string;
       /** For an address that is asked as OpenAI's chat API is, which one without a body is. */
       model: string;
-      /** The JSON to send, with {question} in it. */
-      body: string;
+      /** The JSON to send, with {question} in it, or null for an address like OpenAI's. */
+      body: string | null;
       /** The environment variable that has its key. Never the key. */
       variable: string;
     }

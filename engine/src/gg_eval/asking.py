@@ -1,6 +1,7 @@
 """How a command or a web address is asked: where the question goes in it, and where the answer is in what comes
 back. See CommandAgent and HttpAgent in agents.py."""
 
+import itertools
 import json
 import re
 import sys
@@ -23,6 +24,13 @@ CHAT_ANSWER = "choices.0.message.content"
 READS_CODE = {"cmd", "powershell", "pwsh", "ssh", "wsl"}
 # What comes after one of these is code to sh, Python, Node, Perl and others.
 CODE_OPTION = re.compile(r"-[a-z]{0,2}[ce]|--eval|--exec|--command", re.IGNORECASE)
+# Reads its first argument that is no option as a program, or standard input without one.
+INTERPRETER = re.compile(
+    r"(python|pypy|node|nodejs|deno|bun|tsx|ts-node|ruby|jruby|perl|php|lua|luajit|r|rscript|julia|groovy|osascript|tclsh"
+    r"|(ba|z|da|k|a|fi|c|tc)?sh|[gmn]?awk|sed)[\d.]*"
+)
+# And also as code after one of these, of which some are ordinary options to the program itself.
+ALSO_CODE = re.compile(r"-[a-z]{0,2}[pr][a-z]?|--print|--run|--require|--import", re.IGNORECASE)
 
 SECRET_HEADER = re.compile("AUTH|COOKIE|CREDENTIAL|KEY|PASS|SECRET|SIGNATURE|TOKEN", re.IGNORECASE)
 # How the keys of well-known services start. None is ever needed in gg-eval.yaml, as an agent has the environment.
@@ -52,16 +60,51 @@ def command_problem(command: list[str]) -> str | None:
         return "has to be a list that starts with a program, such as [node, bot.js]"
     if QUESTION in command[0]:
         return f"can't have {QUESTION} as the program to start"
-    program = re.split(r"[\\/]", command[0])[-1].lower().removesuffix(".exe")
-    for before, part in zip(command, command[1:], strict=False):
+    names = [re.split(r"[\\/]", part)[-1].lower().removesuffix(".exe") for part in command]
+    # Something else can start one, as `uv run python` does. What comes after its program goes to that.
+    one = next((n for n, name in enumerate(names) if INTERPRETER.fullmatch(name)), 0)
+    asks_there = False
+    for n, part in enumerate(command):
         if QUESTION not in part:
             continue
+        asks_there = True
         option = part.partition(QUESTION)[0].rstrip("=")
-        if program in READS_CODE or CODE_OPTION.fullmatch(before) or CODE_OPTION.fullmatch(option):
+        if (
+            names[0] in READS_CODE
+            or CODE_OPTION.fullmatch(command[n - 1])
+            or CODE_OPTION.fullmatch(option)
+            or (INTERPRETER.fullmatch(names[one]) and one < n and not _is_after_program(command[one + 1 : n], option))
+        ):
             return (
-                f"has {QUESTION} where it would be run as code. Leave it out, and the question comes on standard input"
+                f"has {QUESTION} where it could be run as code. Put it after your own program's file, or leave it out,"
+                " and the question comes on standard input"
             )
+    if not asks_there and _reads_code_from_input(names[one], command[one + 1 :]):
+        return "would run the question as code, which comes on standard input. Name your own program's file in it"
     return None
+
+
+def _is_after_program(before: list[str], option: str) -> bool:
+    """Whether what comes next goes to the program that an interpreter runs, and not to the interpreter."""
+    before = [part for part in before if part != "run"]
+    if "eval" in before:
+        # As in `deno eval`.
+        return False
+    first = next((n for n, part in enumerate(before) if not part.startswith("-")), None)
+    if first is None:
+        return False
+    # After an option, what looks like the program can be the option's value, and more options can follow.
+    return first == 0 or not any(ALSO_CODE.fullmatch(part) for part in (*before, option))
+
+
+def _reads_code_from_input(name: str, arguments: list[str]) -> bool:
+    if name not in READS_CODE and not INTERPRETER.fullmatch(name):
+        return False
+    options = list(itertools.takewhile(lambda part: part.startswith("-"), arguments))
+    if "-" in options:
+        return True
+    has_code = any(re.match(r"-[ce].|--(eval|exec|command|print)=", part) for part in options)
+    return len(options) == len(arguments) and not has_code
 
 
 def with_question(command: list[str], question: str) -> tuple[list[str], str]:

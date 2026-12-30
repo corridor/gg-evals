@@ -2,6 +2,7 @@
 
 import errno
 import json
+import math
 import os
 import posixpath
 import re
@@ -9,14 +10,14 @@ import shutil
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
 import anyio
 import psutil
 import yaml
-from anyio.abc import ByteReceiveStream, ByteSendStream
+from anyio.abc import ByteReceiveStream, ByteSendStream, Process
 from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
 from inspect_ai.util import _subprocess as inspects
@@ -187,7 +188,7 @@ class Launch:
 
     command: list[str]
     folder: Path
-    env: dict[str, str] | None
+    env: dict[str, str] | None = field(repr=False)
     """Variables to add to the user's own."""
 
     def environment(self) -> dict[str, str]:
@@ -275,41 +276,81 @@ def _without_password(word: re.Match) -> str:
     return text
 
 
-def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
+def _asks(told: Callable[[str], Awaitable[Answer | AgentError]]) -> Ask:
+    """Raises the error that `told` gives back. With INSPECT_TRACEBACK_LOCALS=1, the log has the variables of each
+    function that an error goes through, and those of `told` can have a key in them."""
+
     async def ask(question: str) -> Answer:
-        async with concurrency("agents", inspects.default_max_subprocesses()):
-            with anyio.fail_after(TASK_TIMEOUT_S):
-                code, said, printed = await _run(launch, json.dumps(question))
-        if code != 0:
-            raise AgentError(f"{agent.name} failed:\n{redact_part(printed, launch.env)[-MOST_ERROR_CHARS:]}")
-        answer = json.loads(own_keys.without_models_keys(said, launch.env))
-        return Answer(answer["text"], reported_usage(answer["usage"]))
+        answer = await told(question)
+        if isinstance(answer, AgentError):
+            raise answer
+        return answer
 
     return ask
 
 
-async def _run(launch: Launch, question: str) -> tuple[int, str, str]:
-    """How the agent ended, and what it wrote to stdout and stderr.
+def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
+    async def told(question: str) -> Answer | AgentError:
+        try:
+            async with concurrency("agents", inspects.default_max_subprocesses()):
+                with anyio.fail_after(TASK_TIMEOUT_S):
+                    ended = await _run(launch, json.dumps(question))
+        except TimeoutError:
+            raise
+        except OSError as err:
+            return AgentError(f"{agent.name} couldn't start: {redact(str(err), launch.env)}")
+        if ended.code != 0:
+            return AgentError(f"{agent.name} failed:\n{redact_part(ended.printed, launch.env)[-MOST_ERROR_CHARS:]}")
+        try:
+            answer = json.loads(own_keys.without_models_keys(ended.said, launch.env))
+            return Answer(answer["text"], reported_usage(answer["usage"]))
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return _failed(agent.name, "It ended without an answer that gg-eval can read", ended.said, launch.env)
+
+    return _asks(told)
+
+
+@dataclass(frozen=True)
+class _Ended:
+    """How an agent ended, and what it wrote to stdout and stderr."""
+
+    code: int
+    said: str = field(repr=False)
+    printed: str = field(repr=False)
+    wrote_too_much: bool = False
+
+
+class _Heard:
+    """What came from one stream so far. In an object, which a log of the variables doesn't look into."""
+
+    __slots__ = ("bytes", "too_much")
+
+    def __init__(self) -> None:
+        self.bytes, self.too_much = bytearray(), False
+
+
+async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _Ended:
+    """Starts an agent and waits for its end. It is stopped, with all that it started, when time runs out or it writes
+    more than `most` bytes to either stream.
 
     Not by Inspect's `subprocess`, which adds all of gg-eval's environment to what it is given, own_keys.py's included.
     """
     process = await anyio.open_process(launch.command, cwd=launch.folder, env=launch.environment())
     assert process.stdin and process.stdout and process.stderr
-    said, printed = bytearray(), bytearray()
+    said, printed = _Heard(), _Heard()
     try:
         async with anyio.create_task_group() as talk:
-            talk.start_soon(_read, process.stdout, said)
-            talk.start_soon(_read, process.stderr, printed)
+            talk.start_soon(_read, process.stdout, said, most, talk.cancel_scope)
+            talk.start_soon(_read, process.stderr, printed, most, talk.cancel_scope)
             talk.start_soon(_give, process.stdin, question.encode(errors="replace"))
+        too_much = said.too_much or printed.too_much
+        if too_much:
+            await _stop(process)
         code = await process.wait()
-        return code, said.decode(errors="replace"), printed.decode(errors="replace")
+        texts = (heard.bytes.decode(errors="replace") for heard in (said, printed))
+        return _Ended(code, *texts, wrote_too_much=too_much)
     except anyio.get_cancelled_exc_class():
-        # First, as a command such as npx only starts the program that answers, which would hold the output open.
-        with suppress(psutil.Error):
-            for started in psutil.Process(process.pid).children(recursive=True):
-                with suppress(psutil.Error):
-                    started.kill()
-        await inspects.gracefully_terminate_cancelled_subprocess(process)
+        await _stop(process)
         raise
     finally:
         # Not process.aclose(), which waits without end for an exit that asyncio missed, as it can. See Inspect's own.
@@ -326,9 +367,22 @@ async def _run(launch: Launch, question: str) -> tuple[int, str, str]:
                 await process.wait()
 
 
-async def _read(stream: ByteReceiveStream, kept: bytearray) -> None:
+async def _stop(process: Process) -> None:
+    # What it started first, as a command such as npx only starts the program that answers, which would hold the output
+    # open.
+    with suppress(psutil.Error):
+        for started in psutil.Process(process.pid).children(recursive=True):
+            with suppress(psutil.Error):
+                started.kill()
+    await inspects.gracefully_terminate_cancelled_subprocess(process)
+
+
+async def _read(stream: ByteReceiveStream, heard: _Heard, most: float, talk: anyio.CancelScope) -> None:
     async for chunk in stream:
-        kept += chunk
+        heard.bytes += chunk
+        if len(heard.bytes) > most:
+            heard.too_much = True
+            return talk.cancel()
 
 
 async def _give(stream: ByteSendStream, text: bytes) -> None:
@@ -455,30 +509,40 @@ class CommandAgent(BaseModel):
     def connect(self, repo: Path) -> Ask:
         launch = self._launch(repo)
 
-        async def ask(question: str) -> Answer:
+        async def told(question: str) -> Answer | AgentError:
             try:
                 arguments, given = asking.with_question(launch.command, question)
                 async with concurrency("agents", inspects.default_max_subprocesses()):
                     with anyio.fail_after(TASK_TIMEOUT_S):
-                        code, said, printed = await _run(replace(launch, command=arguments), given)
-                if code != 0:
-                    ending = redact_part(printed.strip() or said)[-MOST_ERROR_CHARS:]
-                    raise AgentError(f"{self.name} failed. It ended with exit code {code}:\n{ending}")
-                text = asking.pick(said, self.answer) if self.answer else said.strip()
+                        ended = await _run(replace(launch, command=arguments), given, most=asking.MOST_REPLY_BYTES)
+                if ended.wrote_too_much:
+                    most = asking.MOST_REPLY_BYTES // 1_000_000
+                    return AgentError(f"{self.name} printed more than {most} MB, so gg-eval stopped it.")
+                if ended.code != 0:
+                    ending = redact_part(ended.printed.strip() or ended.said)[-MOST_ERROR_CHARS:]
+                    return AgentError(f"{self.name} failed. It ended with exit code {ended.code}:\n{ending}")
+                text = asking.pick(ended.said, self.answer) if self.answer else ended.said.strip()
             except AskError as err:
-                raise _failed(self.name, str(err), err.said) from None
+                return _failed(self.name, str(err), err.said)
             except TimeoutError:
-                raise _too_long(self.name) from None
+                return _too_long(self.name)
             except OSError as err:
                 too_long = err.errno == errno.E2BIG or getattr(err, "winerror", None) == WINDOWS_TOO_LONG
                 why = f"The question is too long for an argument. Leave out {QUESTION}." if too_long else err.strerror
-                raise AgentError(f"{self.name} couldn't start {self.command[0]}: {why}") from None
+                return AgentError(f"{self.name} couldn't start {self.command[0]}: {why}")
             return Answer(own_keys.without_models_keys(text, None))
 
-        return ask
+        return _asks(told)
+
+    def runs_in(self, repo: Path) -> Path:
+        """Where it really runs, as its folder can be a link."""
+        home = _home(self, repo)
+        if not _leads_inside(home, repo):
+            raise AgentError(f"{self.name} is set to run in {self.folder}, which leads out of the repository.")
+        return home.resolve()
 
     def _launch(self, repo: Path) -> Launch:
-        home = _home(self, repo)
+        home = self.runs_in(repo)
         _forget_own_environment()
         # On Windows, Python would write and read in the system's own encoding.
         env = {} if "PYTHONIOENCODING" in os.environ else {"PYTHONIOENCODING": "utf-8"}
@@ -536,6 +600,9 @@ class HttpAgent(BaseModel):
     @model_validator(mode="after")
     def _has_a_place_for_both(self) -> Self:
         if self.body is None:
+            if "body" in self.model_fields_set:
+                # Rather than ask it another way than the file seems to say.
+                raise ValueError("`body` is empty. Leave it out for an address that works like OpenAI's")
             return self
         if not asking.has_question(self.body):
             raise ValueError(f"`body` needs {QUESTION} in one of its texts")
@@ -566,29 +633,27 @@ class HttpAgent(BaseModel):
         self._headers()
         path = self.answer or asking.CHAT_ANSWER
 
-        async def ask(question: str) -> Answer:
-            # Nothing here holds a key, as a traceback can be set to show what is in each function that it has.
+        async def told(question: str) -> Answer | AgentError:
             try:
                 with anyio.fail_after(TASK_TIMEOUT_S):
                     said = await self._post(question)
                 text = asking.pick(said, path)
             except AskError as err:
                 instead = None if err.said is None else self._without_keys(err.said, own_keys.SHORTEST_SECRET)
-                raise _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET), instead) from None
+                return _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET), instead)
             except TimeoutError:
-                raise _too_long(self.name) from None
+                return _too_long(self.name)
             text = self._without_keys(text, own_keys.SHORTEST_IN_AN_ANSWER)
             return Answer(own_keys.without_models_keys(text, None))
 
-        return ask
+        return _asks(told)
 
     async def _post(self, question: str) -> str:
         body = self.body
         if body is None:
             named = {"model": self.model} if self.model else {}
             body = {**named, "messages": [{"role": "user", "content": QUESTION}]}
-        said = await asking.post(self.address, self._headers(), asking.in_body(body, question))
-        return self._without_keys(said, own_keys.SHORTEST_IN_AN_ANSWER)
+        return await asking.post(self.address, self._headers(), asking.in_body(body, question))
 
     def _headers(self) -> dict[str, str]:
         # What the user has set, and never a key that is for gg-eval's own models.
@@ -609,11 +674,11 @@ class HttpAgent(BaseModel):
         return own_keys.without_secrets(text, lambda name: name in self.variables, shortest=shortest)
 
 
-def _failed(name: str, why: str, said: str | None) -> AgentError:
-    shown = f"{name} failed. {redact(why)}"
+def _failed(name: str, why: str, said: str | None, env: Mapping[str, str] | None = None) -> AgentError:
+    shown = f"{name} failed. {redact(why, env)}"
     if said is None:
         return AgentError(shown)
-    said = redact_part(said, start=True) or "nothing"
+    said = redact_part(said, env, start=True) or "nothing"
     return AgentError(f"{shown}: {said if len(said) <= MOST_REPLY_CHARS else f'{said[:MOST_REPLY_CHARS]}...'}")
 
 

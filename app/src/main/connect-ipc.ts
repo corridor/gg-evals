@@ -1,6 +1,7 @@
 import type { Outcome } from '../shared/api';
 import { CHANNELS } from '../shared/channels';
 import type { Checked, Kept } from '../shared/connect';
+import { shownHost } from './agent-to-add';
 import { InvalidArgument } from './args';
 import { ASKING, askPerson } from './ask-person';
 import type { Connections } from './connections';
@@ -33,12 +34,6 @@ interface Context {
   changed: () => void;
   /** Has the engine ask a provider or server. */
   check: (name: () => string) => Promise<Outcome<Checked>>;
-}
-
-/** What a host looks like in the question. A long one keeps its end, which is what says whose it is. */
-export function shownHost(address: string): string {
-  const { host } = new URL(address);
-  return host.length <= 80 ? host : `${host.slice(0, 30)}…${host.slice(-45)}`;
 }
 
 /**

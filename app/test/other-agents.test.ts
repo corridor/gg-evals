@@ -38,7 +38,7 @@ vi.mock('electron', () => ({
 }));
 
 const { registerIpc, killAll } = await import('../src/main/ipc');
-const { shownCommand } = await import('../src/main/other-agents');
+const { shownCommand } = await import('../src/main/agent-to-add');
 
 const YES = 0;
 const NO = 1;
@@ -50,7 +50,7 @@ let trusted: boolean;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-other-'));
   repo = path.join(dir, 'kiku');
-  fs.mkdirSync(repo);
+  fs.mkdirSync(path.join(repo, 'apps', 'bot'), { recursive: true });
   env = { FAKE_ENGINE_LOG: path.join(dir, 'argv') };
   trusted = true;
   Object.assign(asked, { options: [], answer: YES, open: null });
@@ -102,7 +102,7 @@ const HTTP = {
   name: 'bot',
   address: 'https://Agent.example.com/v1',
   model: 'support',
-  body: '',
+  body: null,
   answer: '',
   variable: 'ACME_API_KEY',
 };
@@ -160,6 +160,7 @@ describe('an agent that a command starts', () => {
       { ...COMMAND, command: ['node'] },
       { ...COMMAND, folder: '../other' },
       { ...COMMAND, folder: '/etc' },
+      { ...COMMAND, folder: 'gone' },
       { ...COMMAND, name: 'a\u202eb' },
       { ...COMMAND, name: '' },
       { ...COMMAND, type: 'python' },
@@ -170,6 +171,18 @@ describe('an agent that a command starts', () => {
       expect(await add(bad)).toMatchObject({ ok: false, reason: 'invalid' });
     expect(asked.options).toEqual([]);
     expect(starts()).toEqual([]);
+  });
+
+  it('shows and saves where a link to a folder leads, and refuses one that leads out', async () => {
+    // Windows makes this kind of link without asking for more rights.
+    fs.symlinkSync(path.join(repo, 'apps', 'bot'), path.join(repo, 'link'), 'junction');
+    fs.mkdirSync(path.join(dir, 'outside'));
+    fs.symlinkSync(path.join(dir, 'outside'), path.join(repo, 'out'), 'junction');
+    expect(await add({ ...COMMAND, folder: 'link' })).toMatchObject({ ok: true });
+    expect(asked.options[0]?.detail).toContain(`in ${path.join('kiku', 'apps', 'bot')},`);
+    expect(starts()[0]).toContain('--folder=apps/bot');
+    expect(await add({ ...COMMAND, folder: 'out' })).toMatchObject({ reason: 'invalid' });
+    expect(asked.options).toHaveLength(1);
   });
 
   it('is only for a page and a folder that the person opened', async () => {
@@ -209,7 +222,6 @@ describe('an agent at a web address', () => {
         `--repo=${repo}`,
         '--model=support',
         '--key-from=ACME_API_KEY',
-        '--agreed',
         ...['--', 'bot', 'https://agent.example.com/v1'],
       ],
     ]);
@@ -243,7 +255,12 @@ describe('an agent at a web address', () => {
       { ...HTTP, address: `https://me:${key}@agent.example.com` },
       { ...HTTP, address: 'http://agent.example.com' },
       { ...HTTP, address: 'file:///etc/passwd' },
-      { ...HTTP, body: null },
+      { ...HTTP, body: undefined },
+      { ...HTTP, body: '' },
+      { ...HTTP, body: ' \n' },
+      { ...HTTP, body: 'null' },
+      { ...HTTP, body: '["{question}"]' },
+      { ...HTTP, body: '{' },
     ]) {
       const said = await add(bad);
       expect(said).toMatchObject({ ok: false, reason: 'invalid' });

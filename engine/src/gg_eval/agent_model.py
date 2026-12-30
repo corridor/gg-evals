@@ -17,7 +17,7 @@ import tempfile
 import uuid
 from collections.abc import Coroutine
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO, Any, NoReturn, cast
 
 import anyio
@@ -66,7 +66,7 @@ class _Runner:
     lines: BufferedByteReceiveStream
     errors: IO[bytes]
     """What the agent printed, which python_runner.py sends to stderr."""
-    env: dict[str, str] | None
+    env: dict[str, str] | None = field(repr=False)
     seen: int = 0
     """How many of the conversation's messages the agent has been sent, the system prompt included."""
     tools: list[dict] | None = None
@@ -200,8 +200,10 @@ class AgentModel(ModelAPI):
                 output.usage = reported_usage(event["usage"])
                 return output
             case _:
-                message = event.get("message")
-                self._fail(f"{self.model_name} failed:\n{runner.said(message) if message else runner.printed()}")
+                why = runner.said(event["message"]) if event.get("message") else runner.printed()
+                # INSPECT_TRACEBACK_LOCALS=1 would log it, with any key that is in it.
+                del event
+                self._fail(f"{self.model_name} failed:\n{why}")
 
     async def _exchange(self, runner: _Runner, messages: list[dict]) -> dict:
         with anyio.fail_after(max(0.0, runner.deadline - anyio.current_time())):
@@ -248,7 +250,8 @@ class AgentModel(ModelAPI):
         active = sample_active()
         if active is not None:
             active.sentinel_failed(error)
-        raise error
+        # Not what it came from, which went through functions with all of the environment in their variables.
+        raise error from None
 
     async def end(self, state: TaskState) -> None:
         """Stops the agent's process for a task, and what it started, however the task ended."""

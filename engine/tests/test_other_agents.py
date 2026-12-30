@@ -1,6 +1,7 @@
 """Agents that a command starts, or that answer at a web address."""
 
 import json
+import re
 import sys
 import threading
 import time
@@ -15,13 +16,14 @@ import pytest
 import yaml
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.log._log import eval_error
 from inspect_evals.simpleqa.scorer import simpleqa_scorer
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from gg_eval import agents, asking, own_keys, propose
 from gg_eval import run as run_module
-from gg_eval.agents import AgentError, CommandAgent, HttpAgent, load_agents, parse_agents
+from gg_eval.agents import AgentError, CommandAgent, HttpAgent, PythonAgent, load_agents, parse_agents
 from gg_eval.cli import app
 from gg_eval.suggest import read_agent
 
@@ -95,6 +97,35 @@ def test_a_question_that_starts_with_a_slash_is_an_option_only_on_windows(monkey
         ["cmd.exe", "/c", "bot", "{question}"],
         [r"C:\Windows\System32\PowerShell.exe", "bot.ps1", "{question}"],
         ["ssh", "box", "bot", "{question}"],
+        ["node", "-p", "{question}"],
+        ["node", "--print", "{question}"],
+        ["node", "-pe", "{question}"],
+        ["node", "--print={question}"],
+        ["node", "-p", "'{question}'.length"],
+        ["node", "--require", "x.js", "-p", "{question}"],
+        ["/usr/bin/env", "node", "-p", "{question}"],
+        ["uv", "run", "python3.12", "{question}"],
+        ["bun", "-p", "{question}"],
+        ["bun", "run", "{question}"],
+        ["deno", "eval", "{question}"],
+        ["deno", "eval", "-p", "{question}"],
+        ["deno", "run", "--allow-net", "{question}"],
+        ["ruby", "-pe", "{question}"],
+        ["perl", "-lne", "{question}"],
+        ["perl", "-E", "{question}"],
+        ["php", "-r", "{question}"],
+        ["php", "-d", "a=1", "-r", "{question}"],
+        ["awk", "{question}", "file"],
+        ["bash", "{question}"],
+        ["python", "--", "{question}"],
+        # On standard input.
+        ["python"],
+        ["python", "-u", "-"],
+        ["node", "--no-warnings"],
+        ["bash", "-s"],
+        ["env", "sh"],
+        ["ssh", "-T"],
+        ["pwsh", "-NoProfile", "-"],
         ["{question}"],
         [],
         [" "],
@@ -105,8 +136,23 @@ def test_a_question_is_never_put_where_it_would_be_code(parts):
         CommandAgent(name="bot", type="command", command=parts)
 
 
-@pytest.mark.parametrize("parts", [["sh", "-c", 'bot "$1"', "sh", "{question}"], ["sh", "-c", "bot | tail -1"]])
-def test_a_shell_that_the_user_asks_for_is_theirs_to_use(parts):
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ["sh", "-c", 'bot "$1"', "sh", "{question}"],
+        ["sh", "-c", "bot | tail -1"],
+        ["node", "bot.js", "-p", "{question}"],
+        ["node", "--env-file=.env", "bot.js", "--ask={question}"],
+        ["node", "--env-file", ".env", "bot.js", "{question}"],
+        ["python3", "-u", "-m", "bot", "{question}"],
+        ["deno", "run", "--allow-net", "bot.ts", "{question}"],
+        ["claude", "-p", "{question}"],
+        ["perl", "-e", "print <STDIN>"],
+        ["python", "-cprint(input())"],
+        ["ssh", "box", "bot"],
+    ],
+)
+def test_what_the_user_asks_for_is_theirs_to_use(parts):
     assert CommandAgent(name="bot", type="command", command=parts).command == parts
 
 
@@ -185,21 +231,86 @@ def test_a_command_that_cant_start_says_so(tmp_path):
     with pytest.raises(AgentError, match="no-such-bot, which isn't a program"):
         CommandAgent(name="bot", type="command", command=["no-such-bot"]).connect(tmp_path)
     with pytest.raises(AgentError, match="isn't a folder"):
-        command(folder="gone").connect(tmp_path)
+        command("bot.py", folder="gone").connect(tmp_path)
     with pytest.raises(AgentError, match="too long for an argument"):
         ask(command("-c", FIRST, "{question}"), tmp_path, "a" * 5_000_000)
 
 
-def test_what_a_slow_command_started_ends_with_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 5)
+def test_what_a_command_started_ends_with_it(tmp_path):
     written(tmp_path, "bot.py", "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(100)")
     # As npx and `uv run` do.
     starter = written(tmp_path, "start.py", "import subprocess, sys; subprocess.run([sys.executable, 'bot.py'])")
+
+    async def asked() -> None:
+        await command(starter).connect(tmp_path)("q")
+
+    async def stopped() -> int:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(asked)
+            while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text():
+                await anyio.sleep(0.05)
+            tasks.cancel_scope.cancel()
+        return int((tmp_path / "pid").read_text())
+
     began = time.monotonic()
-    with pytest.raises(AgentError, match="took longer than"):
-        ask(command(starter), tmp_path)
+    pid = anyio.run(stopped)
     assert time.monotonic() - began < 60
+    assert not psutil.pid_exists(pid)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_command_that_prints_without_end_is_stopped_with_what_it_started(tmp_path, monkeypatch, stream):
+    monkeypatch.setattr(asking, "MOST_REPLY_BYTES", 1_000_000)
+    code = f"""import os, sys
+open('pid', 'w').write(str(os.getpid()))
+while True:
+    sys.{stream}.write('a' * 10_000)
+"""
+    written(tmp_path, "bot.py", code)
+    starter = written(tmp_path, "start.py", "import subprocess, sys; subprocess.run([sys.executable, 'bot.py'])")
+    with pytest.raises(AgentError, match="printed more than 1 MB, so gg-eval stopped it"):
+        ask(command(starter), tmp_path)
     assert not psutil.pid_exists(int((tmp_path / "pid").read_text()))
+
+
+def logged(err: BaseException) -> str:
+    """The traceback that Inspect logs for an error, in one line without its colors and frames."""
+    text = eval_error(err, type(err), err, err.__traceback__).traceback_ansi
+    return re.sub(r"\x1b\[[\d;]*m|[\s\u2502]", "", text)
+
+
+@pytest.mark.parametrize("ending", ["sys.exit(1)", "pass"])
+def test_what_an_agent_wrote_isnt_in_a_log_of_the_variables(tmp_path, monkeypatch, ending):
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    code = f"import os, sys; k = os.environ['BOT_API_KEY']; print(k); print(k, file=sys.stderr); {ending}"
+    with pytest.raises(AgentError) as failed:
+        ask(command("-c", code, answer="text"), tmp_path, "A question that shows.")
+    assert "Aquestionthatshows." in logged(failed.value) and KEY not in logged(failed.value)
+
+
+def test_nor_what_a_python_agent_wrote_or_was_given(tmp_path, monkeypatch):
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    agent = PythonAgent(name="bot", type="python", entry="bot:answer", python=sys.executable)
+    launch = agents.Launch([sys.executable], tmp_path, {"GIVEN": KEY})
+
+    endings = [agents._Ended(1, KEY, KEY), agents._Ended(0, f"{KEY} isn't JSON", KEY)]
+
+    async def run(launch, question):
+        return endings.pop()
+
+    monkeypatch.setattr(agents, "_run", run)
+    while endings:
+        with pytest.raises(AgentError) as failed:
+            anyio.run(agents._ask(agent, launch), "A question that shows.")
+        assert "Aquestionthatshows." in logged(failed.value) and KEY not in logged(failed.value)
+    monkeypatch.undo()
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    with pytest.raises(AgentError, match="couldn't start") as failed:
+        anyio.run(agents._ask(agent, replace(launch, command=["no-such-program"])), "q")
+    assert KEY not in logged(failed.value)
 
 
 # A web address.
@@ -279,20 +390,19 @@ def test_a_key_comes_from_the_environment_and_goes_nowhere_else(tmp_path, server
     assert "answered with error 401: no such key: Bearer [BOT_ENTRY]" in str(failed.value)
 
 
-def test_a_key_isnt_in_a_traceback_that_shows_variables(tmp_path, server, monkeypatch):
-    """As Inspect logs one with INSPECT_TRACEBACK_LOCALS=1."""
+def test_a_key_that_comes_back_isnt_in_a_log_of_the_variables(tmp_path, server, monkeypatch):
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
     monkeypatch.setenv("BOT_ENTRY", KEY)
-    server.answer = lambda seen: (200, {"you sent": seen["headers"]}, {})
-    try:
-        ask(http(server.url, headers={"X-Api-Key": "{BOT_ENTRY}"}), tmp_path)
-    except AgentError as err:
-        assert err.__suppress_context__
-        frame, seen = err.__traceback__, []
-        while frame:
-            if "gg_eval" in frame.tb_frame.f_code.co_filename:
-                seen.append(repr(frame.tb_frame.f_locals))
-            frame = frame.tb_next
-    assert seen and KEY not in "".join(seen)
+    agent = http(server.url, headers={"X-Api-Key": "{BOT_ENTRY}"})
+    for status, reply in ((200, "text"), (200, "json"), (500, "text")):
+        server.answer = lambda seen, status=status, reply=reply: (
+            status,
+            seen["headers"]["X-Api-Key"] if reply == "text" else {seen["headers"]["X-Api-Key"]: 1},
+            {},
+        )
+        with pytest.raises(AgentError) as failed:
+            ask(agent, tmp_path, "A question that shows.")
+        assert "Aquestionthatshows." in logged(failed.value) and KEY not in logged(failed.value)
 
 
 @pytest.mark.parametrize("before", range(agents.MOST_REPLY_CHARS - len(KEY) - 20, agents.MOST_REPLY_CHARS + 1))
@@ -434,6 +544,7 @@ def test_an_address_is_encrypted_or_here_and_plain(url):
         {"body": {"{question}": "only a name"}, "answer": "a"},
         {"body": {"q": "{question}"}, "answer": "a", "model": "m"},
         {"answer": "a..b"},
+        {"body": None},
     ],
 )
 def test_what_gg_eval_yaml_cant_say_of_an_address(said):
@@ -591,22 +702,83 @@ def test_a_command_starts_only_as_it_was_shown(tmp_path, small_eval):
     asks_to_agree(other)
 
 
-def test_an_address_can_be_agreed_to_as_it_is_added(tmp_path):
+def test_adding_an_address_says_what_goes_there_and_agrees_to_just_that(tmp_path):
     from gg_eval import agreed
 
-    url = "https://agent.example.com/v1"
-    said = gg_eval("add-http", f"--repo={tmp_path}", "--", "asks", url)
-    assert "The first run asks if questions may go there." in said.output
-    with pytest.raises(agreed.NotAgreed):
-        agreed.check(http(url), tmp_path, None)
-    assert gg_eval("add-http", f"--repo={tmp_path}", "--agreed", "--", "bot", url).exit_code == 0
-    agreed.check(http(url), tmp_path, None)
+    for url in ("https://agent.example.com/v1", "http://127.0.0.1:8000/v1"):
+        repo = tmp_path / url[-14:-3].replace(":", "")
+        repo.mkdir()
+        agent = http(url, headers={"Authorization": "Bearer {BOT_ENTRY}"})
+        with pytest.raises(agreed.NotAgreed, match="and your BOT_ENTRY with each"):
+            agreed.check(agent, repo, None)
+        said = gg_eval("add-http", f"--repo={repo}", "--key-from=BOT_ENTRY", "--", "bot", url)
+        assert said.exit_code == 0, said.output
+        shown = f"send their questions to {url}/chat/completions, and your BOT_ENTRY with each."
+        assert shown in said.output
+        agreed.check(agent, repo, None)
+        with pytest.raises(agreed.NotAgreed):
+            agreed.check(http(url, headers={"Authorization": "Bearer {OTHER_ENTRY}"}), repo, None)
+
+
+def test_a_key_goes_to_this_computer_only_once_the_user_agrees(tmp_path, small_eval, server, monkeypatch):
+    monkeypatch.setenv("BOT_ENTRY", KEY)
+
+    def says(**more):
+        entry = {"name": "bot", "type": "http", **more}
+        (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [entry]}))
+
+    says(url="https://agent.example.com/v1")
+    far = asks_to_agree(tmp_path)["agree"]
+    says(url=server.url, headers={"X-Api-Key": "{BOT_ENTRY}"})
+    shown = asks_to_agree(tmp_path)
+    assert shown["variables"] == ["BOT_ENTRY"]
+    asks_to_agree(tmp_path, f"--agree={far}")
+    assert server.seen == []
+    assert run(tmp_path, "--limit=1", f"--agree={shown['agree']}").exit_code == 0
+    assert len(server.seen) == 1
+    says(url=server.url)
+    # Not what they agreed to, though it needs no agreement by itself.
+    asks_to_agree(tmp_path, f"--agree={far}")
+    assert len(server.seen) == 1
+    assert run(tmp_path, "--limit=1").exit_code == 0
+
+
+def test_a_folder_is_where_its_link_leads(tmp_path, small_eval):
+    repo, outside = tmp_path / "repo", tmp_path / "outside"
+    for folder in (repo / "a", repo / "b", outside):
+        folder.mkdir(parents=True)
+    link = repo / "link"
+
+    def leads(to: Path):
+        if link.is_symlink():
+            link.unlink()
+        try:
+            link.symlink_to(to, target_is_directory=True)
+        except OSError:
+            pytest.skip("This system won't make links.")
+
+    leads(repo / "a")
+    agent = command("-c", "open('started', 'w'); print(4)", folder="link")
+    (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump(exclude_none=True)]}))
+    shown = asks_to_agree(repo)
+    assert shown["folder"] == "a"
+    leads(repo / "b")
+    assert asks_to_agree(repo, f"--agree={shown['agree']}")["folder"] == "b"
+    leads(outside)
+    refused = run(repo, f"--agree={shown['agree']}")
+    assert refused.exit_code == 1 and "leads out of the repository" in refused.output
+    with pytest.raises(AgentError, match="leads out of the repository"):
+        agent.connect(repo)
+    assert not list(tmp_path.rglob("started"))
+    leads(repo / "a")
+    assert run(repo, "--limit=1", f"--agree={shown['agree']}").exit_code == 0
+    assert (repo / "a" / "started").exists()
 
 
 @pytest.mark.parametrize("eval_id", ["tau2_retail", "bfcl_multi_turn", "agentdojo"])
 def test_an_eval_with_tools_of_its_own_says_that_it_cant_run(tmp_path, eval_id, clis):
     for agent, what in ((command("bot.py"), "command"), (http("https://agent.example.com"), "web address")):
-        (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump()]}))
+        (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump(exclude_none=True)]}))
         said = run(tmp_path, eval_id=eval_id).output
         assert f"hands the agent its own tools. bot is a {what}, which can't be given them." in said
 
@@ -623,6 +795,7 @@ def test_agree_is_only_for_a_command_or_an_address(tmp_path, small_eval):
 def test_what_is_added_goes_beside_what_is_there(tmp_path):
     (tmp_path / "gg-eval.yaml").write_text("agents:\n- {name: a, type: python, entry: 'a:b'} # mine\n")
     options = [f"--repo={tmp_path}", "--folder=apps", "--answer=text", "--about=Answers."]
+    (tmp_path / "apps").mkdir()
     parts = ["node", "bot.js", "--fast", "-x", "--repo=/etc", "{question}"]
     assert gg_eval("add-command", *options, "--", "-b", *parts).exit_code == 0
     text = (tmp_path / "gg-eval.yaml").read_text()
@@ -631,7 +804,7 @@ def test_what_is_added_goes_beside_what_is_there(tmp_path):
     assert added == CommandAgent(
         name="-b", type="command", command=parts, folder="apps", answer="text", about="Answers."
     )
-    again = gg_eval("add-command", f"--repo={tmp_path}", "--", "a", "node")
+    again = gg_eval("add-command", f"--repo={tmp_path}", "--", "a", "bot")
     assert again.exit_code == 1 and "a is already in gg-eval.yaml" in again.output
     assert (tmp_path / "gg-eval.yaml").read_text() == text
 
@@ -654,6 +827,11 @@ def test_what_is_added_goes_beside_what_is_there(tmp_path):
             "bot",
             "https://a.example.com",
         ],
+        ["add-http", "--body=null", "--", "bot", "https://agent.example.com/ask"],
+        ["add-http", "--body=[]", "--", "bot", "https://agent.example.com/ask"],
+        ["add-http", "--body=", "--", "bot", "https://agent.example.com/ask"],
+        ["add-http", "--body={}", "--answer=a", "--", "bot", "https://agent.example.com/ask"],
+        ["add-command", "--folder=gone", "--", "bot", "node", "bot.js"],
         ["add-http", "--body={", "--", "bot", "https://agent.example.com"],
         ["add-http", "--", "bot", "http://agent.example.com"],
         ["add-command", "--", " ", "node"],
@@ -671,7 +849,7 @@ def test_find_says_what_would_be_started_or_asked(tmp_path):
     entries = [
         {"name": "a", "type": "command", "command": ["node", "bot.js", "{question}"]},
         {"name": "b", "type": "http", "url": "https://agent.example.com/v1"},
-        {"name": "c", "type": "command", "command": ["node"], "about": "Mine."},
+        {"name": "c", "type": "command", "command": ["bot"], "about": "Mine."},
     ]
     (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": entries}))
     listed = json.loads(gg_eval("find", f"--repo={tmp_path}", "--json").stdout)["listed"]
