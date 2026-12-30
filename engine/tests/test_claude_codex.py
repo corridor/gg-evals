@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections import defaultdict
 from pathlib import Path
 
 import anyio
@@ -21,6 +22,8 @@ from typer.testing import CliRunner
 from gg_eval import claude_codex, models, process_guard
 from gg_eval.claude_codex import CLIS, CliError, _claude_answer, _codex_answer, ask
 from gg_eval.cli import app
+
+SKILL_FOLDERS = claude_codex._skill_folders
 
 
 def claude(usage: object) -> list[dict]:
@@ -278,7 +281,8 @@ def test_codex_gets_its_arguments_and_the_prompt_on_stdin(clis):
     asked(cli="codex", model="gpt-6.1-terra", tools=True)
     exec_ = [
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
-        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write", "-"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write"),
+        *("--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", "skills.config=[]", "-"),
     ]
     # It would search the web otherwise.
     quiet = [*exec_[:5], "-c", 'web_search="disabled"', *exec_[5:]]
@@ -306,7 +310,8 @@ def test_a_grader_gets_no_tools(clis, monkeypatch, platform):
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "view_image"),
         *("--disable", "multi_agent", "--disable", "apps"),
-        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only", "-"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only"),
+        *("--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", "skills.config=[]", "-"),
     ]
 
 
@@ -607,40 +612,81 @@ def test_claude_code_gets_the_text_as_it_is_and_nothing_in_it_as_a_command(clis,
     assert all(("CLAUDE_CODE_DISABLE_FILE_MENTIONS" in run["env"]) != ("tools" in how) for run in clis.runs)
 
 
-@pytest.mark.parametrize(
-    ("text", "off"),
-    [
-        ("What is 2 + 2?", None),
-        ("mail me @greet or #greet, /greet", None),
-        ("$greet and $greet, it costs $5", '{name="greet",enabled=false},{name="5",enabled=false}'),
-        ("so $a_b:c-d$ holds", '{name="a_b:c-d",enabled=false}'),
-        (
-            "[$x] ( skill:///a b/SKILL.md\n)",
-            '{name="x",enabled=false},{path="/a\\U00000020b/SKILL.md",enabled=false}',
-        ),
-        (
-            '[$x](/"%é/SKILL.md)',
-            '{name="x",enabled=false},{path="/\\U00000022\\U00000025\\U000000E9/SKILL.md",enabled=false}',
-        ),
-        ("[x](/a/SKILL.md) [$x](/a/notes.md)", '{name="x",enabled=false}'),
-    ],
-)
-def test_codex_adds_no_skill_that_the_text_names(clis, text, off):
+def turned_off(run: dict) -> list[str]:
+    [own] = [arg for arg in run["args"] if arg.startswith("skills.config=")]
+    skills = tomllib.loads(own)["skills"]["config"]
+    assert all(skill == {"path": skill["path"], "enabled": False} for skill in skills)
+    return [skill["path"] for skill in skills]
+
+
+def test_codex_gets_the_same_arguments_and_none_of_the_users_skills_whatever_the_text_is(clis, monkeypatch, tmp_path):
     clis.found = ["codex"]
-    assert asked(text, cli="codex", model="gpt-6.1-terra").text == "A"
-    [run] = clis.runs
-    assert run["prompt"] == text and run["args"][-1] == "-"
-    skills = [arg for arg in run["args"] if arg.startswith("skills.")]
-    assert skills == ([f"skills.config=[{off}]"] if off else [])
-    if off:
-        assert [set(one) for one in tomllib.loads(skills[0])["skills"]["config"]][-1] <= {"name", "path", "enabled"}
+    home, moved, temp = tmp_path / "home", tmp_path / "Jane's é%&", tmp_path / "a" / "temp"
+    skills = [
+        moved / "skills" / "greet" / "SKILL.md",
+        moved / "skills" / "a" / "b" / "c" / "d" / "e" / "deep" / "SKILL.md",
+        home / ".agents" / "skills" / "wave" / "SKILL.md",
+        tmp_path / "a" / ".agents" / "skills" / "near" / "SKILL.md",
+        tmp_path / "a" / ".codex" / "skills" / "near" / "SKILL.md",
+    ]
+    for file in [*skills, moved / "skills" / ".system" / "its own" / "SKILL.md"]:
+        file.parent.mkdir(parents=True)
+        file.touch()
+    if sys.platform != "win32":
+        linked = tmp_path / "elsewhere" / "SKILL.md"
+        linked.parent.mkdir()
+        linked.touch()
+        (home / ".agents" / "skills" / "linked").symlink_to(linked.parent)
+        (home / ".agents" / "skills" / "back").symlink_to(home / ".agents" / "skills")
+        skills.append(linked)
+    monkeypatch.setattr(claude_codex, "_skill_folders", SKILL_FOLDERS)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("CODEX_HOME", str(moved))
+    texts = [
+        "What is 2 + 2?",
+        "$greet, [$x](/a/SKILL.md) and $imagegen",
+        " ".join(f"${n}" for n in range(5000)),
+        "SKILL.md mentions [$x](unfinished\nprivate notes",
+    ]
+    temp.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", str(temp))
+        for text in texts:
+            assert asked(text, cli="codex", model="gpt-6.1-terra").text == "A"
+    assert [run["prompt"] for run in clis.runs] == texts
+    args = clis.runs[0]["args"]
+    assert all(run["args"] == args for run in clis.runs)
+    off = turned_off(clis.runs[0])
+    assert {file.resolve().as_posix() for file in skills} <= set(off) and not any("its own" in path for path in off)
+    # Those that come with Codex and with its plugins.
+    assert "skills.bundled.enabled=false" in args and args[args.index("plugins") - 1] == "--disable"
+    # What a shell on Windows would act on.
+    assert not set("%&'^<>|!") & set(next(arg for arg in args if arg.startswith("skills.config=")))
 
 
-def test_looking_for_skills_in_a_long_text_is_quick():
-    for text in ("[$a](" * 200_000, "[$a](SKILL.md" * 80_000, "[$" * 500_000, "[$a]" + " " * 1_000_000):
-        began = time.monotonic()
-        claude_codex._without_skills_of(text)
-        assert time.monotonic() - began < 5
+@pytest.mark.parametrize(("limit", "value"), [("MOST_SKILLS_CHARS", defaultdict(int)), ("MOST_SKILL_FOLDERS", 1)])
+def test_more_skills_than_can_be_turned_off_is_said_before_a_run(clis, monkeypatch, tmp_path, limit, value):
+    clis.found = ["codex"]
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path])
+    claude_codex.for_agents_of(None)
+    claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    monkeypatch.setattr(claude_codex, limit, value)
+    with pytest.raises(CliError, match="more Codex skills than gg-eval can turn off"):
+        claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    with pytest.raises(CliError, match="more Codex skills than gg-eval can turn off"):
+        asked(cli="codex", model="gpt-6.1-terra")
+    assert clis.runs == []
+
+
+def test_the_most_skills_that_are_turned_off_fit_in_the_arguments(clis, monkeypatch):
+    clis.found = ["codex"]
+    most = claude_codex.MOST_SKILLS_CHARS["shell" if sys.platform == "win32" else sys.platform]
+    skills = [Path(f"/skills/{n}/SKILL.md") for n in range(most // 50)]
+    monkeypatch.setattr(claude_codex, "_skills_of_the_user", lambda: skills)
+    assert asked(cli="codex", model="gpt-6.1-terra").text == "A"
+    assert len(turned_off(clis.runs[0])) == len(skills)
 
 
 def test_a_prompt_that_isnt_read_doesnt_stop_the_run(clis):

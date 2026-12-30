@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass
@@ -144,6 +145,13 @@ READING_TOOLS = ("Read", "Glob", "Grep")
 """Claude Code's tools that only look at files."""
 CODEX_TOOLS = ("shell_tool", "view_image", "multi_agent", "apps")
 """Codex's features that could read the user's files, even when it can't write any, or use their connected apps."""
+SKILL_FOLDERS_DEEP = 6
+"""How far down its folders for skills Codex looks."""
+MOST_SKILL_FOLDERS = 10_000
+MOST_SKILLS_CHARS = defaultdict(lambda: 100_000, win32=30_000, shell=6_000)
+"""Room for the user's skills in Codex's arguments. Linux has 131,072 bytes for one argument, macOS 1,048,576 for all of
+them and the environment, Windows 32,767 characters for a command, and its shell 8,191."""
+TOO_MANY_SKILLS = "You have more Codex skills than gg-eval can turn off for a run, which it has to. Use another model."
 CLAUDE_ALIASES = ("sonnet", "opus", "haiku", "fable")
 """Claude Code's names for its current model of each kind, which change with it. It has no command that lists its own:
 https://code.claude.com/docs/en/model-config#model-aliases"""
@@ -249,6 +257,8 @@ def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: boo
             raise CliError(f"The agent can't run on your API key: {problem}")
     elif _look_at_sign_in(key).signed_in is False:
         raise CliError(_signed_out(cli))
+    if key == "codex":
+        _without_skills()
 
 
 def first_usable(repo: Path) -> str:
@@ -427,7 +437,7 @@ async def ask(
     if cli == "claude":
         args = _claude_reading_args(model, copy_of) if copy_of else _claude_args(model, tools, web)
     else:
-        args = [*_codex_args(model, tools, web), *_without_skills_of(prompt), "-"]
+        args = [*_codex_args(model, tools, web), *_without_skills(), "-"]
     env = environment(CLIS[cli], api_key=api_key)
     if cli == "claude" and not tools:
         # Besides what _message does. An agent's own skills can name files this way.
@@ -578,15 +588,56 @@ def _message(text: str) -> dict:
     }
 
 
-def _without_skills_of(text: str) -> list[str]:
-    """Options that turn off each of the user's Codex skills that a text could name, as `$name` or `[$any](its file)`.
+def _without_skills() -> list[str]:
+    """Options that turn off every skill of Codex's, and of the user's own by its file.
 
-    Codex adds the instructions of any that is named to the text, and has no setting for not doing so."""
-    off = dict.fromkeys(f"name={_toml(name)}" for name in re.findall(r"\$([\w:-]+)", text, re.ASCII))
-    for part in text.split(")"):
-        if "SKILL.md" in part and (link := re.search(r"\[\$[\w:-]+\][ \t\n\r\f]*\(", part, re.ASCII)):
-            off[f"path={_toml(part[link.end() :].strip().removeprefix('skill://'))}"] = None
-    return ["-c", f"skills.config=[{','.join(f'{{{which},enabled=false}}' for which in off)}]"] if off else []
+    Codex adds the instructions of any skill that its prompt names with a $, whoever wrote that, and has no setting for
+    not doing so. These don't depend on the prompt: a program's arguments can be seen by every user of the computer, and
+    can only be so long."""
+    skills = ",".join(f"{{path={_toml(path.as_posix())},enabled=false}}" for path in _skills_of_the_user())
+    own = f"skills.config=[{skills}]"
+    if len(own) > MOST_SKILLS_CHARS["shell" if _in_a_shell(_find(CLIS["codex"]) or "") else sys.platform]:
+        raise CliError(TOO_MANY_SKILLS)
+    return ["--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", own]
+
+
+def _skill_folders() -> list[Path]:
+    """Where Codex looks for the user's skills."""
+    home, temp = Path.home(), Path(tempfile.gettempdir()).resolve()
+    everyones = Path("/etc/codex")
+    if sys.platform == "win32":
+        everyones = Path(os.environ.get("ProgramData", "C:/ProgramData"), "OpenAI/Codex")
+    # With a repository around the temporary folder, Codex takes those on the way to it too.
+    around = [folder / name for folder in (temp, *temp.parents) for name in (".agents", ".codex")]
+    own = [Path(os.environ.get("CODEX_HOME") or home / ".codex"), home / ".agents"]
+    return [folder / "skills" for folder in (*own, everyones, *around)]
+
+
+def _skills_of_the_user() -> list[Path]:
+    """The files of all of the user's skills. Codex's own are elsewhere, in a folder that starts with a dot."""
+    left = [(folder, 0) for folder in _skill_folders()]
+    found: set[Path] = set()
+    seen: dict[Path, int] = {}
+    while left:
+        folder, depth = left.pop()
+        folder = Path(os.path.realpath(folder))
+        # As deep as Codex goes, and through links as it does, which can lead back.
+        if depth > SKILL_FOLDERS_DEEP or seen.get(folder, depth + 1) <= depth:
+            continue
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            # Not there, or not for this user to read, nor for Codex.
+            continue
+        seen[folder] = depth
+        if len(seen) > MOST_SKILL_FOLDERS:
+            raise CliError(TOO_MANY_SKILLS)
+        for name in names:
+            if name == "SKILL.md":
+                found.add(Path(os.path.realpath(folder / name)))
+            elif not name.startswith(".") and os.path.isdir(folder / name):
+                left.append((folder / name, depth + 1))
+    return sorted(found)
 
 
 def _toml(text: str) -> str:
@@ -946,8 +997,12 @@ def _on_path(command: str) -> str | None:
     return None
 
 
+def _in_a_shell(path: str) -> bool:
+    return path.lower().endswith((".cmd", ".bat"))
+
+
 def _command_line(path: str, args: list[str]) -> list[str] | str:
-    if path.lower().endswith((".cmd", ".bat")):
+    if _in_a_shell(path):
         # Windows runs these in a shell. No argument has a character it would act on: see MODEL, _claude_settings and
         # _toml.
         return f'"{path}" {subprocess.list2cmdline(args)}'
