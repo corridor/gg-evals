@@ -112,24 +112,32 @@ describe('ProgressReader', () => {
     expect(r.answer()).toBe('');
   });
 
-  it('keeps where a run would send questions, when it is an address and names of variables', () => {
-    const sent = (address: unknown, variables: unknown) => {
+  it('keeps what a run stopped to have agreed to, when all of it can be read', () => {
+    const agree = 'ab'.repeat(16);
+    const kept = (doc: object) => {
       const { r, push, heard } = reader();
-      push(line({ event: 'send_to', address, variables }));
+      push(line({ event: 'agree', agree, ...doc }));
       expect(heard).toEqual([]);
-      return r.sendTo;
+      return r.toAgree;
     };
     const address = 'https://a.example.com/v1';
-    expect(sent(address, ['A_KEY'])).toEqual({ address, variables: ['A_KEY'] });
-    for (const [a, v] of [
-      ['http://a.example.com', []],
-      ['https://me@a.example.com', []],
-      [null, []],
-      [address, null],
-      [address, ['Trust me.']],
-      [address, [1]],
+    const variables = ['A_KEY'];
+    expect(kept({ address, variables })).toEqual({ agree, address, variables });
+    const command = ['node', 'bot.js'];
+    expect(kept({ command, folder: '.' })).toEqual({ agree, command, folder: '.' });
+    for (const bad of [
+      { address: 'http://a.example.com', variables: [] },
+      { address: 'https://me@a.example.com', variables: [] },
+      { address: null, variables: [] },
+      { address, variables: null },
+      { address, variables: ['Trust me.'] },
+      { address, variables: [1] },
+      { address, variables: [], agree: 'x --full' },
+      { command: [], folder: '.' },
+      { command: ['node', 1], folder: '.' },
+      { command },
     ])
-      expect(sent(a, v)).toBeNull();
+      expect(kept(bad)).toBeNull();
   });
 
   it('drops a line longer than its limit, and reads the lines after it', () => {

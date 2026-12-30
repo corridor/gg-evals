@@ -20,7 +20,7 @@ import { registerConnect } from './connect-ipc';
 import type { Connections } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
-import { addOther, sendQuestion } from './other-agents';
+import { addOther, runQuestion } from './other-agents';
 import {
   parseCatalog,
   parseCheckModel,
@@ -32,7 +32,7 @@ import {
   parseStatus,
   parseSuggest,
 } from './parse';
-import { ProgressReader, type SendTo } from './progress';
+import { ProgressReader, type ToAgree } from './progress';
 import type { RepoStore } from './repos';
 import { isRunLog } from './run-log';
 import {
@@ -523,8 +523,8 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, async (r) => {
       if (currentRun || starting) return refuse('busy', 'An eval is already running.');
       // No time limit: a run can take hours. It stays cancellable.
-      const argvFor = (sendTo: string | null) =>
-        engineArgs.run(r, evalId, agent, tasks, userModel, grader, how, sendTo);
+      const argvFor = (agree: string | null) =>
+        engineArgs.run(r, evalId, agent, tasks, userModel, grader, how, agree);
       let argv: string[];
       try {
         argv = argvFor(null);
@@ -534,7 +534,7 @@ export function registerIpc(ctx: IpcContext): void {
       // Validated by engineArgs.run above.
       const names = { evalId: evalId as string, agent: agent as string };
       runCancelled = false;
-      const once = async (): Promise<[Outcome<RunResult>, SendTo | null]> => {
+      const once = async (): Promise<[Outcome<RunResult>, ToAgree | null]> => {
         let c: EngineCall<RunResult> | Outcome<never> | null = null;
         const reader = new ProgressReader(names, (progress) => {
           // Only the run still going is told about; a stopped one's last lines go nowhere.
@@ -546,7 +546,7 @@ export function registerIpc(ctx: IpcContext): void {
         try {
           const outcome = await track(c, {});
           if (outcome.ok) logs.add(outcome.value.log);
-          return [tooOld(outcome) ?? outcome, outcome.ok ? null : reader.sendTo];
+          return [tooOld(outcome) ?? outcome, outcome.ok ? null : reader.toAgree];
         } finally {
           currentRun = null;
         }
@@ -561,14 +561,19 @@ export function registerIpc(ctx: IpcContext): void {
       };
       await waitFor(ctx.ready);
       if (runCancelled) return STOPPED;
-      const [outcome, sendTo] = await once();
-      if (sendTo === null || (!outcome.ok && outcome.reason === 'cancelled')) return outcome;
-      // By what the engine read in gg-eval.yaml, and nothing that the window said.
-      const agreed = await waitFor(askPerson(sendQuestion(sendTo.address, sendTo.variables)));
-      if (agreed === null) return ASKING;
-      if (!agreed || runCancelled) return STOPPED;
-      argv = argvFor(sendTo.address);
-      return (await once())[0];
+      for (;;) {
+        const [outcome, toAgree] = await once();
+        if (toAgree === null || (!outcome.ok && outcome.reason === 'cancelled')) return outcome;
+        // What the engine read in gg-eval.yaml, and nothing that the window said. It runs only that: when the file has
+        // changed by then, it stops again, and the person is asked about what is there now.
+        const question = runQuestion(r, toAgree);
+        // The engine's own words then, which have all of it.
+        if (question === null) return outcome;
+        const agreed = await waitFor(askPerson(question));
+        if (agreed === null) return ASKING;
+        if (!agreed || runCancelled) return STOPPED;
+        argv = argvFor(toAgree.agree);
+      }
     }),
   );
 

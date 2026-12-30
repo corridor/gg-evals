@@ -30,7 +30,7 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
-// FAKE_SEND_TO: an address that `run` stops for until it is given as --send-to, with a key's variable
+// FAKE_AGREE: a file with what `run` stops for until its `agree` is given as --agree, as the real engine says it
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
@@ -849,11 +849,13 @@ async function run() {
   const runOn = option('run-on');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
-  if (env.FAKE_SEND_TO && option('send-to') !== env.FAKE_SEND_TO) {
-    if (progress)
-      line({ event: 'send_to', address: env.FAKE_SEND_TO, variables: ['ACME_API_KEY'] });
-    process.stderr.write(`If you agree, add --send-to ${env.FAKE_SEND_TO}\n`);
-    process.exit(1);
+  if (env.FAKE_AGREE) {
+    const toAgree = JSON.parse(fs.readFileSync(env.FAKE_AGREE, 'utf8'));
+    if (option('agree') !== toAgree.agree) {
+      if (progress) line({ event: 'agree', ...toAgree });
+      process.stderr.write(`If you agree, add --agree ${toAgree.agree}\n`);
+      process.exit(1);
+    }
   }
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));

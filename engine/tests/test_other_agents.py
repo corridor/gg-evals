@@ -282,7 +282,7 @@ def test_a_key_comes_from_the_environment_and_goes_nowhere_else(tmp_path, server
 def test_a_key_isnt_in_a_traceback_that_shows_variables(tmp_path, server, monkeypatch):
     """As Inspect logs one with INSPECT_TRACEBACK_LOCALS=1."""
     monkeypatch.setenv("BOT_ENTRY", KEY)
-    server.answer = lambda seen: (500, "broken", {})
+    server.answer = lambda seen: (200, {"you sent": seen["headers"]}, {})
     try:
         ask(http(server.url, headers={"X-Api-Key": "{BOT_ENTRY}"}), tmp_path)
     except AgentError as err:
@@ -293,6 +293,59 @@ def test_a_key_isnt_in_a_traceback_that_shows_variables(tmp_path, server, monkey
                 seen.append(repr(frame.tb_frame.f_locals))
             frame = frame.tb_next
     assert seen and KEY not in "".join(seen)
+
+
+@pytest.mark.parametrize("before", range(agents.MOST_REPLY_CHARS - len(KEY) - 20, agents.MOST_REPLY_CHARS + 1))
+def test_no_part_of_a_key_is_left_where_a_reply_is_cut(tmp_path, monkeypatch, before):
+    monkeypatch.setenv("BOT_ENTRY", KEY)
+    said = "a" * before + KEY + "b" * 2000
+
+    async def post(url, headers, body):
+        raise asking.AskError(f"{url} answered with error 500", said)
+
+    monkeypatch.setattr(asking, "post", post)
+    with pytest.raises(AgentError) as failed:
+        ask(http("http://127.0.0.1:1", headers={"X-Api-Key": "{BOT_ENTRY}"}), tmp_path)
+    assert KEY[:4] not in str(failed.value)
+
+    async def answers(url, headers, body):
+        return said
+
+    monkeypatch.setattr(asking, "post", answers)
+    with pytest.raises(AgentError, match="isn't JSON") as failed:
+        ask(http("http://127.0.0.1:1", headers={"X-Api-Key": "{BOT_ENTRY}"}), tmp_path)
+    assert KEY[:4] not in str(failed.value)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_no_part_of_a_key_is_left_where_what_a_command_printed_is_cut(tmp_path, monkeypatch, stream):
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    # Across where the end that is shown starts, and across where what is looked through does.
+    for after in (agents.MOST_ERROR_CHARS - 8, agents.MOST_REDACTED_CHARS - 8):
+        code = f"import os, sys; sys.{stream}.write('a' * 9 + os.environ['BOT_API_KEY'] + 'b' * {after}); sys.exit(1)"
+        with pytest.raises(AgentError) as failed:
+            ask(command("-c", code), tmp_path)
+        assert KEY[-4:] not in str(failed.value) and "exit code 1:" in str(failed.value)
+
+
+def test_no_part_of_a_key_is_left_where_an_answer_that_isnt_json_is_cut(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    before = agents.MOST_REPLY_CHARS - 8
+    code = f"import os; print('a' * {before} + os.environ['BOT_API_KEY'] + 'b' * 2000)"
+    with pytest.raises(AgentError, match="isn't JSON: aaa") as failed:
+        ask(command("-c", code, answer="text"), tmp_path)
+    assert KEY[:4] not in str(failed.value)
+
+
+@pytest.mark.parametrize("start", [True, False])
+def test_no_part_of_a_secret_is_left_at_a_cut(monkeypatch, start):
+    monkeypatch.setenv("BOT_API_KEY", KEY)
+    monkeypatch.setattr(agents, "MOST_REDACTED_CHARS", 50)
+    for secret, whole in ((KEY, KEY), ("hunter2222", "db://bot:hunter2222@db.example")):
+        for n in range(70):
+            text = "x" * n + " " + whole + " " + "y" * 100 if start else "x" * 100 + " " + whole + " " + "y" * n
+            left = agents.redact_part(text, start=start)
+            assert not any(secret[i : i + 4] in left for i in range(len(secret) - 3)), (n, left)
 
 
 def test_a_key_that_isnt_set_or_is_for_gg_eval_alone_stops_it_first(tmp_path, server, monkeypatch):
@@ -415,6 +468,14 @@ def run(repo: Path, *args: str, eval_id: str = "simpleqa_verified"):
     return gg_eval("run", eval_id, "--agent", "bot", f"--repo={repo}", *args)
 
 
+def asks_to_agree(repo: Path, *args: str) -> dict:
+    """What a run stops for."""
+    said = run(repo, *args, "--json", "--progress")
+    assert said.exit_code == 1, said.output
+    [event] = said.stdout.splitlines()
+    return json.loads(event)
+
+
 def test_an_eval_runs_on_a_command_that_was_added(tmp_path, small_eval):
     code = "import sys; n = int(sys.stdin.read().split()[2]); print(n + n)"
     added = gg_eval("add-command", f"--repo={tmp_path}", "--", "bot", sys.executable, "-c", code)
@@ -454,13 +515,14 @@ def test_no_question_goes_to_another_computer_before_the_user_agrees(tmp_path, s
     (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [entry]}))
     address = "https://agent.example.com/v1/chat/completions"
     refused = run(tmp_path)
-    assert refused.exit_code == 1 and f"If you agree, add --send-to {address}" in refused.output
-    assert run(tmp_path, "--send-to=https://other.example.com").exit_code == 1
-    events = run(tmp_path, "--json", "--progress").stdout.splitlines()
-    assert [json.loads(line) for line in events] == [{"event": "send_to", "address": address, "variables": []}]
+    shown = asks_to_agree(tmp_path)
+    assert {**shown, "agree": ""} == {"event": "agree", "address": address, "variables": [], "agree": ""}
+    assert refused.exit_code == 1 and address in refused.output
+    assert f"If you agree, add --agree {shown['agree']}" in refused.output
+    assert run(tmp_path, f"--agree={'0' * 32}").exit_code == 1
     assert asked == [] and small_eval.runs == []
 
-    assert run(tmp_path, f"--send-to={address}").exit_code == 0
+    assert run(tmp_path, f"--agree={shown['agree']}").exit_code == 0
     assert len(asked) == 3
     # It is remembered, for this address and what goes with it.
     assert run(tmp_path).exit_code == 0 and len(asked) == 6
@@ -471,6 +533,64 @@ def test_no_question_goes_to_another_computer_before_the_user_agrees(tmp_path, s
     assert len(asked) == 6
 
 
+def test_agreeing_is_to_what_was_shown_and_not_to_what_the_file_says_since(tmp_path, small_eval, monkeypatch):
+    async def post(url, headers, body):
+        raise AssertionError("nothing may be sent")
+
+    monkeypatch.setattr(asking, "post", post)
+    for name in ("BOT_ENTRY", "OTHER_ENTRY"):
+        monkeypatch.setenv(name, KEY)
+
+    def says(**more):
+        entry = {"name": "bot", "type": "http", "url": "https://agent.example.com/v1", **more}
+        (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [entry]}))
+
+    says(headers={"X-Api-Key": "{BOT_ENTRY}"})
+    shown = asks_to_agree(tmp_path)
+    assert shown["variables"] == ["BOT_ENTRY"]
+    for changed in (
+        {"headers": {"X-Api-Key": "{OTHER_ENTRY}"}},
+        {"headers": {"X-Api-Key": "{BOT_ENTRY}", "X-Other": "{OTHER_ENTRY}"}},
+        {"url": "https://other.example.com/v1", "headers": {"X-Api-Key": "{BOT_ENTRY}"}},
+    ):
+        says(**changed)
+        # It asks again, with what the file says now, and remembers nothing.
+        again = asks_to_agree(tmp_path, f"--agree={shown['agree']}")
+        assert again["agree"] != shown["agree"]
+        assert (again["address"], again["variables"]) != (shown["address"], shown["variables"])
+        assert asks_to_agree(tmp_path) == again
+
+
+def test_a_command_starts_only_as_it_was_shown(tmp_path, small_eval):
+    def says(folder, *parts, inside="."):
+        agent = command(*parts, folder=inside)
+        (folder / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump(exclude_none=True)]}))
+
+    (tmp_path / "apps").mkdir()
+    marks = "open('started', 'a'); print(4)"
+    says(tmp_path, "-c", marks)
+    shown = asks_to_agree(tmp_path)
+    assert shown["command"] == [sys.executable, "-c", marks] and shown["folder"] == "."
+    says(tmp_path, "-c", marks, "\u202e")
+    again = asks_to_agree(tmp_path, f"--agree={shown['agree']}")
+    assert again["command"][-1] == "\u202e"
+    # Written out, as it would turn the rest of the line around.
+    assert "\\u202e" in run(tmp_path).output and "\u202e" not in run(tmp_path).output
+    says(tmp_path, "-c", marks, inside="apps")
+    asks_to_agree(tmp_path, f"--agree={shown['agree']}")
+    assert not list(tmp_path.rglob("started"))
+
+    says(tmp_path, "-c", marks)
+    assert run(tmp_path, f"--agree={shown['agree']}").exit_code == 0
+    assert run(tmp_path).exit_code == 0
+    assert (tmp_path / "started").exists()
+    # The same words start another program in another repository.
+    other = tmp_path / "other"
+    other.mkdir()
+    says(other, "-c", marks)
+    asks_to_agree(other)
+
+
 def test_an_address_can_be_agreed_to_as_it_is_added(tmp_path):
     from gg_eval import agreed
 
@@ -478,9 +598,9 @@ def test_an_address_can_be_agreed_to_as_it_is_added(tmp_path):
     said = gg_eval("add-http", f"--repo={tmp_path}", "--", "asks", url)
     assert "The first run asks if questions may go there." in said.output
     with pytest.raises(agreed.NotAgreed):
-        agreed.check(http(url), None)
+        agreed.check(http(url), tmp_path, None)
     assert gg_eval("add-http", f"--repo={tmp_path}", "--agreed", "--", "bot", url).exit_code == 0
-    agreed.check(http(url), None)
+    agreed.check(http(url), tmp_path, None)
 
 
 @pytest.mark.parametrize("eval_id", ["tau2_retail", "bfcl_multi_turn", "agentdojo"])
@@ -491,9 +611,10 @@ def test_an_eval_with_tools_of_its_own_says_that_it_cant_run(tmp_path, eval_id, 
         assert f"hands the agent its own tools. bot is a {what}, which can't be given them." in said
 
 
-def test_send_to_is_only_for_an_address(tmp_path, small_eval):
-    (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [command("-c", ECHO).model_dump()]}))
-    assert "Leave out --send-to" in run(tmp_path, "--send-to=https://agent.example.com").output
+def test_agree_is_only_for_a_command_or_an_address(tmp_path, small_eval):
+    entry = {"name": "bot", "type": "python", "entry": "bot:answer"}
+    (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [entry]}))
+    assert "Leave out --agree" in run(tmp_path, "--agree=x").output
 
 
 # Adding them.

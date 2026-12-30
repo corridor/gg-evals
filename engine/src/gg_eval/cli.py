@@ -285,12 +285,16 @@ def add_command(
     about: About = None,
 ) -> None:
     """Save an agent that a command starts, in any language, to gg-eval.yaml."""
-    from gg_eval.agents import AGENTS_FILE
+    from gg_eval import agreed
+    from gg_eval.agents import AGENTS_FILE, CommandAgent
 
-    _add_described(
+    agent = _add_described(
         repo,
         {"name": name, "type": "command", "command": command, "answer": answer, "folder": folder, "about": about},
     )
+    assert isinstance(agent, CommandAgent)
+    # As whoever adds it has just written it.
+    agreed.keep(agent, repo)
     typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was started.")
 
 
@@ -362,7 +366,7 @@ def add_http(
     )
     assert isinstance(agent, HttpAgent)
     if agreed and not agent.is_here:
-        agreements.keep(agent)
+        agreements.keep(agent, repo)
     later = "" if agreed or agent.is_here else " The first run asks if questions may go there."
     typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was sent.{later}")
 
@@ -568,12 +572,12 @@ def run(
             " which is no subscription, and with --run-on local only models on this computer.",
         ),
     ] = False,
-    send_to: Annotated[
+    agree: Annotated[
         str | None,
         typer.Option(
-            metavar="URL",
-            help="For an agent that answers at a web address on another computer: say that evals may send it their"
-            " questions. gg-eval remembers it.",
+            metavar="CODE",
+            help="For an agent that is a command, or a web address on another computer: say that evals may start it, or"
+            " send it their questions. `run` shows what it would do, with the code to give. gg-eval remembers it.",
         ),
     ] = None,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
@@ -606,7 +610,7 @@ def run(
                 agent_on=agent_on,
                 run_on=run_on,
                 agent_checked=agent_checked,
-                send_to=send_to,
+                agree=agree,
                 progress=tell,
                 # The app, which asks for both, has this from `status`, and takes all of standard error for what failed.
                 say=None if as_json and progress else lambda line: typer.echo(line, err=True),
@@ -614,7 +618,7 @@ def run(
     except NotAgreed as err:
         if tell:
             # The app asks the person then, and runs it again.
-            tell({"event": "send_to", "address": err.address, "variables": err.variables})
+            tell({"event": "agree", **err.shown})
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:

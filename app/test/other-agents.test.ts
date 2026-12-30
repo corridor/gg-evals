@@ -254,21 +254,71 @@ describe('an agent at a web address', () => {
   });
 });
 
-describe('a run on an agent at another address', () => {
+describe('a run on an agent that the person has not agreed to', () => {
   const run = (...more: unknown[]) =>
     invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 5, ...more);
+  const says = (what: object) => {
+    env.FAKE_AGREE = path.join(dir, 'agree.json');
+    fs.writeFileSync(env.FAKE_AGREE, JSON.stringify(what));
+  };
+  const A = 'a'.repeat(32);
+  const B = 'b'.repeat(32);
   const address = 'https://agent.example.com/v1/chat/completions';
+  const agreements = () => starts().map((a) => a.filter((x) => x.startsWith('--agree=')));
+  /** Keeps the question open until it is called. */
+  const held = () => {
+    let release = () => {};
+    asked.open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      release();
+    };
+  };
   beforeEach(() => {
-    env.FAKE_SEND_TO = address;
+    says({ agree: A, address, variables: ['ACME_API_KEY'] });
   });
 
-  it('asks the person, by what the engine read, and then runs', async () => {
+  it('asks them, by what the engine read, and then runs', async () => {
     expect(await run()).toMatchObject({ ok: true });
     expect(asked.options).toHaveLength(1);
     expect(asked.options[0]?.message).toBe("Send evals' questions to agent.example.com?");
     expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
-    const sent = starts().map((a) => a.filter((x) => x.startsWith('--send-to')));
-    expect(sent).toEqual([[], [`--send-to=${address}`]]);
+    expect(agreements()).toEqual([[], [`--agree=${A}`]]);
+  });
+
+  it('shows a command whole, and where it runs', async () => {
+    says({ agree: A, command: ['node', 'my bot.js'], folder: 'apps' });
+    expect(await run()).toMatchObject({ ok: true });
+    expect(asked.options[0]).toMatchObject({
+      message: 'Let evals start this command?',
+      buttons: ['Start It', 'Cancel'],
+      defaultId: NO,
+    });
+    expect(asked.options[0]?.detail).toContain('node "my bot.js"\n');
+    expect(asked.options[0]?.detail).toContain(`in ${path.join('kiku', 'apps')},`);
+  });
+
+  it("starts nothing that it can't show as it is", async () => {
+    for (const last of ['\u202egnp.js', 'a'.repeat(700), 'a\nb']) {
+      says({ agree: A, command: ['node', last], folder: '.' });
+      expect(await run()).toMatchObject({ ok: false, reason: 'engine' });
+    }
+    expect(asked.options).toEqual([]);
+    expect(agreements()).toEqual([[], [], []]);
+  });
+
+  it('asks again when gg-eval.yaml changed while it asked, and runs only what was shown last', async () => {
+    const release = held();
+    const outcome = run();
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1), 4000);
+    says({ agree: B, address, variables: ['ACME_API_KEY', 'OTHER_API_KEY'] });
+    release();
+    expect(await outcome).toMatchObject({ ok: true });
+    expect(asked.options).toHaveLength(2);
+    expect(asked.options[0]?.detail).not.toContain('OTHER_API_KEY');
+    expect(asked.options[1]?.detail).toContain('ACME_API_KEY and OTHER_API_KEY');
+    expect(agreements()).toEqual([[], [`--agree=${A}`], [`--agree=${B}`]]);
   });
 
   it('is stopped when they cancel, and can be started again', async () => {
@@ -279,19 +329,16 @@ describe('a run on an agent at another address', () => {
     expect(await run()).toMatchObject({ ok: true });
   });
 
-  it('takes no address from the page', async () => {
+  it('takes no agreement from the page', async () => {
     asked.answer = NO;
-    await run(null, null, null, address);
-    expect(starts().flat().join(' ')).not.toContain('send-to');
+    await run(null, null, null, A);
+    expect(agreements()).toEqual([[]]);
   });
 
   it('is still one run while it asks, and Cancel in the window stops it', async () => {
-    let release = () => {};
-    asked.open = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const release = held();
     const first = run();
-    await vi.waitFor(() => expect(asked.options).toHaveLength(1), 10_000);
+    await vi.waitFor(() => expect(asked.options).toHaveLength(1), 4000);
     expect(await run()).toMatchObject({ reason: 'busy' });
     await invoke(CHANNELS.cancelRun);
     release();

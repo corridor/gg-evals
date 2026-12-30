@@ -262,7 +262,11 @@ async def converse(kind: str, entry: str, engine: Engine) -> None:
                 text, usage = await turn(message["text"])
                 engine.send({"type": "reply", "text": text, "usage": usage})
     except BaseException:
-        engine.send({"type": "error", "message": traceback.format_exc()[-MOST_ERROR_CHARS:]})
+        message = traceback.format_exc()
+        if len(message) > MOST_ERROR_CHARS:
+            # Not half a line, which can start with half a key.
+            message = message[-MOST_ERROR_CHARS:].partition("\n")[2]
+        engine.send({"type": "error", "message": message})
 
 
 async def graph_turns(stack: contextlib.AsyncExitStack, make, start: dict, engine: Engine):

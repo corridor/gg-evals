@@ -40,7 +40,7 @@ from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import store
 
 from gg_eval import own_keys
-from gg_eval.agents import MOST_ERROR_CHARS, MOST_REDACTED_CHARS, AgentError, Launch, redact, reported_usage
+from gg_eval.agents import MOST_ERROR_CHARS, AgentError, Launch, redact, redact_part, reported_usage
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
@@ -84,12 +84,15 @@ class _Runner:
         return json.loads(own_keys.without_models_keys(line.decode(), self.env))
 
     def printed(self) -> str:
-        self.errors.seek(max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES))
-        return self.said(self.errors.read().decode("utf-8", "replace"))
+        skipped = max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES)
+        self.errors.seek(skipped)
+        text = self.errors.read().decode("utf-8", "replace")
+        # Not half a line, which can start with half a key.
+        return self.said(text.partition("\n")[2] if skipped else text)
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
-        return redact(text.strip()[-MOST_REDACTED_CHARS:], self.env)[-MOST_ERROR_CHARS:]
+        return redact_part(text, self.env)[-MOST_ERROR_CHARS:]
 
     async def close(self) -> None:
         # The agent's own ending first, such as the exit of a graph's context manager. A child that never reads could

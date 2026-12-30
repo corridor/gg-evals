@@ -51,18 +51,23 @@ export function readProgress(
   return { event: 'task', done, tasks, correct, incorrect, notAttempted, ...attacks, errors };
 }
 
-/** Where a run would send the eval's questions, and with which environment variables, that the person must agree to. */
-export interface SendTo {
-  address: string;
-  variables: string[];
-}
+/** What the person has to agree to before a run starts, and what tells the engine that they agreed to just that. */
+export type ToAgree = { agree: string } & (
+  | { address: string; variables: string[] }
+  | { command: string[]; folder: string }
+);
 
-function readSendTo({ address, variables }: Fields): SendTo | null {
+const isTexts = (value: unknown, most: number): value is string[] =>
+  Array.isArray(value) && value.length <= most && value.every((v) => typeof v === 'string');
+
+function readToAgree({ agree, address, variables, command, folder }: Fields): ToAgree | null {
+  if (typeof agree !== 'string' || !/^[0-9a-f]{32}$/.test(agree)) return null;
+  if (isTexts(command, 1000) && command.length > 0 && typeof folder === 'string')
+    return { agree, command, folder };
   if (typeof address !== 'string' || address.length > 4000 || addressProblem(address)) return null;
-  if (!Array.isArray(variables) || variables.length > 20) return null;
-  if (!variables.every((v) => typeof v === 'string' && /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
+  if (!isTexts(variables, 20) || !variables.every((v) => /^[A-Z_][A-Z0-9_]{0,99}$/.test(v)))
     return null;
-  return { address, variables };
+  return { agree, address, variables };
 }
 
 /**
@@ -71,8 +76,8 @@ function readSendTo({ address, variables }: Fields): SendTo | null {
  */
 export class ProgressReader implements StdoutReader {
   tooLong = false;
-  /** Set by a run that stopped before it sent anything, as the person hasn't agreed to where. */
-  sendTo: SendTo | null = null;
+  /** Set by a run that stopped before it started, as the person hasn't agreed to what its agent does. */
+  toAgree: ToAgree | null = null;
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
   /** Inside a line that is already too long, dropped up to its end. */
@@ -140,8 +145,8 @@ export class ProgressReader implements StdoutReader {
       this.result = text;
       return;
     }
-    if (doc.event === 'send_to') {
-      this.sendTo = readSendTo(doc);
+    if (doc.event === 'agree') {
+      this.toAgree = readToAgree(doc);
       return;
     }
     const progress = readProgress(doc, this.run);

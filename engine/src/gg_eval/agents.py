@@ -35,11 +35,13 @@ WINDOWS_TOO_LONG = 206
 ANSWER_PATH = r"^[^.\s]+(\.[^.\s]+)*$"
 # The end of what an agent printed, for an error.
 MOST_ERROR_CHARS = 2000
+# The start of a reply that has no answer in it.
+MOST_REPLY_CHARS = 1000
 # Environment variables whose values aren't to be written or shown, from an agent's own error text.
 SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|DSN")
 # Stops at the next /, : or @, so a long word is gone over once.
 USER_OF_ADDRESS = re.compile(r"://[^\s/:@]*:")
-# The most of an agent's error text that is redacted, from its end. The rest is never shown.
+# The most of an agent's error text that is looked through for passwords in addresses. The rest is never shown.
 MOST_REDACTED_CHARS = 200_000
 NEEDS_WITH_TOOLS = "{name} needs `with_tools` in " + AGENTS_FILE + ": a function that builds it with an eval's tools."
 
@@ -240,6 +242,25 @@ def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     return re.sub(r"\S+", _without_password, text)
 
 
+def redact_part(text: str, env: Mapping[str, str] | None = None, *, start: bool = False) -> str:
+    """The end of a text of any length, or its start, redacted. Cut any shorter only after this: half of a secret isn't
+    known for one."""
+    text = own_keys.without_secrets(text.strip(), lambda name: SECRET_NAME.search(name.upper()), env or {})
+    if len(text) <= MOST_REDACTED_CHARS:
+        return redact(text, env)
+    # The cut can be inside an address, with its password on this side of it and what tells that it is one on the other.
+    if start:
+        text = text[:MOST_REDACTED_CHARS]
+        word = len(text) if text[-1].isspace() else len(text) - len(text.rsplit(None, 1)[-1])
+        user = USER_OF_ADDRESS.search(text, word)
+        text = text[: user.end()] if user else text
+    else:
+        text = text[-MOST_REDACTED_CHARS:]
+        password = re.match(r"\S*@", text)
+        text = text[password.end() :] if password else text
+    return redact(text, env)
+
+
 def _without_password(word: re.Match) -> str:
     """A word without the password of an address in it, such as postgres://user:password@host.
 
@@ -260,8 +281,7 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
             with anyio.fail_after(TASK_TIMEOUT_S):
                 code, said, printed = await _run(launch, json.dumps(question))
         if code != 0:
-            printed = redact(printed.strip()[-MOST_REDACTED_CHARS:], launch.env)
-            raise AgentError(f"{agent.name} failed:\n{printed[-MOST_ERROR_CHARS:]}")
+            raise AgentError(f"{agent.name} failed:\n{redact_part(printed, launch.env)[-MOST_ERROR_CHARS:]}")
         answer = json.loads(own_keys.without_models_keys(said, launch.env))
         return Answer(answer["text"], reported_usage(answer["usage"]))
 
@@ -442,10 +462,11 @@ class CommandAgent(BaseModel):
                     with anyio.fail_after(TASK_TIMEOUT_S):
                         code, said, printed = await _run(replace(launch, command=arguments), given)
                 if code != 0:
-                    raise AskError(f"It ended with exit code {code}:\n{(printed.strip() or said.strip())}")
+                    ending = redact_part(printed.strip() or said)[-MOST_ERROR_CHARS:]
+                    raise AgentError(f"{self.name} failed. It ended with exit code {code}:\n{ending}")
                 text = asking.pick(said, self.answer) if self.answer else said.strip()
             except AskError as err:
-                raise _failed(self.name, str(err)) from None
+                raise _failed(self.name, str(err), err.said) from None
             except TimeoutError:
                 raise _too_long(self.name) from None
             except OSError as err:
@@ -552,7 +573,8 @@ class HttpAgent(BaseModel):
                     said = await self._post(question)
                 text = asking.pick(said, path)
             except AskError as err:
-                raise _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET)) from None
+                instead = None if err.said is None else self._without_keys(err.said, own_keys.SHORTEST_SECRET)
+                raise _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET), instead) from None
             except TimeoutError:
                 raise _too_long(self.name) from None
             text = self._without_keys(text, own_keys.SHORTEST_IN_AN_ANSWER)
@@ -565,7 +587,8 @@ class HttpAgent(BaseModel):
         if body is None:
             named = {"model": self.model} if self.model else {}
             body = {**named, "messages": [{"role": "user", "content": QUESTION}]}
-        return await asking.post(self.address, self._headers(), asking.in_body(body, question))
+        said = await asking.post(self.address, self._headers(), asking.in_body(body, question))
+        return self._without_keys(said, own_keys.SHORTEST_IN_AN_ANSWER)
 
     def _headers(self) -> dict[str, str]:
         # What the user has set, and never a key that is for gg-eval's own models.
@@ -586,11 +609,12 @@ class HttpAgent(BaseModel):
         return own_keys.without_secrets(text, lambda name: name in self.variables, shortest=shortest)
 
 
-def _failed(name: str, why: str) -> AgentError:
-    # The start of what was said and its end, as the reason can be at either.
-    why = redact(why[-MOST_REDACTED_CHARS:])
-    shown = why if len(why) <= MOST_ERROR_CHARS else f"{why[:200]}\u2026\n\u2026{why[-MOST_ERROR_CHARS:]}"
-    return AgentError(f"{name} failed. {shown}")
+def _failed(name: str, why: str, said: str | None) -> AgentError:
+    shown = f"{name} failed. {redact(why)}"
+    if said is None:
+        return AgentError(shown)
+    said = redact_part(said, start=True) or "nothing"
+    return AgentError(f"{shown}: {said if len(said) <= MOST_REPLY_CHARS else f'{said[:MOST_REPLY_CHARS]}...'}")
 
 
 def _too_long(name: str) -> AgentError:

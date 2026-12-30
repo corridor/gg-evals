@@ -479,15 +479,15 @@ def run(
     agent_on: AgentOn | None = None,
     run_on: RunOn | None = None,
     agent_checked: bool = False,
-    send_to: str | None = None,
+    agree: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
     """With no grader named, the user's own Claude Code or Codex does the grading.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
-    `run --json --progress` prints them. `say` is given what a person should know before the run starts. `send_to` is
-    the address on another computer that the user agrees to have the questions sent to, for an agent that is there.
+    `run --json --progress` prints them. `say` is given what a person should know before the run starts. `agree` is
+    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
@@ -501,10 +501,10 @@ def run(
         agent_on = agent_on or "sign-in"
     elif agent_on:
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
-    if isinstance(agent, HttpAgent):
-        agreed.check(agent, send_to)
-    elif send_to is not None:
-        raise RunError(f"{agent.name} doesn't answer at a web address. Leave out --send-to.")
+    if isinstance(agent, CommandAgent | HttpAgent):
+        agreed.check(agent, repo, agree)
+    elif agree is not None:
+        raise RunError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
     paid_by = PaidBy()
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")

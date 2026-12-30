@@ -34,12 +34,16 @@ OWN_HEADERS = {"connection", "content-length", "host", "transfer-encoding"}
 KEYS_NAME = re.compile("(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)$")
 
 MOST_REPLY_BYTES = 20_000_000
-MOST_SHOWN = 1000
 CONNECT_TIMEOUT_S = 30
 
 
 class AskError(Exception):
-    """Why there is no answer. It can have what the agent said in it, and with that a key: see where it is caught."""
+    """Why there is no answer, and what the agent said instead, all of it. That can have a key in it, which goes before
+    any of it is cut: see where this is caught."""
+
+    def __init__(self, why: str, said: str | None = None) -> None:
+        super().__init__(why)
+        self.said = said
 
 
 def command_problem(command: list[str]) -> str | None:
@@ -101,23 +105,18 @@ def pick(said: str, path: str) -> str:
     try:
         found = json.loads(said)
     except (ValueError, RecursionError):
-        raise AskError(f"It answered with something that isn't JSON: {_start_of(said)}") from None
+        raise AskError("It answered with something that isn't JSON", said) from None
     for part in path.split("."):
         if isinstance(found, dict) and part in found:
             found = found[part]
         elif isinstance(found, list) and part.isdecimal() and len(part) < 10 and int(part) < len(found):
             found = found[int(part)]
         else:
-            raise AskError(f"Its answer has no `{path}`: {_start_of(said)}")
+            raise AskError(f"Its answer has no `{path}`", said)
     if not isinstance(found, str):
         kind = "empty" if found is None else f"{type(found).__name__}, not text"
-        raise AskError(f"`{path}` in its answer is {kind}: {_start_of(said)}")
+        raise AskError(f"`{path}` in its answer is {kind}", said)
     return found
-
-
-def _start_of(said: str) -> str:
-    said = said.strip()
-    return (said if len(said) <= MOST_SHOWN else f"{said[:MOST_SHOWN]}\u2026") or "nothing"
 
 
 def address_problem(url: str) -> str | None:
@@ -184,5 +183,5 @@ async def post(url: str, headers: dict[str, str], body: Any) -> str:
         raise AskError(f"{url} sends gg-eval on to another address, so it stopped there. Use that address instead.")
     text = data.decode("utf-8", errors="replace")
     if not 200 <= status < 300:
-        raise AskError(f"{url} answered with error {status}: {_start_of(text)}")
+        raise AskError(f"{url} answered with error {status}", text)
     return text

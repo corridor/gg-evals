@@ -57,13 +57,13 @@ describe('engineArgs', () => {
     expect(engineArgs.run(repo, 'simpleqa_verified', 'research', 'all')).not.toContain('--limit=5');
   });
 
-  it('says where questions may go only when the main process asked', () => {
-    const run = (sendTo?: string) =>
-      engineArgs.run(repo, 'simpleqa_verified', 'bot', 5, null, null, null, sendTo);
-    expect(run().join(' ')).not.toContain('send-to');
-    const args = run('https://a.example.com/v1');
-    expect(args.indexOf('--send-to=https://a.example.com/v1')).toBeGreaterThan(0);
-    expect(args.indexOf('--send-to=https://a.example.com/v1')).toBeLessThan(args.indexOf('--'));
+  it('says that the person agreed only when the main process asked them', () => {
+    const run = (agree?: string) =>
+      engineArgs.run(repo, 'simpleqa_verified', 'bot', 5, null, null, null, agree);
+    expect(run().join(' ')).not.toContain('--agree');
+    const args = run('0'.repeat(32));
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeGreaterThan(0);
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeLessThan(args.indexOf('--'));
   });
 
   it('keeps names that look like options where they stay names', () => {

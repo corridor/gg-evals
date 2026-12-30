@@ -5,6 +5,7 @@ import { absolutePath, InvalidArgument, plainName } from './args';
 import { ASKING, askPerson } from './ask-person';
 import { shownHost } from './connect-ipc';
 import { splitCommand } from './engine-command';
+import type { ToAgree } from './progress';
 
 /** What the person has to see whole before they agree to it, so no more than the dialog shows. */
 const MAX_COMMAND = 600;
@@ -35,8 +36,34 @@ export const shownCommand = (command: string[]): string =>
     )
     .join(' ');
 
+/** What the person is asked before evals start a command. Fails for one that the dialog couldn't show whole and as it is. */
+function commandQuestion(repo: string, command: string[], folder: string, yes: string): Question {
+  const shown = seen(shownCommand(command), 'command');
+  const where = seen(path.join(path.basename(repo), folder), 'folder');
+  if (shown.length > MAX_COMMAND || where.length > MAX_COMMAND)
+    throw tooLong('command', MAX_COMMAND);
+  return {
+    message: 'Let evals start this command?',
+    detail:
+      `${shown}\n\nEvals that you run on this agent start it once for each question, in ${where}, ` +
+      'with your own rights and environment. Only agree if you know what it does.',
+    yes,
+  };
+}
+
+/** What the person is asked before a run, or null for what can't be shown to them as it is. */
+export function runQuestion(repo: string, what: ToAgree): Question | null {
+  if ('address' in what) return sendQuestion(what.address, what.variables);
+  try {
+    return commandQuestion(repo, what.command, what.folder, 'Start It');
+  } catch (err) {
+    if (err instanceof InvalidArgument) return null;
+    throw err;
+  }
+}
+
 /** What the person is asked before evals send questions to an address, by what the main process knows of it. */
-export function sendQuestion(address: string, variables: string[]): Question {
+function sendQuestion(address: string, variables: string[]): Question {
   const keys =
     variables.length > 0
       ? ` With each goes the key in ${variables.join(' and ')}, from your environment.`
@@ -68,14 +95,7 @@ export function toAdd(repo: string, input: unknown): ToAdd {
     const folders = folder === '' ? [] : [`--folder=${folder}`];
     return {
       argv: ['add-command', where, ...folders, ...answers, '--', name, ...command],
-      question: {
-        message: 'Let evals start this command?',
-        detail:
-          `${shownCommand(command)}\n\nEvals that you run on this agent start it once for each question, ` +
-          `in ${path.join(path.basename(repo), folder)}, with your own rights and environment. ` +
-          'Only agree if it is yours and you know what it does.',
-        yes: 'Save This Command',
-      },
+      question: commandQuestion(repo, command, folder, 'Save This Command'),
     };
   }
   if (o.type !== 'http') throw new InvalidArgument('gg-eval has no such kind of agent.');
@@ -136,12 +156,14 @@ export async function addOther(
 
 function text(value: unknown, what: string, most = MAX_TEXT): string {
   if (typeof value !== 'string') throw new InvalidArgument(`The ${what} is missing.`);
-  if (value.length > most)
-    throw new InvalidArgument(
-      `The ${what} is longer than ${String(most)} characters. Write a longer one in gg-eval.yaml by hand.`,
-    );
+  if (value.length > most) throw tooLong(what, most);
   return seen(value.trim(), what);
 }
+
+const tooLong = (what: string, most: number) =>
+  new InvalidArgument(
+    `The ${what} is longer than ${String(most)} characters. Write a longer one in gg-eval.yaml by hand.`,
+  );
 
 function seen(value: string, what: string): string {
   if (UNSEEN.test(value))
