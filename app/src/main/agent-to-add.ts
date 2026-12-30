@@ -83,6 +83,10 @@ function sendQuestion(address: string, variables: string[]): Question {
   };
 }
 
+/** Where the engine asks an address like OpenAI's: the same as HttpAgent.address in its agents.py. */
+export const chatAddress = (address: string): string =>
+  `${address.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')}/chat/completions`;
+
 /** An agent that the page describes, checked, with what the person has to agree to before it is saved. */
 export function toAdd(repo: string, input: unknown): ToAdd {
   if (typeof input !== 'object' || input === null || Array.isArray(input))
@@ -128,7 +132,12 @@ export function toAdd(repo: string, input: unknown): ToAdd {
       name,
       address,
     ],
-    question: asks ? sendQuestion(address, variable === '' ? [] : [variable]) : null,
+    question: asks
+      ? sendQuestion(
+          body === null ? chatAddress(address) : address,
+          variable === '' ? [] : [variable],
+        )
+      : null,
   };
 }
 

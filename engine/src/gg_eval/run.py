@@ -524,8 +524,9 @@ def run(
     elif agent_on or agent_model:
         option = "--agent-on" if agent_on else "--agent-model"
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out {option}.")
+    home = None
     if isinstance(agent, CommandAgent | HttpAgent):
-        agreed.check(agent, repo, agree)
+        home = agreed.check(agent, repo, agree)
     elif agree is not None:
         raise RunError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
     paid_by = PaidBy()
@@ -567,7 +568,7 @@ def run(
                 api_key=agent_on == "api-key",
             )
         else:
-            ask = agent.connect(repo)
+            ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")

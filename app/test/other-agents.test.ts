@@ -225,7 +225,7 @@ describe('an agent at a web address', () => {
     expect(await add(HTTP)).toEqual({ ok: true, value: null });
     const [question] = asked.options;
     expect(question?.message).toBe("Send evals' questions to agent.example.com?");
-    expect(question?.detail).toContain('to https://agent.example.com/v1.');
+    expect(question?.detail).toContain('to https://agent.example.com/v1/chat/completions.');
     expect(question?.detail).toContain('the key in ACME_API_KEY');
     expect(starts()).toEqual([
       [
@@ -239,6 +239,23 @@ describe('an agent at a web address', () => {
     asked.answer = NO;
     expect(await add(HTTP)).toMatchObject({ reason: 'cancelled' });
     expect(starts()).toHaveLength(1);
+  });
+
+  it('is shown as the engine asks it, which adds to one like OpenAI', async () => {
+    // As in engine/tests/test_other_agents.py.
+    const asks = {
+      'https://a.example.com/v1': 'https://a.example.com/v1/chat/completions',
+      'https://a.example.com/v1//': 'https://a.example.com/v1/chat/completions',
+      'https://a.example.com/': 'https://a.example.com/chat/completions',
+      'https://a.example.com/v1/chat/completions/': 'https://a.example.com/v1/chat/completions',
+    };
+    asked.answer = NO;
+    for (const [address, whole] of Object.entries(asks)) {
+      await add({ ...HTTP, address });
+      expect(asked.options.at(-1)?.detail).toContain(`send their questions to ${whole}. With`);
+      await add({ ...HTTP, address, model: '', body: '{"q": "{question}"}', answer: 'a' });
+      expect(asked.options.at(-1)?.detail).toContain(`send their questions to ${address}. With`);
+    }
   });
 
   it('on this computer is asked about only when it is sent a key', async () => {

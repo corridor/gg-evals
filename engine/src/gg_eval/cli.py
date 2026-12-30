@@ -331,13 +331,13 @@ def add_command(
     from gg_eval import agreed
     from gg_eval.agents import AGENTS_FILE, CommandAgent
 
-    agent = _add_described(
+    agent, home = _add_described(
         repo,
         {"name": name, "type": "command", "command": command, "answer": answer, "folder": folder, "about": about},
     )
     assert isinstance(agent, CommandAgent)
     # As whoever adds it has just written it.
-    agreed.keep(agent, repo)
+    agreed.keep(agent, repo, home)
     typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was started.")
 
 
@@ -395,20 +395,21 @@ def add_http(
         raise typer.BadParameter("--body isn't JSON") from None
     if body is not None and not isinstance(sent, dict):
         raise typer.BadParameter('--body has to be a JSON object, such as \'{"input": "{question}"}\'')
-    agent = _add_described(
+    agent, _ = _add_described(
         repo,
         {"name": name, "type": "http", "url": url, "model": model, "body": sent, "answer": answer}
         | {"headers": headers, "about": about},
     )
     assert isinstance(agent, HttpAgent)
     # As whoever adds it has just written where it is.
-    agreed.keep(agent, repo)
+    agreed.keep(agent, repo, None)
     typer.echo(f"Added {name} to {repo / AGENTS_FILE}. Nothing was sent.")
     sent_too = f", and your {' and '.join(agent.variables)} with each" if agent.variables else ""
     typer.echo(f"Evals that you run on it send their questions to {agent.address}{sent_too}.")
 
 
-def _add_described(repo: Path, said: dict[str, Any]) -> "Agent":
+def _add_described(repo: Path, said: dict[str, Any]) -> "tuple[Agent, Path | None]":
+    """The agent that was saved, and for a command the folder that it runs in."""
     from pydantic import TypeAdapter
 
     from gg_eval import asking
@@ -422,10 +423,9 @@ def _add_described(repo: Path, said: dict[str, Any]) -> "Agent":
         if problem := asking.key_problem(json.dumps(value, ensure_ascii=False) for value in said.values()):
             raise AgentError(f"{problem} The agent can read it from your environment.")
         agent = TypeAdapter(Agent).validate_python(said)
-        if isinstance(agent, CommandAgent):
-            agent.runs_in(repo)
+        home = agent.runs_in(repo) if isinstance(agent, CommandAgent) else None
         add_agent(repo.resolve(), agent)
-        return agent
+        return agent, home
     except ValidationError as err:
         # Only what is wrong, and not what it was given, which can be a key.
         reasons = [

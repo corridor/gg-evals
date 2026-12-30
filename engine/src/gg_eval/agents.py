@@ -8,6 +8,7 @@ import posixpath
 import re
 import shutil
 import sys
+import sysconfig
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -15,7 +16,6 @@ from pathlib import Path, PurePath
 from typing import Annotated, Literal, Self
 
 import anyio
-import psutil
 import yaml
 from anyio.abc import ByteReceiveStream, ByteSendStream, Process
 from dotenv import dotenv_values
@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from gg_eval import asking, claude_codex, models, own_keys
 from gg_eval.asking import QUESTION, AskError
 from gg_eval.claude_codex import Answer
+from gg_eval.started import Started, start
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
@@ -335,7 +336,8 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
 
     Not by Inspect's `subprocess`, which adds all of gg-eval's environment to what it is given, own_keys.py's included.
     """
-    process = await anyio.open_process(launch.command, cwd=launch.folder, env=launch.environment())
+    started = await start(launch.command, cwd=launch.folder, env=launch.environment())
+    process = started.process
     assert process.stdin and process.stdout and process.stderr
     said, printed = _Heard(), _Heard()
     try:
@@ -345,12 +347,13 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
             talk.start_soon(_give, process.stdin, question.encode(errors="replace"))
         too_much = said.too_much or printed.too_much
         if too_much:
-            await _stop(process)
-        code = await process.wait()
+            await _stop(started)
+        # It has none if it couldn't be stopped in time.
+        code = -1 if too_much and process.returncode is None else await process.wait()
         texts = (heard.bytes.decode(errors="replace") for heard in (said, printed))
         return _Ended(code, *texts, wrote_too_much=too_much)
     except anyio.get_cancelled_exc_class():
-        await _stop(process)
+        await _stop(started)
         raise
     finally:
         # Not process.aclose(), which waits without end for an exit that asyncio missed, as it can. See Inspect's own.
@@ -365,16 +368,31 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
                     process.kill()
             with anyio.move_on_after(inspects.LOST_SUBPROCESS_WAIT_TIMEOUT):
                 await process.wait()
+            started.let_go()
 
 
-async def _stop(process: Process) -> None:
-    # What it started first, as a command such as npx only starts the program that answers, which would hold the output
-    # open.
-    with suppress(psutil.Error):
-        for started in psutil.Process(process.pid).children(recursive=True):
-            with suppress(psutil.Error):
-                started.kill()
-    await inspects.gracefully_terminate_cancelled_subprocess(process)
+async def _stop(started: Started) -> None:
+    """Asks an agent to end, gives it a while to, and ends all that it started.
+
+    Not by Inspect's own way, which then reads its output for as long as anything has that open.
+    """
+    process = started.process
+    with anyio.CancelScope(shield=True):
+        started.kill_what_it_started()
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+        with anyio.move_on_after(inspects.SUBPROCESS_SIGTERM_GRACE_SECONDS):
+            await _end_of(process)
+        started.kill()
+        with anyio.move_on_after(inspects.SUBPROCESS_SIGTERM_GRACE_SECONDS):
+            await _end_of(process)
+
+
+async def _end_of(process: Process) -> None:
+    # Process.wait() also waits for its output to close in some versions of Python.
+    while process.returncode is None:
+        await anyio.sleep(0.02)
 
 
 async def _read(stream: ByteReceiveStream, heard: _Heard, most: float, talk: anyio.CancelScope) -> None:
@@ -406,6 +424,16 @@ def _forget_own_environment() -> None:
             ours = False
         if ours:
             del os.environ[name]
+
+
+def _users_path(repo: Path) -> str | None:
+    """PATH without the folder of gg-eval's own Python environment, which `uv run` puts first, so that `python` is the
+    user's own. With it when that environment is in the repository, as it is the user's then."""
+    path = os.environ.get("PATH")
+    if path is None or sys.prefix == sys.base_prefix or _leads_inside(Path(sys.prefix), repo):
+        return path
+    own = os.path.realpath(sysconfig.get_path("scripts"))
+    return os.pathsep.join(part for part in path.split(os.pathsep) if not part or os.path.realpath(part) != own)
 
 
 def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path) -> str:
@@ -506,8 +534,9 @@ class CommandAgent(BaseModel):
     def _inside_the_repository(cls, folder: str) -> str:
         return _folder_inside(folder)
 
-    def connect(self, repo: Path) -> Ask:
-        launch = self._launch(repo)
+    def connect(self, repo: Path, home: Path | None = None) -> Ask:
+        """`home` is what `runs_in` gave before, when the user agreed to that."""
+        launch = self._launch(repo, home or self.runs_in(repo))
 
         async def told(question: str) -> Answer | AgentError:
             try:
@@ -535,8 +564,9 @@ class CommandAgent(BaseModel):
         return _asks(told)
 
     def runs_in(self, repo: Path) -> Path:
-        """Where it really runs, as its folder can be a link. Fails unless what it starts there can be asked."""
-        home = _home(self, repo)
+        """Where it really runs, as its folder can be a link. Fails unless what it starts there can be asked. A link can
+        change, so what is agreed to and what is started have to come from one call."""
+        home = _home(self, repo).resolve()
         if not _leads_inside(home, repo):
             raise AgentError(f"{self.name} is set to run in {self.folder}, which leads out of the repository.")
 
@@ -548,16 +578,18 @@ class CommandAgent(BaseModel):
 
         if problem := asking.command_problem(self.command, is_own_file):
             raise AgentError(f"The command of {self.name} {problem}.")
-        return home.resolve()
+        return home
 
-    def _launch(self, repo: Path) -> Launch:
-        home = self.runs_in(repo)
+    def _launch(self, repo: Path, home: Path) -> Launch:
         _forget_own_environment()
         # On Windows, Python would write and read in the system's own encoding.
         env = {} if "PYTHONIOENCODING" in os.environ else {"PYTHONIOENCODING": "utf-8"}
+        path = _users_path(repo)
+        if path is not None:
+            env["PATH"] = path
         program, *arguments = self.command
         # Python looks for one with a folder in its path in different places on each system.
-        found = shutil.which(str(home / program) if os.path.dirname(program) else program)
+        found = shutil.which(str(home / program) if os.path.dirname(program) else program, path=path)
         if found is None:
             raise AgentError(f"{self.name} starts {program}, which isn't a program that this computer can start.")
         if found.lower().endswith((".cmd", ".bat")) and any(QUESTION in part for part in arguments):
@@ -648,12 +680,11 @@ class HttpAgent(BaseModel):
                     said = await self._post(question)
                 text = asking.pick(said, path)
             except AskError as err:
-                instead = None if err.said is None else self._without_keys(err.said, own_keys.SHORTEST_SECRET)
-                return _failed(self.name, self._without_keys(str(err), own_keys.SHORTEST_SECRET), instead)
+                instead = None if err.said is None else self._without_keys(err.said)
+                return _failed(self.name, self._without_keys(str(err)), instead)
             except TimeoutError:
                 return _too_long(self.name)
-            text = self._without_keys(text, own_keys.SHORTEST_IN_AN_ANSWER)
-            return Answer(own_keys.without_models_keys(text, None))
+            return Answer(own_keys.without_models_keys(self._without_keys(text), None))
 
         return _asks(told)
 
@@ -673,14 +704,20 @@ class HttpAgent(BaseModel):
                 raise AgentError(f"{self.name} sends {name} in a header, and it isn't set in your environment.")
             if not (value.isascii() and value.isprintable()):
                 raise AgentError(f"{self.name} sends {name} in a header, which has a character that no header can.")
+            if len(value) < own_keys.SHORTEST_SECRET:
+                raise AgentError(
+                    f"{self.name} sends {name} in a header, and its value has fewer than {own_keys.SHORTEST_SECRET}"
+                    " characters. gg-eval couldn't take a key that short out of answers without changing other text."
+                    " Use a longer key, or, if it isn't one, write it in `headers` itself."
+                )
         return {
             name: asking.VARIABLE.sub(lambda variable: env[variable[1]].strip(), value)
             for name, value in self.headers.items()
         }
 
-    def _without_keys(self, text: str, shortest: int) -> str:
+    def _without_keys(self, text: str) -> str:
         """What came back, without what was sent in the headers, whatever its variable is called."""
-        return own_keys.without_secrets(text, lambda name: name in self.variables, shortest=shortest)
+        return own_keys.without_secrets(text, lambda name: name in self.variables)
 
 
 def _failed(name: str, why: str, said: str | None, env: Mapping[str, str] | None = None) -> AgentError:

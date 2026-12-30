@@ -8,11 +8,13 @@ import type { FindResult, Proposal, Status } from '../src/shared/api';
 let AgentSetup: typeof import('../src/renderer/AgentSetup').AgentSetup;
 let AgentsView: typeof import('../src/renderer/AgentsView').AgentsView;
 let AddHelpContext: typeof import('../src/renderer/proposal').AddHelpContext;
+let fieldsFor: typeof import('../src/renderer/OtherAgentForm').fieldsFor;
 let afterFinding: typeof import('../src/renderer/proposal').afterFinding;
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { ggEval: {} };
   ({ AgentSetup } = await import('../src/renderer/AgentSetup'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
+  ({ fieldsFor } = await import('../src/renderer/OtherAgentForm'));
   ({ AddHelpContext, afterFinding } = await import('../src/renderer/proposal'));
 });
 
@@ -203,4 +205,12 @@ describe("where the person's agent may not be among those found", () => {
         expect(shown).not.toContain('Choose another folder');
       }
   });
+});
+
+it('keeps nothing that was typed for a command in the fields of a web address', () => {
+  const [command, http] = (['command', 'http'] as const).map(
+    (kind) => fieldsFor(kind, '/x/kiku', 'chat', nothing).key,
+  );
+  // React keeps an input, and what is in it, where the element in its place has the same type and key.
+  expect(command).not.toBe(http);
 });

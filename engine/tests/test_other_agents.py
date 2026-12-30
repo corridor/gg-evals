@@ -1,8 +1,11 @@
 """Agents that a command starts, or that answer at a web address."""
 
 import json
+import os
 import re
+import subprocess
 import sys
+import sysconfig
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -290,6 +293,26 @@ def test_a_command_runs_in_its_folder_with_the_users_environment(tmp_path, monke
     assert said == "yes False None True"
 
 
+def test_python_is_the_users_and_not_gg_evals(tmp_path, monkeypatch):
+    written(tmp_path, "bot.py", "")
+    users = tmp_path / "users"
+    users.mkdir()
+    if sys.platform == "win32":
+        written(users, "python.cmd", "@echo %PATH%\n")
+    else:
+        written(users, "python", '#!/bin/sh\necho "$PATH"\n')
+        (users / "python").chmod(0o755)
+    ours = sysconfig.get_path("scripts")
+    after = os.environ["PATH"]
+    monkeypatch.setenv("PATH", os.pathsep.join([ours, str(users), after]))
+    agent = CommandAgent(name="bot", type="command", command=["python", "bot.py"])
+    folders = ask(agent, tmp_path).split(os.pathsep)
+    assert folders[0] == str(users) and ours not in folders
+    assert folders[1:] == [folder for folder in after.split(os.pathsep) if folder != ours]
+    # In the user's own project, it is the project's.
+    assert agents._users_path(Path(sys.prefix).parent) == os.environ["PATH"]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such scripts")
 def test_a_program_in_the_repository_is_found_from_its_folder(tmp_path):
     (tmp_path / "apps").mkdir()
@@ -342,10 +365,30 @@ def test_a_command_that_cant_start_says_so(tmp_path):
         ask(coded(tmp_path, FIRST, "{question}"), tmp_path, "a" * 5_000_000)
 
 
+async def said_id(folder: Path) -> int:
+    """The process id that a program writes there."""
+    with anyio.fail_after(30):
+        while not (folder / "pid").exists() or not (folder / "pid").read_text():
+            await anyio.sleep(0.05)
+    return int((folder / "pid").read_text())
+
+
+def is_gone(pid: int) -> bool:
+    """Whether a program has ended, or does in a moment, as the system may take that to let go of its id."""
+    try:
+        psutil.Process(pid).wait(1)
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.TimeoutExpired:
+        return False
+    return True
+
+
 def test_what_a_command_started_ends_with_it(tmp_path):
-    written(tmp_path, "bot.py", "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(100)")
-    # As npx and `uv run` do.
-    starter = written(tmp_path, "start.py", "import subprocess, sys; subprocess.run([sys.executable, 'bot.py'])")
+    written(tmp_path, "bot.py", "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(10)")
+    # As npx and `uv run` do, and here with a session of its own, as some give what they start.
+    start = "import subprocess, sys; subprocess.run([sys.executable, 'bot.py'], start_new_session=True)"
+    starter = written(tmp_path, "start.py", start)
 
     async def asked() -> None:
         await command(starter).connect(tmp_path)("q")
@@ -353,15 +396,67 @@ def test_what_a_command_started_ends_with_it(tmp_path):
     async def stopped() -> int:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(asked)
-            while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text():
-                await anyio.sleep(0.05)
+            pid = await said_id(tmp_path)
             tasks.cancel_scope.cancel()
-        return int((tmp_path / "pid").read_text())
+        return pid
 
     began = time.monotonic()
     pid = anyio.run(stopped)
-    assert time.monotonic() - began < 60
-    assert not psutil.pid_exists(pid)
+    assert time.monotonic() - began < 9
+    assert is_gone(pid)
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_what_is_left_of_a_command_that_ended_is_stopped_too(tmp_path, apart):
+    # It says its id once the program that started it is gone, keeps the output open, and ends by itself.
+    code = "import os, sys, time; sys.stdin.read(); open('pid', 'w').write(str(os.getpid())); time.sleep(6)"
+    written(tmp_path, "bot.py", code)
+    options = f"stdin=subprocess.PIPE, start_new_session={apart}"
+    launcher = f"import subprocess, sys; subprocess.Popen([sys.executable, 'bot.py'], {options})"
+    agent = command(written(tmp_path, "start.py", launcher))
+
+    async def asked() -> None:
+        await agent.connect(tmp_path)("q")
+
+    async def stopped() -> float:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(asked)
+            pid = await said_id(tmp_path)
+            began = time.monotonic()
+            tasks.cancel_scope.cancel()
+        took = time.monotonic() - began
+        # One with a session of its own isn't found once its launcher is gone, but isn't waited for either.
+        assert (apart and sys.platform != "win32") or is_gone(pid)
+        return took
+
+    assert anyio.run(stopped) < 5
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the desktop app ends the whole tree there")
+@pytest.mark.parametrize(
+    "start",
+    [
+        "run([sys.executable, 'bot.py'], stdin=subprocess.DEVNULL, start_new_session=True)",
+        # This one is gone before what it started says its id.
+        "Popen([sys.executable, 'bot.py'], stdin=subprocess.PIPE)",
+    ],
+)
+def test_a_command_ends_with_gg_eval(tmp_path, start):
+    code = "import os, sys, time; sys.stdin.read(); open('pid', 'w').write(str(os.getpid())); time.sleep(6)"
+    written(tmp_path, "bot.py", code)
+    written(tmp_path, "start.py", f"import subprocess, sys; subprocess.{start}")
+    gg_evals = f"""import anyio
+from pathlib import Path
+from gg_eval.agents import CommandAgent
+agent = CommandAgent(name="bot", type="command", command=[{sys.executable!r}, "start.py"])
+anyio.run(agent.connect(Path({str(tmp_path)!r})), "q")
+"""
+    running = subprocess.Popen([sys.executable, "-c", gg_evals])
+    pid = anyio.run(said_id, tmp_path)
+    # It can't do anything about that itself, which is how the desktop app ends it when it closes.
+    running.kill()
+    running.wait(5)
+    assert is_gone(pid)
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
@@ -496,6 +591,37 @@ def test_a_key_comes_from_the_environment_and_goes_nowhere_else(tmp_path, server
     with pytest.raises(AgentError) as failed:
         ask(agent, tmp_path)
     assert "answered with error 401: no such key: Bearer [BOT_ENTRY]" in str(failed.value)
+
+
+def test_a_short_key_doesnt_come_back_and_a_shorter_one_isnt_sent(tmp_path, server, monkeypatch):
+    agent = http(server.url, headers={"X-Api-Key": "{BOT_ENTRY}"})
+    for key in ("s3cr3t-k", "s3cr3t-key-1"):
+        monkeypatch.setenv("BOT_ENTRY", key)
+        server.answer = lambda seen: (200, {"choices": [{"message": {"content": seen["headers"]["X-Api-Key"]}}]}, {})
+        assert ask(agent, tmp_path) == "[BOT_ENTRY]"
+        server.answer = lambda seen: (401, seen["headers"]["X-Api-Key"], {})
+        with pytest.raises(AgentError, match=r"error 401: \[BOT_ENTRY\]$"):
+            ask(agent, tmp_path)
+    asked = len(server.seen)
+    monkeypatch.setenv("BOT_ENTRY", "s3cr3t!")
+    with pytest.raises(AgentError, match="fewer than 8 characters") as refused:
+        agent.connect(tmp_path)
+    assert "s3cr3t" not in str(refused.value) and len(server.seen) == asked
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        # As in app/test/other-agents.test.ts, for what the person is asked there.
+        ("https://a.example.com/v1", "https://a.example.com/v1/chat/completions"),
+        ("https://a.example.com/v1//", "https://a.example.com/v1/chat/completions"),
+        ("https://a.example.com/", "https://a.example.com/chat/completions"),
+        ("https://a.example.com/v1/chat/completions/", "https://a.example.com/v1/chat/completions"),
+    ],
+)
+def test_where_an_address_like_openais_is_asked(url, address):
+    assert http(url).address == address
+    assert http(url, body={"q": "{question}"}, answer="a").address == url
 
 
 def test_a_key_that_comes_back_isnt_in_a_log_of_the_variables(tmp_path, server, monkeypatch):
@@ -885,6 +1011,40 @@ def test_a_folder_is_where_its_link_leads(tmp_path, small_eval):
     leads(repo / "a")
     assert run(repo, "--limit=1", f"--agree={shown['agree']}").exit_code == 0
     assert (repo / "a" / "started").exists()
+
+
+def test_a_command_starts_in_the_folder_that_was_agreed_to(tmp_path, small_eval, monkeypatch):
+    repo, link = tmp_path / "repo", tmp_path / "repo" / "link"
+    for name in ("a", "b"):
+        (repo / name).mkdir(parents=True)
+        written(repo / name, "bot.py", "open('started', 'w'); print(4)")
+
+    def leads(to: str) -> None:
+        link.unlink(missing_ok=True)
+        try:
+            link.symlink_to(repo / to, target_is_directory=True)
+        except OSError:
+            pytest.skip("This system won't make links.")
+
+    look = CommandAgent.runs_in
+
+    def then_changes(agent: CommandAgent, repo: Path) -> Path:
+        home = look(agent, repo)
+        leads("b")
+        return home
+
+    leads("a")
+    with monkeypatch.context() as changing:
+        changing.setattr(CommandAgent, "runs_in", then_changes)
+        added = gg_eval("add-command", f"--repo={repo}", "--folder=link", "--", "bot", sys.executable, "bot.py")
+        assert added.exit_code == 0, added.output
+    # Only the first folder was agreed to.
+    assert asks_to_agree(repo)["folder"] == "b"
+    leads("a")
+    with monkeypatch.context() as changing:
+        changing.setattr(CommandAgent, "runs_in", then_changes)
+        assert run(repo, "--limit=1").exit_code == 0
+    assert (repo / "a" / "started").exists() and not (repo / "b" / "started").exists()
 
 
 @pytest.mark.parametrize("eval_id", ["tau2_retail", "bfcl_multi_turn", "agentdojo"])

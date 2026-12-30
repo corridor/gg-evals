@@ -13,8 +13,8 @@ from gg_eval.suggest import cache_folder
 
 
 class NotAgreed(Exception):
-    def __init__(self, agent: CommandAgent | HttpAgent, repo: Path) -> None:
-        self.shown = _shown(agent, repo) | {"agree": _agreement(agent, repo)}
+    def __init__(self, agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> None:
+        self.shown = _shown(agent, repo, home) | {"agree": _agreement(agent, repo, home)}
         """What a person has to see before they agree, and what says that they agreed to exactly that."""
         if isinstance(agent, CommandAgent):
             what = (
@@ -28,40 +28,43 @@ class NotAgreed(Exception):
         super().__init__(f"{what}If you agree, add --agree {self.shown['agree']}")
 
 
-def check(agent: CommandAgent | HttpAgent, repo: Path, agree: str | None) -> None:
-    """Fails unless the user agreed to what this agent does, now or before. `agree` is from NotAgreed, and is only for
-    what was shown then: gg-eval.yaml can have changed since."""
+def check(agent: CommandAgent | HttpAgent, repo: Path, agree: str | None) -> Path | None:
+    """The folder to start a command in, which is the one that was agreed to. Fails unless the user agreed to what this
+    agent does, now or before. `agree` is from NotAgreed, and is only for what was shown then: gg-eval.yaml can have
+    changed since."""
+    home = agent.runs_in(repo) if isinstance(agent, CommandAgent) else None
     # A server on this computer can be anything that listens there, so a key isn't sent to one unasked either.
     needed = isinstance(agent, CommandAgent) or not agent.is_here or agent.variables
-    if agree == _agreement(agent, repo):
-        keep(agent, repo)
-    elif agree is not None or (needed and not _place(agent, repo).is_file()):
-        raise NotAgreed(agent, repo)
+    if agree == _agreement(agent, repo, home):
+        keep(agent, repo, home)
+    elif agree is not None or (needed and not _place(agent, repo, home).is_file()):
+        raise NotAgreed(agent, repo, home)
+    return home
 
 
-def keep(agent: CommandAgent | HttpAgent, repo: Path) -> None:
+def keep(agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> None:
+    """Remembers it. `home` is what `runs_in` gave for a command."""
     # It only saves asking again, so it doesn't matter if it can't be kept.
     with suppress(OSError):
-        _place(agent, repo).parent.mkdir(parents=True, exist_ok=True)
-        _place(agent, repo).touch()
+        _place(agent, repo, home).parent.mkdir(parents=True, exist_ok=True)
+        _place(agent, repo, home).touch()
 
 
-def _shown(agent: CommandAgent | HttpAgent, repo: Path) -> dict[str, Any]:
+def _shown(agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> dict[str, Any]:
     if isinstance(agent, CommandAgent):
-        # Where a link leads, and not only its name.
-        folder = agent.runs_in(repo).relative_to(repo.resolve())
-        return {"command": agent.command, "folder": folder.as_posix()}
+        assert home
+        return {"command": agent.command, "folder": home.relative_to(repo.resolve()).as_posix()}
     return {"address": agent.address, "variables": agent.variables}
 
 
-def _agreement(agent: CommandAgent | HttpAgent, repo: Path) -> str:
+def _agreement(agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> str:
     # The same command is another program in another repository. An address is the same from each.
     where = str(repo.resolve()) if isinstance(agent, CommandAgent) else None
-    return hashlib.sha256(json.dumps([_shown(agent, repo), where]).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([_shown(agent, repo, home), where]).encode()).hexdigest()[:32]
 
 
-def _place(agent: CommandAgent | HttpAgent, repo: Path) -> Path:
-    return cache_folder("agreed") / _agreement(agent, repo)
+def _place(agent: CommandAgent | HttpAgent, repo: Path, home: Path | None) -> Path:
+    return cache_folder("agreed") / _agreement(agent, repo, home)
 
 
 def _plain(text: str) -> str:
