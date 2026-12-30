@@ -189,17 +189,26 @@ export function modelsForMore(
   return ran === null ? others : { ...others, [agent.name]: ran };
 }
 
-/** What the composer keeps when a folder is opened. */
+/** What is kept of the choices when a folder is opened: `first` is whether no run in the one left came of them yet. */
 export function choiceInFolder(
   left: string | null,
   folder: string,
   choice: RunChoice,
   draft: Draft,
+  first: boolean,
 ): { choice: RunChoice; draft: Draft } {
   if (left === folder) return { choice, draft };
+  const { evalId } = choice;
+  if (!first || evalId === null) return { choice: { agent: null, evalId: null }, draft: NEW_DRAFT };
+  // By name, so that nothing about an agent goes along: what was confirmed of one is for the folder it is in.
+  const grader = draft.graders[evalId];
   return {
-    choice: { agent: null, evalId: null },
-    draft: NEW_DRAFT,
+    choice: { agent: null, evalId },
+    draft: {
+      ...NEW_DRAFT,
+      tasks: draft.tasks,
+      graders: grader === undefined ? {} : { [evalId]: grader },
+    },
   };
 }
 

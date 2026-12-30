@@ -10,6 +10,7 @@ import './styles/controls.css';
 import './styles/shell.css';
 import './styles/scores.css';
 import './styles/run.css';
+import './styles/first.css';
 import './styles/evals.css';
 import './styles/pages.css';
 import './styles/results.css';

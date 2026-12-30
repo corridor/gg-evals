@@ -29,7 +29,7 @@ let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 let ConnectModel: typeof import('../src/renderer/ConnectModel').ConnectModel;
 let CliSteps: typeof import('../src/renderer/SetupGuide').CliSteps;
 let Composer: typeof import('../src/renderer/Composer').Composer;
-let menuStart: typeof import('../src/renderer/Composer').menuStart;
+let menuStart: typeof import('../src/renderer/use-start').menuStart;
 let checkedKey: typeof import('../src/renderer/Composer').checkedKey;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let Asks: typeof import('../src/renderer/RunTasks').Asks;
@@ -47,7 +47,8 @@ beforeAll(async () => {
   ({ CompareView } = await import('../src/renderer/CompareView'));
   ({ ConnectModel } = await import('../src/renderer/ConnectModel'));
   ({ CliSteps } = await import('../src/renderer/SetupGuide'));
-  ({ Composer, menuStart, checkedKey } = await import('../src/renderer/Composer'));
+  ({ Composer, checkedKey } = await import('../src/renderer/Composer'));
+  ({ menuStart } = await import('../src/renderer/use-start'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ EvalDetail } = await import('../src/renderer/EvalsView'));
@@ -1163,21 +1164,24 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(text(html)).toContain('No model is connected yet.');
   });
 
-  it('takes what was confirmed of an agent for that agent alone, whatever its name', () => {
-    const on = 'local' as const;
-    const ticked = (id: string) =>
+  it('takes what was confirmed of an agent for that agent in that folder alone, whatever its name', () => {
+    const ticked = (id: string, folder = '/repo', on: 'local' | 'api-key' = 'local') =>
       /<input type="checkbox"[^>]* checked=""/.test(
         card({
           evalId: 'attack',
           clis: [],
           draft: {
             runsOn: { attack: on },
-            agentsChecked: { [checkedKey({ name: 'support', id }, on)]: true },
+            agentsChecked: { [checkedKey(folder, { name: 'support', id }, on)]: true },
           },
         }),
       );
     expect(ticked('now')).toBe(true);
     expect(ticked('before')).toBe(false);
+    expect(ticked('now', '/repo', 'api-key')).toBe(true);
+    // The same agent, by its name and id, in another folder.
+    expect(ticked('now', '/other')).toBe(false);
+    expect(ticked('now', '/other', 'api-key')).toBe(false);
   });
 
   it('holds Start while one is needed and neither is ready', () => {

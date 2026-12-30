@@ -34,9 +34,9 @@ import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
-import { startsRun } from './shortcut';
 import { aboutTime, earlierTime } from './time-left';
 import { Failure, formatCount } from './ui';
+import { useStart } from './use-start';
 
 export interface Draft {
   tasks: TaskCount;
@@ -53,16 +53,19 @@ export interface Draft {
   agentModels: Record<string, string>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
-  /** The agents whose own code the person looked at, by id, each for API keys or for this computer: see checkedKey. */
+  /** The agents whose own code the person looked at, by folder and id, each for API keys or for this computer: see checkedKey. */
   agentsChecked: Record<string, boolean>;
 }
 
 /**
  * What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. By its
- * id, as another agent can get its name.
+ * id, as another agent can get its name, and by its folder, as an agent in another can have the same id.
  */
-export const checkedKey = (agent: { name: string; id: string | null }, on: RunOn): string =>
-  `${on} ${agent.id ?? agent.name}`;
+export const checkedKey = (
+  repo: string,
+  agent: { name: string; id: string | null },
+  on: RunOn,
+): string => JSON.stringify([repo, on, agent.id ?? agent.name]);
 
 export interface ComposerProps {
   /** Whether the first answer about which repository was open last is still to come. */
@@ -116,10 +119,6 @@ export interface ComposerProps {
   onCanStart?: (start: (() => void) | null) => void;
 }
 
-/** What the menu bar hears: the way to start while the card's Start is enabled, else null. */
-export const menuStart = (canStart: boolean, start: () => void): (() => void) | null =>
-  canStart ? start : null;
-
 /** The question with its blanks, and the card that fills them in and starts the run. */
 export function Composer(props: ComposerProps) {
   const { agents, catalog, choice, onChoice, draft, onDraft, status, running } = props;
@@ -153,7 +152,10 @@ export function Composer(props: ComposerProps) {
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
   const agentModel = (agent && canChangeModel(agent) && draft.agentModels[agent.name]) || null;
   const agentChecked =
-    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent, runOn)] === true;
+    props.repo !== null &&
+    agent !== null &&
+    runOn !== null &&
+    draft.agentsChecked[checkedKey(props.repo, agent, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
     entry === null
@@ -218,31 +220,7 @@ export function Composer(props: ComposerProps) {
         { agentOn, agentModel, runOn, agentChecked },
       );
   };
-  const latest = useRef(start);
-  latest.current = start;
-  const { onCanStart } = props;
-  // The menu bar's Start is the card's: there exactly when the card's button is enabled.
-  useEffect(() => {
-    onCanStart?.(menuStart(canStart, () => latest.current()));
-  }, [canStart, onCanStart]);
-  useEffect(
-    () => () => {
-      onCanStart?.(null);
-    },
-    [onCanStart],
-  );
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (startsRun(e)) {
-        e.preventDefault();
-        latest.current();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-    };
-  }, []);
+  useStart(canStart, start, props.onCanStart);
 
   const needsAgent = props.repo === null || agents.length === 0;
 
@@ -400,11 +378,11 @@ export function Composer(props: ComposerProps) {
                   onDraft({ runsOn: { ...draft.runsOn, [entry.id]: on } });
                 }}
                 onAgentChecked={(yes) => {
-                  if (agent && runOn !== null)
+                  if (props.repo !== null && agent && runOn !== null)
                     onDraft({
                       agentsChecked: {
                         ...draft.agentsChecked,
-                        [checkedKey(agent, runOn)]: yes,
+                        [checkedKey(props.repo, agent, runOn)]: yes,
                       },
                     });
                 }}
