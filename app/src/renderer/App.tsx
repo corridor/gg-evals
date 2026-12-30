@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CatalogEntry,
   FindResult,
@@ -15,8 +15,8 @@ import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
 import { askedFor, moreTasks } from './evals';
 import type { FindReason } from './finding';
-import { type Asked, isFirst } from './first/moments';
-import { firstVersion } from './first/version';
+import { FirstScreen } from './first/FirstScreen';
+import { isFirst } from './first/moments';
 import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
@@ -60,14 +60,6 @@ export const suggestKey = (repo: string, agent: string) => JSON.stringify([repo,
 
 const stopped = (outcome: Outcome<unknown>) => !outcome.ok && outcome.reason === 'cancelled';
 
-// Three versions of the Run screen until the first run, to pick one from. A build that isn't for development has none.
-const FirstScreen = import.meta.env.DEV
-  ? lazy(async () => ({ default: (await import('./first/FirstScreen')).FirstScreen }))
-  : null;
-const AnsweredFirst = import.meta.env.DEV
-  ? lazy(async () => ({ default: (await import('./first/FirstScreen')).AnsweredFirst }))
-  : null;
-
 // Past this, the first call is taken to be uv installing the engine, and the window says so.
 const SETUP_HINT_MS = 2000;
 
@@ -102,8 +94,7 @@ export function App() {
   // A folder just taken off the list: chosen from Open Recent and no longer there, or removed by the person.
   const [gone, setGone] = useState<{ folder: string; missing: boolean } | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
-  // For the first screens: what agents were asked, and whether the person went on to the screen with every choice.
-  const [firstAsked, setFirstAsked] = useState<Record<string, Asked>>({});
+  // Whether the person went on from the first screen to the one with every choice.
   const [leftFirst, setLeftFirst] = useState(false);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
@@ -210,7 +201,6 @@ export function App() {
     setPlace({ at: 'list' });
     setAgentOpen(null);
     setGone(null);
-    setFirstAsked({});
     setLeftFirst(false);
     return left;
   }, []);
@@ -523,6 +513,14 @@ export function App() {
         onOther={() => {
           compose({ agent: sameAgent, evalId: null });
         }}
+        onAsk={
+          here && listedAgent
+            ? () => {
+                setAgentOpen(agentName);
+                setSection('agents');
+              }
+            : null
+        }
       />
     );
   };
@@ -587,42 +585,20 @@ export function App() {
         evalId: choice.evalId,
         left: leftFirst,
       });
-      if (FirstScreen && firstVersion && first)
+      if (first)
         return (
-          <Suspense fallback={null}>
-            <FirstScreen
-              key={repo ?? ''}
-              version={firstVersion}
-              {...props}
-              asked={firstAsked}
-              onAsked={(name, asked) => {
-                setFirstAsked((all) => ({ ...all, [name]: asked }));
-              }}
-              onEveryChoice={(name, evalId) => {
-                setLeftFirst(true);
-                compose({ agent: name, evalId });
-              }}
-            />
-          </Suspense>
+          <FirstScreen
+            key={repo ?? ''}
+            {...props}
+            onEveryChoice={(name) => {
+              setLeftFirst(true);
+              compose({ agent: name, evalId: null });
+            }}
+          />
         );
       return <Composer {...props} />;
     }
-    const card = runCard(shownRun, shownResult);
-    // The version that goes straight on from the question to the run shows the answer here.
-    const straight =
-      firstVersion === 'c' && shownRun && shownRun === runs.findLast((r) => r.repo === repo)
-        ? shownRun
-        : null;
-    if (AnsweredFirst && straight)
-      return (
-        <>
-          {card}
-          <Suspense fallback={null}>
-            <AnsweredFirst agent={straight.agent} asked={firstAsked[straight.agent] ?? null} />
-          </Suspense>
-        </>
-      );
-    return card;
+    return runCard(shownRun, shownResult);
   };
 
   const page = (

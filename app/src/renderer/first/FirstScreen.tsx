@@ -1,24 +1,33 @@
-import { useRef } from 'react';
-import { type Asked, answered } from './moments';
-import { Answer, momentText, useFocusNext } from './parts';
-import { Sentence } from './Sentence';
-import { Steps } from './Steps';
-import { Straight } from './Straight';
-import { type FirstProps, useFirst } from './use-first';
-import type { FirstVersion } from './version';
-import './first.css';
+import { type ReactNode, useContext, useRef } from 'react';
+import { whatIs } from '../agent-groups';
+import { folderName } from '../format';
+import { ArrowIcon, CheckIcon, ChevronIcon, FolderIcon } from '../icons';
+import { AddHelpContext } from '../proposal';
+import { Question } from '../Question';
+import { Failure } from '../ui';
+import {
+  AgentOptions,
+  Connect,
+  momentText,
+  NotThisOne,
+  Reading,
+  RunAbout,
+  tasksText,
+  Unsure,
+  useFocusNext,
+} from './parts';
+import { type First, type FirstProps, useFirst } from './use-first';
 
-const SCREENS = { a: Sentence, b: Steps, c: Straight };
-
-/** The Run screen until the first run in a folder, in one of three versions to choose from. */
-export function FirstScreen({ version, ...props }: FirstProps & { version: FirstVersion }) {
+/** The Run screen until the first run in a folder: the question, filled in as its three steps are done. */
+export function FirstScreen(props: FirstProps) {
   const first = useFirst(props);
   const screen = useRef<HTMLDivElement>(null);
-  useFocusNext(screen, `${first.moment} ${first.doing ?? ''}`);
-  const Screen = SCREENS[version];
+  useFocusNext(screen, first.moment);
+  const start = first.moment === 'folder' || first.moment === 'starting';
   return (
-    <div ref={screen} className={`first first-${version}`}>
-      <Screen first={first} />
+    <div ref={screen} className="first">
+      <Sentence first={first} />
+      {start ? <Start first={first} /> : <Steps first={first} />}
       <p className="visually-hidden" role="status">
         {momentText(first)}
       </p>
@@ -26,11 +35,268 @@ export function FirstScreen({ version, ...props }: FirstProps & { version: First
   );
 }
 
-/** Under a first run that went straight on from the question: what the agent answered, which was shown nowhere else. */
-export const AnsweredFirst = ({ agent, asked }: { agent: string; asked: Asked | null }) =>
-  asked && answered(asked) ? (
-    <section className="first first-before" aria-label="The question before the run">
-      <h2 className="page-section">Before the run, {agent} was asked a question</h2>
-      <Answer asked={asked} />
-    </section>
-  ) : null;
+function Sentence({ first }: { first: First }) {
+  const { moment, agent, saved, run, saving, props } = first;
+  const known = moment === 'found' || moment === 'ready' ? agent : null;
+  const evalName = moment === 'ready' && run ? run.entry.title : '';
+  return (
+    <Question
+      agent={
+        moment === 'folder' ? (
+          <button
+            type="button"
+            className="blank"
+            aria-label="Your agent: none yet. Choose its folder"
+            onClick={props.onChooseRepo}
+          >
+            <span className="picker-label">your agent</span>
+            <ChevronIcon />
+          </button>
+        ) : known && saved ? (
+          <button
+            type="button"
+            className="blank filled"
+            title={known.name}
+            aria-label={`Agent: ${known.name}. Choose another`}
+            disabled={saving}
+            onClick={first.chooseAgain}
+          >
+            <span className="picker-label">{known.name}</span>
+            <ChevronIcon />
+          </button>
+        ) : (
+          <span className={`blank${known ? ' first-maybe' : ''}`} title={known?.name}>
+            <span className="picker-label">{known?.name ?? 'your agent'}</span>
+          </span>
+        )
+      }
+      evalName={
+        evalName && agent ? (
+          <button
+            type="button"
+            className="blank filled"
+            aria-label={`Eval: ${evalName}. Choose another`}
+            onClick={() => {
+              props.onEveryChoice(agent.name);
+            }}
+          >
+            <span className="picker-label">{evalName}</span>
+            <ChevronIcon />
+          </button>
+        ) : (
+          <span className="first-later">an eval</span>
+        )
+      }
+      names={{ agent: known?.name ?? '', evalName }}
+    />
+  );
+}
+
+function Start({ first: { moment, props } }: { first: First }) {
+  if (moment === 'starting')
+    return (
+      <div className="sheet setup">
+        <div className="indeterminate" aria-hidden="true" />
+      </div>
+    );
+  return (
+    <div className="sheet setup" data-now="">
+      <h2>Start with the folder your agent is in</h2>
+      <p>
+        gg-eval looks through it for your agent, and only reads files. Next, your agent answers a
+        few questions, and you see its score.
+      </p>
+      <div className="setup-actions">
+        <button type="button" className="go" onClick={props.onChooseRepo}>
+          Choose folder…
+        </button>
+        {props.recent.slice(0, 3).map((folder) => (
+          <button
+            key={folder}
+            type="button"
+            className="pill"
+            title={folder}
+            onClick={() => {
+              props.onOpenRepo(folder);
+            }}
+          >
+            <FolderIcon />
+            {folderName(folder)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Steps({ first }: { first: First }) {
+  const { moment, agent, saved, run, saving, problem, props } = first;
+  const { looked } = useContext(AddHelpContext);
+  const repo = folderName(props.repo ?? '');
+  const now = moment === 'ready' ? 3 : 2;
+  const proposed = looked.at === 'done' && looked.outcome.ok ? looked.outcome.value.agents : [];
+  const one =
+    now === 3 ||
+    (moment === 'found' && first.options.length === 1) ||
+    looked.at === 'saving' ||
+    proposed.length === 1;
+  const change = (what: string, onClick: () => void) => (
+    <button
+      type="button"
+      className="pill"
+      disabled={saving || looked.at === 'saving'}
+      aria-label={`Change ${what}`}
+      onClick={onClick}
+    >
+      Change
+    </button>
+  );
+  return (
+    <ol className="sheet first-steps">
+      <Step
+        n={1}
+        now={now}
+        title="Where is your agent?"
+        got={<strong>{repo}</strong>}
+        change={change('the folder', props.onChooseRepo)}
+      />
+      <Step
+        n={2}
+        now={now}
+        title={one ? 'Is this it?' : 'Which is your agent?'}
+        got={
+          agent && (
+            <>
+              <strong>{agent.name}</strong>
+              <span className="muted">{whatIs(agent, saved)}</span>
+            </>
+          )
+        }
+        change={change('the agent', first.chooseAgain)}
+      >
+        {moment === 'found' && agent ? (
+          <>
+            <AgentOptions first={first} />
+            {problem && !problem.ok && <Failure outcome={problem} />}
+            <div className="setup-actions">
+              <button
+                type="button"
+                className="go"
+                disabled={saved ? saving : !first.canSave}
+                onClick={first.goOn}
+              >
+                {saving
+                  ? 'Saving…'
+                  : saved
+                    ? `Go on with ${agent.name}`
+                    : `Yes, save ${agent.name}`}
+              </button>
+            </div>
+            {!saved && (
+              <p className="add-note">
+                Saving adds it to gg-eval.yaml in {repo}. It doesn&apos;t run anything.
+              </p>
+            )}
+            <NotThisOne key={agent.name} first={first} />
+          </>
+        ) : moment === 'unsure' || moment === 'helped' ? (
+          <Unsure first={first} />
+        ) : (
+          <Reading first={first} />
+        )}
+      </Step>
+      <Step n={3} now={now} title={run ? `Run ${tasksText(run)}` : 'Run 5 tasks'}>
+        <Run first={first} />
+      </Step>
+    </ol>
+  );
+}
+
+function Run({ first }: { first: First }) {
+  const { agent, run, props } = first;
+  const { catalog } = props;
+  if (!agent) return null;
+  const another = (
+    <button
+      type="button"
+      className="pill"
+      onClick={() => {
+        props.onEveryChoice(agent.name);
+      }}
+    >
+      {run ? 'Another eval' : 'Choose an eval'}
+    </button>
+  );
+  if (catalog === null) return <div className="indeterminate" aria-hidden="true" />;
+  if (!catalog.ok)
+    return (
+      <>
+        <h3>Couldn&apos;t read the evals</h3>
+        <Failure outcome={catalog} />
+        <div className="setup-actions">
+          <button type="button" className="go" onClick={props.onReloadCatalog}>
+            Try again
+          </button>
+        </div>
+      </>
+    );
+  if (!run) return <div className="setup-actions">{another}</div>;
+  return (
+    <>
+      <h3>{run.entry.title}</h3>
+      <RunAbout run={run} agent={agent} />
+      <Connect first={first} />
+      <div className="setup-actions">
+        <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
+          Start
+          <ArrowIcon />
+        </button>
+        {another}
+        {props.running && (
+          <button type="button" className="text-button" onClick={props.onShowRunning}>
+            A run is still going
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Step({
+  n,
+  now,
+  title,
+  got,
+  change,
+  children,
+}: {
+  n: number;
+  now: number;
+  title: string;
+  /** What it gave, once it is done. */
+  got?: ReactNode;
+  change?: ReactNode;
+  children?: ReactNode;
+}) {
+  const state = n < now ? 'done' : n === now ? 'now' : 'later';
+  return (
+    <li
+      className="first-step"
+      aria-current={state === 'now' ? 'step' : undefined}
+      data-now={state === 'now' ? '' : undefined}
+    >
+      <span className={`step-mark first-mark ${state}`}>
+        {state === 'done' ? <CheckIcon /> : n}
+      </span>
+      <div className="first-step-body">
+        <h2 className={`first-step-title ${state}`}>
+          {title}
+          {state === 'done' && <span className="visually-hidden">, done</span>}
+        </h2>
+        {state === 'now' && children}
+        {state === 'done' && <div className="first-got">{got}</div>}
+      </div>
+      {state === 'done' && change}
+    </li>
+  );
+}

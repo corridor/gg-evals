@@ -8,7 +8,6 @@ import type {
   RunResult,
   Status,
   TaskCount,
-  Tried,
 } from '../../shared/api';
 import { DEFAULT_TASKS } from '../../shared/api';
 import { setUp } from '../cli-setup';
@@ -17,15 +16,6 @@ import { cliNeeds, clisBlock } from '../grader';
 import { type ModelRows, modelRows } from '../ModelsSection';
 import { agentOnOr, firstChoice, modelRow } from '../models';
 import type { Looked } from '../proposal';
-
-/** A question an agent was asked before its first run, empty for the engine's own, and how that went. */
-export interface Asked {
-  question: string;
-  outcome: Outcome<Tried>;
-}
-
-export const answered = (asked: Asked | null): boolean =>
-  asked?.outcome.ok === true && asked.outcome.value.answer !== null;
 
 /**
  * Whether the person has yet to run anything here. Someone with runs gets the screen they know, and so does anyone who
@@ -59,7 +49,6 @@ export type Moment =
   | 'unsure'
   | 'helped'
   | 'found'
-  | 'ask'
   | 'ready';
 
 /** What is next on the way to a first run. */
@@ -73,29 +62,17 @@ export function momentOf(o: {
   saved: boolean;
   /** Whether the person went back to choose another agent. */
   choosing: boolean;
-  /** Whether it answered, or the person went on without. */
-  asked: boolean;
 }): Moment {
   if (o.starting) return 'starting';
   if (o.repo === null) return 'folder';
   const idle = o.looked === 'idle';
-  if (o.agent && o.saved && !o.choosing && idle) return o.asked ? 'ready' : 'ask';
+  if (o.agent && o.saved && !o.choosing && idle) return 'ready';
   if (o.found === null) return 'reading';
   if (!o.found.ok) return o.finding ? 'reading' : 'unread';
   if (!idle) return 'helped';
   if (o.agent) return 'found';
   if (o.found.value.found.length > 0) return 'unsure';
   return o.finding ? 'reading' : 'none';
-}
-
-export type Step = 'save' | 'ask' | 'run';
-
-/** What is left to do, in order, up to and with `until`. A question that was answered isn't asked again. */
-export function stepsLeft(saved: boolean, asked: boolean, until: Step = 'run'): Step[] {
-  const left: Step[] = [...(saved ? [] : ['save' as const])];
-  if (until !== 'save' && !(asked && until === 'run')) left.push('ask');
-  if (until === 'run') left.push('run');
-  return left;
 }
 
 /**

@@ -1,47 +1,22 @@
-import { type ReactNode, type RefObject, useContext, useEffect, useState } from 'react';
-import type { FoundAgent, Proposal } from '../../shared/api';
+import { type RefObject, useContext, useEffect, useState } from 'react';
+import type { FoundAgent } from '../../shared/api';
 import { AddHelp, MissingAgent } from '../AddHelp';
 import { AgentGroups, AgentWhere } from '../AgentGroups';
 import { AgentSetup } from '../AgentSetup';
 import { agentGroups } from '../agent-groups';
 import { ConnectModel } from '../ConnectModel';
 import { folderName, rangeText } from '../format';
-import { CheckIcon, ChevronIcon, FolderIcon, FrameworkIcon } from '../icons';
+import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
+import { missingKeyText } from '../ModelsSection';
 import type { ModelRow } from '../models';
 import { NothingSure } from '../NothingSure';
 import { AddHelpContext } from '../proposal';
 import { comparable } from '../published';
-import { AskCost, AskedView, AskForm, MissingKeyNote, USUAL_QUESTION } from '../TryAgent';
-import { Failure, formatCount } from '../ui';
-import { type Asked, answered, type FirstRun } from './moments';
+import { formatCount } from '../ui';
+import type { FirstRun } from './moments';
 import type { First } from './use-first';
 
-/** Opens the folder dialog, or one of the folders opened before. */
-export function FolderButtons({ first: { props } }: { first: First }) {
-  return (
-    <div className="setup-actions">
-      <button type="button" className="go" onClick={props.onChooseRepo}>
-        Choose folder…
-      </button>
-      {props.recent.slice(0, 3).map((folder) => (
-        <button
-          key={folder}
-          type="button"
-          className="pill"
-          title={folder}
-          onClick={() => {
-            props.onOpenRepo(folder);
-          }}
-        >
-          <FolderIcon />
-          {folderName(folder)}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Reading the folder, that it couldn't be read, or that it has no agent: the same as on the screen there is now. */
+/** Reading the folder, that it couldn't be read, or that it has no agent: as on the screen with every choice. */
 export const Reading = ({ first: { props } }: { first: First }) => (
   <AgentSetup
     {...props}
@@ -51,14 +26,8 @@ export const Reading = ({ first: { props } }: { first: First }) => (
   />
 );
 
-/** What to do when nothing sure was found, or what Claude Code makes of it. `proposed` saves what it found and goes on. */
-export function Unsure({
-  first,
-  proposed,
-}: {
-  first: First;
-  proposed: (proposal: Proposal, saving: boolean) => ReactNode;
-}) {
+/** What to do when nothing sure was found, or what Claude Code makes of it. */
+export function Unsure({ first }: { first: First }) {
   const { repo, found, onChooseRepo } = first.props;
   const { looked } = useContext(AddHelpContext);
   if (repo === null || !found?.ok) return null;
@@ -71,7 +40,13 @@ export function Unsure({
       {idle && any ? (
         <NothingSure repo={repo} help={help} />
       ) : (
-        <AddHelp repo={repo} help={help} others={any} onChoose={onChooseRepo} proposed={proposed} />
+        <AddHelp
+          repo={repo}
+          help={help}
+          others={any}
+          onChoose={onChooseRepo}
+          onSaved={first.onProposalSaved}
+        />
       )}
       {idle && first.others.length > 0 && (
         <>
@@ -125,7 +100,7 @@ export function AgentOptions({ first }: { first: First }) {
   if (!agent) return null;
   if (options.length === 1) return <AgentLine agent={agent} saved={first.saved} />;
   return (
-    <fieldset className="first-options" disabled={first.doing !== null}>
+    <fieldset className="first-options" disabled={first.saving}>
       <legend className="visually-hidden">Which agent</legend>
       {options.map((a) => (
         <label key={a.name}>
@@ -151,7 +126,7 @@ export function AgentOptions({ first }: { first: First }) {
   );
 }
 
-export const AgentLine = ({ agent, saved }: { agent: FoundAgent; saved: boolean }) => (
+const AgentLine = ({ agent, saved }: { agent: FoundAgent; saved: boolean }) => (
   <span className="first-agent">
     <span className="framework-tile">
       <FrameworkIcon type={agent.type} />
@@ -178,57 +153,12 @@ export function NotThisOne({ first }: { first: First }) {
           <Others first={first} />
         </details>
       )}
-      <MissingAgent repo={repo} help={found.value.help} />
+      <MissingAgent repo={repo} help={found.value.help} onSaved={first.onProposalSaved} />
     </div>
   );
 }
 
-/** What was asked and what came back. */
-export const Answer = ({ asked }: { asked: Asked }) => (
-  <div className="first-answer">
-    <p className="first-asked">{asked.question.trim() || USUAL_QUESTION}</p>
-    <AskedView outcome={asked.outcome} />
-  </div>
-);
-
-/** What asking the agent a question will do, before it is asked. */
-export const AskNote = ({ agent, children }: { agent: FoundAgent; children?: ReactNode }) => (
-  <>
-    <MissingKeyNote agent={agent} />
-    <p className="add-note">
-      {children}Asks it &ldquo;{USUAL_QUESTION}&rdquo; <AskCost agent={agent} />
-    </p>
-  </>
-);
-
-/** A question of the person's own, or the usual one. */
-export const AskQuestion = ({ first, agent }: { first: First; agent: FoundAgent }) => (
-  <div className="try-agent">
-    <AskForm
-      agent={agent}
-      main
-      asking={first.doing === 'ask'}
-      onAsk={(question) => {
-        first.go('ask', question);
-      }}
-      onCancel={first.cancel}
-    />
-  </div>
-);
-
-export function DontSave({ disabled }: { disabled: boolean }) {
-  const { onDismiss } = useContext(AddHelpContext);
-  return (
-    <button type="button" className="pill" disabled={disabled} onClick={onDismiss}>
-      Don&apos;t save
-    </button>
-  );
-}
-
-export const SaveProblem = ({ first: { problem } }: { first: First }) =>
-  problem && !problem.ok ? <Failure outcome={problem} /> : null;
-
-/** What the first run is made of, and who pays for each part of it. */
+/** What the first run is made of, what it runs, and who pays for each part of it. */
 export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
   const { entry, rows } = run;
   const others = comparable(entry).map((s) => s.score);
@@ -240,35 +170,34 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           ` Published scores go from ${rangeText([Math.min(...others), Math.max(...others)])}.`}
       </p>
       <dl className="first-pays">
-        <Pays
-          who={agent.name}
-          row={rows.agent}
-          instead={agent.type !== 'claude-code' && 'Its own code, on the account or key it uses'}
-        />
-        <Pays who="Grader" row={rows.grader} />
+        <div>
+          <dt>Agent</dt>
+          <dd>
+            {agent.type === 'claude-code' && rows.agent ? (
+              <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
+            ) : (
+              <>
+                <strong>Runs its own code</strong> on this computer, with the models and tools it
+                uses, which can cost money
+              </>
+            )}
+          </dd>
+        </div>
+        {rows.grader && (
+          <div>
+            <dt>Grader</dt>
+            <dd>{onAccount(rows.grader)}</dd>
+          </div>
+        )}
       </dl>
+      {agent.missingKey && <p className="model-problem">{missingKeyText(agent.missingKey)}</p>}
       {entry.note && <p className="add-note">{entry.note}</p>}
     </>
   );
 }
 
-function Pays({
-  who,
-  row,
-  instead,
-}: {
-  who: string;
-  row: ModelRow | null;
-  instead?: string | false;
-}) {
-  if (!row) return null;
-  return (
-    <div>
-      <dt>{who}</dt>
-      <dd>{instead || (row.problem ?? `${row.name}${row.pays ? `, on ${row.pays}` : ''}`)}</dd>
-    </div>
-  );
-}
+const onAccount = ({ name, pays, problem }: ModelRow): string =>
+  problem ?? `${name}${pays ? `, on ${pays}` : ''}`;
 
 /** Connecting a model, where the first run has none to grade it. */
 export const Connect = ({ first: { props, run } }: { first: First }) =>
@@ -289,55 +218,14 @@ export const Connect = ({ first: { props, run } }: { first: First }) =>
 export const tasksText = ({ tasks, entry }: FirstRun): string =>
   tasks === 'all' ? `all ${formatCount(entry.tasks)} tasks` : `${formatCount(tasks)} tasks`;
 
-/** To the screen with every eval, size and model. */
-export const EveryChoice = ({ first }: { first: First }) => (
-  <button
-    type="button"
-    className="pill"
-    onClick={() => {
-      if (first.agent) first.props.onEveryChoice(first.agent.name, null);
-    }}
-  >
-    Another eval
-  </button>
-);
-
-/** A run that is going holds the next one back, and this shows it. */
-export const Running = ({ first: { props } }: { first: First }) =>
-  props.running ? (
-    <button type="button" className="text-button" onClick={props.onShowRunning}>
-      A run is still going
-    </button>
-  ) : null;
-
-/** While it saves or asks, with a way to stop. */
-export function Doing({ first }: { first: First }) {
-  const name = first.agent?.name ?? '';
-  return (
-    <>
-      <div className="indeterminate" aria-hidden="true" />
-      <div className="setup-actions">
-        <button type="button" className="pill" onClick={first.cancel}>
-          Cancel
-        </button>
-        <span className="muted">
-          {first.doing === 'save' ? `Saving ${name}` : `Waiting for ${name} to answer`}
-        </span>
-      </div>
-    </>
-  );
-}
-
 /** Where things are now, in a line for a screen reader. */
-export function momentText({ moment, agent, asked, doing, options }: First): string {
+export function momentText({ moment, agent, saving, options, run }: First): string {
   const name = agent?.name ?? '';
-  if (doing === 'save') return `Saving ${name}`;
-  if (doing === 'ask') return `Asking ${name} a question`;
+  if (saving) return `Saving ${name}`;
   if (moment === 'found')
     return options.length > 1 ? `Found ${String(options.length)} agents` : `Found ${name}`;
   if (moment === 'unsure') return 'Nothing sure was found';
-  if (asked && moment === 'ask') return `${name} didn't answer`;
-  if (asked && moment === 'ready' && answered(asked)) return `${name} answered`;
+  if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;
   return '';
 }
 

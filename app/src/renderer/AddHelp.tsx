@@ -18,15 +18,15 @@ interface Props {
   onChoose?: () => void;
   /** What else the person can do from here, as text buttons. */
   more?: ReactNode;
-  /** What saves a proposal, for a screen that goes on from there. */
-  proposed?: (proposal: Proposal, saving: boolean) => ReactNode;
+  /** Hears what Claude Code proposed, once it is saved. */
+  onSaved?: (proposal: Proposal) => void;
 }
 
 /**
  * How to add an agent that gg-eval didn't find: have Claude Code look, a prompt for any coding agent, or by hand. Once
  * Claude Code has looked, what it found is here to read, and is saved only when the person says so.
  */
-export function AddHelp({ repo, help, others = false, children, onChoose, more, proposed }: Props) {
+export function AddHelp({ repo, help, others = false, children, onChoose, more, onSaved }: Props) {
   const { looked, onLook, onCancel, onDismiss } = useContext(AddHelpContext);
   const name = folderName(repo);
 
@@ -49,7 +49,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
 
   if (looked.at !== 'idle' && looked.outcome.ok) {
     const proposal = looked.outcome.value;
-    if (proposal.agents.length > 0) return <Proposed proposal={proposal} foot={proposed} />;
+    if (proposal.agents.length > 0) return <Proposed proposal={proposal} onSaved={onSaved} />;
     return (
       <div className="add-help" role="status">
         <h2>
@@ -166,7 +166,7 @@ function Ways({
   );
 }
 
-function Proposed({ proposal, foot }: { proposal: Proposal; foot: Props['proposed'] }) {
+function Proposed({ proposal, onSaved }: { proposal: Proposal; onSaved: Props['onSaved'] }) {
   const { looked, saveError, onDismiss, onSave } = useContext(AddHelpContext);
   const saving = looked.at === 'saving';
   const many = proposal.agents.length > 1;
@@ -189,23 +189,21 @@ function Proposed({ proposal, foot }: { proposal: Proposal; foot: Props['propose
         Nothing is saved yet. Read it first: gg-eval runs this code when you start an eval.
       </p>
       {saveError && <Failure outcome={saveError} />}
-      {foot?.(proposal, saving) ?? (
-        <div className="setup-actions">
-          <button
-            type="button"
-            className="go"
-            disabled={saving}
-            onClick={() => {
-              onSave();
-            }}
-          >
-            {saving ? 'Saving…' : many ? 'Save them' : 'Save it'}
-          </button>
-          <button type="button" className="pill" disabled={saving} onClick={onDismiss}>
-            Don&apos;t save
-          </button>
-        </div>
-      )}
+      <div className="setup-actions">
+        <button
+          type="button"
+          className="go"
+          disabled={saving}
+          onClick={() => {
+            onSave(() => onSaved?.(proposal));
+          }}
+        >
+          {saving ? 'Saving…' : many ? 'Save them' : 'Save it'}
+        </button>
+        <button type="button" className="pill" disabled={saving} onClick={onDismiss}>
+          Don&apos;t save
+        </button>
+      </div>
     </div>
   );
 }
@@ -217,9 +215,9 @@ function LeftOut({ proposal }: { proposal: Proposal }) {
 }
 
 /** The same help, folded away, where some agents were found and the person's own may not be one of them. */
-export function MissingAgent({ repo, help }: { repo: string; help: AgentHelp | null }) {
+export function MissingAgent({ repo, help, onSaved }: Pick<Props, 'repo' | 'help' | 'onSaved'>) {
   const { looked } = useContext(AddHelpContext);
-  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} others />;
+  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} others onSaved={onSaved} />;
   return (
     <details className="disclosure">
       <summary className="pill">

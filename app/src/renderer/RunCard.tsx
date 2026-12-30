@@ -34,10 +34,13 @@ interface Props {
   onAgain: (() => void) | null;
   onMore: () => void;
   onOther: () => void;
+  /** To where the agent can be asked a question. Null when it isn't one of the open folder's. */
+  onAsk?: (() => void) | null;
 }
 
 /** A run from its first task to its result, in one card: the count, a tile for each task, then what it says. */
-export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther }: Props) {
+export function RunCard(props: Props) {
+  const { run, result, entry, openRepo, onAgain, onMore, onOther } = props;
   const [how, setHow] = useState(false);
   const evalId = run?.evalId ?? result?.evalId ?? '';
   const agent = run?.agent ?? result?.agent ?? '';
@@ -162,6 +165,11 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
             <button type="button" className="pill" onClick={onOther}>
               Other evals
             </button>
+            {result?.graded === 0 && props.onAsk && (
+              <button type="button" className="pill" onClick={props.onAsk}>
+                Ask it a question
+              </button>
+            )}
             {result && (run?.repo ?? openRepo) && (
               <ShareButton result={result} repo={run?.repo ?? openRepo ?? ''} />
             )}
