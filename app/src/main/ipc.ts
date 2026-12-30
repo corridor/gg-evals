@@ -90,6 +90,8 @@ const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stoppe
 let starting = false;
 let runCancelled = false;
 let currentRun: EngineCall<unknown> | null = null;
+/** How many times everything was stopped, for a change to gg-eval.yaml that waits for another one. */
+let stops = 0;
 /** Until the first engine call after launch settles, short calls get the setup's time. */
 let setupStarted = false;
 let setupDone = false;
@@ -98,6 +100,7 @@ const logs = new Set<string>();
 
 /** Asks every running engine to stop, as when the window closes. */
 export function stopAll(): void {
+  stops += 1;
   for (const w of waiting) w.cancelled = true;
   if (starting) runCancelled = true;
   for (const c of calls.keys()) c.cancel();
@@ -354,11 +357,13 @@ export function registerIpc(ctx: IpcContext): void {
   const writing = new Map<string, Promise<Outcome<null>>>();
   /**
    * A change to gg-eval.yaml. One at a time in each repository, as each reads the file before it writes it. Not stopped
-   * by leaving the repository, so that the file is never left half written.
+   * by leaving the repository, so that the file is never left half written. Once the window closes, those still
+   * waiting for another don't start.
    */
   const write = (r: string, args: () => string[]): Promise<Outcome<null>> => {
+    const asked = stops;
     const answer = (writing.get(r) ?? Promise.resolve())
-      .then(() => call<null>(ctx, args))
+      .then(() => (stops === asked ? call<null>(ctx, args) : STOPPED))
       .finally(() => {
         // A find still going may have read the file before this.
         for (const slot of slots.keys()) if (slot.startsWith('[["find"')) slots.delete(slot);
@@ -367,8 +372,8 @@ export function registerIpc(ctx: IpcContext): void {
     writing.set(r, answer);
     return answer;
   };
-  handle(CHANNELS.add, (repo, names) =>
-    inRepo(repo, (r) => write(r, () => engineArgs.add(r, names))),
+  handle(CHANNELS.add, (repo, agents) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.add(r, agents))),
   );
   handle(CHANNELS.remove, (repo, names) =>
     inRepo(repo, (r) => write(r, () => engineArgs.remove(r, names))),

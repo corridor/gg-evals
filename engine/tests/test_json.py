@@ -125,10 +125,11 @@ def test_find(repo):
         "listed": [
             {"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}
             | {"file": "bot.py", "example": False, "worktree": None}
+            | {"id": found["listed"][0]["id"], "by_hand": None}
         ],
         "new": [
             {"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}
-            | {"file": "found.py", "example": False, "worktree": None}
+            | {"file": "found.py", "example": False, "worktree": None, "id": found["new"][0]["id"]}
         ],
         "out_of_reach": [{"file": "inside.py", "line": 4, "why": found["out_of_reach"][0]["why"]}],
         "problems": [],

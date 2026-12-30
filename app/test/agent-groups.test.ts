@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { agentGroups, inView, whatIs } from '../src/renderer/agent-groups';
+import { agentGroups, foundText, toSaveAll, whatIs } from '../src/renderer/agent-groups';
 import type { FindReason } from '../src/renderer/finding';
 import type { FindResult, FoundAgent } from '../src/shared/api';
 
@@ -72,10 +72,34 @@ describe('agentGroups', () => {
 
   it('saves all that are in view, and the closed ones only once opened', () => {
     const groups = agentGroups(MANY, 'work');
-    expect(inView(groups, {})).toHaveLength(4);
-    expect(inView(groups, { examples: true }).map((a) => a.file)).toContain(
+    const files = ['shop/bots/refunds.py', 'shop/agent.py', 'research/agent.py'];
+    // Claude Code is in view, but isn't an agent in the code.
+    expect(toSaveAll(groups, {}).map((a) => a.file)).toEqual(files);
+    expect(toSaveAll(groups, { examples: true }).map((a) => a.file)).toEqual([
+      ...files,
       'playground/x/agent.py',
+    ]);
+  });
+
+  it('saves those that can no longer be closed, though they were once', () => {
+    const closed = { examples: false };
+    const examples = [example('examples/a.py'), example('examples/b.py')];
+    expect(toSaveAll(agentGroups([agent('a.py'), ...examples], 'work'), closed)).toHaveLength(1);
+    // The last other agent was saved, so they are all there is to show.
+    expect(toSaveAll(agentGroups(examples, 'work'), closed)).toHaveLength(2);
+  });
+
+  it('says how many there are of each kind, when there is more than one', () => {
+    expect(foundText(MANY)).toBe(
+      '6 more found: 3 in your code, Claude Code and 2 in tests, examples or worktrees',
     );
+    expect(foundText([agent('a.py'), copy('b/a.py')])).toBe(
+      '2 more found: 1 in your code and 1 in worktrees',
+    );
+    expect(foundText([agent('a.py'), example('b/a.py')])).toBe(
+      '2 more found: 1 in your code and 1 in tests or examples',
+    );
+    expect(foundText([agent('a.py'), agent('b.py')])).toBe('2 more found');
   });
 
   it('says the file once', () => {
@@ -140,7 +164,7 @@ describe('the lists of agents', () => {
   it('keep the likely tests closed, and out of what is saved at once', () => {
     for (const html of [agents(null), setup(null)]) {
       expect(html.match(/<details class="agent-folder">/g)).toHaveLength(2);
-      expect(text(html)).toContain('Save all 4');
+      expect(text(html)).toContain('Save all 3');
       expect(html).toContain('title="playground/x/agent.py"');
       expect(text(html)).toContain(
         'Not an agent in your code: Claude Code itself, with this repository&#x27;s CLAUDE.md.',
@@ -161,15 +185,40 @@ describe('the lists of agents', () => {
     expect(text(setup('saved', { ...value, found: [] }))).toContain('Saved to gg-eval.yaml.');
   });
 
-  it('offer to remove a saved one, and say what stays', () => {
+  it('save nothing from before a removal, when a name can still mean another agent', () => {
+    for (const show of [agents, setup]) {
+      const saves = (finding: FindReason | null) =>
+        show(finding)
+          .split('<button')
+          .filter((b) => /Save( all 3)?</.test(b));
+      expect(saves('removed').length).toBeGreaterThan(1);
+      expect(saves('removed').every((b) => b.includes('disabled=""'))).toBe(true);
+      expect(saves('again').some((b) => b.includes('disabled=""'))).toBe(false);
+    }
+  });
+
+  it('offer to remove a saved one, and say what stays and what is lost', () => {
     expect(agents(null)).toContain('aria-label="Remove saved.py from gg-eval.yaml"');
-    const asks = createElement(views.RemoveAgent, {
-      repo: '/x/work',
-      name: 'support',
-      onRemove: none,
-      onKeep: nothing,
-    });
-    expect(text(renderToStaticMarkup(asks))).toContain('Its code and its results stay');
+    const asks = (byHand: string[] | null) =>
+      text(
+        renderToStaticMarkup(
+          createElement(views.RemoveAgent, {
+            repo: '/x/work',
+            name: 'support',
+            byHand,
+            onRemove: none,
+            onKeep: nothing,
+          }),
+        ),
+      );
+    expect(asks([])).toContain('Its code and its results stay. You can save it again.');
+    expect(asks([])).not.toContain('Open gg-eval.yaml');
+    const lost = asks(['about', 'with_tools']);
+    expect(lost).toContain('but what its lines say for about and with_tools is lost.');
+    expect(asks(null)).toContain('doesn&#x27;t find this one by itself');
+    expect(asks(null)).not.toContain('You can save it again');
+    // To copy the lines first.
+    for (const html of [lost, asks(null)]) expect(html).toContain('Open gg-eval.yaml');
   });
 
   it('let a folder be removed from the list, or closed, and say what stays', () => {

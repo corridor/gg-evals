@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { FindResult, FoundAgent, Outcome } from '../shared/api';
 import { AddHelp, MissingAgent } from './AddHelp';
 import { AgentGroups, AgentWhere } from './AgentGroups';
-import { agentGroups, inView } from './agent-groups';
-import { type FindReason, refreshText } from './finding';
+import { agentGroups, toSaveAll } from './agent-groups';
+import { canSave, type FindReason, refreshText } from './finding';
 import { folderName } from './format';
 import { FolderIcon } from './icons';
 import { Failure } from './ui';
@@ -159,8 +159,8 @@ function SaveAgents({
   const [problem, setProblem] = useState<Outcome<null> | null>(null);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const groups = agentGroups(result.found, folderName(repo));
-  const all = inView(groups, toggled);
-  const busy = adding.length > 0 || added.length > 0;
+  const all = toSaveAll(groups, toggled);
+  const busy = adding.length > 0 || added.length > 0 || !canSave(finding);
   const add = async (names: string[]) => {
     setAdding(names);
     setProblem(null);

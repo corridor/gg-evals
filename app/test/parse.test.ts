@@ -382,12 +382,23 @@ describe('parseFind', () => {
   it('reads where each agent is, which an older engine does not say', () => {
     const worktree = { folder: 'shop-fix', of: 'shop' };
     const agent = { name: 'a', type: 'langgraph', about: null };
-    const where = { file: 'shop-fix/tests/a.py', example: true, worktree };
+    const where = { file: 'shop-fix/tests/a.py', example: true, worktree, id: 'ab' };
     const { found } = parseFind({ listed: [], new: [{ ...agent, ...where }, agent] });
     expect(found[0]).toMatchObject(where);
     expect(found[1]).toMatchObject({ file: null, example: false, worktree: null });
     const bad = { ...agent, worktree: { folder: 'shop-fix' } };
     expect(() => parseFind({ listed: [], new: [bad] })).toThrow(ShapeError);
+  });
+
+  it('reads what removing a saved agent would lose', () => {
+    const agent = { name: 'a', type: 'langgraph', about: null };
+    const listed = [
+      { ...agent, by_hand: ['about'] },
+      { ...agent, by_hand: null },
+    ];
+    expect(parseFind({ listed, new: [] }).listed.map((a) => a.byHand)).toEqual([['about'], null]);
+    const bad = { ...agent, by_hand: 'about' };
+    expect(() => parseFind({ listed: [bad], new: [] })).toThrow(ShapeError);
   });
 
   it('refuses the wrong shape', () => {
@@ -414,7 +425,7 @@ describe('parsePropose', () => {
     agents: [
       {
         ...{ name: 'support', type: 'python', about: null, model: null },
-        ...{ file: null, example: false, worktree: null },
+        ...{ file: null, example: false, worktree: null, id: null, byHand: [] },
       },
     ],
     addition: 'agents: []\n',

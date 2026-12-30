@@ -8,6 +8,7 @@ import { readLoginEnv } from '../src/main/shell-env';
 import type { Outcome } from '../src/shared/api';
 import { CHANNELS } from '../src/shared/channels';
 import type { WindowState } from '../src/shared/window';
+import { idOf } from './ids';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<Outcome<unknown>>;
 const handlers = vi.hoisted(() => new Map<string, Handler>());
@@ -56,6 +57,7 @@ const { ENGINE_TOO_OLD, FIND, killAll, MAX_ENGINES, registerIpc, runGoing, stopA
   await import('../src/main/ipc');
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
+const RESEARCH = { name: 'research', id: idOf('research', 'research/graph.py') };
 let dir: string;
 let repo: string;
 let forgotten = false;
@@ -355,7 +357,7 @@ describe('ipc', () => {
   it('changes gg-eval.yaml one at a time, and finds agents again after each', async () => {
     const before = invoke(CHANNELS.find, repo);
     const changes = [
-      invoke(CHANNELS.add, repo, ['research']),
+      invoke(CHANNELS.add, repo, [RESEARCH]),
       invoke(CHANNELS.remove, repo, ['research']),
     ];
     const order: string[] = [];
@@ -369,6 +371,26 @@ describe('ipc', () => {
     expect(await invoke(CHANNELS.remove, '/etc', ['research'])).toMatchObject({
       reason: 'invalid',
     });
+  });
+
+  it('starts no change that waits for another once the window closes, but does when the folder is left', async () => {
+    const change = async (leave: () => void) => {
+      const release = held();
+      const changes = [
+        invoke(CHANNELS.add, repo, [RESEARCH]),
+        invoke(CHANNELS.remove, repo, ['research']),
+      ];
+      await later();
+      leave();
+      release();
+      const outcomes = await Promise.all(changes);
+      await later();
+      return outcomes.map((o) => o.ok);
+    };
+    expect(await change(stopAll)).toEqual([false, false]);
+    expect(starts()).toEqual([]);
+    expect(await change(() => void invoke(CHANNELS.leaveRepo, repo))).toEqual([true, true]);
+    expect(starts().map((argv) => argv[0])).toEqual(['add', 'remove']);
   });
 
   it("doesn't answer a find with one that began before gg-eval.yaml changed", async () => {

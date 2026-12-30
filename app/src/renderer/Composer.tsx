@@ -42,12 +42,16 @@ export interface Draft {
   agentsOn: Record<string, AgentOn>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
-  /** The agents whose own code the person looked at, each for API keys or for this computer: see checkedKey. */
+  /** The agents whose own code the person looked at, by id, each for API keys or for this computer: see checkedKey. */
   agentsChecked: Record<string, boolean>;
 }
 
-/** What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. */
-const checkedKey = (agent: string, on: RunOn): string => `${on} ${agent}`;
+/**
+ * What an agent was looked at for: that it only uses this computer says more than that it's on no subscription. By its
+ * id, as another agent can get its name.
+ */
+export const checkedKey = (agent: { name: string; id: string | null }, on: RunOn): string =>
+  `${on} ${agent.id ?? agent.name}`;
 
 export interface ComposerProps {
   /** Whether the first answer about which repository was open last is still to come. */
@@ -61,7 +65,13 @@ export interface ComposerProps {
   onFindAgain: () => void;
   onAdd: (names: string[]) => Promise<Outcome<null> | null>;
   onAgents: () => void;
-  agents: { name: string; hint: string; type: string; model: string | null }[];
+  agents: {
+    name: string;
+    id: string | null;
+    hint: string;
+    type: string;
+    model: string | null;
+  }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;
   choice: RunChoice;
@@ -130,7 +140,7 @@ export function Composer(props: ComposerProps) {
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
   const agentChecked =
-    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent.name, runOn)] === true;
+    agent !== null && runOn !== null && draft.agentsChecked[checkedKey(agent, runOn)] === true;
   // Before an eval is chosen, either CLI can suggest one.
   const needs =
     entry === null
@@ -367,7 +377,7 @@ export function Composer(props: ComposerProps) {
                     onDraft({
                       agentsChecked: {
                         ...draft.agentsChecked,
-                        [checkedKey(agent.name, runOn)]: yes,
+                        [checkedKey(agent, runOn)]: yes,
                       },
                     });
                 }}

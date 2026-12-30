@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
 from gg_eval.cli import app
-from gg_eval.find import OutOfReach, Place, _target, add_agents, find_agents, remove_agents
+from gg_eval.find import OutOfReach, Place, _target, add_agents, by_hand, find_agents, identity, remove_agents
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -336,6 +336,82 @@ def test_add_refuses_names_it_did_not_find(tmp_path):
     assert not (tmp_path / "gg-eval.yaml").exists()
 
 
+def test_add_refuses_a_name_that_has_passed_to_another_agent(tmp_path):
+    ours = "agents:\n  - {name: agent, type: python, entry: 'bot:answer'}\n"
+    write(tmp_path, {"gg-eval.yaml": ours, "a/bots/agent.py": DEEP_AGENT, "b/bots/agent.py": DEEP_AGENT})
+    repo = ["--repo", str(tmp_path)]
+
+    def listed(kind: str) -> dict[str, dict]:
+        said = CliRunner().invoke(app, ["find", "--json", *repo]).stdout
+        return {a["name"]: a for a in json.loads(said)[kind]}
+
+    meant = listed("new")["bots-agent"]
+    assert meant["file"] == "a/bots/agent.py"
+    remove_agents(tmp_path, ["agent"])
+    assert listed("new")["bots-agent"]["file"] == "b/bots/agent.py"
+    before = (tmp_path / "gg-eval.yaml").read_text()
+    said = CliRunner().invoke(app, ["add", f"--id={meant['id']}", *repo, "--", "bots-agent"])
+    assert said.exit_code == 1 and "bots-agent isn't the agent it was when you chose it" in said.output
+    # Neither is saved when one of them is refused.
+    now = listed("new")
+    assert set(now) == {"agent", "bots-agent"}
+    with pytest.raises(AgentError, match="nothing was saved"):
+        add_agents(tmp_path, ["agent", "bots-agent"], [now["agent"]["id"], meant["id"]])
+    with pytest.raises(AgentError, match="once for each agent"):
+        add_agents(tmp_path, ["agent", "bots-agent"], [now["agent"]["id"]])
+    assert (tmp_path / "gg-eval.yaml").read_text() == before
+    ids = [f"--id={now[name]['id']}" for name in ("agent", "bots-agent")]
+    assert CliRunner().invoke(app, ["add", *ids, *repo, "--", "agent", "bots-agent"]).exit_code == 0
+    # Saving an agent doesn't make another of it.
+    assert {name: a["id"] for name, a in listed("listed").items()} == {name: a["id"] for name, a in now.items()}
+
+
+def test_an_agent_is_another_when_its_name_leads_elsewhere(tmp_path):
+    agent = LangGraphAgent(name="agent", type="langgraph", graph="agent")
+    seen = set()
+    for leads_to in ("a.py:one", "a.py:two", "b.py:one", "installed.graph:one"):
+        write(tmp_path, {"a.py": "one = two = 1\n", "b.py": "one = 1\n", "langgraph.json": graphs(agent=leads_to)})
+        seen.add(identity(tmp_path, agent))
+    seen.add(identity(tmp_path, agent.model_copy(update={"with_tools": "a.py:build"})))
+    assert len(seen) == 5 and identity(tmp_path, agent) in seen
+
+
+def test_says_what_would_not_come_back_with_a_removed_agent(tmp_path):
+    ours = """\
+agents:
+  - {name: agent, type: langgraph, graph: agent}
+  - {name: mine, type: langgraph, graph: 'bot.py:agent', about: Helps., with_tools: 'bot.py:build'}
+  - {name: relative, type: langgraph, graph: 'pkg.sub.agent:agent', python_path: [src]}
+  - {name: code, type: python, entry: 'bot:answer'}
+  - {name: theirs, type: langgraph, graph: 'installed.bot:agent'}
+  - {name: one, type: langgraph, graph: 'two.py:agent'}
+  - {name: other, type: langgraph, graph: 'two.py:agent', about: The same one.}
+  - {name: claude-code, type: claude-code, model: m, web: true}
+"""
+    files = {
+        "gg-eval.yaml": ours,
+        "langgraph.json": graphs(agent="graph.py:graph"),
+        **{name: DEEP_AGENT for name in ("bot.py", "two.py")},
+        "src/pkg/sub/agent.py": f"from ..tools import x\n{DEEP_AGENT}",
+        "src/pkg/__init__.py": "",
+        "src/pkg/sub/__init__.py": "",
+        "CLAUDE.md": "Be brief.",
+    }
+    found = find_agents(write(tmp_path, files))
+    assert found.new == []
+    assert {a.name: by_hand(found, a) for a in found.listed} == {
+        "agent": [],
+        "mine": ["name", "about", "with_tools"],
+        "relative": ["name"],
+        "code": None,
+        "theirs": None,
+        # The other one is still listed, so neither would be found.
+        "one": None,
+        "other": None,
+        "claude-code": ["model", "web"],
+    }
+
+
 def test_the_nearest_environment_runs_the_agent(tmp_path):
     agent = LangGraphAgent(name="a", type="langgraph", graph="agent", folder="apps/support")
     write(tmp_path, {".venv/bin/python": "", "apps/support/langgraph.json": "{}"})
@@ -477,6 +553,10 @@ def test_a_pipe_in_place_of_a_file_is_not_waited_on(tmp_path):
     found = find_agents(tmp_path)
     assert [a.name for a in found.new] == ["agent", "claude-code"]
     assert found.problems == ["Can't read langgraph.json: it isn't a file."]
+    saved = "agents:\n  - {name: a, type: langgraph, graph: a}\n"
+    found = find_agents(write(tmp_path, {"gg-eval.yaml": saved}))
+    assert [a.name for a in found.listed] == ["a"] and "a" not in found.places
+    (tmp_path / "gg-eval.yaml").unlink()
     os.mkfifo(tmp_path / "gg-eval.yaml")
     with pytest.raises(AgentError, match="isn't a file"):
         find_agents(tmp_path)

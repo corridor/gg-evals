@@ -1,3 +1,5 @@
+import type { FoundAgent, Meant } from '../shared/api';
+
 /** Agents being saved to gg-eval.yaml, and those saved here that the next find will list. */
 export interface Saving {
   pending: string[];
@@ -5,6 +7,10 @@ export interface Saving {
 }
 
 export const NOT_SAVING: Saving = { pending: [], done: [] };
+
+/** The agents that names meant in the list the person chose them from, for the engine to check that they still do. */
+export const meant = (names: string[], found: FoundAgent[]): Meant[] =>
+  names.map((name) => ({ name, id: found.find((a) => a.name === name)?.id ?? null }));
 
 /** Of the names to save, those to send: none already being saved, saved here, or listed. */
 export const toSend = (names: string[], s: Saving, listed: string[]): string[] =>

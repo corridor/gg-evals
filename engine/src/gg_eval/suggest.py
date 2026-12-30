@@ -97,8 +97,10 @@ class _Answer(BaseModel):
 
 
 def suggest(repo: Path, agent: Agent, *, model: str | None, again: bool = False) -> Suggested:
-    """With no model named, the user's own Claude Code or Codex does the reading."""
+    """With no model named, the user's own Claude Code or Codex does the reading. Either can be named without one."""
     claude_codex.for_agents_of(repo)
+    # Named without its model, a CLI reads on the model that it would when none is named.
+    model = next((MODELS[key] for key, cli in claude_codex.CLIS.items() if cli.provider == model), model)
     # An eval that could look adversarial isn't even described to a model on a subscription.
     on_plan = model is None or on_a_subscription(model) is not None
     catalog = [e for e in load_catalog() if not (on_plan and e.could_look_adversarial)]

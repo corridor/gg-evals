@@ -21,6 +21,7 @@
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
 // FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
 // FAKE_FIND_MS: how long `find` takes (default 0)
+// FAKE_ADD=moved: the names of the agents found mean other agents by the time that `add` looks
 // FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
@@ -36,6 +37,7 @@
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -135,6 +137,10 @@ const found =
         deepAgent('support', 'apps/support/agent.py'),
         claudeCode,
       ];
+
+const idOf = (a) => createHash('sha256').update(`${a.name} ${a.file}`).digest('hex');
+/** What saving a saved agent again wouldn't write. */
+const byHand = { research: ['about', 'with_tools'] };
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
@@ -1197,7 +1203,7 @@ async function answer() {
       await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        const listed = names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : [];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
@@ -1207,10 +1213,12 @@ async function answer() {
           .filter((a) => names.has(a.name))
           .map((a) => ({
             ...a,
+            id: idOf(a),
+            by_hand: byHand[a.name] ?? [],
             about: saidAbout[a.name] ?? null,
             model: a.type === 'claude-code' ? 'claude-sonnet-5-5' : null,
           })),
-        new: found.filter((a) => !names.has(a.name)),
+        new: found.filter((a) => !names.has(a.name)).map((a) => ({ ...a, id: idOf(a) })),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1224,6 +1232,17 @@ async function answer() {
       });
     }
     case 'add': {
+      const ids = options.filter((a) => a.startsWith('--id=')).map((a) => a.slice(5));
+      const moved = positional.find(
+        (name, i) =>
+          env.FAKE_ADD === 'moved' || idOf(found.find((a) => a.name === name)) !== ids[i],
+      );
+      if (moved !== undefined) {
+        process.stderr.write(
+          `${moved} isn't the agent it was when you chose it, so nothing was saved. Check what is found now.\n`,
+        );
+        process.exit(1);
+      }
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
       return;

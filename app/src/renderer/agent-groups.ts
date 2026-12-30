@@ -1,4 +1,5 @@
 import type { FoundAgent } from '../shared/api';
+import { listOf } from './format';
 import { frameworkName } from './history';
 
 export interface AgentGroup {
@@ -97,13 +98,33 @@ export function agentGroups(
   return groups;
 }
 
-/** Whether a group is open: as the person left it, or as it starts. */
+/** Whether a group is open. One that stopped being closed has nothing to close it, however the person left it. */
 export const isOpen = (group: AgentGroup, toggled: Record<string, boolean>): boolean =>
-  toggled[group.key] ?? !group.closed;
+  !group.closed || toggled[group.key] === true;
 
-/** The agents that saving all of them saves: those in view. */
-export const inView = (groups: AgentGroup[], toggled: Record<string, boolean>): FoundAgent[] =>
-  groups.filter((g) => isOpen(g, toggled)).flatMap((g) => g.agents);
+/** The agents that saving all of them saves: those in view, but not Claude Code, which isn't one in the code. */
+export const toSaveAll = (groups: AgentGroup[], toggled: Record<string, boolean>): FoundAgent[] =>
+  groups
+    .filter((g) => isOpen(g, toggled))
+    .flatMap((g) => g.agents)
+    .filter((a) => a.type !== 'claude-code');
+
+/** How many agents were found and not saved, and how many of each kind when there is more than one. */
+export function foundText(agents: FoundAgent[]): string {
+  const elsewhere = agents.filter((a) => a.example || a.worktree);
+  const claude = agents.filter((a) => a.type === 'claude-code' && !elsewhere.includes(a));
+  const inCode = agents.length - elsewhere.length - claude.length;
+  const kinds = [
+    ...(elsewhere.some((a) => a.example && !a.worktree) ? ['tests', 'examples'] : []),
+    ...(elsewhere.some((a) => a.worktree) ? ['worktrees'] : []),
+  ];
+  const parts = [
+    ...(inCode > 0 ? [`${String(inCode)} in your code`] : []),
+    ...(claude.length > 0 ? ['Claude Code'] : []),
+    ...(elsewhere.length > 0 ? [`${String(elsewhere.length)} in ${listOf(kinds, 'or')}`] : []),
+  ];
+  return `${String(agents.length)} more found${parts.length > 1 ? `: ${listOf(parts, 'and')}` : ''}`;
+}
 
 /** What an agent is. Its file is said apart, so not here as well. */
 export function whatIs(agent: FoundAgent, saved: boolean): string {

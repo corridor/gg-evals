@@ -169,7 +169,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval import adding
     from gg_eval.agents import AGENTS_FILE, AgentError
-    from gg_eval.find import find_agents
+    from gg_eval.find import by_hand, find_agents, identity
 
     try:
         found = find_agents(repo.resolve())
@@ -182,11 +182,13 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             {
                 "listed": [
                     {"name": a.name, "type": a.type, "about": a.about, "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
                     | _place(found.places.get(a.name))
                     for a in found.listed
                 ],
                 "new": [
-                    {"name": a.name, "type": a.type, "about": found.about[a.name]} | _place(found.places[a.name])
+                    {"name": a.name, "type": a.type, "about": found.about[a.name], "id": identity(repo.resolve(), a)}
+                    | _place(found.places[a.name])
                     for a in found.new
                 ],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
@@ -249,13 +251,21 @@ def _place(place: "Place | None") -> dict[str, Any]:
 def add(
     names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
     repo: Repo = Path("."),
+    ids: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--id",
+            help="The agent's id from `gg-eval find --json`, to save it only if its name still means that agent."
+            " Once for each NAME, in the same order.",
+        ),
+    ] = None,
 ) -> None:
     """Save agents that `gg-eval find` found to gg-eval.yaml."""
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import add_agents
 
     try:
-        add_agents(repo.resolve(), names)
+        add_agents(repo.resolve(), names, ids)
     except (AgentError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -364,7 +374,10 @@ def suggest(
     repo: Repo = Path("."),
     model: Annotated[
         str | None,
-        typer.Option(help="The model that reads the agent. Without it, your own Claude Code or Codex does."),
+        typer.Option(
+            help="The model that reads the agent, or claude-code or codex for the one that gg-eval picks there."
+            " Without it, your own Claude Code or Codex does."
+        ),
     ] = None,
     again: Annotated[
         bool, typer.Option("--again", help="Ask the model again, not use what it said last time.")

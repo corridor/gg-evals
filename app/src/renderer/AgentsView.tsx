@@ -3,10 +3,10 @@ import type { CatalogEntry, FindResult, FoundAgent, Outcome, RunResult } from '.
 import { AddHelp, MissingAgent } from './AddHelp';
 import { AgentGroups, AgentWhere } from './AgentGroups';
 import { Looking, NoAgents } from './AgentSetup';
-import { agentGroups, inView } from './agent-groups';
+import { agentGroups, foundText, toSaveAll } from './agent-groups';
 import { kindName } from './evals';
-import { type FindReason, refreshText } from './finding';
-import { failedToo, folderName, percentText, share } from './format';
+import { canSave, type FindReason, refreshText } from './finding';
+import { failedToo, folderName, listOf, percentText, share } from './format';
 import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { PairRow } from './PairRow';
@@ -83,7 +83,7 @@ export function AgentsView(props: Props) {
     (result?.listed.some((l) => l.name === a.name) ?? false) || saving.done.includes(a.name);
   const unsaved = result ? result.found.filter((a) => !isSaved(a)) : [];
   const groups = agentGroups(unsaved, folderName(repo), all);
-  const toSave = inView(groups, toggled);
+  const toSave = toSaveAll(groups, toggled);
 
   if (opened) {
     return (
@@ -124,13 +124,16 @@ export function AgentsView(props: Props) {
             {result && finding ? refreshText(finding) : folderName(repo)}
             {result &&
               !finding &&
-              `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${String(unsaved.length)} more found` : ''}`}
+              `, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${foundText(unsaved)}` : ''}`}
           </p>
         </div>
         <button
           type="button"
           className="pill"
-          onClick={props.onFindAgain}
+          onClick={() => {
+            setAddError(null);
+            props.onFindAgain();
+          }}
           disabled={finding !== null}
         >
           Find again
@@ -157,7 +160,7 @@ export function AgentsView(props: Props) {
                   <button
                     type="button"
                     className="go"
-                    disabled={toSave.every((a) => adding.includes(a.name))}
+                    disabled={!canSave(finding) || toSave.every((a) => adding.includes(a.name))}
                     onClick={() => void add(toSave.map((a) => a.name))}
                   >
                     {toSave.every((a) => adding.includes(a.name))
@@ -283,7 +286,12 @@ function AgentCard(props: CardProps) {
             Saved
           </span>
         ) : (
-          <button type="button" className="pill on-card" disabled={adding} onClick={props.onSave}>
+          <button
+            type="button"
+            className="pill on-card"
+            disabled={adding || !canSave(props.finding)}
+            onClick={props.onSave}
+          >
             {adding ? 'Saving…' : 'Save'}
           </button>
         )}
@@ -437,7 +445,12 @@ function AgentPage(
           </>
         ) : (
           <>
-            <button type="button" className="go" disabled={adding} onClick={props.onSave}>
+            <button
+              type="button"
+              className="go"
+              disabled={adding || !canSave(props.finding)}
+              onClick={props.onSave}
+            >
               {adding ? 'Saving…' : 'Save to gg-eval.yaml'}
             </button>
             <span className="muted">Save it to run evals on it.</span>
@@ -449,6 +462,7 @@ function AgentPage(
         <RemoveAgent
           repo={props.repo ?? ''}
           name={agent.name}
+          byHand={agent.byHand === undefined ? [] : agent.byHand}
           onRemove={props.onRemove}
           onKeep={props.onKeep}
         />
@@ -487,15 +501,26 @@ function AgentPage(
   );
 }
 
-/** Asks before it takes an agent out of gg-eval.yaml. Where gg-eval can't, the person can open the file. */
+/** What it takes to have a removed agent back. */
+const afterRemoval = (byHand: string[] | null): string => {
+  if (byHand === null)
+    return "gg-eval doesn't find this one by itself, so to have it back you would write its lines there again.";
+  if (byHand.length === 0) return 'You can save it again.';
+  return `You can save it again, but what its lines say for ${listOf(byHand, 'and')} is lost.`;
+};
+
+/** Asks before it takes an agent out of gg-eval.yaml. The person can open the file to copy or remove the lines. */
 export function RemoveAgent({
   repo,
   name,
+  byHand,
   onRemove,
   onKeep,
 }: {
   repo: string;
   name: string;
+  /** As in FoundAgent. */
+  byHand: string[] | null;
   onRemove: Props['onRemove'];
   onKeep: () => void;
 }) {
@@ -509,7 +534,7 @@ export function RemoveAgent({
     <section className="remove-agent" aria-label={`Remove ${name}`}>
       <p>
         <strong>Remove {name} from gg-eval.yaml?</strong> Its lines there go, with any comments in
-        them. Its code and its results stay, and you can save it again.
+        them. Its code and its results stay. {afterRemoval(byHand)}
       </p>
       {problem && !problem.ok && <Failure outcome={problem} />}
       <div className="agent-actions">
@@ -531,7 +556,7 @@ export function RemoveAgent({
         >
           {busy ? 'Removing…' : 'Remove'}
         </button>
-        {problem && (
+        {(problem !== null || byHand === null || byHand.length > 0) && (
           <button type="button" className="pill" onClick={() => void api.openAgentsFile(repo)}>
             Open gg-eval.yaml
           </button>

@@ -1,5 +1,6 @@
 import {
   type AgentOn,
+  CLI_PROVIDERS,
   CLIS,
   type CliName,
   cliOf,
@@ -432,7 +433,10 @@ export const firstChoice = (
 
 /** The model that reads an agent to suggest evals. */
 export interface Reader {
-  /** Null for the engine's own choice, which is the first of Claude Code and Codex that can be used. */
+  /**
+   * Claude Code or Codex alone leaves which of its models to the engine. Null leaves it which of the two as well, the
+   * first that can be used.
+   */
   model: string | null;
   name: string;
   /** Who pays, as a sentence. */
@@ -452,7 +456,7 @@ export function readerOf(status: Outcome<Status> | null): Reader | null {
   const [cli] = usableClis(status.value.clis);
   if (cli !== undefined)
     return {
-      model: null,
+      model: CLI_PROVIDERS[cli],
       name: `your ${CLI_NAMES[cli]}`,
       uses: `Uses ${cliPays(cli, status.value)}.`,
     };

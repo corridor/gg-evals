@@ -1,5 +1,6 @@
 """Finds the agents in a repository by reading its files. Nothing in the repository is run."""
 
+import hashlib
 import json
 import os
 import re
@@ -76,6 +77,10 @@ class Place:
     """The git worktree that it's in, as its folder and the name of the repository that it's another checkout of."""
 
 
+Known = dict[tuple[Path, str], list[str]]
+"""The names of the listed agents at each file and variable, or folder and graph."""
+
+
 @dataclass
 class Found:
     new: list[Agent] = field(default_factory=list)
@@ -85,6 +90,8 @@ class Found:
     """Where each agent is, new or listed, by its name. Without a listed one whose file isn't clear."""
     listed: list[Agent] = field(default_factory=list)
     """Already in gg-eval.yaml."""
+    again: dict[str, Agent] = field(default_factory=dict)
+    """What would be found in place of a listed agent if it were taken out of gg-eval.yaml, by its name."""
     problems: list[str] = field(default_factory=list)
     out_of_reach: list[OutOfReach] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
@@ -122,10 +129,13 @@ def find_agents(repo: Path) -> Found:
     check_folder(repo)
     found = Found(listed=load_agents(repo) if (repo / AGENTS_FILE).exists() else [])
     names = {a.name for a in found.listed}
-    graphs = {(Path(a.folder), a.graph) for a in found.listed if isinstance(a, LangGraphAgent)}
+    graphs: Known = {}
     # The file and variable of each graph in gg-eval.yaml, so that it isn't found again.
-    saved = [a for a in found.listed if isinstance(a, LangGraphAgent) and ":" in a.graph]
-    known = {target for a in saved if (target := _target(repo, repo / a.folder, a.graph, a.python_path, True))}
+    known: Known = {}
+    for a in (a for a in found.listed if isinstance(a, LangGraphAgent)):
+        graphs.setdefault((Path(a.folder), a.graph), []).append(a.name)
+        if ":" in a.graph and (target := _target(repo, repo / a.folder, a.graph, a.python_path, True)):
+            known.setdefault(target, []).append(a.name)
     # The files that a langgraph.json points into. It has named their graphs, and the rest of each is those graphs'
     # parts, such as subgraphs.
     named: set[Path] = set()
@@ -179,10 +189,14 @@ def find_agents(repo: Path) -> Found:
             if target:
                 named.add(target[0])
             # Not when gg-eval.yaml has it already, under this name or as the file and variable themselves.
-            if (folder, graph) not in graphs and target not in known:
-                name = _unused_name(graph, folder, names)
+            same = [*graphs.get((folder, graph), []), *(known.get(target, []) if target else [])]
+            name = _unused_name(graph, folder, names - set(same))
+            agent = LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix())
+            if same:
+                _note_again(found, same, agent)
+            else:
                 names.add(name)
-                found.new.append(LangGraphAgent(name=name, type="langgraph", graph=graph, folder=folder.as_posix()))
+                found.new.append(agent)
                 found.about[name] = f"LangGraph, {graph} in {shown}"
                 found.places[name] = _place(repo, _shown(repo, target[0]) if target else shown)
 
@@ -194,14 +208,41 @@ def find_agents(repo: Path) -> Found:
         except OSError:
             found.skipped.append(path.relative_to(repo).as_posix())
 
-    if claude_paths(repo) and not any(isinstance(a, ClaudeCodeAgent) for a in found.listed):
+    if claude_paths(repo):
+        same = [a.name for a in found.listed if isinstance(a, ClaudeCodeAgent)]
         agent = ClaudeCodeAgent(
-            name=_unused_name("claude-code", Path(), names), type="claude-code", model=_claude_model(repo)
+            name=_unused_name("claude-code", Path(), names - set(same)), type="claude-code", model=_claude_model(repo)
         )
-        found.new.append(agent)
-        found.about[agent.name] = f"Claude Code, on {agent.model}"
-        found.places[agent.name] = _place(repo, _file_of(repo, agent) or "CLAUDE.md")
+        if same:
+            _note_again(found, same, agent)
+        else:
+            found.new.append(agent)
+            found.about[agent.name] = f"Claude Code, on {agent.model}"
+            found.places[agent.name] = _place(repo, _file_of(repo, agent) or "CLAUDE.md")
     return found
+
+
+def _note_again(found: Found, listed: list[str], agent: Agent) -> None:
+    # Of two that are the same one, the other is still listed once one is removed, so neither would be found.
+    if len(set(listed)) == 1:
+        found.again.setdefault(listed[0], agent)
+
+
+def by_hand(found: Found, agent: Agent) -> list[str] | None:
+    """What gg-eval.yaml says of a listed agent that saving it again wouldn't, or None if it wouldn't be found."""
+    again = found.again.get(agent.name)
+    if again is None:
+        return None
+    said = agent.model_dump(exclude_defaults=True)
+    where = ("type", "graph", "folder")
+    return [key for key, value in said.items() if key not in where and value != getattr(again, key)]
+
+
+def identity(repo: Path, agent: Agent) -> str:
+    """Changes when an agent's name comes to mean another agent: one defined otherwise, or in another place."""
+    leads_to = _leads_to(repo, agent)
+    place = [_shown(repo, leads_to[0]), leads_to[1]] if leads_to else _file_of(repo, agent)
+    return hashlib.sha256(json.dumps([agent.model_dump(), place]).encode()).hexdigest()
 
 
 def _shown(repo: Path, file: Path) -> str:
@@ -253,7 +294,7 @@ def _worktree_of(folder: Path) -> str | None:
     return name if name and name.isprintable() else None
 
 
-def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: set[tuple[Path, str]]) -> None:
+def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: Known) -> None:
     shown = path.relative_to(repo).as_posix()
     try:
         if not path.is_file() or path.stat().st_size > LONGEST_FILE:
@@ -278,23 +319,24 @@ def _read_python(repo: Path, path: Path, found: Found, names: set[str], known: s
     found.out_of_reach += [OutOfReach(shown, o.line, o.why, o.needs_a_function) for o in in_file.out_of_reach]
     for in_code in in_file.agents:
         variable, made = in_code.name, in_code.made
-        if any((path.resolve(), same) in known for same in (variable, *in_code.also)):
-            continue
+        same = [name for as_ in (variable, *in_code.also) for name in known.get((path.resolve(), as_), [])]
         # `agent` in research/agent.py is told apart by `research`, and `graph` in it by `agent`.
         where = path.relative_to(repo).with_suffix("")
         name = re.sub(r"[^\w.-]+", "-", made.name or "").strip("-") or variable
-        name = _unused_name(name, where.parent if where.name == name else where, names)
-        names.add(name)
+        name = _unused_name(name, where.parent if where.name == name else where, names - set(same))
         source, python_path = _entry(repo, home, path, in_code)
-        found.new.append(
-            LangGraphAgent(
-                name=name,
-                type="langgraph",
-                graph=f"{source}:{variable}",
-                folder=home.relative_to(repo).as_posix(),
-                python_path=python_path,
-            )
+        agent = LangGraphAgent(
+            name=name,
+            type="langgraph",
+            graph=f"{source}:{variable}",
+            folder=home.relative_to(repo).as_posix(),
+            python_path=python_path,
         )
+        if same:
+            _note_again(found, same, agent)
+            continue
+        names.add(name)
+        found.new.append(agent)
         found.about[name] = f"{made.label}, {variable} in {shown}"
         found.places[name] = _place(repo, shown)
 
@@ -468,7 +510,8 @@ def _leads_to(repo: Path, agent: Agent) -> tuple[Path, str] | None:
     if ":" not in entry:
         # A name in langgraph.json, which says where the graph is.
         try:
-            if not _leads_inside(home / LANGGRAPH_FILE, repo):
+            # Reading anything but a file, such as a pipe, could wait forever.
+            if not _leads_inside(home / LANGGRAPH_FILE, repo) or not (home / LANGGRAPH_FILE).is_file():
                 return None
             config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
             entry, folders = config.entry(entry), config.dependencies
@@ -497,8 +540,14 @@ def _leads_outside(repo: Path, path: Path) -> bool:
         return True
 
 
-def add_agents(repo: Path, names: list[str]) -> None:
-    """Saves agents that `find_agents` found to gg-eval.yaml, keeping what is already there as it is."""
+def add_agents(repo: Path, names: list[str], ids: list[str] | None = None) -> None:
+    """Saves agents that `find_agents` found to gg-eval.yaml, keeping what is already there as it is.
+
+    With `ids`, only if each name still means the agent that had that `identity`. A name can pass to another agent when
+    gg-eval.yaml or the code changes.
+    """
+    if ids and len(ids) != len(names):
+        raise AgentError("Give --id once for each agent, in the same order.")
     found = find_agents(repo)
     new = {a.name: a for a in found.new}
     for name in names:
@@ -506,6 +555,11 @@ def add_agents(repo: Path, names: list[str]) -> None:
             raise AgentError(f"{name} is already in {AGENTS_FILE}.")
         if name not in new:
             raise AgentError(f"Didn't find an agent called {name}. Found: {', '.join(new) or 'none'}.")
+    for name, meant in zip(names, ids or [], strict=False):
+        if identity(repo, new[name]) != meant:
+            raise AgentError(
+                f"{name} isn't the agent it was when you chose it, so nothing was saved. Check what is found now."
+            )
     save_agents(repo, found.listed, [new[name] for name in dict.fromkeys(names)])
 
 

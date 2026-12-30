@@ -127,6 +127,8 @@ export interface PublishedScore {
 
 export interface FoundAgent {
   name: string;
+  /** Another one once the name means another agent, as it can after a change to gg-eval.yaml or to the code. */
+  id?: string | null;
   type: string;
   /** For a saved agent, the person's own description, if they wrote one. */
   about: string | null;
@@ -138,7 +140,12 @@ export interface FoundAgent {
   example?: boolean;
   /** The git worktree it is in: its folder, and the name of the repository it is another checkout of. */
   worktree?: { folder: string; of: string } | null;
+  /** The fields of a saved agent that saving it again wouldn't write, or null when it wouldn't be found again. */
+  byHand?: string[] | null;
 }
+
+/** An agent to save, which the engine refuses if the name means another one by then. */
+export type Meant = Pick<FoundAgent, 'name' | 'id'>;
 
 export interface OutOfReach {
   file: string;
@@ -388,7 +395,7 @@ export interface GgEvalApi extends ConnectApi {
   /** Takes a folder off the list of recent ones, and nothing more. Gives the list that is left. */
   forgetRepo(repo: string): Promise<string[]>;
   find(repo: string): Promise<Outcome<FindResult>>;
-  add(repo: string, names: string[]): Promise<Outcome<null>>;
+  add(repo: string, agents: Meant[]): Promise<Outcome<null>>;
   /** Takes agents out of gg-eval.yaml. */
   remove(repo: string, names: string[]): Promise<Outcome<null>>;
   /** Opens the repository's gg-eval.yaml in the person's own editor. */
@@ -398,7 +405,10 @@ export interface GgEvalApi extends ConnectApi {
   cancelPropose(): Promise<void>;
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
-  /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
+  /**
+   * `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. One of these alone,
+   * as in CLI_PROVIDERS, is that one on the model that the engine picks for it.
+   */
   suggest(
     repo: string,
     agent: string,
@@ -461,6 +471,9 @@ export function cliOf(model: string): CliName | null {
 
 /** A model of the person's own CLIs, as the engine takes it. */
 const CLI_MODEL = /^(claude-code|codex)\/[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+
+/** What comes before the model in the name of a model of each CLI. */
+export const CLI_PROVIDERS: Record<CliName, string> = { claude: 'claude-code', codex: 'codex' };
 
 /** What the engine grades with when no grader is named, by the CLI it finds. */
 export const DEFAULT_GRADERS: Record<CliName, string> = {

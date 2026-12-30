@@ -35,6 +35,7 @@ describe.runIf(command)('the real engine', () => {
   };
 
   it('reads names that look like options as names', async () => {
+    const id = 'a'.repeat(64);
     expect(await error(engineArgs.run(repo, '--full', 'research', 1), parseRun)).toMatch(
       /No eval called --full\./,
     );
@@ -44,12 +45,14 @@ describe.runIf(command)('the real engine', () => {
     expect(await error(engineArgs.suggest(repo, '--again', false), parseSuggest)).toMatch(
       /No agent called --again /,
     );
-    expect(await error(engineArgs.add(repo, ['--repo=/etc']))).toMatch(
+    expect(await error(engineArgs.add(repo, [{ name: '--repo=/etc', id }]))).toMatch(
       /agent called --repo=\/etc\./,
     );
     expect(await error(engineArgs.remove(repo, ['--repo=/etc']))).toMatch(
       /No agent called --repo=\/etc in/,
     );
-    expect(await error(engineArgs.add(repo, [' padded ']))).toMatch(/agent called {2}padded \./);
+    expect(await error(engineArgs.add(repo, [{ name: ' padded ', id }]))).toMatch(
+      /agent called {2}padded \./,
+    );
   }, 300_000);
 });

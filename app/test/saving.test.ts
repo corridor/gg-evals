@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { finished, forgotten, NOT_SAVING, started, toSend } from '../src/renderer/saving';
+import { finished, forgotten, meant, NOT_SAVING, started, toSend } from '../src/renderer/saving';
+import type { FoundAgent } from '../src/shared/api';
 
 describe('saving agents', () => {
+  it('says which agent each name meant in the list it was chosen from', () => {
+    const found = ['a', 'b'].map((name) => ({ name, id: `id of ${name}`, type: 'langgraph' }));
+    expect(meant(['b', 'gone'], found as FoundAgent[])).toEqual([
+      { name: 'b', id: 'id of b' },
+      { name: 'gone', id: null },
+    ]);
+  });
+
   it('sends a name once while it is being saved, and keeps the others saving', () => {
     let s = started(NOT_SAVING, toSend(['A'], NOT_SAVING, []));
     s = started(s, toSend(['B'], s, []));

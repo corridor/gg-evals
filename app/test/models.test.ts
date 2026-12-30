@@ -69,11 +69,15 @@ describe('readerOf', () => {
 
   it('names the one that reads the agent, and who pays', () => {
     expect(of({})).toEqual({
-      model: null,
+      // Not which of its models, as that is the engine's to say.
+      model: 'claude-code',
       name: 'your Claude Code',
       uses: 'Uses your Claude plan.',
     });
-    expect(of({ clis: { claude: ABSENT, codex: IN } })?.uses).toBe('Uses your ChatGPT plan.');
+    expect(of({ clis: { claude: ABSENT, codex: IN } })).toMatchObject({
+      model: 'codex',
+      uses: 'Uses your ChatGPT plan.',
+    });
     expect(of(NO_CLIS, true)).toMatchObject({
       model: 'openai/one',
       uses: 'Uses your OpenAI API key.',
@@ -86,7 +90,10 @@ describe('readerOf', () => {
 
   it('is none while nothing is connected, and either CLI until that is known', () => {
     expect(of(NO_CLIS)).toBeNull();
-    expect(readerOf(null)?.uses).toBe('Uses your Claude or ChatGPT plan.');
+    expect(readerOf(null)).toMatchObject({
+      model: null,
+      uses: 'Uses your Claude or ChatGPT plan.',
+    });
   });
 });
 

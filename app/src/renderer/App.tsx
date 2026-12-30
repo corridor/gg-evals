@@ -26,6 +26,7 @@ import { RunCard } from './RunCard';
 import {
   canRunAgain,
   choiceInFolder,
+  howAgain,
   NEW_DRAFT,
   recentRuns,
   type SessionRun,
@@ -34,6 +35,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
+import { meant } from './saving';
 import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, Loading } from './ui';
@@ -291,6 +293,7 @@ export function App() {
       id,
       evalId,
       agent: agentName,
+      agentId: listed.find((a) => a.name === agentName)?.id ?? null,
       tasks,
       userModel,
       grader,
@@ -320,8 +323,12 @@ export function App() {
 
   const addAgents = async (names: string[]) => {
     if (!repo) return null;
-    const outcome = await api.add(repo, names);
-    if (outcome.ok && openFolder.current === repo) find(repo, 'saved');
+    const outcome = await api.add(repo, meant(names, found?.ok ? found.value.found : []));
+    if (openFolder.current === repo) {
+      if (outcome.ok) find(repo, 'saved');
+      // The engine may have refused as the list is from before a change.
+      else if (outcome.reason === 'engine') find(repo, 'again');
+    }
     return outcome;
   };
 
@@ -440,6 +447,7 @@ export function App() {
           }}
           agents={listed.map((a) => ({
             name: a.name,
+            id: a.id ?? null,
             hint: a.about ?? a.file ?? a.type,
             type: a.type,
             model: a.model,
@@ -484,11 +492,13 @@ export function App() {
       : entry?.couldLookAdversarial
         ? (shownResult?.grader ?? null)
         : againGrader(shownResult?.grader ?? null);
-    const how: RunHow = shownRun?.how ?? {
-      agentOn: shownResult?.agentOn ?? null,
-      runOn: shownResult?.runOn ?? null,
-      agentChecked: false,
-    };
+    const how: RunHow = shownRun
+      ? howAgain(shownRun, listed)
+      : {
+          agentOn: shownResult?.agentOn ?? null,
+          runOn: shownResult?.runOn ?? null,
+          agentChecked: false,
+        };
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
     const canRun = canRunAgain({
