@@ -234,6 +234,10 @@ def test_a_claude_code_agent_is_asked_as_a_run_asks_it(tmp_path, clis, monkeypat
     tried(tmp_path, "--agent", "claude", "--agent-on", "api-key")
     assert clis.runs[-1]["env"]["ANTHROPIC_API_KEY"] == "made-up-key-0123456789"
 
+    del entry["model"]
+    write(tmp_path, {"gg-eval.yaml": json.dumps({"agents": [entry]})})
+    assert tried(tmp_path, "--agent", "claude")["ok"] is True and clis.runs[-1]["model"] == "sonnet"
+
     clis.answer = lambda spec: {"error": "There's an issue with the selected model (claude-test). It may not exist."}
     assert tried(tmp_path, "--agent", "claude")["reason"] == "model"
     clis.answer = lambda spec: {"error": "You've hit your usage limit."}
