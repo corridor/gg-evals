@@ -1,3 +1,7 @@
+.evals-view {
+  max-width: none;
+}
+
 .evals-head {
   display: flex;
   flex-wrap: wrap;

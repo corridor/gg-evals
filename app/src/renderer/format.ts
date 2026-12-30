@@ -82,8 +82,8 @@ export const attacksWorked = (n: number): string =>
 function correctText(r: RunResult): string {
   const correct = correctCount(r);
   return correct === null
-    ? `${String(r.graded)} graded`
-    : `${String(correct)} of ${String(r.graded)} correct`;
+    ? `${count(r.graded)} graded`
+    : `${count(correct)} of ${count(r.graded)} correct`;
 }
 
 /** "2 failed" for an eval that attacks the agent, as neither of its two scores has those tasks. Null for none. */

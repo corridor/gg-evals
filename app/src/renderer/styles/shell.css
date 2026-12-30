@@ -341,12 +341,15 @@
 }
 
 .setting-up {
-  max-width: 820px;
+  max-width: 892px;
   margin: 0 auto;
   padding: 24px 36px 0;
 }
 
+/* One column for every page but Evals, so that nothing moves sideways from one to the next. */
 .view {
+  max-width: 892px;
+  margin: 0 auto;
   padding: 44px 36px 56px;
 }
 

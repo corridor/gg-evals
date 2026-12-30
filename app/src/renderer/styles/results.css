@@ -1,9 +1,5 @@
 /* Results: each agent on each eval, one pair's runs over time, and two runs side by side. */
 
-.results-view {
-  max-width: 1120px;
-}
-
 .result-group {
   margin-bottom: 30px;
 }
@@ -43,7 +39,7 @@
 
 .pair-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.1fr) 86px minmax(160px, 2fr) minmax(150px, 1.4fr) 20px;
+  grid-template-columns: minmax(96px, 1fr) 72px minmax(140px, 2fr) 20px;
   align-items: center;
   gap: 18px;
   width: 100%;
@@ -97,8 +93,17 @@
   font-size: 12.5px;
 }
 
+.pair-who {
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+/* Under the bar. */
 .pair-note {
+  grid-row: 2;
+  grid-column: 3;
   align-items: flex-start;
+  margin-top: -6px;
   text-wrap: balance;
 }
 
@@ -131,6 +136,8 @@
 
 .pair-go {
   display: grid;
+  grid-row: 1;
+  grid-column: 4;
   color: var(--ink-3);
   transform: rotate(-90deg);
   transition: transform var(--quick) var(--ease);
@@ -688,29 +695,6 @@ button.blank.filled.other[aria-expanded="true"] {
 
   .history-note {
     display: none;
-  }
-}
-
-@media (max-width: 1120px) {
-  .pair-row {
-    grid-template-columns: minmax(96px, 1fr) 72px minmax(140px, 2fr) 20px;
-  }
-
-  .pair-who {
-    grid-row: 1 / span 2;
-    align-self: start;
-  }
-
-  /* The note goes under the bar. */
-  .pair-note {
-    grid-row: 2;
-    grid-column: 3;
-    margin-top: -6px;
-  }
-
-  .pair-go {
-    grid-row: 1;
-    grid-column: 4;
   }
 }
 

@@ -3,7 +3,7 @@ import { likelyText, modelOf, percent, scoreText, share, shortDate } from './for
 import { aboutTheSame, changeText, noScoreShort, type Pair } from './history';
 import { ChevronIcon } from './icons';
 import { RangeBar } from './RangeBar';
-import { Whole } from './ui';
+import { formatCount, Whole } from './ui';
 
 interface Props {
   pair: Pair;
@@ -39,7 +39,7 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
         </span>
         <span className="pair-sub">
           {shortDate(newest.when)}
-          {pair.runs.length > 1 && `, ${String(pair.runs.length)} runs`}
+          {pair.runs.length > 1 && `, ${formatCount(pair.runs.length)} runs`}
         </span>
       </span>
       <span className="pair-score">

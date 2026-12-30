@@ -1,9 +1,5 @@
 /* Agents: a card for each one found or saved, and a page for each. */
 
-.agents-view {
-  max-width: 1120px;
-}
-
 .agent-group {
   margin-bottom: 34px;
 }
@@ -111,6 +107,7 @@
 .agent-note,
 .agent-file {
   color: var(--ink-3);
+  text-wrap: pretty;
 }
 
 .agent-file {

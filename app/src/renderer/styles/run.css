@@ -1,6 +1,4 @@
 .run-view {
-  max-width: 892px;
-  margin: 0 auto;
   padding-top: clamp(32px, 8vh, 92px);
   container-type: inline-size;
 }

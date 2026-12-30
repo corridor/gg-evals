@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { AgentHelp, FindResult } from '../shared/api';
 import { AddHelp } from './AddHelp';
 import { folderName } from './format';
+import { Whole } from './ui';
 
 /** Whether gg-eval found agents, none saved yet, and none that it can say is the person's own. */
 export const nothingSure = ({ found, listed }: FindResult): boolean =>
@@ -21,7 +22,9 @@ export function NothingSure({
 }) {
   return (
     <AddHelp repo={repo} help={help} others onChoose={onChoose} more={more}>
-      <h2>gg-eval isn&apos;t sure which agent is yours in {folderName(repo)}</h2>
+      <h2>
+        gg-eval isn&apos;t sure which agent is yours in <Whole>{folderName(repo)}</Whole>
+      </h2>
       <p>What it found by itself is below, with why each may not be the one.</p>
     </AddHelp>
   );

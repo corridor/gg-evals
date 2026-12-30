@@ -77,6 +77,7 @@ function run(correct: number, graded: number, when = '2026-12-16T09:00:00+00:00'
 describe('format', () => {
   it('writes scores and the likely range', () => {
     expect(scoreText(run(3, 5))).toBe('3 of 5 correct');
+    expect(scoreText(run(1000, 1266))).toBe('1,000 of 1,266 correct');
     expect(likelyText([0.2307, 0.8824])).toBe('likely 23% to 88%');
     expect(share(run(0, 0))).toBeNull();
   });

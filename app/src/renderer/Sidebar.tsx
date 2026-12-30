@@ -159,7 +159,7 @@ export function Sidebar(props: Props) {
                 setAll(!all);
               }}
             >
-              {all ? 'Show fewer' : `Show ${String(hidden)} more`}
+              {all ? 'Show fewer' : `Show ${formatCount(hidden)} more`}
             </button>
           )}
         </nav>
