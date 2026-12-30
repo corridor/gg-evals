@@ -14,6 +14,7 @@ import type { FirstProps } from '../src/renderer/first/use-first';
 import { evalNeed } from '../src/renderer/needs';
 import { AddHelpContext, type AddHelpState, type Looked } from '../src/renderer/proposal';
 import { NEW_DRAFT } from '../src/renderer/recent';
+import type { Adding } from '../src/renderer/saving';
 import type {
   CatalogEntry,
   FindResult,
@@ -275,6 +276,26 @@ describe('the screen', () => {
     const address = row({ type: 'http', runs: 'https://agent.example.com/v1/chat/completions' });
     expect(address).toContain('goes to <code>https://agent.example.com/v1/chat/completions</code>');
     for (const html of [command, address]) expect(html).not.toContain('own code</strong>');
+  });
+
+  it('asks which agent it is, and not whether it is one that was found, after one was typed', () => {
+    const second = (more: Partial<FirstProps>) =>
+      screen(more)
+        .match(/<h2[^>]*>[^<]*/g)?.[1]
+        ?.replace(/.*>/, '');
+    const found = second(ready);
+    const typed = second({ found: foundWith({ help }) });
+    expect(typed).not.toBe(found);
+    for (const type of ['command', 'http'])
+      expect(second({ found: foundWith({ listed: [agent('bot', { type })] }) })).toBe(typed);
+    // Before the folder is read again with it.
+    const saved = (more: Partial<Adding>) =>
+      second({
+        ...{ choice: { agent: 'bot', evalId: null }, finding: 'saved' },
+        adding: { names: ['bot'], outcome: ok(null), ...more },
+      });
+    expect(saved({ typed: true })).toBe(typed);
+    expect(saved({})).toBe(found);
   });
 
   it("can't start while another run is going, or with nothing to grade it", () => {

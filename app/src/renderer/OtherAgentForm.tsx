@@ -18,7 +18,12 @@ interface Props {
 /** Adding an agent in any language, by the command that starts it or the web address where it answers. */
 export function OtherAgentForm({ repo, onSaved }: Props) {
   return (
-    <details className="disclosure">
+    <details
+      className="disclosure"
+      onToggle={(e) => {
+        if (e.currentTarget.open) toForm(e.currentTarget);
+      }}
+    >
       <summary className="pill">
         Use a command or web address
         <ChevronIcon />
@@ -32,6 +37,15 @@ export function OtherAgentForm({ repo, onSaved }: Props) {
       </div>
     </details>
   );
+}
+
+/** Brings the form that was just opened into view, with the cursor in its first field. */
+function toForm(details: HTMLElement) {
+  details.querySelector<HTMLInputElement>('input[type="text"]')?.focus({ preventScroll: true });
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  details
+    .querySelector('.add-by-hand')
+    ?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
 }
 
 function Fields({ repo, onSaved }: Props) {

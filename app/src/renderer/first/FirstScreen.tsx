@@ -159,7 +159,7 @@ function Steps({ first }: { first: First }) {
   const now = stepOf(moment);
   const proposed = looked.at === 'done' && looked.outcome.ok ? looked.outcome.value.agents : [];
   const one =
-    now === 3 ||
+    (now === 3 && !first.typed) ||
     (moment === 'found' && first.options.length === 1) ||
     looked.at === 'saving' ||
     proposed.length === 1;
