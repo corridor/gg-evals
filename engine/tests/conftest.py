@@ -201,7 +201,7 @@ def no_real_servers(monkeypatch):
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         monkeypatch.setattr("gg_eval.models.OLLAMA_PORT", unused.getsockname()[1])
-    monkeypatch.setattr("gg_eval.models.OTHER_SERVERS", {})
+    monkeypatch.setattr("gg_eval.models.PROGRAMS", ())
 
 
 @pytest.fixture
