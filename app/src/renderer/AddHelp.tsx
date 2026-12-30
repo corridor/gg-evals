@@ -18,13 +18,15 @@ interface Props {
   onChoose?: () => void;
   /** What else the person can do from here, as text buttons. */
   more?: ReactNode;
+  /** What saves a proposal, for a screen that goes on from there. */
+  proposed?: (proposal: Proposal, saving: boolean) => ReactNode;
 }
 
 /**
  * How to add an agent that gg-eval didn't find: have Claude Code look, a prompt for any coding agent, or by hand. Once
  * Claude Code has looked, what it found is here to read, and is saved only when the person says so.
  */
-export function AddHelp({ repo, help, others = false, children, onChoose, more }: Props) {
+export function AddHelp({ repo, help, others = false, children, onChoose, more, proposed }: Props) {
   const { looked, onLook, onCancel, onDismiss } = useContext(AddHelpContext);
   const name = folderName(repo);
 
@@ -47,7 +49,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
 
   if (looked.at !== 'idle' && looked.outcome.ok) {
     const proposal = looked.outcome.value;
-    if (proposal.agents.length > 0) return <Proposed proposal={proposal} />;
+    if (proposal.agents.length > 0) return <Proposed proposal={proposal} foot={proposed} />;
     return (
       <div className="add-help" role="status">
         <h2>
@@ -164,7 +166,7 @@ function Ways({
   );
 }
 
-function Proposed({ proposal }: { proposal: Proposal }) {
+function Proposed({ proposal, foot }: { proposal: Proposal; foot: Props['proposed'] }) {
   const { looked, saveError, onDismiss, onSave } = useContext(AddHelpContext);
   const saving = looked.at === 'saving';
   const many = proposal.agents.length > 1;
@@ -187,14 +189,23 @@ function Proposed({ proposal }: { proposal: Proposal }) {
         Nothing is saved yet. Read it first: gg-eval runs this code when you start an eval.
       </p>
       {saveError && <Failure outcome={saveError} />}
-      <div className="setup-actions">
-        <button type="button" className="go" disabled={saving} onClick={onSave}>
-          {saving ? 'Saving…' : many ? 'Save them' : 'Save it'}
-        </button>
-        <button type="button" className="pill" disabled={saving} onClick={onDismiss}>
-          Don&apos;t save
-        </button>
-      </div>
+      {foot?.(proposal, saving) ?? (
+        <div className="setup-actions">
+          <button
+            type="button"
+            className="go"
+            disabled={saving}
+            onClick={() => {
+              onSave();
+            }}
+          >
+            {saving ? 'Saving…' : many ? 'Save them' : 'Save it'}
+          </button>
+          <button type="button" className="pill" disabled={saving} onClick={onDismiss}>
+            Don&apos;t save
+          </button>
+        </div>
+      )}
     </div>
   );
 }

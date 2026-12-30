@@ -18,7 +18,8 @@ export interface AddHelpState {
   onCancel: () => void;
   /** Puts the proposal, or what went wrong, away. */
   onDismiss: () => void;
-  onSave: () => void;
+  /** Saves the proposal, then calls `then`, if that worked. */
+  onSave: (then?: () => void) => void;
 }
 
 const IDLE: Looked = { at: 'idle' };
@@ -102,23 +103,27 @@ export function useProposal(
     void api.cancelPropose();
   }, [onDismiss]);
 
-  const onSave = useCallback(() => {
-    if (repo === null || looked.at !== 'done' || !looked.outcome.ok) return;
-    const { outcome } = looked;
-    if (outcome.value.id === null) return;
-    const mine = turn.current;
-    setLooked({ at: 'saving', outcome });
-    setSaveError(null);
-    void api
-      .accept(repo, outcome.value.id)
-      .catch(failed)
-      .then((saved) => {
-        if (saved.ok) then.current.onSaved(repo);
-        if (turn.current !== mine) return;
-        setLooked(saved.ok ? IDLE : { at: 'done', outcome });
-        if (!saved.ok) setSaveError(saved);
-      });
-  }, [repo, looked]);
+  const onSave = useCallback(
+    (next?: () => void) => {
+      if (repo === null || looked.at !== 'done' || !looked.outcome.ok) return;
+      const { outcome } = looked;
+      if (outcome.value.id === null) return;
+      const mine = turn.current;
+      setLooked({ at: 'saving', outcome });
+      setSaveError(null);
+      void api
+        .accept(repo, outcome.value.id)
+        .catch(failed)
+        .then((saved) => {
+          if (saved.ok) then.current.onSaved(repo);
+          if (turn.current !== mine) return;
+          setLooked(saved.ok ? IDLE : { at: 'done', outcome });
+          if (saved.ok) next?.();
+          else setSaveError(saved);
+        });
+    },
+    [repo, looked],
+  );
 
   return { status, looked, saveError, onLook, onCancel, onDismiss, onSave };
 }

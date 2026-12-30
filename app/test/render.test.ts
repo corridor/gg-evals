@@ -29,7 +29,7 @@ let ResultsView: typeof import('../src/renderer/ResultsView').ResultsView;
 let ConnectModel: typeof import('../src/renderer/ConnectModel').ConnectModel;
 let CliSteps: typeof import('../src/renderer/SetupGuide').CliSteps;
 let Composer: typeof import('../src/renderer/Composer').Composer;
-let menuStart: typeof import('../src/renderer/Composer').menuStart;
+let menuStart: typeof import('../src/renderer/use-start').menuStart;
 let checkedKey: typeof import('../src/renderer/Composer').checkedKey;
 let Transcript: typeof import('../src/renderer/RunTasks').Transcript;
 let Asks: typeof import('../src/renderer/RunTasks').Asks;
@@ -47,7 +47,8 @@ beforeAll(async () => {
   ({ CompareView } = await import('../src/renderer/CompareView'));
   ({ ConnectModel } = await import('../src/renderer/ConnectModel'));
   ({ CliSteps } = await import('../src/renderer/SetupGuide'));
-  ({ Composer, menuStart, checkedKey } = await import('../src/renderer/Composer'));
+  ({ Composer, checkedKey } = await import('../src/renderer/Composer'));
+  ({ menuStart } = await import('../src/renderer/use-start'));
   ({ AgentsView } = await import('../src/renderer/AgentsView'));
   ({ ResultsView } = await import('../src/renderer/ResultsView'));
   ({ EvalDetail } = await import('../src/renderer/EvalsView'));

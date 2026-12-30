@@ -32,9 +32,9 @@ import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
 import { bestFirst } from './published';
 import { Question } from './Question';
-import { startsRun } from './shortcut';
 import { aboutTime, earlierTime } from './time-left';
 import { Failure, formatCount } from './ui';
+import { useStart } from './use-start';
 
 export interface Draft {
   tasks: TaskCount;
@@ -110,10 +110,6 @@ export interface ComposerProps {
   /** Hears the way to start the run while it can start, and null while it can't, for the menu bar. */
   onCanStart?: (start: (() => void) | null) => void;
 }
-
-/** What the menu bar hears: the way to start while the card's Start is enabled, else null. */
-export const menuStart = (canStart: boolean, start: () => void): (() => void) | null =>
-  canStart ? start : null;
 
 /** The question with its blanks, and the card that fills them in and starts the run. */
 export function Composer(props: ComposerProps) {
@@ -216,31 +212,7 @@ export function Composer(props: ComposerProps) {
         { agentOn, agentModel, runOn, agentChecked },
       );
   };
-  const latest = useRef(start);
-  latest.current = start;
-  const { onCanStart } = props;
-  // The menu bar's Start is the card's: there exactly when the card's button is enabled.
-  useEffect(() => {
-    onCanStart?.(menuStart(canStart, () => latest.current()));
-  }, [canStart, onCanStart]);
-  useEffect(
-    () => () => {
-      onCanStart?.(null);
-    },
-    [onCanStart],
-  );
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (startsRun(e)) {
-        e.preventDefault();
-        latest.current();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-    };
-  }, []);
+  useStart(canStart, start, props.onCanStart);
 
   const needsAgent = props.repo === null || agents.length === 0;
 
