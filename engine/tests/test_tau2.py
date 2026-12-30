@@ -19,7 +19,7 @@ from inspect_ai.model import ChatMessageAssistant, ModelOutput, ModelUsage, mode
 from inspect_ai.model._model import ModelAPI
 from typer.testing import CliRunner
 
-from gg_eval import agent_model, claude_codex
+from gg_eval import agent_model, agreed, claude_codex
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, parse_agents
 from gg_eval.cli import app
@@ -910,7 +910,40 @@ def test_an_agent_without_with_tools_cant_be_started_with_them(tmp_path):
     [agent] = parse_agents("agents: [{name: a, type: python, entry: 'a:b'}]")
     assert agent.type == "python"
     with pytest.raises(AgentError, match="a needs `with_tools`"):
-        agent.with_tools_launch(tmp_path)
+        agent.with_tools_launch(tmp_path, lambda: None)
+
+
+@pytest.mark.parametrize("agent", ["make_chat", "with_tools"])
+@pytest.mark.parametrize("names_python", [True, False])
+def test_no_agent_is_started_in_a_folder_that_was_replaced_since_the_yes(
+    repo, monkeypatch, started, agent, names_python
+):
+    listed, pythons, start = repo / "gg-eval.yaml", [], subprocess.run
+    if not names_python:
+        # It is then looked for in PATH, by starting each one there.
+        text = listed.read_text(encoding="utf-8").replace(f", python: '{sys.executable}'", "")
+        listed.write_text(text, encoding="utf-8")
+
+    def recorded(command, **more):
+        if more.get("cwd") and Path(more["cwd"]).resolve() == repo.resolve():
+            pythons.append(command)
+        return start(command, **more)
+
+    monkeypatch.setattr(subprocess, "run", recorded)
+    check, made = agreed.check, agreed._made
+
+    def then_replaced(*args, **more):
+        try:
+            return check(*args, **more)
+        finally:
+            monkeypatch.setattr(agreed, "_made", lambda *folder: f"{made(*folder)} later")
+
+    monkeypatch.setattr(agreed, "check", then_replaced)
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", agent, "--user-model", "customer/one-turn"]
+    result = CliRunner().invoke(app, [*args, "--full", "--json"])
+    assert result.exit_code == 1 and result.stdout == ""
+    assert f"{repo.name} isn't the folder that you agreed to any more" in result.stderr
+    assert started == [] and pythons == []
 
 
 def json_run(repo, agent, *args):
@@ -957,7 +990,7 @@ def json_lines(repo, agent, *args, customer="one-turn") -> list[str]:
 def test_an_agent_that_never_reads_is_stopped(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    def never_reads(self, repo):
+    def never_reads(self, repo, still):
         return Launch([sys.executable, "-c", "import time; time.sleep(600)"], repo, None)
 
     monkeypatch.setattr(PythonAgent, "with_tools_launch", never_reads)
@@ -1118,13 +1151,13 @@ def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
     [agent] = parse_agents("agents: [{name: a, type: python, entry: 'a:b', with_tools: 'agent.py:build'}]")
     assert agent.type == "python"
     with pytest.raises(AgentError, match="doesn't lead into the repository"):
-        agent.with_tools_launch(repo)
+        agent.with_tools_launch(repo, lambda: None)
 
 
 def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo: Launch(["python\x00"], repo, None))
+    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo, still: Launch(["python\x00"], repo, None))
     result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
     assert "1 task failed and was not graded." in result.output
