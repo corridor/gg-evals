@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from gg_eval import asking, claude_codex, models, own_keys
 from gg_eval.asking import QUESTION, AskError
 from gg_eval.claude_codex import Answer
-from gg_eval.failures import end_of, plain_lines
+from gg_eval.failures import end_of, last_error, plain_lines
 from gg_eval.started import Started, start
 
 AGENTS_FILE = "gg-eval.yaml"
@@ -298,7 +298,13 @@ def for_an_error(text: str, env: Mapping[str, str] | None) -> str:
         # First as it is, and then as it was before Windows printed each \n as \r\n, for a secret of several lines.
         text = own_keys.without_secrets(text, lambda name: SECRET_NAME.search(name.upper()), env or {})
         text = text.replace("\r\n", "\n")
-    return end_of(plain_lines(redact_part(text, env)), MOST_ERROR_CHARS)
+    text = plain_lines(own_keys.without_secrets(text.strip(), lambda name: SECRET_NAME.search(name.upper()), env or {}))
+    error = last_error(text)
+    if error and len(error) > MOST_ERROR_CHARS:
+        # Its start says what went wrong, and can be further from the end than redact_part looks.
+        indent = error[: len(error) - len(error.lstrip())]
+        return end_of(indent + redact_part(error, env, start=True), MOST_ERROR_CHARS)
+    return end_of(redact_part(text, env), MOST_ERROR_CHARS)
 
 
 def _without_password(word: re.Match) -> str:
@@ -407,6 +413,8 @@ async def _run(launch: Launch, question: str, *, most: float = math.inf) -> _End
                     process.kill()
             with anyio.move_on_after(inspects.LOST_SUBPROCESS_WAIT_TIMEOUT):
                 await process.wait()
+            # What it left running too, or each question could leave one more.
+            started.kill()
             started.let_go()
 
 

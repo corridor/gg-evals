@@ -142,10 +142,14 @@ export function toAdd(repo: string, input: unknown): ToAdd {
   const where = `--repo=${absolutePath(repo)}`;
   if (o.type === 'command') {
     const command = words(text(o.command, 'command', MAX_COMMAND));
-    const folder = realFolder(repo, text(o.folder, 'folder'));
+    const { folder, real } = realFolder(repo, text(o.folder, 'folder'));
     const folders = folder === '' ? [] : [`--folder=${folder}`];
     return {
-      argv: ['add-command', where, ...folders, ...answers, '--', name, ...command],
+      // The engine saves nothing if a link leads elsewhere by the time the person has answered.
+      argv: [
+        ...['add-command', where, ...folders, `--agreed-folder=${real}`, ...answers],
+        ...['--', name, ...command],
+      ],
       question: commandQuestion(repo, command, folder, 'Save This Command'),
     };
   }
@@ -197,17 +201,17 @@ const tooLong = (what: string, most: number) =>
   );
 
 /** Where a folder of the repository really is in it, as it can be a link: that is what is shown, and saved. */
-function realFolder(repo: string, typed: string): string {
+function realFolder(repo: string, typed: string): { folder: string; real: string } {
   if (!path.isAbsolute(typed)) {
     try {
-      const real = fs.realpathSync(path.join(repo, typed));
-      const inside = path.relative(fs.realpathSync(repo), real);
+      const real = fs.realpathSync.native(path.join(repo, typed));
+      const inside = path.relative(fs.realpathSync.native(repo), real);
       if (
         fs.statSync(real).isDirectory() &&
         !path.isAbsolute(inside) &&
         inside.split(path.sep)[0] !== '..'
       )
-        return inside.split(path.sep).join('/');
+        return { folder: inside.split(path.sep).join('/'), real };
     } catch {
       // Said below.
     }

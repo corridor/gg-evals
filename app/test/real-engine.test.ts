@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toAdd } from '../src/main/agent-to-add';
 import { engineArgs } from '../src/main/args';
 import { callEngine } from '../src/main/engine';
@@ -26,7 +26,7 @@ describe.runIf(command)('the real engine', () => {
   const env = { ...process.env, UV_OFFLINE: '1', XDG_CACHE_HOME: cache };
   const engine = { file, args, env, viaUv: false };
 
-  beforeAll(() => {
+  beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-eval-real-'));
     fs.writeFileSync(
       path.join(repo, 'gg-eval.yaml'),
@@ -38,8 +38,11 @@ describe.runIf(command)('the real engine', () => {
     fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'Be brief.\n');
   });
 
-  afterAll(() => {
+  afterEach(() => {
     fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  afterAll(() => {
     fs.rmSync(cache, { recursive: true, force: true });
   });
 
@@ -147,6 +150,11 @@ describe.runIf(command)('the real engine', () => {
     const tried = await ask(engineArgs.tryAgent(repo, '-echo', '--json Why?', agree), parseTry);
     expect(tried).toMatchObject({ answer: '--json Why?', failure: null });
     expect(await ask(engineArgs.agreement(repo, '-echo'), parseAgreement)).toBeNull();
+    fs.appendFileSync(
+      path.join(repo, 'gg-eval.yaml'),
+      '  - {name: -b, type: command, command: [node, bot.js]}\n' +
+        '  - {name: c, type: http, url: "http://127.0.0.1:1/v1"}\n',
+    );
     const { listed, found } = await ask(engineArgs.find(repo), parseFind);
     expect(listed.map((a) => a.name)).toEqual(['research', '-echo', '-b', 'c']);
     for (const a of found)

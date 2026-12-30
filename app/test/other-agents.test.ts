@@ -137,6 +137,7 @@ describe('an agent that a command starts', () => {
         'add-command',
         `--repo=${repo}`,
         '--folder=apps/bot',
+        `--agreed-folder=${fs.realpathSync.native(path.join(repo, 'apps', 'bot'))}`,
         '--answer=result.text',
         ...['--', 'bot', 'node', 'my bot.js', '--ask={question}'],
       ],
@@ -192,6 +193,9 @@ describe('an agent that a command starts', () => {
     fs.mkdirSync(path.join(dir, 'outside'));
     fs.symlinkSync(path.join(dir, 'outside'), path.join(repo, 'out'), 'junction');
     expect(await add({ ...COMMAND, folder: 'link' })).toMatchObject({ ok: true });
+    // So that the engine refuses it if a link leads it elsewhere by then.
+    const bot = fs.realpathSync.native(path.join(repo, 'apps', 'bot'));
+    expect(starts()[0]).toContain(`--agreed-folder=${bot}`);
     expect(asked.options[0]?.detail).toContain(`in ${path.join('kiku', 'apps', 'bot')},`);
     expect(starts()[0]).toContain('--folder=apps/bot');
     expect(await add({ ...COMMAND, folder: 'out' })).toMatchObject({ reason: 'invalid' });

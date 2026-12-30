@@ -1,5 +1,6 @@
 """τ²-bench, with made-up tasks and a scripted customer, and agents that take the eval's own tools."""
 
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import time
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -176,8 +178,14 @@ def tells_its_key(tools, system_prompt):
 
 def starts_with_its_key(tools, system_prompt):
     def agent(state):
-        # So that what is left of the error once it is cut starts with the key.
-        raise RuntimeError("a" * 30_000 + "\\n" + os.environ["MADE_UP_API_KEY"] + " " + "b" * 19_000)
+        raise RuntimeError(os.environ["MADE_UP_API_KEY"] + " " + "b" * 19_000)
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def ends_in_a_long_line(tools, system_prompt):
+    def agent(state):
+        key = os.environ["MADE_UP_API_KEY"]
+        raise RuntimeError("Too big: " + "a" * 1_900 + key + "a" * 1_100_000 + key)
 
     return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
@@ -375,7 +383,7 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "plain.py").write_text(PLAIN, encoding="utf-8")
     python = f"python: '{sys.executable}'"
     graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau", "saving"]
-    graphs += ["starts_with_its_key"]
+    graphs += ["starts_with_its_key", "ends_in_a_long_line"]
     plain = [
         "make_chat",
         "make_async_chat",
@@ -854,6 +862,21 @@ def test_the_agents_secrets_are_left_out_of_its_errors(repo, monkeypatch):
     with zipfile.ZipFile(run["log"]) as log:
         assert all(key.encode() not in log.read(name) for name in log.namelist())
     assert key not in json.dumps(run)
+
+
+def test_an_error_with_a_very_long_last_line_keeps_its_start(repo, monkeypatch):
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    run = json_run(repo, "ends_in_a_long_line", "--user-model", "customer/one-turn", "--limit", "1")
+    [error] = run["errors"]
+    assert "RuntimeError: Too big: aaaa" in error and error.rstrip().endswith("… [cut]")
+    assert key[:6] not in json.dumps(run)
+
+
+def test_an_agent_that_printed_one_very_long_line_doesnt_just_stop_without_a_word():
+    errors = io.BytesIO(b"a" * (agent_model.MOST_PRINTED_BYTES + 10))
+    none: Any = None
+    assert agent_model._Runner(none, none, errors, None).printed() == "It printed a line too long to show."
 
 
 def logged(run: dict) -> str:

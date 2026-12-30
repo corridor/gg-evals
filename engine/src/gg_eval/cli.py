@@ -356,6 +356,10 @@ def add_command(
         str | None, typer.Option(help="Where the answer is, if it prints JSON, such as result.text.")
     ] = None,
     about: About = None,
+    agreed_folder: Annotated[
+        Path | None,
+        typer.Option(help="The full path of the folder you agreed to, without links. Nothing is saved for another."),
+    ] = None,
 ) -> None:
     """Save an agent that a command starts, in any language, to gg-eval.yaml."""
     from gg_eval import agreed
@@ -364,6 +368,7 @@ def add_command(
     agent, home = _add_described(
         repo,
         {"name": name, "type": "command", "command": command, "answer": answer, "folder": folder, "about": about},
+        agreed_folder,
     )
     assert isinstance(agent, CommandAgent)
     # As whoever adds it has just written it.
@@ -438,7 +443,15 @@ def add_http(
     typer.echo(f"Evals that you run on it send their questions to {agent.address}{sent_too}.")
 
 
-def _add_described(repo: Path, said: dict[str, Any]) -> "tuple[Agent, Path | None]":
+def _is_now(real: Path, home: Path) -> bool:
+    """Whether a folder that was a real one is still that, and not a link by now, and is where an agent runs."""
+    with suppress(OSError, RuntimeError):
+        # Not by their names alone, as macOS takes a name in capitals or not.
+        return real.resolve() == real and real.samefile(home)
+    return False
+
+
+def _add_described(repo: Path, said: dict[str, Any], agreed_folder: Path | None = None) -> "tuple[Agent, Path | None]":
     """The agent that was saved, and for a command the folder that it runs in."""
     from pydantic import TypeAdapter
 
@@ -454,6 +467,9 @@ def _add_described(repo: Path, said: dict[str, Any]) -> "tuple[Agent, Path | Non
             raise AgentError(f"{problem} The agent can read it from your environment.")
         agent = TypeAdapter(Agent).validate_python(said)
         home = agent.runs_in(repo) if isinstance(agent, CommandAgent) else None
+        # A link can have come in its place, or in the repository's, since the person saw it.
+        if home and agreed_folder and not _is_now(agreed_folder, home):
+            raise AgentError(f"{agent.name} would run in another folder now than the one you agreed to: {home}.")
         add_agent(repo.resolve(), agent)
         return agent, home
     except ValidationError as err:
