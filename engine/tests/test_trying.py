@@ -1,6 +1,9 @@
 import json
 import os
+import shutil
 import sys
+import sysconfig
+import venv
 from pathlib import Path
 
 import pytest
@@ -103,7 +106,41 @@ def test_a_graph_says_which_models_answered(tmp_path):
     assert (said["answer"], said["models"]) == ("b", ["big-1", "small-2"])
 
 
-NOT_THERE = " gg-eval ran it with {}. The project has no .venv, so that is the one on your PATH."
+def their_python(folder: Path) -> Path:
+    venv.create(folder, symlinks=sys.platform != "win32")
+    return folder / ("Scripts" if sys.platform == "win32" else "bin")
+
+
+@pytest.mark.parametrize(
+    ("theirs", "source", "why"),
+    [
+        (True, "path", "The project has no .venv, so that is the one on your PATH."),
+        (
+            False,
+            "gg-eval",
+            "The project has no .venv and no other Python 3.9 or newer was found, so that is gg-eval's own.",
+        ),
+    ],
+)
+def test_says_whose_python_it_was(tmp_path, monkeypatch, theirs, source, why):
+    # gg-eval's own is first on PATH, as `uv run` puts it there.
+    folders = [Path(sysconfig.get_path("scripts")), *([their_python(tmp_path / "theirs")] if theirs else [])]
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, folders)))
+    said = bot(tmp_path, "import made_up")
+    assert said["python"]["from"] == source and Path(said["python"]["path"]).parent == folders[-1]
+    ran = f" gg-eval ran it with {said['python']['path']}, which is Python {said['python']['version']}. {why}"
+    assert said["failure"]["help"].endswith(ran)
+
+
+def test_gg_evals_own_python_can_be_the_one_on_path(tmp_path, monkeypatch):
+    # As when it was installed in it with pip.
+    monkeypatch.setattr(sys, "base_prefix", sys.prefix)
+    folder = sysconfig.get_path("scripts")
+    monkeypatch.setenv("PATH", folder)
+    first = next(filter(None, (shutil.which(os.path.join(folder, name)) for name in ("python3", "python"))))
+    monkeypatch.setattr(sys, "executable", first)
+    python = bot(tmp_path, "return q")["python"]
+    assert (python["path"], python["from"]) == (first, "path")
 
 
 @pytest.mark.parametrize(
@@ -130,8 +167,7 @@ def test_says_why_an_agent_did_not_answer_as_a_run_does(tmp_path, code, reason, 
     said = bot(tmp_path, code)
     assert (said["ok"], said["answer"], said["failure"]["reason"]) == (False, None, reason)
     # The likely cause can be which Python it was, so then that is said too.
-    ran = NOT_THERE.format(f"{said['python']['path']}, which is Python {said['python']['version']}")
-    assert said["failure"]["help"].endswith(ran) is python and said["python"]["from"] == "path"
+    assert (f" gg-eval ran it with {said['python']['path']}, which is " in said["failure"]["help"]) is python
 
 
 @pytest.mark.parametrize(
