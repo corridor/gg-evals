@@ -232,8 +232,9 @@
   color: var(--ink-3);
 }
 
-.question-line:has(.first-later) {
-  white-space: nowrap;
+/* Until the eval is known, "on an eval?" stays on one line beside a long name. */
+.question-long .question-line:has(.first-later) {
+  display: flex;
 }
 
 .blank.first-maybe {
