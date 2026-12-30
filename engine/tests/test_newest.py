@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from typer.testing import CliRunner
 
-from gg_eval import claude_codex, models, newest, own_keys
+from gg_eval import claude_codex, models, newest, own_keys, reach
 from gg_eval.cli import app
 
 KEY = "made-up-key-0123456789"
@@ -19,7 +19,8 @@ VARIABLES = {p.name: p.variable for p in models.KEY_PROVIDERS}
 @pytest.fixture(autouse=True)
 def nothing_set(monkeypatch):
     for name in [*os.environ]:
-        if name.endswith(("_API_KEY", "_BASE_URL", "_CUSTOM_HEADERS", "_AUTH_TOKEN", "_OAUTH_TOKEN")):
+        ends = ("_API_KEY", "_BASE_URL", "_CUSTOM_HEADERS", "_AUTH_TOKEN", "_OAUTH_TOKEN")
+        if name.endswith(ends) or name in own_keys.GOOGLES_OTHERS:
             monkeypatch.delenv(name)
     for name in ("HTTP_PROXY", "http_proxy"):
         monkeypatch.delenv(name, raising=False)
@@ -217,6 +218,82 @@ def test_a_key_goes_to_its_providers_own_address_alone(monkeypatch, provider):
     monkeypatch.delenv("OPENAI_BASE_URL")
     provider.status, provider.location = 302, "/elsewhere"
     assert lists()["failed"] == ["openai"] and [asked for asked, _ in provider.asked] == [path]
+
+
+@pytest.mark.parametrize("sign_in", ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE", "GOOGLE_USE_ADC"])
+def test_google_isnt_asked_when_runs_go_through_another_service(monkeypatch, provider, sign_in):
+    path, _, listed, _ = PROVIDERS["google"]
+    provider.lists[path] = listed
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setenv(sign_in, "true")
+    assert lists() == {"keys": {}, "failed": [], "clis": {}}
+    assert "What is set beside GOOGLE_API_KEY changes who is asked" in reach.check("google")[1]
+    assert provider.asked == []
+    monkeypatch.setenv(sign_in, "false")
+    assert list(lists()["keys"]) == ["google"]
+
+
+# How each asks for the page after the one that ends with "the/last=", and how that one says there is one.
+PAGED = {
+    "openai": ("?after=", {"has_more": True, "last_id": "the/last="}),
+    "anthropic": ("&after_id=", {"has_more": True, "last_id": "the/last="}),
+    "google": ("&pageToken=", {"nextPageToken": "the/last="}),
+    "fireworks": ("&pageToken=", {"nextPageToken": "the/last="}),
+}
+
+
+def in_pages(provider: Provider, name: str) -> tuple[str, str]:
+    """Has the provider give its list one model to a page, and returns the addresses of the first two."""
+    path, _, listed, _ = PROVIDERS[name]
+    joint, more = PAGED[name]
+    assert isinstance(listed, dict)
+    [(field, found)] = listed.items()
+    second = f"{path}{joint}the%2Flast%3D"
+    provider.lists[path] = {field: found[:1], **more}
+    provider.lists[second] = {field: found[1:], "has_more": False, "last_id": "x", "nextPageToken": ""}
+    return path, second
+
+
+@pytest.mark.parametrize("name", PAGED)
+def test_a_list_is_read_to_its_last_page(monkeypatch, provider, name):
+    pages = in_pages(provider, name)
+    monkeypatch.setenv(VARIABLES[name], KEY)
+    assert lists()["keys"] == {name: [f"{name}/{model}" for model in PROVIDERS[name][3]]}
+    assert [asked for asked, _ in provider.asked] == [*pages]
+
+
+def test_a_list_without_its_end_isnt_taken_for_all_there_is(monkeypatch, provider):
+    _, second = in_pages(provider, "fireworks")
+    monkeypatch.setenv("FIREWORKS_API_KEY", KEY)
+    for wrong in ("hello", {"models": "gpt-7"}):
+        provider.lists[second] = wrong
+        assert lists() == {"keys": {}, "failed": ["fireworks"], "clis": {}}
+    provider.lists[second] = {}
+    assert list(lists()["keys"]) == ["fireworks"] and lists()["failed"] == []
+
+
+def test_pages_are_read_up_to_a_number_of_models_and_for_no_longer_than_one(monkeypatch, provider):
+    path, second = in_pages(provider, "fireworks")
+    monkeypatch.setenv("FIREWORKS_API_KEY", KEY)
+    monkeypatch.setattr(newest, "MOST_LISTED", 1)
+    assert lists()["keys"] == {"fireworks": ["fireworks/accounts/fireworks/models/old"]}
+    monkeypatch.setattr(newest, "MOST_LISTED", 1000)
+    # One that says the same page comes next each time.
+    provider.lists[second] = provider.lists[path]
+    provider.asked.clear()
+    assert list(lists()["keys"]) == ["fireworks"] and len(provider.asked) == 2
+    allowed = []
+
+    def slow(url, headers, seconds):
+        allowed.append(seconds)
+        assert len(allowed) < 5
+        time.sleep(0.3)
+        return 200, json.dumps({"models": [], "nextPageToken": str(len(allowed))}).encode()
+
+    monkeypatch.setattr(reach, "get", slow)
+    monkeypatch.setattr(newest, "TIMEOUT_S", 0.5)
+    assert lists()["failed"] == ["fireworks"]
+    assert len(allowed) == 2 and allowed[1] < 0.3
 
 
 def test_a_slow_one_isnt_waited_for(monkeypatch, provider):

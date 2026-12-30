@@ -488,6 +488,8 @@ def run(
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
     agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
+    if agent_model is not None and not agent_model.strip():
+        raise RunError("--agent-model is empty. Name a model, such as opus, or leave it out.")
     if isinstance(agent, ClaudeCodeAgent):
         agent_on = agent_on or "sign-in"
         if agent.model and agent_model not in (None, agent.model):

@@ -178,6 +178,10 @@ describe('what a run says next to the one before', () => {
     // One from before it was recorded, and the old name of the same one.
     const same = [run(a, 'm'), run('gg-login/claude-sonnet-5-5', null)];
     expect(modelsText(same)).toBeNull();
+    // Its name with a date is the same one, but two dates are two.
+    const [first, second] = [run(a, 'm-20260901'), run(a, 'm-20261101')];
+    expect(modelsText([run(a, 'm'), first])).toBeNull();
+    expect(modelsText([run(a, 'm'), first, second])).toMatch(/the agent ran on different models/);
     const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
     expect(text(resultsHtml(place, [run(a, 'm'), run(b, 'm')]))).toContain(
       'different models graded',

@@ -287,6 +287,12 @@ describe('CompareView', () => {
     );
     expect(compare(a, { ...b, agent: 'billing' })).not.toContain('The agent ran on');
     expect(compare(a, { ...b, agentModel: null })).not.toContain('The agent ran on');
+    expect(compare(a, { ...b, agentModel: 'claude-sonnet-5-5-20260901' })).not.toContain(
+      'The agent ran on',
+    );
+    const played = (userModel: string) => compare({ ...a, userModel }, { ...a, userModel: 'x/m' });
+    expect(played('x/m-20260901')).not.toContain('Different models played the customer');
+    expect(played('x/n')).toContain('Different models played the customer');
   });
 
   it('names two runs of one agent by their dates', () => {

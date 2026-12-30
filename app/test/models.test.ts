@@ -16,6 +16,7 @@ import {
   shownGroups,
 } from '../src/renderer/models';
 import type { CatalogEntry, CliStatus, ModelLists, Status } from '../src/shared/api';
+import { withAdded } from '../src/shared/connect';
 
 const PUBLISHED = 'openai/gpt-4.1-2025-04-14';
 const IN: CliStatus = { found: true, version: '1', signedIn: true, billing: 'plan' };
@@ -288,6 +289,25 @@ describe('the models there are now', () => {
       // Its key isn't set, whatever a list says.
       'anthropic/',
     ]);
+  });
+
+  it('keeps the one saved with a key, once, whatever the list has', () => {
+    const own = (model: string) => {
+      const added = {
+        provider: 'openai',
+        model,
+        kept: 'saved' as const,
+        revision: 1,
+        problem: null,
+      };
+      const saved = withAdded(both, { saves: true, keys: [added], servers: [] });
+      return names(modelGroups('grader', null, saved, null, LISTS)).filter((n) =>
+        n.startsWith('openai/'),
+      );
+    };
+    expect(own('openai/ft:mine')).toEqual(['openai/ft:mine', ...many]);
+    // In sight too when the list has it far down.
+    expect(own('openai/gpt-1')).toEqual(['openai/gpt-1', ...many.slice(0, 8)]);
   });
 
   it('keeps the one chosen in sight, and finds any other by its words', () => {

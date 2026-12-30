@@ -424,8 +424,13 @@ export function modelGroups(
   const byKey = CLIS.filter((c) => status.clis[c].billing === 'api_key');
   const byPlan = CLIS.filter((c) => !byKey.includes(c));
 
-  const namesOf = (k: KeyProvider): string[] =>
-    (k.payer === 'api_key' ? lists?.keys[k.provider] : null) ?? k.models;
+  const namesOf = (k: KeyProvider): string[] => {
+    const now = k.payer === 'api_key' ? lists?.keys[k.provider] : undefined;
+    if (!now) return k.models;
+    // The one that the person saved with the key, which the list may not have, such as a deployment of their own.
+    const own = status.added?.keys.find((a) => a.provider === k.provider)?.model ?? null;
+    return own === null ? now : [own, ...now.filter((m) => m !== own)];
+  };
   const models = status.keys.flatMap((k) =>
     k.set
       ? namesOf(k).length === 0

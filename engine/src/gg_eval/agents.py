@@ -455,7 +455,14 @@ def parse_agents(text: str) -> list[Agent]:
     except (ValueError, RecursionError):
         # A date that doesn't exist, or lists inside lists too deep to read.
         raise AgentError(f"{AGENTS_FILE} isn't valid YAML.") from None
-    return AgentsFile.model_validate(loaded).agents
+    agents = AgentsFile.model_validate(loaded).agents
+    for agent in agents:
+        if isinstance(agent, ClaudeCodeAgent) and agent.model is not None and not agent.model.strip():
+            raise AgentError(
+                f"{agent.name} has an empty model in {AGENTS_FILE}. Name one, such as opus, or take the line out to"
+                " choose it for each run."
+            )
+    return agents
 
 
 def load_agent(repo: Path, name: str) -> Agent:

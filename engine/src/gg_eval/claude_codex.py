@@ -470,7 +470,7 @@ async def ask(
     if answer is None:
         raise CliError(f"{title}: {ended.short(message)}" if message else f"{title} finished without an answer")
     if cli == "claude":
-        answer.ran_on = _ran_on(lines, model)
+        answer.ran_on = _ran_on(lines)
     return answer
 
 
@@ -865,7 +865,7 @@ def _claude_answer(lines: list[dict]) -> Answer | None:
     return Answer(result["result"], usage)
 
 
-def _ran_on(lines: list[dict], asked: str) -> str | None:
+def _ran_on(lines: list[dict]) -> str | None:
     """The model of the last message in Claude Code's own turns, and not of a subagent that it started."""
     messages = [x.get("message") for x in lines if x.get("type") == "assistant" and not x.get("parent_tool_use_id")]
     said = [m.get("model") for m in messages if isinstance(m, dict)]
@@ -875,8 +875,7 @@ def _ran_on(lines: list[dict], asked: str) -> str | None:
         first = next((x.get("model") for x in lines if x.get("type") == "system" and x.get("subtype") == "init"), None)
         first = first.removesuffix("[1m]") if isinstance(first, str) else ""
         names = [first] if MODEL.fullmatch(first) else [None]
-    # With its date after it, it's still the model that was asked for.
-    return asked if re.fullmatch(re.escape(asked) + r"-\d{8}", names[-1] or "") else names[-1]
+    return names[-1]
 
 
 def _codex_answer(lines: list[dict]) -> Answer | None:

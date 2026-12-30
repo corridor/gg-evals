@@ -4,11 +4,13 @@ their own Claude Code and Codex can run. No model is run."""
 import json
 import math
 import re
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import datetime
 from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from gg_eval import claude_codex, models, reach
 
@@ -59,21 +61,43 @@ def _provider(known: models.KeyProvider) -> list[str] | None:
         return None
     address, headers = own
     path, read = READ[known.name]
-    said = reach.get(address.removesuffix("/inference/v1") + path, headers, TIMEOUT_S)
-    if said is None or said[0] != 200:
-        return None
-    try:
-        found = json.loads(said[1])
+    url = address.removesuffix("/inference/v1") + path
+    end = time.monotonic() + TIMEOUT_S
+    listed: list[Listed] = []
+    page = ""
+    pages = set()
+    # A page that can't be read fails the whole, as a list without its end would look like all there is.
+    while page not in pages and len(listed) < MOST_LISTED:
+        pages.add(page)
+        left = end - time.monotonic()
+        said = reach.get(url + page, headers, left) if left > 0 else None
+        if said is None or said[0] != 200:
+            return None
+        try:
+            found = json.loads(said[1])
+        except (ValueError, RecursionError):
+            return None
+        page = _next_page(known.name, found, "&" if "?" in path else "?")
         if isinstance(found, dict):
-            found = found.get("data", found.get("models"))
-    except (ValueError, RecursionError):
-        return None
-    listed = []
-    for m in found if isinstance(found, list) else []:
-        # One that isn't as their reference says doesn't hide the rest.
-        with suppress(LookupError, ValueError, TypeError, AttributeError, OverflowError):
-            listed.append(read(m))
-    return [f"{known.name}/{name}" for name in _in_order([m for m in listed if m])]
+            # An empty one can be left out.
+            found = found.get("data", found.get("models", []))
+        if not isinstance(found, list):
+            return None
+        for m in found:
+            # One that isn't as their reference says doesn't hide the rest.
+            with suppress(LookupError, ValueError, TypeError, AttributeError, OverflowError):
+                if model := read(m):
+                    listed.append(model)
+    return [f"{known.name}/{name}" for name in _in_order(listed)]
+
+
+def _next_page(provider: str, said: Any, joint: str) -> str:
+    """What the address of a list's next page ends with, or nothing after the last."""
+    if provider not in PAGES or not isinstance(said, dict):
+        return ""
+    asks, token, more = PAGES[provider]
+    after = said.get(token) if more is None or said.get(more) is True else None
+    return f"{joint}{asks}={quote(after, safe='')}" if after and isinstance(after, str) else ""
 
 
 def _in_order(listed: list[Listed]) -> list[str]:
@@ -158,3 +182,11 @@ https://openrouter.ai/docs/api/api-reference/models/get-models
 https://docs.together.ai/docs/inference/openai-compatibility
 https://docs.fireworks.ai/api-reference/list-models
 https://api-docs.deepseek.com/api/list-models"""
+PAGES = {
+    "openai": ("after", "last_id", "has_more"),
+    "anthropic": ("after_id", "last_id", "has_more"),
+    "google": ("pageToken", "nextPageToken", None),
+    "fireworks": ("pageToken", "nextPageToken", None),
+}
+"""For those whose list can go on, by the same references: how the next page is asked for, what in the page before says
+which that is, and what says that there is one, if anything else does."""

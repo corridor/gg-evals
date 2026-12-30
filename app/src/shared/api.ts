@@ -475,13 +475,23 @@ export const CLAUDE_NAMES = ['sonnet', 'opus', 'haiku', 'fable'] as const;
 
 /** Whether the engine picks this grader by itself. */
 export const isDefaultGrader = (model: string): boolean =>
-  Object.values(DEFAULT_GRADERS).includes(model);
+  Object.values(DEFAULT_GRADERS).some((own) => sameModel(own, model));
 
 /** What a model is called now: runs from before gg-eval ran the CLIs itself have both of theirs as gg-login/MODEL. */
 export function newName(model: string): string {
   const old = /^gg-login\/(.*)$/is.exec(model)?.[1];
   if (old === undefined) return model;
   return `${old.startsWith('gpt-') ? 'codex' : 'claude-code'}/${old}`;
+}
+
+/**
+ * Whether two runs were on the same model, by the names that they have. A name without a date can be any version of its
+ * model, so it is the same as each of them, but two dates are two versions.
+ */
+export function sameModel(a: string, b: string): boolean {
+  const [one, other] = [newName(a), newName(b)];
+  const undated = (name: string) => name.replace(/[-@](\d{8}|\d{4}-\d{2}-\d{2})$/, '');
+  return one === other || one === undated(other) || undated(one) === other;
 }
 
 /**

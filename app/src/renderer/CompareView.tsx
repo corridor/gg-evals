@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
-import type { CatalogEntry, RunResult } from '../shared/api';
+import { type CatalogEntry, type RunResult, sameModel } from '../shared/api';
 import {
   attackShare,
   dateTime,
@@ -135,12 +135,15 @@ export function CompareView({ a, b, runs, entry, onPick, onBack, backLabel, onOp
             The two were graded by different models, which can move a score by itself.
           </p>
         )}
-        {a.agent === b.agent && a.agentModel && b.agentModel && a.agentModel !== b.agentModel && (
-          <p className="compare-note">
-            The agent ran on {a.agentModel} in one and {b.agentModel} in the other.
-          </p>
-        )}
-        {a.userModel !== b.userModel && (
+        {a.agent === b.agent &&
+          a.agentModel &&
+          b.agentModel &&
+          !sameModel(a.agentModel, b.agentModel) && (
+            <p className="compare-note">
+              The agent ran on {a.agentModel} in one and {b.agentModel} in the other.
+            </p>
+          )}
+        {!sameModel(a.userModel ?? '', b.userModel ?? '') && (
           <p className="compare-note">
             Different models played the customer, which can move a score by itself.
           </p>

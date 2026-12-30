@@ -4,6 +4,7 @@ import {
   canRunAgain,
   choiceInFolder,
   isShown,
+  modelsForMore,
   recentRuns,
   type SessionRun,
   shownAfter,
@@ -194,5 +195,26 @@ describe('opening a saved run', () => {
     });
     expect(shownFor('/c.eval', [here])).toEqual({ id: 3 });
     expect(shownFor('/d.eval', [here])).toEqual({ log: '/d.eval' });
+  });
+});
+
+describe('modelsForMore', () => {
+  const agent = { name: 'open', type: 'claude-code', model: null };
+  const chosen = { open: 'opus', other: 'haiku' };
+
+  it('has the model that the run was really on, and not one chosen since', () => {
+    expect(modelsForMore(chosen, agent, 'claude-sonnet-5-7')).toEqual({
+      open: 'claude-sonnet-5-7',
+      other: 'haiku',
+    });
+    expect(modelsForMore({}, agent, 'claude-sonnet-5-7')).toEqual({ open: 'claude-sonnet-5-7' });
+    // It ran on the engine's own choice, which is what no choice gets.
+    expect(modelsForMore(chosen, agent, null)).toEqual({ other: 'haiku' });
+  });
+
+  it('leaves alone those of an agent that names its model, or chooses it in its code', () => {
+    expect(modelsForMore(chosen, { ...agent, model: 'opus' }, 'claude-opus-5-6')).toBe(chosen);
+    expect(modelsForMore(chosen, { ...agent, type: 'python' }, null)).toBe(chosen);
+    expect(modelsForMore(chosen, null, 'claude-opus-5-6')).toBe(chosen);
   });
 });

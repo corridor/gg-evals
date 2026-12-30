@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   type AgentOn,
   agentModelProblem,
@@ -6,13 +6,12 @@ import {
   CLAUDE_NAMES,
   customerModelProblem,
   graderModelProblem,
-  type ModelLists,
-  type Outcome,
   RUN_ON,
   type RunOn,
   type Status,
 } from '../shared/api';
 import { graderNote, hasGrader } from './grader';
+import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
 import {
   agentChoices,
@@ -25,7 +24,7 @@ import {
   modelGroups,
   modelRow,
 } from './models';
-import { api } from './ui';
+import { api, failed } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
 export interface ModelRows {
@@ -94,20 +93,19 @@ export function modelRows(
 /** Which model does each part of the run and who pays for it, with a way to change those that gg-eval chooses. */
 export function ModelsSection(props: ModelsProps) {
   const { entry, status, runOn, repo = null } = props;
-  const [lists, setLists] = useState<Outcome<ModelLists> | null>(null);
-  const [asking, setAsking] = useState(0);
-  // Each time a picker opens. The main process keeps the answer for a while.
-  const onOpen = () => {
-    setAsking((n) => n + 1);
-    void api
-      .models(repo)
-      .then(setLists)
-      .finally(() => {
-        setAsking((n) => n - 1);
-      });
-  };
+  const [{ lists, asking }, setListed] = useState<Listed>({ lists: null, asking: false });
+  const repoNow = useRef(repo);
+  repoNow.current = repo;
+  const [looks] = useState(() =>
+    listLooks(() => api.models(repoNow.current).catch(failed), setListed),
+  );
+  const keys = listsFrom(repo, status);
+  useEffect(() => {
+    if (keys !== null) looks.keysAre(keys);
+  }, [looks, keys]);
   const now = lists?.ok ? lists.value : null;
-  const listed = { onOpen, note: status && listsNote(lists, asking > 0 && !now, status) };
+  // Each time a picker opens. The main process keeps the answer for a while.
+  const listed = { onOpen: looks.look, note: status && listsNote(lists, asking && !now, status) };
   const claude = props.agent?.type === 'claude-code' ? props.agent : null;
   const adversarial = entry.couldLookAdversarial;
   const rows = modelRows(props);

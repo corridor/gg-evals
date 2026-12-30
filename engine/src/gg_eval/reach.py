@@ -46,12 +46,18 @@ def own_api(known: models.KeyProvider) -> tuple[str, dict[str, str]] | None:
     """A provider's own address, and the headers that have its key, or None if the key that is set may not be for it."""
     if known.used is None or models.payer(f"{known.name}/any") != "api_key":
         return None
+    if known.name == "google" and any(_is_on(name) for name in own_keys.GOOGLES_OTHERS):
+        return None
     _, header = HOW.get(known.name, ("", "authorization"))
     key = _key(known.used)
     headers = {header: f"Bearer {key}" if header == "authorization" else key}
     if known.name == "anthropic":
         headers["anthropic-version"] = "2023-06-01"
     return own_keys.OWN_API[known.variable.removesuffix("_API_KEY")], headers
+
+
+def _is_on(switch: str) -> bool:
+    return os.environ.get(switch, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
 def _key(variable: str) -> str:

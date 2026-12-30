@@ -1,8 +1,8 @@
 import {
   type CatalogEntry,
   type FoundAgent,
-  newName,
   type RunResult,
+  sameModel,
   type TaskOutcome,
   type TaskOutcomeName,
 } from '../shared/api';
@@ -97,8 +97,10 @@ export function attackNamesText(runs: RunResult[]): string | null {
 
 /** That these runs weren't all on the same models, which can move a score by itself, or null. */
 export function modelsText(runs: RunResult[]): string | null {
-  const differ = (names: (string | null)[]) =>
-    new Set(names.filter((n) => n !== null).map(newName)).size > 1;
+  const differ = (said: (string | null)[]) => {
+    const names = [...new Set(said.filter((n) => n !== null))];
+    return names.some((a) => names.some((b) => !sameModel(a, b)));
+  };
   const parts = [
     differ(runs.map((r) => r.agentModel)) && 'the agent ran on different models',
     differ(runs.map((r) => r.grader)) && 'different models graded',
