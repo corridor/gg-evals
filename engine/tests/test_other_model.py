@@ -624,16 +624,17 @@ def test_an_address_is_shown_without_its_sign_in():
 def test_a_server_that_is_only_slow_or_starts_again_is_waited_for(monkeypatch):
     monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.4)
 
-    async def waits(url: str) -> bool:
+    async def waits(url: str, most: float = 1) -> bool:
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(other_model._until_gone(url), 1)
+            await asyncio.wait_for(other_model._until_gone(url), most)
             return False
         return True
 
     with socket.create_server(("127.0.0.1", 0)) as listens:
         port = listens.getsockname()[1]
         assert asyncio.run(waits(f"http://127.0.0.1:{port}/v1"))
-    assert not asyncio.run(waits(f"http://localhost:{port}/v1"))
+    # Windows takes seconds to refuse, for each of the addresses of localhost.
+    assert not asyncio.run(waits(f"http://localhost:{port}/v1", 30))
     # On another computer, a refusal can be from what is between.
     assert asyncio.run(waits(f"http://models.example.com:{port}/v1"))
 
