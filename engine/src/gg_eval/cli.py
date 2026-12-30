@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from gg_eval.agents import Agent
     from gg_eval.find import Place
     from gg_eval.run import Result
+    from gg_eval.trying import Tried
 
 DEFAULT_LIMIT = 5
 FIRST_LOOK = 20
@@ -60,6 +61,14 @@ def main(
 MOST_RUNS_CHARS = 2000
 
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
+AgreeFolder = Annotated[
+    bool,
+    typer.Option(
+        "--agree-folder",
+        help="Say that gg-eval may run the code in the folder of --repo, as a script or CI has to. In a terminal it"
+        " asks instead, once for each folder. This is never for the command or the address of an agent.",
+    ),
+]
 
 
 def _print_json(result: object) -> None:
@@ -625,6 +634,7 @@ def try_(
             " the question. `try` shows what it would do, with the code to give. gg-eval remembers it, for `run` too.",
         ),
     ] = None,
+    agree_folder: AgreeFolder = False,
     progress: Annotated[
         bool, typer.Option("--progress", help="With --json, a line for each event: what to agree to, or the result.")
     ] = False,
@@ -635,7 +645,6 @@ def try_(
     This runs your agent's own code, or for a Claude Code agent your Claude Code, and its models cost what they cost.
     """
     from gg_eval.agents import AgentError
-    from gg_eval.agreed import NotAgreed
     from gg_eval.propose import ProposalError
     from gg_eval.trying import MOST_ANSWER_CHARS, QUESTION, try_agent
 
@@ -646,21 +655,20 @@ def try_(
             err=True,
         )
 
-    try:
-        tried = try_agent(
+    def ask(agree: str | None) -> "Tried":
+        return try_agent(
             repo.resolve(),
             agent,
             question or QUESTION,
             proposal=proposal,
             agent_on=agent_on,
             agree=agree,
+            agree_folder=agree_folder,
             warn=None if as_json else warn,
         )
-    except NotAgreed as err:
-        if as_json and progress:
-            _print_json({"event": "agree", **err.shown})
-        typer.echo(str(err), err=True)
-        raise typer.Exit(1) from None
+
+    try:
+        tried = _once_agreed(ask, agree, as_json, _print_json if as_json and progress else None)
     except (AgentError, ProposalError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -788,6 +796,7 @@ def run(
             " questions. `run` shows what it would do, with the code to give. gg-eval remembers it.",
         ),
     ] = None,
+    agree_folder: AgreeFolder = False,
     progress: Annotated[bool, typer.Option("--progress", help="Say how the run is going, as each task ends.")] = False,
     as_json: Json = False,
 ) -> None:
@@ -797,7 +806,6 @@ def run(
 
     # Inspect takes seconds to import, so the other commands don't wait for it.
     from gg_eval.agents import AgentError
-    from gg_eval.agreed import NotAgreed
     from gg_eval.claude_codex import CliError
     from gg_eval.run import RunError
     from gg_eval.run import run as run_eval
@@ -805,10 +813,11 @@ def run(
     from gg_eval.store import StoreError
 
     tell = _says_progress(as_json) if progress else None
-    try:
+
+    def start(agree: str | None) -> "Result":
         # With --json, standard output is for the result alone. What a dataset's download prints goes with the errors.
         with redirect_stdout(sys.stderr) if as_json else nullcontext():
-            result = run_eval(
+            return run_eval(
                 eval_id,
                 agent,
                 repo=repo.resolve(),
@@ -820,16 +829,14 @@ def run(
                 run_on=run_on,
                 agent_checked=agent_checked,
                 agree=agree,
+                agree_folder=agree_folder,
                 progress=tell,
                 # The app, which asks for both, has this from `status`, and takes all of standard error for what failed.
                 say=None if as_json and progress else lambda line: typer.echo(line, err=True),
             )
-    except NotAgreed as err:
-        if tell:
-            # The app asks the person then, and runs it again.
-            tell({"event": "agree", **err.shown})
-        typer.echo(str(err), err=True)
-        raise typer.Exit(1) from None
+
+    try:
+        result = _once_agreed(start, agree, as_json, tell)
     except (AgentError, CliError, RunError, RunOnError, StoreError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -922,6 +929,39 @@ def _say_failures(result: "Result") -> None:
     if (left := failed - sum(failure["tasks"] for failure in failures)) > 0:
         typer.echo(f"\n{left} more failed in other ways.", err=True)
     typer.echo("\n`gg-eval show` with the log above has each task's whole error.", err=True)
+
+
+def _once_agreed[T](
+    do: Callable[[str | None], T], agree: str | None, as_json: bool, tell: Callable[[dict[str, Any]], None] | None
+) -> T:
+    """Does it, once the person agreed to what the agent does. Asks them in a terminal, and stops anywhere else."""
+    from gg_eval.agreed import NotAgreed
+
+    while True:
+        try:
+            return do(agree)
+        except NotAgreed as err:
+            if tell:
+                # The app asks the person then, and starts it again.
+                tell({"event": "agree", **err.shown})
+            if as_json or not _in_a_terminal():
+                typer.echo(str(err), err=True)
+                raise typer.Exit(1) from None
+            typer.echo(err.question.rstrip(), err=True)
+            if not _agrees():
+                raise typer.Exit(1) from None
+            # Only for what they were shown: when that has changed by now, they are asked about what is there.
+            agree = err.shown["agree"]
+
+
+def _agrees() -> bool:
+    # Not typer.confirm, which writes a space to standard output even when it asks on standard error.
+    typer.echo("\nDo you agree? [y/N]: ", nl=False, err=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def _in_a_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stderr.isatty()
 
 
 def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:

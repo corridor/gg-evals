@@ -1,4 +1,4 @@
-import { CLIS, type KeyProvider, type Outcome, type Status } from '../shared/api';
+import { CLIS, type KeyProvider, type LocalServer, type Outcome, type Status } from '../shared/api';
 import { type Kept, keyService, type Target } from '../shared/connect';
 import { CLI_NAMES, usableClis } from './cli-setup';
 import { cliPays, connectedAny, hostOf } from './models';
@@ -107,6 +107,39 @@ export function connections(status: Status): Connection[] {
     };
   });
   return [...clis, ...keys, ...broken, ...servers, ...local];
+}
+
+/** An address without what doesn't change who is asked, or null for none. */
+function plainAddress(address: string): string | null {
+  const url = URL.parse(address);
+  if (!url) return null;
+  const host = url.host.replace(/^localhost(?=:|$)/, '127.0.0.1');
+  return `${url.protocol}//${host}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+/** The programs found on this computer that want their key first, but for any that was added with it since. */
+export const lockedServers = (status: Status): LocalServer[] =>
+  status.local.filter(
+    (s) =>
+      s.needsKey &&
+      !status.added?.servers.some(
+        (a) =>
+          a.hasKey && a.problem === null && plainAddress(a.address) === `http://${s.address}/v1`,
+      ),
+  );
+
+/** What was found on this computer, for who wants to use a model there. */
+export function localFound(status: Status): string {
+  const names = (servers: LocalServer[]) => servers.map((s) => s.name).join(' and ');
+  const running = status.local.filter((s) => s.models.length > 0 && s.problem === null);
+  if (running.length > 0)
+    return `Found ${names(running)} running. There's nothing else to do: choose a model when you run.`;
+  const empty = status.local.filter((s) => s.models.length === 0 && !s.needsKey);
+  if (empty.length > 0)
+    return `${names(empty)} ${empty.length > 1 ? 'are running, but have' : 'is running, but has'} no model that can grade yet.`;
+  return lockedServers(status).length > 0
+    ? ''
+    : 'Start one of these and it shows up here on its own.';
 }
 
 /** The sidebar's line: what is ready, whatever kind it is. */

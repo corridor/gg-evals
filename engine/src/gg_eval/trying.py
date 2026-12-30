@@ -117,29 +117,31 @@ def try_agent(
     proposal: str | None = None,
     agent_on: AgentOn | None = None,
     agree: str | None = None,
+    agree_folder: bool = False,
     warn: Callable[[dict[str, str | None]], None] | None = None,
 ) -> Tried:
     """With `proposal`, the id of what Claude Code proposed, an agent in that, without saving anything. `warn` is given
-    what `missing_key` says of the agent, before it's asked. `agree` is as for a run, and what it says is remembered for
-    both."""
+    what `missing_key` says of the agent, before it's asked. `agree` and `agree_folder` are as for a run, and what
+    they say is remembered for both."""
     claude_codex.for_agents_of(repo)
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
-    if agree is not None and not isinstance(agent, CommandAgent | HttpAgent):
-        raise AgentError(f"{agent.name} isn't a command or a web address. Leave out --agree.")
+    if agent_on and not isinstance(agent, ClaudeCodeAgent):
+        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
         on_key = agent_on == "api-key"
         try:
             claude_codex.check("claude", agent.model or claude_codex.AGENT_MODEL, repo, tools=True, api_key=on_key)
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, failure=why(str(err), agent.name))
-        return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
-    if agent_on:
-        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
-    if isinstance(agent, CommandAgent | HttpAgent):
-        home = agreed.check(agent, repo, agree)
-        ask = agent.connect(repo, home) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        ask = agent.connect(repo, api_key=on_key)
+        # It runs on copies of the folder's files, which were read just now.
+        now.still()
         return _asked(agent, repo, ask, question)
-    launch = agent.launch(repo)
+    if isinstance(agent, CommandAgent | HttpAgent):
+        ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        return _asked(agent, repo, ask, question)
+    launch = agent.launch(repo, now.still)
     if warn and (missing := missing_key(repo, agent)):
         warn(missing)
     if proposal is not None:
@@ -162,6 +164,8 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
     error, answer = "", None
     try:
         answer = anyio.run(ask, question)
+    except agreed.Replaced:
+        raise
     except (AgentError, claude_codex.CliError) as err:
         error = str(err)
     except (OSError, ValueError, KeyError) as err:
@@ -197,8 +201,7 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch
             text=True,
             timeout=VERSION_TIMEOUT_S,
             # As the agent is run: pyenv and others choose a Python by the folder it's started in.
-            cwd=launch.folder,
-            env=environment,
+            **launch.there(),
         ).stdout.strip()
         version = said if re.fullmatch(r"\d+\.\d+\.\d+", said) else None
     if agent.python:

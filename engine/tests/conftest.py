@@ -201,7 +201,7 @@ def no_real_servers(monkeypatch):
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         monkeypatch.setattr("gg_eval.models.OLLAMA_PORT", unused.getsockname()[1])
-    monkeypatch.setattr("gg_eval.models.OTHER_SERVERS", {})
+    monkeypatch.setattr("gg_eval.models.PROGRAMS", ())
 
 
 @pytest.fixture
@@ -237,6 +237,19 @@ def own_cache(monkeypatch, tmp_path_factory):
     folder = tmp_path_factory.mktemp("cache")
     monkeypatch.setenv("XDG_CACHE_HOME", str(folder))
     return folder
+
+
+@pytest.fixture
+def asks_for_folders():
+    """For a test of the question about a folder's code, which the others have as answered."""
+
+
+@pytest.fixture(autouse=True)
+def agreed_folders(request, monkeypatch):
+    if "asks_for_folders" not in request.fixturenames:
+        from gg_eval import agreed
+
+        monkeypatch.setattr(agreed, "folder_agreed", lambda at: True)
 
 
 def assert_tasks_add_up(result) -> None:

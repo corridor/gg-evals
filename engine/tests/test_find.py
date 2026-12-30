@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from gg_eval import find, find_python
-from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, _interpreter, load_agents
+from gg_eval.agents import AgentError, ClaudeCodeAgent, LangGraphAgent, Launch, _interpreter, load_agents
 from gg_eval.cli import app
 from gg_eval.find import OutOfReach, Place, _target, add_agents, by_hand, find_agents, identity, remove_agents
 
@@ -432,9 +432,9 @@ agents:
 def test_the_nearest_environment_runs_the_agent(tmp_path):
     agent = LangGraphAgent(name="a", type="langgraph", graph="agent", folder="apps/support")
     write(tmp_path, {".venv/bin/python": "", "apps/support/langgraph.json": "{}"})
-    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / ".venv/bin/python")
+    assert _interpreter(agent, tmp_path, Launch([], tmp_path, {})) == str(tmp_path / ".venv/bin/python")
     write(tmp_path, {"apps/support/.venv/bin/python": ""})
-    assert _interpreter(agent, tmp_path, {}) == str(tmp_path / "apps/support/.venv/bin/python")
+    assert _interpreter(agent, tmp_path, Launch([], tmp_path, {})) == str(tmp_path / "apps/support/.venv/bin/python")
 
 
 def test_commands(tmp_path):

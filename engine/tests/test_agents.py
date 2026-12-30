@@ -259,7 +259,7 @@ def test_a_graphs_own_path_decides_its_python(tmp_path, monkeypatch, python):
     env = f"PATH=${{PATH}}{os.pathsep}{theirs}{os.pathsep}{bad}\n"
     write(tmp_path, {"langgraph.json": '{"graphs": {"a": "bot.py:graph"}, "env": ".env"}', ".env": env})
     agent = LangGraphAgent(name="a", type="langgraph", graph="a", with_tools="bot:make", python=python)
-    launch = agent.with_tools_launch(tmp_path)
+    launch = agent.with_tools_launch(tmp_path, lambda: None)
     assert Path(launch.command[0]).parent == theirs
     assert launch.environment()["PATH"].endswith(f"{theirs}{os.pathsep}{bad}")
     assert sysconfig.get_path("scripts") not in launch.environment()["PATH"]
@@ -268,7 +268,8 @@ def test_a_graphs_own_path_decides_its_python(tmp_path, monkeypatch, python):
 @pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a python3 that opens a window")
 def test_apples_python_is_not_started_without_its_developer_tools(tmp_path, started):
     env = {"PATH": "/usr/bin", "DEVELOPER_DIR": str(tmp_path)}
-    assert _interpreter(PythonAgent(name="a", type="python", entry="bot:answer"), tmp_path, env) == sys.executable
+    agent, launch = PythonAgent(name="a", type="python", entry="bot:answer"), agents.Launch([], tmp_path, env)
+    assert _interpreter(agent, tmp_path, launch) == sys.executable
     assert started == ["/usr/bin/xcode-select"]
 
 

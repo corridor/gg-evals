@@ -1254,7 +1254,7 @@ def test_a_try_says_why_there_is_no_answer_as_a_run_does(tmp_path, clis, small_e
 def test_a_try_takes_no_option_that_means_nothing_to_the_agent(tmp_path):
     written(tmp_path, "bot.py", "def answer(q):\n    raise SystemExit")
     in_file(tmp_path, type="python", entry="bot:answer")
-    assert "isn't a command or a web address" in try_(tmp_path, f"--agree={'0' * 32}").stderr
+    assert "Running this agent runs code" in try_(tmp_path, f"--agree={'0' * 32}").stderr
     in_file(tmp_path, type="command", command=[sys.executable, "bot.py"])
     assert "Leave out --agent-on" in try_(tmp_path, "--agent-on=api-key").stderr
 
@@ -1279,10 +1279,10 @@ def test_an_eval_with_tools_of_its_own_says_that_it_cant_run(tmp_path, eval_id, 
         assert f"hands the agent its own tools. bot is a {what}, which can't be given them." in said
 
 
-def test_agree_is_only_for_a_command_or_an_address(tmp_path, small_eval):
+def test_an_agreement_to_something_else_starts_nothing(tmp_path, small_eval):
     entry = {"name": "bot", "type": "python", "entry": "bot:answer"}
     (tmp_path / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [entry]}))
-    assert "Leave out --agree" in run(tmp_path, "--agree=x").output
+    assert "Running this agent runs code" in run(tmp_path, "--agree=x").output
 
 
 # Adding them.

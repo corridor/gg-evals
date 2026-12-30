@@ -234,12 +234,14 @@ class AgentModel(ModelAPI):
         try:
             process = await anyio.open_process(
                 self.launch.command,
-                cwd=self.launch.folder,
-                env=self.launch.environment(),
+                **self.launch.there(),
                 stderr=errors,
                 # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
                 start_new_session=not WINDOWS,
             )
+        except AgentError as err:
+            errors.close()
+            self._fail(str(err))
         except Exception as err:
             errors.close()
             self._fail(f"{self.model_name} couldn't start: {redact(str(err), self.launch.env)}")

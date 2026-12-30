@@ -5,6 +5,7 @@ A run that goes on is as it would have been: the same tasks, in the same order, 
 """
 
 import math
+from collections.abc import Callable
 from typing import NoReturn
 
 import anyio
@@ -31,10 +32,13 @@ class FirstTasks:
         """The tasks that decide it, each by its id and epoch. What is said of any other doesn't count."""
         self.failed: dict[tuple[str | int, int], str] = {}
         """What is wrong with the agent's setup, by the task that it ended."""
-        # At most one of these is ever set, and it stays: Inspect has started the rest by then, or left them out.
+        # Of what is said here, at most one of these is ever set, and it stays: Inspect has started the rest by then, or
+        # left them out.
         self.stopped = False
         self.ended: str | None = None
         """Why the whole run has no score, whatever its tasks came to."""
+        self.replaced: AgentError | None = None
+        """What stopped it when another folder has taken the place of the one that the user agreed to run code from."""
         self.goes_on = False
         """Whether the agent has answered, or failed in another way or for another reason, or wasn't heard in time."""
         self.heard = anyio.Event()
@@ -61,6 +65,19 @@ class FirstTasks:
             task.sentinel_failed(error)
         raise error
 
+    def stop_if(self, still: Callable[[], None]) -> Callable[[], None]:
+        """`still`, which also stops the run when it fails."""
+
+        def checked() -> None:
+            try:
+                still()
+            except AgentError as err:
+                self.replaced, self.stopped = err, True
+                self.heard.set()
+                raise
+
+        return checked
+
     async def start_task(self, task: object, samples: object, epochs: int) -> str:
         return "gg-eval"
 
@@ -71,7 +88,8 @@ class FirstTasks:
         if self.ended:
             return EarlyStop(id=id, epoch=epoch, reason=self.ended)
         if self.stopped:
-            return EarlyStop(id=id, epoch=epoch, reason=next(iter(self.failed.values())))
+            reason = str(self.replaced) if self.replaced else next(iter(self.failed.values()))
+            return EarlyStop(id=id, epoch=epoch, reason=reason)
         if waited.cancelled_caught:
             self.goes_on = True
             self.heard.set()
