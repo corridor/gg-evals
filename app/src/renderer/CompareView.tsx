@@ -147,14 +147,14 @@ export function CompareView({
           {(a.userModel || b.userModel) && (
             <Fact
               name="Customer model"
-              a={<code>{a.userModel ?? 'none'}</code>}
-              b={<code>{b.userModel ?? 'none'}</code>}
+              a={<Name of={a.userModel ?? 'none'} />}
+              b={<Name of={b.userModel ?? 'none'} />}
             />
           )}
           <Fact
             name="Grading"
-            a={a.grader ? <code>{a.grader}</code> : 'by the eval itself'}
-            b={b.grader ? <code>{b.grader}</code> : 'by the eval itself'}
+            a={a.grader ? <Name of={a.grader} /> : 'by the eval itself'}
+            b={b.grader ? <Name of={b.grader} /> : 'by the eval itself'}
           />
           <Fact name="Started" a={dateTime(a.when)} b={dateTime(b.when)} />
         </dl>
@@ -200,15 +200,15 @@ export function CompareView({
   );
 }
 
+const Name = ({ of }: { of: string }) => (
+  <code>
+    <Whole>{of}</Whole>
+  </code>
+);
+
 const Model = ({ run }: { run: RunResult }) => {
   const names = modelsOf(run).join(', ');
-  return names === '' ? (
-    'not known'
-  ) : (
-    <code>
-      <Whole>{names}</Whole>
-    </code>
-  );
+  return names === '' ? 'not known' : <Name of={names} />;
 };
 
 const scoreOf = (r: RunResult): ReactNode => {
@@ -383,8 +383,12 @@ function Lanes({
     return (
       <div className={`lane ${side}`}>
         <span className="lane-who">
-          <span className="lane-name">{name}</span>
-          <span className="lane-model">{modelOf(r) ?? 'model not known'}</span>
+          <span className="lane-name" title={name}>
+            {name}
+          </span>
+          <span className="lane-model" title={modelOf(r) ?? undefined}>
+            {modelOf(r) ?? 'model not known'}
+          </span>
         </span>
         <span className="lane-plot">
           {/* In each lane's own plot, so it lines up with the ranges at every width. */}

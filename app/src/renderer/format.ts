@@ -61,6 +61,10 @@ export function duration(seconds: number): string {
   );
 }
 
+/** How long a finished run took. */
+export const took = (seconds: number): string =>
+  `took ${seconds < 1 ? 'under\u00a01\u00a0s' : duration(seconds)}`;
+
 export const likelyText = ([low, high]: [number, number]): string =>
   `likely ${percent(low)} to ${percent(high)}`;
 

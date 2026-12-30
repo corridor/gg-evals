@@ -10,6 +10,7 @@ import {
   modelNames,
   modelOf,
   rangeLabel,
+  took,
 } from './format';
 import { HowButton, HowDialog } from './HowItWorks';
 import { noScoreShort, noScoreText } from './history';
@@ -182,13 +183,13 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
 /** When it started and how long it took: by the result when there is one, which says the same later from its log. */
 function When({ run, result }: { run: SessionRun | null; result: RunResult | null }) {
   const watched = run?.finishedAt ? (run.finishedAt - run.startedAt) / 1000 : undefined;
-  const took = result ? result.seconds : watched;
+  const seconds = result ? result.seconds : watched;
   return (
     <span className="muted">
       {dateTime(result?.when ?? new Date(run?.startedAt ?? 0).toISOString())}
-      {took !== undefined && (
+      {seconds !== undefined && (
         <>
-          , <span className="nowrap">took {duration(took)}</span>
+          , <span className="nowrap">{took(seconds)}</span>
         </>
       )}
     </span>

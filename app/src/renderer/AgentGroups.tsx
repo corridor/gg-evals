@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import type { FoundAgent } from '../shared/api';
 import { type AgentGroup, claudeCodeNote, isOpen, whatIs } from './agent-groups';
 import { ChevronIcon } from './icons';
+import { Whole } from './ui';
 
 /** Each group of agents under its name. What the person likely doesn't mean is there too, closed. */
 export function AgentGroups({
@@ -59,7 +60,9 @@ export function AgentWhere({
   return (
     <>
       {(agent.about || !(note || named)) && (
-        <span className="agent-what">{whatIs(agent, saved)}</span>
+        <span className="agent-what">
+          <Whole>{whatIs(agent, saved)}</Whole>
+        </span>
       )}
       {note ? (
         <span className="agent-note">{note}</span>

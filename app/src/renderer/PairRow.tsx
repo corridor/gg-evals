@@ -29,7 +29,9 @@ export function PairRow({ pair, name, tag = null, published, onOpen }: Props) {
     <button type="button" className="pair-row" onClick={onOpen}>
       <span className="pair-who">
         <span className="pair-name">
-          <span className="pair-name-text">{name}</span>
+          <span className="pair-name-text" title={name}>
+            {name}
+          </span>
           {tag && <span className="chip">{tag}</span>}
         </span>
         <span className="pair-sub pair-model">
