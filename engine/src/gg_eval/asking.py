@@ -1,11 +1,10 @@
 """How a command or a web address is asked: where the question goes in it, and where the answer is in what comes
 back. See CommandAgent and HttpAgent in agents.py."""
 
-import itertools
 import json
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import httpx2
@@ -20,17 +19,28 @@ CHAT = "/chat/completions"
 """Where an API that works like OpenAI's is asked, below its address."""
 CHAT_ANSWER = "choices.0.message.content"
 
-# Whatever these are given is put together and read as code, even an argument by itself.
-READS_CODE = {"cmd", "powershell", "pwsh", "ssh", "wsl"}
-# What comes after one of these is code to sh, Python, Node, Perl and others.
-CODE_OPTION = re.compile(r"-[a-z]{0,2}[ce]|--eval|--exec|--command", re.IGNORECASE)
-# Reads its first argument that is no option as a program, or standard input without one.
-INTERPRETER = re.compile(
-    r"(python|pypy|node|nodejs|deno|bun|tsx|ts-node|ruby|jruby|perl|php|lua|luajit|r|rscript|julia|groovy|osascript|tclsh"
-    r"|(ba|z|da|k|a|fi|c|tc)?sh|[gmn]?awk|sed)[\d.]*"
-)
-# And also as code after one of these, of which some are ordinary options to the program itself.
-ALSO_CODE = re.compile(r"-[a-z]{0,2}[pr][a-z]?|--print|--run|--require|--import", re.IGNORECASE)
+# Each runs a file that comes right after it. Without one, it runs code from its options or from standard input.
+PYTHONS = {"python", "pythonw", "pypy", "py", "ipython"}
+WITH_SUBCOMMANDS = {"node", "nodejs", "deno", "bun"}
+INTERPRETERS = {
+    *PYTHONS,
+    *WITH_SUBCOMMANDS,
+    *("tsx", "ts-node", "ruby", "jruby", "perl", "php", "lua", "luajit", "rscript", "julia", "groovy", "osascript"),
+    *("tclsh", "sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "pwsh"),
+}
+# Each runs code even with a file's name after it: the name itself, or what comes on standard input.
+RUNS_CODE_ANYWAY = {"cmd", "powershell", "awk", "gawk", "mawk", "nawk", "sed", "gsed", "r"}
+# Each takes the program to start, or what it is given, to a shell, another computer or another user.
+NEVER = {"ssh", "wsl", "sudo", "doas", "su", "xargs", "parallel", "docker", "podman", "kubectl"}
+# Each starts the program that is named somewhere after it.
+STARTERS = {
+    *("env", "nice", "nohup", "time", "timeout", "gtimeout", "stdbuf", "setsid", "caffeinate", "arch", "busybox"),
+    *("uv", "uvx", "poetry", "pipx", "pipenv", "pdm", "hatch", "rye", "pixi", "conda", "mamba", "micromamba"),
+    *("npx", "npm", "pnpm", "pnpx", "yarn", "bunx", "corepack", "bundle", "mise", "asdf", "direnv", "dotenv", "nix"),
+    *("make", "gmake", "just"),
+}
+STARTERS_OWN_WORDS = {"run", "exec", "x", "dlx", "tool"}
+STANDARD_INPUT = re.compile(r"-|/dev/stdin|/(dev|proc/self)/fd/0")
 
 SECRET_HEADER = re.compile("AUTH|COOKIE|CREDENTIAL|KEY|PASS|SECRET|SIGNATURE|TOKEN", re.IGNORECASE)
 # How the keys of well-known services start. None is ever needed in gg-eval.yaml, as an agent has the environment.
@@ -54,57 +64,79 @@ class AskError(Exception):
         self.said = said
 
 
-def command_problem(command: list[str]) -> str | None:
-    """Why a question can't go where a command has it, or None if it can."""
+def command_problem(command: list[str], is_own_file: Callable[[str], bool] = lambda part: True) -> str | None:
+    """Why a command can't be asked a question, or None if it can. It is for mistakes that would run a question as code,
+    and no sandbox: the user agrees to the whole command. `is_own_file` says whether a file is in the repository."""
     if not command or not command[0].strip() or any("\0" in part for part in command):
         return "has to be a list that starts with a program, such as [node, bot.js]"
     if QUESTION in command[0]:
         return f"can't have {QUESTION} as the program to start"
-    names = [re.split(r"[\\/]", part)[-1].lower().removesuffix(".exe") for part in command]
-    # Something else can start one, as `uv run python` does. What comes after its program goes to that.
-    one = next((n for n, name in enumerate(names) if INTERPRETER.fullmatch(name)), 0)
-    asks_there = False
-    for n, part in enumerate(command):
-        if QUESTION not in part:
+    if problem := _program_problem(command, is_own_file):
+        return problem
+    program, *later = command
+    if _name(program) not in STARTERS:
+        return None
+    if any(QUESTION in part for part in later):
+        return (
+            f"can't have {QUESTION} after {program}, which starts another program with it. Leave it out, and the"
+            " question comes on standard input"
+        )
+    if all(re.match("-.", part) or part in STARTERS_OWN_WORDS for part in later):
+        return f"doesn't say what {program} starts"
+    for n, part in enumerate(later):
+        if STANDARD_INPUT.fullmatch(part):
+            return f"could run the question as code, by the {part} in it. Name your own program's file instead"
+        if re.match(r"\w+=", part):
             continue
-        asks_there = True
-        option = part.partition(QUESTION)[0].rstrip("=")
-        if (
-            names[0] in READS_CODE
-            or CODE_OPTION.fullmatch(command[n - 1])
-            or CODE_OPTION.fullmatch(option)
-            or (INTERPRETER.fullmatch(names[one]) and one < n and not _is_after_program(command[one + 1 : n], option))
-        ):
-            return (
-                f"has {QUESTION} where it could be run as code. Put it after your own program's file, or leave it out,"
-                " and the question comes on standard input"
-            )
-    if not asks_there and _reads_code_from_input(names[one], command[one + 1 :]):
-        return "would run the question as code, which comes on standard input. Name your own program's file in it"
+        if re.search(r"\s", part.strip()) and any(_is_known(word) for word in part.split()):
+            return "starts a program from inside one argument. Write each of its arguments by itself"
+        if part.startswith("-"):
+            continue
+        if problem := _program_problem(later[n:], is_own_file):
+            return problem
+        if _name(part) in INTERPRETERS:
+            # All that comes after its file goes to that.
+            return None
     return None
 
 
-def _is_after_program(before: list[str], option: str) -> bool:
-    """Whether what comes next goes to the program that an interpreter runs, and not to the interpreter."""
-    before = [part for part in before if part != "run"]
-    if "eval" in before:
-        # As in `deno eval`.
-        return False
-    first = next((n for n, part in enumerate(before) if not part.startswith("-")), None)
-    if first is None:
-        return False
-    # After an option, what looks like the program can be the option's value, and more options can follow.
-    return first == 0 or not any(ALSO_CODE.fullmatch(part) for part in (*before, option))
+def _program_problem(command: list[str], is_own_file: Callable[[str], bool]) -> str | None:
+    program, *later = command
+    name = _name(program)
+    if name in RUNS_CODE_ANYWAY or name in NEVER:
+        return f"can't start {program}. Put that in a script, and start the script by its file"
+    if name not in INTERPRETERS or _runs_own_file(name, later, is_own_file):
+        return None
+    module = " or `-m` and your own module" if name in PYTHONS else ""
+    return (
+        f"needs a file in your repository{module} right after {program}, as anything else could run the question as"
+        " code. Put the options in a script, or start the program by its file"
+    )
 
 
-def _reads_code_from_input(name: str, arguments: list[str]) -> bool:
-    if name not in READS_CODE and not INTERPRETER.fullmatch(name):
+def _runs_own_file(name: str, later: list[str], is_own_file: Callable[[str], bool]) -> bool:
+    if name in PYTHONS and later[:1] == ["-m"]:
+        # Some of Python's own run what they are given, such as `code` and `timeit`.
+        module = later[1] if len(later) > 1 else ""
+        return bool(re.fullmatch(r"\w+(\.\w+)*", module)) and module.split(".")[0] not in sys.stdlib_module_names
+    if name in ("deno", "bun") and later[:1] == ["run"]:
+        later = later[1:]
+    if not later or later[0].startswith("-") or QUESTION in later[0]:
         return False
-    options = list(itertools.takewhile(lambda part: part.startswith("-"), arguments))
-    if "-" in options:
-        return True
-    has_code = any(re.match(r"-[ce].|--(eval|exec|command|print)=", part) for part in options)
-    return len(options) == len(arguments) and not has_code
+    # Without either, it is one of their subcommands first, such as `eval`.
+    if name in WITH_SUBCOMMANDS and not re.search(r"[./\\]", later[0]):
+        return False
+    return is_own_file(later[0])
+
+
+def _is_known(part: str) -> bool:
+    return _name(part) in INTERPRETERS | RUNS_CODE_ANYWAY | NEVER
+
+
+def _name(part: str) -> str:
+    """A program's name without its folder, its version and what Windows adds."""
+    name = re.sub(r"\.(exe|com|cmd|bat)$", "", re.split(r"[\\/]", part)[-1].lower())
+    return re.sub(r"(?<=[a-z])-?\d[\d.]*t?$", "", name)
 
 
 def with_question(command: list[str], question: str) -> tuple[list[str], str]:

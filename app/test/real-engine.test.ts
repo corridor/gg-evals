@@ -63,6 +63,7 @@ describe.runIf(command)('the real engine', () => {
   it('saves what the person agreed to, word for word', async () => {
     const shared = { name: '-b', answer: '' };
     const command = 'node "my bot.js" --repo=/etc -x {question}';
+    fs.writeFileSync(path.join(repo, 'my bot.js'), '');
     const bot = toAdd(repo, { ...shared, type: 'command', command, folder: '' });
     expect(await error(bot.argv)).toBe('');
     const chat = {

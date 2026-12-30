@@ -5,7 +5,7 @@ import re
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +36,11 @@ def command(*parts: str, **more) -> CommandAgent:
     return CommandAgent(name="bot", type="command", command=[sys.executable, *parts], **more)
 
 
+def coded(folder: Path, code: str, *parts: str, **more) -> CommandAgent:
+    """One that runs this code, which is written there."""
+    return command(written(folder, "bot.py", code), *parts, **more)
+
+
 def http(url: str, **more) -> HttpAgent:
     return HttpAgent(name="bot", type="http", url=url, **more)
 
@@ -57,7 +62,7 @@ def written(folder: Path, name: str, code: str) -> str:
     ["Where is Zürich?", '-rf "$(id)" `id` %PATH% & | > {question}\n--help', "@/etc/hosts", "", "日本" * 100_000],
 )
 def test_a_command_gets_the_question_on_standard_input_as_it_is(tmp_path, question):
-    assert ask(command("-c", ECHO), tmp_path, question) == question
+    assert ask(coded(tmp_path, ECHO), tmp_path, question) == question
 
 
 @pytest.mark.parametrize("question", ['"$(id)" `id` %PATH% ^& | > {question}\nand "more\\"', "Where is Zürich?", "*"])
@@ -87,73 +92,172 @@ def test_a_question_that_starts_with_a_slash_is_an_option_only_on_windows(monkey
     assert asking.with_question(["bot", "{question}"], "/s /q") == (["bot", "/s /q"], "")
 
 
+A_FILE = "needs a file in your repository"
+IN_A_SCRIPT = "Put that in a script"
+ON_INPUT = "the question comes on standard input"
+
+
 @pytest.mark.parametrize(
-    "parts",
+    ("line", "why"),
     [
-        ["sh", "-c", "bot {question}"],
-        ["env", "bash", "-lc", "bot {question}"],
-        ["python", "-c{question}"],
-        ["node", "--eval={question}"],
-        ["cmd.exe", "/c", "bot", "{question}"],
-        [r"C:\Windows\System32\PowerShell.exe", "bot.ps1", "{question}"],
-        ["ssh", "box", "bot", "{question}"],
-        ["node", "-p", "{question}"],
-        ["node", "--print", "{question}"],
-        ["node", "-pe", "{question}"],
-        ["node", "--print={question}"],
-        ["node", "-p", "'{question}'.length"],
-        ["node", "--require", "x.js", "-p", "{question}"],
-        ["/usr/bin/env", "node", "-p", "{question}"],
-        ["uv", "run", "python3.12", "{question}"],
-        ["bun", "-p", "{question}"],
-        ["bun", "run", "{question}"],
-        ["deno", "eval", "{question}"],
-        ["deno", "eval", "-p", "{question}"],
-        ["deno", "run", "--allow-net", "{question}"],
-        ["ruby", "-pe", "{question}"],
-        ["perl", "-lne", "{question}"],
-        ["perl", "-E", "{question}"],
-        ["php", "-r", "{question}"],
-        ["php", "-d", "a=1", "-r", "{question}"],
-        ["awk", "{question}", "file"],
-        ["bash", "{question}"],
-        ["python", "--", "{question}"],
-        # On standard input.
-        ["python"],
-        ["python", "-u", "-"],
-        ["node", "--no-warnings"],
-        ["bash", "-s"],
-        ["env", "sh"],
-        ["ssh", "-T"],
-        ["pwsh", "-NoProfile", "-"],
-        ["{question}"],
-        [],
-        [" "],
+        # Code in an option, or an option that could have some, before the program's own file.
+        ("sh -c {question}", A_FILE),
+        ("python -c{question}", A_FILE),
+        ("python -cprint(input())", A_FILE),
+        ("python -- {question}", A_FILE),
+        ("python -u bot.py", A_FILE),
+        ("node --eval={question}", A_FILE),
+        ("node -p {question}", A_FILE),
+        ("node --print {question}", A_FILE),
+        ("node -pe {question}", A_FILE),
+        ("node --print={question}", A_FILE),
+        ("node -p '{question}'.length", A_FILE),
+        ("node --require bot.js -p {question}", A_FILE),
+        ("node --env-file .env bot.js", A_FILE),
+        ("bun -p {question}", A_FILE),
+        ("deno run --allow-net bot.ts", A_FILE),
+        ("ruby -pe {question}", A_FILE),
+        ("perl -lne {question}", A_FILE),
+        ("perl -E {question}", A_FILE),
+        ("php -r {question}", A_FILE),
+        ("php -d a=1 -r {question}", A_FILE),
+        ("pwsh -NoProfile -", A_FILE),
+        # The question as the file, or a subcommand instead of one.
+        ("bash {question}", A_FILE),
+        ("bun run {question}", A_FILE),
+        ("deno run --allow-net {question}", A_FILE),
+        ("deno eval {question}", A_FILE),
+        ("deno eval -p {question}", A_FILE),
+        ("node inspect bot.js", A_FILE),
+        ("bun x bot.ts", A_FILE),
+        # Code on standard input.
+        ("python", A_FILE),
+        ("python -", A_FILE),
+        ("python -u -", A_FILE),
+        ("python -W ignore -", A_FILE),
+        ("python3.13t -X dev -", A_FILE),
+        ("python /dev/stdin", A_FILE),
+        ("python stdin.py", A_FILE),
+        ("node --no-warnings", A_FILE),
+        ("bash -s", A_FILE),
+        ("bash -o pipefail -s", A_FILE),
+        ("bash /dev/stdin", A_FILE),
+        (r"C:\Python\Python.EXE -", A_FILE),
+        # Modules of Python's that run what they are given.
+        ("python -m", A_FILE),
+        ("python -m code", A_FILE),
+        ("python -m timeit {question}", A_FILE),
+        ("python -m {question}", A_FILE),
+        ("python -mbot", A_FILE),
+        # No file in the repository.
+        ("python gone.py", A_FILE),
+        ("python apps", A_FILE),
+        ("python ../outside.py", A_FILE),
+        ("deno run https://example.com/bot.ts", A_FILE),
+        # What takes a file's name for code, or runs its input after it.
+        ("awk {question} bot.awk", IN_A_SCRIPT),
+        ("awk -v a=1 {question}", IN_A_SCRIPT),
+        ("gawk -F , {question} bot.awk", IN_A_SCRIPT),
+        ("sed -E {question}", IN_A_SCRIPT),
+        ("sed -n -f bot.sed {question}", IN_A_SCRIPT),
+        ("cmd.exe /c bot {question}", IN_A_SCRIPT),
+        ("cmd bot.bat", IN_A_SCRIPT),
+        (r"C:\Windows\System32\PowerShell.exe bot.ps1 {question}", IN_A_SCRIPT),
+        ("ssh box bot {question}", IN_A_SCRIPT),
+        ("ssh -T", IN_A_SCRIPT),
+        ("ssh box bot", IN_A_SCRIPT),
+        ("wsl bot", IN_A_SCRIPT),
+        ("sudo bot", IN_A_SCRIPT),
+        ("xargs bot", IN_A_SCRIPT),
+        ("docker run -i bot", IN_A_SCRIPT),
+        # Behind a program that starts another.
+        ("env bash -lc {question}", ON_INPUT),
+        ("/usr/bin/env node -p {question}", ON_INPUT),
+        ("env awk {question}", ON_INPUT),
+        ("uv run python3.12 {question}", ON_INPUT),
+        ("uv run python bot.py {question}", ON_INPUT),
+        ("npx tsx bot.ts {question}", ON_INPUT),
+        ("npm run ask {question}", ON_INPUT),
+        ("env sh", A_FILE),
+        ("env A=1 bash -s", A_FILE),
+        ("nice -n 5 python -W ignore -", A_FILE),
+        ("uv run python -", A_FILE),
+        ("uv run python -W ignore", A_FILE),
+        ("uv run python -m asyncio", A_FILE),
+        ("uv run env python gone.py", A_FILE),
+        ("npx -y tsx", A_FILE),
+        ("npx -c sh", A_FILE),
+        ("env awk -f bot.awk", IN_A_SCRIPT),
+        ("timeout 60 ssh box", IN_A_SCRIPT),
+        ("uv run -", "as code"),
+        ("uv run --script /dev/stdin", "as code"),
+        ("env", "doesn't say what env starts"),
+        ("npx -y", "doesn't say what npx starts"),
+        ("npm exec --", "doesn't say what npm starts"),
+        ("{question}", "as the program to start"),
     ],
 )
-def test_a_question_is_never_put_where_it_would_be_code(parts):
+def test_a_question_is_never_put_where_it_would_be_code(places, line, why):
+    with pytest.raises((ValidationError, AgentError), match=re.escape(why)):
+        CommandAgent(name="bot", type="command", command=line.split()).runs_in(places)
+
+
+@pytest.mark.parametrize("parts", [[], [" "], ["bot", "a\0b"], ["env", "-S", "python -"], ["env", "-S\tsh -s"]])
+def test_nor_can_other_lists_be_a_command(parts):
     with pytest.raises(ValidationError):
         CommandAgent(name="bot", type="command", command=parts)
 
 
 @pytest.mark.parametrize(
-    "parts",
+    "line",
     [
-        ["sh", "-c", 'bot "$1"', "sh", "{question}"],
-        ["sh", "-c", "bot | tail -1"],
-        ["node", "bot.js", "-p", "{question}"],
-        ["node", "--env-file=.env", "bot.js", "--ask={question}"],
-        ["node", "--env-file", ".env", "bot.js", "{question}"],
-        ["python3", "-u", "-m", "bot", "{question}"],
-        ["deno", "run", "--allow-net", "bot.ts", "{question}"],
-        ["claude", "-p", "{question}"],
-        ["perl", "-e", "print <STDIN>"],
-        ["python", "-cprint(input())"],
-        ["ssh", "box", "bot"],
+        "python bot.py",
+        "python3.12 bot.py -c {question}",
+        "python -m bot {question}",
+        "python -m apps.bot",
+        "node bot.js -p {question}",
+        "node ./bot.js --ask={question}",
+        "bun run bot.ts {question}",
+        "deno run bot.ts",
+        "deno bot.ts {question}",
+        "bash bot.sh {question}",
+        "pwsh.exe bot.ps1 {question}",
+        "perl bot.pl",
+        "uv run python bot.py",
+        "uv run --python 3.12 bot.py",
+        "uv run --python=/usr/bin/python3 --script bot.py",
+        "uv run -m bot",
+        "npx tsx bot.ts",
+        "npx.cmd -y tsx bot.ts -",
+        "npm run --silent ask",
+        "env SHELL=/bin/bash A=1 node bot.js",
+        "timeout 60 python -m bot sh",
+        # The user's own programs, whatever they are given.
+        "claude -p {question}",
+        "./bot -c {question}",
+        "go run bot.go {question}",
+        "bot -",
     ],
 )
-def test_what_the_user_asks_for_is_theirs_to_use(parts):
-    assert CommandAgent(name="bot", type="command", command=parts).command == parts
+def test_what_the_user_asks_for_is_theirs_to_use(places, line):
+    agent = CommandAgent(name="bot", type="command", command=line.split())
+    assert agent.runs_in(places) == places.resolve()
+
+
+@pytest.fixture
+def places(tmp_path):
+    """A repository with a program in each language, and one file beside it."""
+    repo = tmp_path / "repo"
+    (repo / "apps").mkdir(parents=True)
+    for ending in ("py", "js", "ts", "sh", "ps1", "pl", "awk", "sed", "bat"):
+        written(repo, f"bot.{ending}", "")
+    # As if they were the program.
+    for name in ("eval", "inspect", "x", "-s", "{question}"):
+        written(repo, name, "")
+    written(tmp_path, "outside.py", "")
+    with suppress(OSError):
+        (repo / "stdin.py").symlink_to("/dev/stdin")
+    return repo
 
 
 @pytest.mark.parametrize("name", ["bot.cmd", "bot.BAT"])
@@ -196,15 +300,15 @@ def test_a_program_in_the_repository_is_found_from_its_folder(tmp_path):
 
 def test_a_python_program_reads_and_writes_utf_8_on_windows_too(tmp_path, monkeypatch):
     monkeypatch.delenv("PYTHONIOENCODING", raising=False)
-    said = ["-c", "import os; print(os.environ['PYTHONIOENCODING'])"]
-    assert ask(command(*said), tmp_path) == "utf-8"
+    agent = coded(tmp_path, "import os; print(os.environ['PYTHONIOENCODING'])")
+    assert ask(agent, tmp_path) == "utf-8"
     monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
-    assert ask(command(*said), tmp_path) == "latin-1"
+    assert ask(agent, tmp_path) == "latin-1"
 
 
 def test_an_answer_can_be_a_field_of_json(tmp_path):
     code = "import json, sys; print(json.dumps({'steps': [{'text': 'é ' + sys.stdin.read()}], 'n': 4, 'none': None}))"
-    assert ask(command("-c", code, answer="steps.0.text"), tmp_path, "q") == "é q"
+    assert ask(coded(tmp_path, code, answer="steps.0.text"), tmp_path, "q") == "é q"
     for path, why in {
         "text": "has no `text`",
         "steps.1.text": "has no `steps.1.text`",
@@ -212,19 +316,19 @@ def test_an_answer_can_be_a_field_of_json(tmp_path):
         "none": "is empty",
     }.items():
         with pytest.raises(AgentError, match=why):
-            ask(command("-c", code, answer=path), tmp_path)
+            ask(coded(tmp_path, code, answer=path), tmp_path)
     with pytest.raises(AgentError, match="isn't JSON: thinking"):
-        ask(command("-c", "print('thinking')", answer="text"), tmp_path)
+        ask(coded(tmp_path, "print('thinking')", answer="text"), tmp_path)
 
 
 def test_a_command_that_fails_says_why_without_a_key(tmp_path, monkeypatch):
     monkeypatch.setenv("BOT_API_KEY", KEY)
     code = "import os, sys; print('no luck with', os.environ['BOT_API_KEY'], file=sys.stderr); sys.exit(3)"
     with pytest.raises(AgentError) as failed:
-        ask(command("-c", code), tmp_path)
+        ask(coded(tmp_path, code), tmp_path)
     assert "It ended with exit code 3:\nno luck with [BOT_API_KEY]" in str(failed.value)
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
-    assert ask(command("-c", "import os; print(os.environ['OPENAI_API_KEY'])"), tmp_path) == "[OPENAI_API_KEY]"
+    assert ask(coded(tmp_path, "import os; print(os.environ['OPENAI_API_KEY'])"), tmp_path) == "[OPENAI_API_KEY]"
 
 
 def test_a_command_that_cant_start_says_so(tmp_path):
@@ -232,8 +336,10 @@ def test_a_command_that_cant_start_says_so(tmp_path):
         CommandAgent(name="bot", type="command", command=["no-such-bot"]).connect(tmp_path)
     with pytest.raises(AgentError, match="isn't a folder"):
         command("bot.py", folder="gone").connect(tmp_path)
+    with pytest.raises(AgentError, match="needs a file in your repository"):
+        command("gone.py").connect(tmp_path)
     with pytest.raises(AgentError, match="too long for an argument"):
-        ask(command("-c", FIRST, "{question}"), tmp_path, "a" * 5_000_000)
+        ask(coded(tmp_path, FIRST, "{question}"), tmp_path, "a" * 5_000_000)
 
 
 def test_what_a_command_started_ends_with_it(tmp_path):
@@ -285,7 +391,7 @@ def test_what_an_agent_wrote_isnt_in_a_log_of_the_variables(tmp_path, monkeypatc
     monkeypatch.setenv("BOT_API_KEY", KEY)
     code = f"import os, sys; k = os.environ['BOT_API_KEY']; print(k); print(k, file=sys.stderr); {ending}"
     with pytest.raises(AgentError) as failed:
-        ask(command("-c", code, answer="text"), tmp_path, "A question that shows.")
+        ask(coded(tmp_path, code, answer="text"), tmp_path, "A question that shows.")
     assert "Aquestionthatshows." in logged(failed.value) and KEY not in logged(failed.value)
 
 
@@ -434,7 +540,7 @@ def test_no_part_of_a_key_is_left_where_what_a_command_printed_is_cut(tmp_path, 
     for after in (agents.MOST_ERROR_CHARS - 8, agents.MOST_REDACTED_CHARS - 8):
         code = f"import os, sys; sys.{stream}.write('a' * 9 + os.environ['BOT_API_KEY'] + 'b' * {after}); sys.exit(1)"
         with pytest.raises(AgentError) as failed:
-            ask(command("-c", code), tmp_path)
+            ask(coded(tmp_path, code), tmp_path)
         assert KEY[-4:] not in str(failed.value) and "exit code 1:" in str(failed.value)
 
 
@@ -443,7 +549,7 @@ def test_no_part_of_a_key_is_left_where_an_answer_that_isnt_json_is_cut(tmp_path
     before = agents.MOST_REPLY_CHARS - 8
     code = f"import os; print('a' * {before} + os.environ['BOT_API_KEY'] + 'b' * 2000)"
     with pytest.raises(AgentError, match="isn't JSON: aaa") as failed:
-        ask(command("-c", code, answer="text"), tmp_path)
+        ask(coded(tmp_path, code, answer="text"), tmp_path)
     assert KEY[:4] not in str(failed.value)
 
 
@@ -589,9 +695,10 @@ def asks_to_agree(repo: Path, *args: str) -> dict:
 
 def test_an_eval_runs_on_a_command_that_was_added(tmp_path, small_eval):
     code = "import sys; n = int(sys.stdin.read().split()[2]); print(n + n)"
-    added = gg_eval("add-command", f"--repo={tmp_path}", "--", "bot", sys.executable, "-c", code)
+    agent = coded(tmp_path, code)
+    added = gg_eval("add-command", f"--repo={tmp_path}", "--", "bot", *agent.command)
     assert added.exit_code == 0, added.output
-    assert load_agents(tmp_path) == [command("-c", code)]
+    assert load_agents(tmp_path) == [agent]
     result = run(tmp_path)
     assert result.exit_code == 0, result.output
     assert "3 of 3 correct" in result.output
@@ -678,27 +785,28 @@ def test_a_command_starts_only_as_it_was_shown(tmp_path, small_eval):
         (folder / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump(exclude_none=True)]}))
 
     (tmp_path / "apps").mkdir()
-    marks = "open('started', 'a'); print(4)"
-    says(tmp_path, "-c", marks)
+    other = tmp_path / "other"
+    other.mkdir()
+    for folder in (tmp_path, tmp_path / "apps", other):
+        written(folder, "bot.py", "open('started', 'a'); print(4)")
+    says(tmp_path, "bot.py")
     shown = asks_to_agree(tmp_path)
-    assert shown["command"] == [sys.executable, "-c", marks] and shown["folder"] == "."
-    says(tmp_path, "-c", marks, "\u202e")
+    assert shown["command"] == [sys.executable, "bot.py"] and shown["folder"] == "."
+    says(tmp_path, "bot.py", "\u202e")
     again = asks_to_agree(tmp_path, f"--agree={shown['agree']}")
     assert again["command"][-1] == "\u202e"
     # Written out, as it would turn the rest of the line around.
     assert "\\u202e" in run(tmp_path).output and "\u202e" not in run(tmp_path).output
-    says(tmp_path, "-c", marks, inside="apps")
+    says(tmp_path, "bot.py", inside="apps")
     asks_to_agree(tmp_path, f"--agree={shown['agree']}")
     assert not list(tmp_path.rglob("started"))
 
-    says(tmp_path, "-c", marks)
+    says(tmp_path, "bot.py")
     assert run(tmp_path, f"--agree={shown['agree']}").exit_code == 0
     assert run(tmp_path).exit_code == 0
     assert (tmp_path / "started").exists()
     # The same words start another program in another repository.
-    other = tmp_path / "other"
-    other.mkdir()
-    says(other, "-c", marks)
+    says(other, "bot.py")
     asks_to_agree(other)
 
 
@@ -758,7 +866,9 @@ def test_a_folder_is_where_its_link_leads(tmp_path, small_eval):
             pytest.skip("This system won't make links.")
 
     leads(repo / "a")
-    agent = command("-c", "open('started', 'w'); print(4)", folder="link")
+    for folder in (repo / "a", repo / "b", outside):
+        written(folder, "bot.py", "open('started', 'w'); print(4)")
+    agent = command("bot.py", folder="link")
     (repo / "gg-eval.yaml").write_text(yaml.safe_dump({"agents": [agent.model_dump(exclude_none=True)]}))
     shown = asks_to_agree(repo)
     assert shown["folder"] == "a"
@@ -796,6 +906,7 @@ def test_what_is_added_goes_beside_what_is_there(tmp_path):
     (tmp_path / "gg-eval.yaml").write_text("agents:\n- {name: a, type: python, entry: 'a:b'} # mine\n")
     options = [f"--repo={tmp_path}", "--folder=apps", "--answer=text", "--about=Answers."]
     (tmp_path / "apps").mkdir()
+    written(tmp_path / "apps", "bot.js", "")
     parts = ["node", "bot.js", "--fast", "-x", "--repo=/etc", "{question}"]
     assert gg_eval("add-command", *options, "--", "-b", *parts).exit_code == 0
     text = (tmp_path / "gg-eval.yaml").read_text()
@@ -812,8 +923,8 @@ def test_what_is_added_goes_beside_what_is_there(tmp_path):
 @pytest.mark.parametrize(
     "args",
     [
-        ["add-command", "--", "bot", "node", f"--key={KEY}"],
-        ["add-command", "--", "bot", "node", "--key", "sk-" + "a" * 30],
+        ["add-command", "--", "bot", "bot", f"--key={KEY}"],
+        ["add-command", "--", "bot", "bot", "--key", "sk-" + "a" * 30],
         ["add-http", "--header=Authorization: Bearer " + KEY, "--", "bot", "https://agent.example.com"],
         ["add-http", "--header=X-Other: " + KEY, "--", "bot", "https://agent.example.com"],
         ["add-http", "--key-from=" + KEY, "--", "bot", "https://agent.example.com"],
@@ -831,11 +942,12 @@ def test_what_is_added_goes_beside_what_is_there(tmp_path):
         ["add-http", "--body=[]", "--", "bot", "https://agent.example.com/ask"],
         ["add-http", "--body=", "--", "bot", "https://agent.example.com/ask"],
         ["add-http", "--body={}", "--answer=a", "--", "bot", "https://agent.example.com/ask"],
-        ["add-command", "--folder=gone", "--", "bot", "node", "bot.js"],
+        ["add-command", "--folder=gone", "--", "bot", "bot"],
+        ["add-command", "--", "bot", "node", "gone.js"],
         ["add-http", "--body={", "--", "bot", "https://agent.example.com"],
         ["add-http", "--", "bot", "http://agent.example.com"],
-        ["add-command", "--", " ", "node"],
-        ["add-command", "--folder=../other", "--", "bot", "node"],
+        ["add-command", "--", " ", "bot"],
+        ["add-command", "--folder=../other", "--", "bot", "bot"],
     ],
 )
 def test_nothing_is_written_when_something_is_wrong_or_is_a_key(tmp_path, monkeypatch, args):
@@ -863,7 +975,7 @@ def test_find_says_what_would_be_started_or_asked(tmp_path):
 def test_suggest_reads_a_commands_own_code_and_no_other_file(tmp_path):
     for name in ("bot.js", ".env", "README.md"):
         written(tmp_path, name, name)
-    agent = CommandAgent(name="bot", type="command", command=["node", "--env-file", ".env", "bot.js"])
+    agent = CommandAgent(name="bot", type="command", command=["node", "bot.js", "--env-file", ".env"])
     assert list(read_agent(tmp_path, agent)) == ["bot.js", "README.md"]
     assert list(read_agent(tmp_path, http("https://agent.example.com"))) == ["README.md"]
 

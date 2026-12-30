@@ -535,10 +535,19 @@ class CommandAgent(BaseModel):
         return _asks(told)
 
     def runs_in(self, repo: Path) -> Path:
-        """Where it really runs, as its folder can be a link."""
+        """Where it really runs, as its folder can be a link. Fails unless what it starts there can be asked."""
         home = _home(self, repo)
         if not _leads_inside(home, repo):
             raise AgentError(f"{self.name} is set to run in {self.folder}, which leads out of the repository.")
+
+        def is_own_file(part: str) -> bool:
+            try:
+                return (home / part).is_file() and _leads_inside(home / part, repo)
+            except OSError:
+                return False
+
+        if problem := asking.command_problem(self.command, is_own_file):
+            raise AgentError(f"The command of {self.name} {problem}.")
         return home.resolve()
 
     def _launch(self, repo: Path) -> Launch:
