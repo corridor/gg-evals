@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -60,6 +61,7 @@ export interface IpcContext {
   onWindowState?: (state: WindowState) => void;
   /** Hears that the list of recent repositories changed. */
   onReposChanged?: () => void;
+  sendFeedback?: () => void;
 }
 
 const SHORT = 60_000;
@@ -94,6 +96,8 @@ const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stoppe
 let starting = false;
 let runCancelled = false;
 let currentRun: EngineCall<unknown> | null = null;
+/** How many times everything was stopped, for a change to gg-eval.yaml that waits for another one. */
+let stops = 0;
 /** Until the first engine call after launch settles, short calls get the setup's time. */
 let setupStarted = false;
 let setupDone = false;
@@ -102,6 +106,7 @@ const logs = new Set<string>();
 
 /** Asks every running engine to stop, as when the window closes. */
 export function stopAll(): void {
+  stops += 1;
   for (const w of waiting) w.cancelled = true;
   if (starting) runCancelled = true;
   for (const c of calls.keys()) c.cancel();
@@ -355,6 +360,12 @@ export function registerIpc(ctx: IpcContext): void {
     return chosen;
   });
 
+  handle(CHANNELS.forgetRepo, (repo) => {
+    const left = ctx.repos.forget(repo);
+    ctx.onReposChanged?.();
+    return left;
+  });
+
   handle(CHANNELS.find, (repo) =>
     inRepo(repo, (r) =>
       call(ctx, () => engineArgs.find(r), {
@@ -367,14 +378,44 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Not stopped by leaving the repository, so gg-eval.yaml is never left half written.
-  handle(CHANNELS.add, (repo, names) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.add(r, names))),
+  const writing = new Map<string, Promise<Outcome<null>>>();
+  /**
+   * A change to gg-eval.yaml. One at a time in each repository, as each reads the file before it writes it. Not stopped
+   * by leaving the repository, so that the file is never left half written. Once the window closes, those still
+   * waiting for another don't start.
+   */
+  const write = (r: string, args: () => string[]): Promise<Outcome<null>> => {
+    const asked = stops;
+    const answer = (writing.get(r) ?? Promise.resolve())
+      .then(() => (stops === asked ? call<null>(ctx, args) : STOPPED))
+      .finally(() => {
+        // A find still going may have read the file before this.
+        for (const slot of slots.keys()) if (slot.startsWith('[["find"')) slots.delete(slot);
+        if (writing.get(r) === answer) writing.delete(r);
+      });
+    writing.set(r, answer);
+    return answer;
+  };
+  handle(CHANNELS.add, (repo, agents) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.add(r, agents))),
   );
+  handle(CHANNELS.remove, (repo, names) =>
+    inRepo(repo, (r) => write(r, () => engineArgs.remove(r, names))),
+  );
+
+  handle(CHANNELS.openAgentsFile, async (repo) => {
+    const allowed = ctx.repos.allowed(repo);
+    if (allowed === null) return;
+    const file = path.join(allowed, 'gg-eval.yaml');
+    const seen = fs.lstatSync(file, { throwIfNoEntry: false });
+    // A link could lead to anything, and some systems have no program for this kind of file.
+    if (seen && (!seen.isFile() || (await shell.openPath(file)) !== ''))
+      shell.showItemInFolder(file);
+  });
 
   // The same, once the person has agreed to it.
   handle(CHANNELS.addOther, (repo, agent) =>
-    inRepo(repo, (r) => addOther(r, agent, (argv) => call(ctx, () => argv))),
+    inRepo(repo, (r) => addOther(r, agent, (argv) => write(r, () => argv))),
   );
 
   handle(CHANNELS.propose, (repo) =>
@@ -390,9 +431,8 @@ export function registerIpc(ctx: IpcContext): void {
     ),
   );
 
-  // Like `add`, not stopped by leaving the repository.
   handle(CHANNELS.accept, (repo, id) =>
-    inRepo(repo, (r) => call(ctx, () => engineArgs.accept(r, id))),
+    inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
   handle(CHANNELS.suggest, (repo, agent, again, model = null) =>
@@ -609,6 +649,7 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(CHANNELS.openLink, (url) => openHttps(url));
+  handle(CHANNELS.sendFeedback, () => ctx.sendFeedback?.());
 
   // A folder the window names must be one the person chose, as for every other call.
   handle(CHANNELS.windowState, (value) => {

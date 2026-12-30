@@ -972,6 +972,26 @@ def test_find_says_what_would_be_started_or_asked(tmp_path):
     ]
 
 
+def test_one_can_be_removed_and_says_that_it_wont_be_found_again(tmp_path):
+    written(tmp_path, "bot.js", "")
+    repo = f"--repo={tmp_path}"
+    assert gg_eval("add-command", repo, "--", "bot", "node", "bot.js", "--fast").exit_code == 0
+    options = ['--body={"q": ["{question}"]}', "--answer=a.0", "--key-from=BOT_ENTRY"]
+    assert gg_eval("add-http", repo, *options, "--", "far", "https://agent.example.com/ask").exit_code == 0
+
+    def listed() -> dict[str, dict]:
+        return {a["name"]: a for a in json.loads(gg_eval("find", repo, "--json").stdout)["listed"]}
+
+    before = listed()
+    assert [a["by_hand"] for a in before.values()] == [None, None]
+    text = (tmp_path / "gg-eval.yaml").read_text()
+    (tmp_path / "gg-eval.yaml").write_text(text.replace("--fast", "--slow"))
+    # The name means another command now.
+    assert listed()["bot"]["id"] != before["bot"]["id"] and listed()["far"]["id"] == before["far"]["id"]
+    assert gg_eval("remove", repo, "--", "bot").exit_code == 0
+    assert list(listed()) == ["far"] and "--slow" not in (tmp_path / "gg-eval.yaml").read_text()
+
+
 def test_suggest_reads_a_commands_own_code_and_no_other_file(tmp_path):
     for name in ("bot.js", ".env", "README.md"):
         written(tmp_path, name, name)

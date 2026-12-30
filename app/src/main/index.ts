@@ -20,6 +20,7 @@ import { NO_WINDOW, type WindowCommand, type WindowState } from '../shared/windo
 import { withKeys } from './connect-ipc';
 import { Connections, systemSafe } from './connections';
 import { resolveEngine } from './engine-command';
+import { feedbackUrl } from './feedback';
 import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
 import { dockTemplate, LINKS, type MenuContext, menuTemplate, windowTitle } from './menu';
 import { RepoStore } from './repos';
@@ -136,6 +137,13 @@ function tell(command: WindowCommand): void {
   if (mainWindow && listening) mainWindow.webContents.send(CHANNELS.onCommand, command);
 }
 
+function sendFeedback(): void {
+  const { platform, arch } = process;
+  // Electron's own, as os.release() is the kernel's on macOS.
+  const release = process.getSystemVersion();
+  void openHttps(feedbackUrl({ version: app.getVersion(), platform, release, arch }));
+}
+
 function menuContext(): MenuContext {
   return {
     platform: process.platform,
@@ -144,6 +152,7 @@ function menuContext(): MenuContext {
     recent: repos?.list() ?? [],
     send,
     openLink: (url) => void openHttps(url),
+    sendFeedback,
     clearRecent: () => {
       repos?.clear(windowState.folder);
       updateMenus();
@@ -353,6 +362,7 @@ void app.whenReady().then(() => {
     trusted,
     onWindowState,
     onReposChanged: updateMenus,
+    sendFeedback,
   });
   updateMenus();
   createWindow();

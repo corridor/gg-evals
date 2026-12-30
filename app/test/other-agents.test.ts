@@ -108,6 +108,17 @@ const HTTP = {
 };
 
 describe('an agent that a command starts', () => {
+  it('is saved after a change to gg-eval.yaml that is still going', async () => {
+    const order: string[] = [];
+    const removing = invoke(CHANNELS.remove, repo, ['old']).then(() =>
+      order.push(`removed, with ${String(starts().length)} started`),
+    );
+    expect(await add(COMMAND)).toEqual({ ok: true, value: null });
+    await removing;
+    expect(order).toEqual(['removed, with 1 started']);
+    expect(starts().map((argv) => argv[0])).toEqual(['remove', 'add-command']);
+  });
+
   it('is saved once the person agreed to all of what it starts', async () => {
     expect(await add(COMMAND)).toEqual({ ok: true, value: null });
     const [question] = asked.options;

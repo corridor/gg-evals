@@ -65,6 +65,7 @@ cd gg-evals/engine
 uv run gg-eval catalog                                             # the evals, their licenses and published scores
 uv run gg-eval find --repo path/to/your/repo                       # find agents
 uv run gg-eval add research claude-code --repo path/to/your/repo   # save them by name
+uv run gg-eval remove claude-code --repo path/to/your/repo         # take one out of gg-eval.yaml again
 uv run gg-eval propose --repo path/to/your/repo                    # have your Claude Code look for one
 uv run gg-eval prompt                                              # a prompt for any coding agent, to do the same
 uv run gg-eval add-command bot --repo path/to/your/repo -- node bot.js      # one in any language, by its command

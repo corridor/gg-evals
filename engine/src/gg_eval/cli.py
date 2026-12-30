@@ -19,6 +19,7 @@ from gg_eval.dotenv_keys import take_api_keys
 
 if TYPE_CHECKING:
     from gg_eval.agents import Agent
+    from gg_eval.find import Place
     from gg_eval.run import Result
 
 DEFAULT_LIMIT = 5
@@ -190,7 +191,7 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
     """Find the agents in your repository. This only reads files."""
     from gg_eval import adding
     from gg_eval.agents import AGENTS_FILE, AgentError
-    from gg_eval.find import find_agents
+    from gg_eval.find import by_hand, find_agents, identity
 
     try:
         found = find_agents(repo.resolve())
@@ -203,9 +204,15 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
             {
                 "listed": [
                     {"name": a.name, "type": a.type, "about": a.about or _runs(a), "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
+                    | _place(found.places.get(a.name))
                     for a in found.listed
                 ],
-                "new": [{"name": a.name, "type": a.type, "about": found.about[a.name]} for a in found.new],
+                "new": [
+                    {"name": a.name, "type": a.type, "about": found.about[a.name], "id": identity(repo.resolve(), a)}
+                    | _place(found.places[a.name])
+                    for a in found.new
+                ],
                 "out_of_reach": [{"file": o.file, "line": o.line, "why": o.why} for o in found.out_of_reach],
                 "problems": found.problems,
                 "skipped": found.skipped,
@@ -266,17 +273,32 @@ def _runs(agent: "Agent") -> str | None:
     return f"Asks {_shown(agent.address, 200)}" if isinstance(agent, HttpAgent) else None
 
 
+def _place(place: "Place | None") -> dict[str, Any]:
+    if place is None:
+        return {"file": None, "example": False, "worktree": None}
+    worktree = place.worktree and {"folder": place.worktree[0], "of": place.worktree[1]}
+    return {"file": place.file, "example": place.example, "worktree": worktree}
+
+
 @app.command()
 def add(
     names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents from `gg-eval find`.")],
     repo: Repo = Path("."),
+    ids: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--id",
+            help="The agent's id from `gg-eval find --json`, to save it only if its name still means that agent."
+            " Once for each NAME, in the same order.",
+        ),
+    ] = None,
 ) -> None:
     """Save agents that `gg-eval find` found to gg-eval.yaml."""
     from gg_eval.agents import AGENTS_FILE, AgentError
     from gg_eval.find import add_agents
 
     try:
-        add_agents(repo.resolve(), names)
+        add_agents(repo.resolve(), names, ids)
     except (AgentError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
@@ -413,6 +435,23 @@ def _add_described(repo: Path, said: dict[str, Any]) -> "Agent":
     except AgentError as err:
         typer.echo(str(err), err=True)
     raise typer.Exit(1)
+
+
+@app.command()
+def remove(
+    names: Annotated[list[str], typer.Argument(metavar="NAME...", help="Agents in gg-eval.yaml.")],
+    repo: Repo = Path("."),
+) -> None:
+    """Take agents out of gg-eval.yaml. Their code and results stay."""
+    from gg_eval.agents import AGENTS_FILE, AgentError
+    from gg_eval.find import remove_agents
+
+    try:
+        remove_agents(repo.resolve(), names)
+    except (AgentError, ValidationError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Removed {', '.join(dict.fromkeys(names))} from {repo / AGENTS_FILE}.")
 
 
 @app.command()

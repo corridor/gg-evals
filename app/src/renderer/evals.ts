@@ -150,6 +150,12 @@ export function openEval(
   return listEvals(entries, filter).find((e) => e.id === openId) ?? null;
 }
 
+/** The first sentence, for a row that has room for one. */
+export function firstSentence(text: string): string {
+  const [first] = new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text.trim());
+  return first?.segment.trim() ?? '';
+}
+
 export interface EvalRow {
   id: string;
   title: string;
@@ -174,7 +180,7 @@ export function evalRows(
       ? fits.suggestions.map((s) => ({
           id: s.evalId,
           title: s.title,
-          text: s.reason,
+          text: firstSentence(s.reason),
           cantRun: s.cantRun,
           entry: entries?.find((e) => e.id === s.evalId) ?? null,
         }))

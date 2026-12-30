@@ -116,7 +116,17 @@ input {
   color: inherit;
 }
 
-button {
+/* A hand on everything that does something when it is clicked, and on nothing else. */
+button,
+summary,
+label:has(input[type="radio"], input[type="checkbox"]),
+[role="option"] {
+  cursor: pointer;
+}
+
+button:disabled,
+label:has(input:disabled),
+[aria-disabled="true"] {
   cursor: default;
 }
 

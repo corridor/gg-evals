@@ -51,7 +51,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
     ...state,
   };
   const found = { ok: true, value: result } as const;
-  const shared = { repo: '/x/kiku', found, finding: false, onChoose: nothing };
+  const shared = { repo: '/x/kiku', found, finding: null, onChoose: nothing };
   const screens = [
     createElement(AgentSetup, {
       ...shared,
@@ -71,6 +71,7 @@ const both = (state: Partial<AddHelpState>, result = none) => {
       onOpen: nothing,
       onFindAgain: nothing,
       onAdd: async () => null,
+      onRemove: () => Promise.resolve(null),
       onSuggest: nothing,
       onRun: nothing,
       onOpenPair: nothing,

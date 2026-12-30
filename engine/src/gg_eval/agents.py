@@ -724,6 +724,12 @@ class AgentsFile(BaseModel):
 
     agents: list[Agent]
 
+    @field_validator("agents", mode="before")
+    @classmethod
+    def _none_left(cls, agents: object) -> object:
+        # `agents:` with nothing under it, as it is once the last one is removed.
+        return [] if agents is None else agents
+
     @field_validator("agents")
     @classmethod
     def _names_differ(cls, agents: list[Agent]) -> list[Agent]:

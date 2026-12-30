@@ -20,9 +20,16 @@ describe('engineArgs', () => {
     expect(engineArgs.catalog()).toEqual(['catalog', '--json']);
     expect(engineArgs.find(repo)).toEqual(['find', `--repo=${repo}`, '--json']);
     expect(engineArgs.results(repo)).toEqual(['results', `--repo=${repo}`, '--json']);
-    expect(engineArgs.add(repo, ['research', 'claude-code'])).toEqual([
+    const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+    const meant = [
+      { name: 'research', id: a },
+      { name: 'claude-code', id: b },
+    ];
+    expect(engineArgs.add(repo, meant)).toEqual([
       'add',
       `--repo=${repo}`,
+      `--id=${a}`,
+      `--id=${b}`,
       '--',
       'research',
       'claude-code',
@@ -37,6 +44,13 @@ describe('engineArgs', () => {
     expect(engineArgs.suggest(repo, 'research', true)).toContain('--again');
     expect(engineArgs.propose(repo)).toEqual(['propose', `--repo=${repo}`, '--json']);
     const id = 'ab'.repeat(32);
+    expect(engineArgs.remove(repo, ['--repo=/etc'])).toEqual([
+      'remove',
+      `--repo=${repo}`,
+      '--',
+      '--repo=/etc',
+    ]);
+    expect(() => engineArgs.remove(repo, [])).toThrow(InvalidArgument);
     expect(engineArgs.accept(repo, id)).toEqual(['accept', `--repo=${repo}`, '--', id]);
     for (const bad of ['', 'x', '--repo=/etc', id.toUpperCase(), `${id}a`, null])
       expect(() => engineArgs.accept(repo, bad)).toThrow(/not a proposal/);
@@ -77,11 +91,14 @@ describe('engineArgs', () => {
       '--',
       '--full',
     ]);
-    expect(engineArgs.add(repo, ['ok', '--repo=/etc']).slice(-3)).toEqual([
-      '--',
-      'ok',
-      '--repo=/etc',
-    ]);
+    expect(
+      engineArgs
+        .add(
+          repo,
+          ['ok', '--repo=/etc'].map((name) => ({ name, id: 'a'.repeat(64) })),
+        )
+        .slice(-3),
+    ).toEqual(['--', 'ok', '--repo=/etc']);
     expect(engineArgs.suggest(repo, '--again', false)).toEqual([
       'suggest',
       `--repo=${repo}`,
@@ -203,6 +220,9 @@ describe('engineArgs', () => {
     expect(() => engineArgs.add(repo, 'research')).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, [])).toThrow(InvalidArgument);
     expect(() => engineArgs.add(repo, [42])).toThrow(InvalidArgument);
+    // Without the id that says which agent the name meant, another one could be saved.
+    for (const id of [undefined, null, '', '--repo=/etc', 'A'.repeat(64)])
+      expect(() => engineArgs.add(repo, [{ name: 'research', id }])).toThrow(InvalidArgument);
     expect(() => engineArgs.suggest(repo, 'research', 'yes')).toThrow(InvalidArgument);
     expect(() => engineArgs.run(repo, { id: 'x' }, 'research', 5)).toThrow(InvalidArgument);
   });
