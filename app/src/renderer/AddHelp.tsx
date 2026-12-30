@@ -19,13 +19,15 @@ interface Props {
   onChoose?: () => void;
   /** What else the person can do from here, as text buttons. */
   more?: ReactNode;
+  /** Hears the name of an agent that the person has saved here, or the first of several. */
+  onAccept?: ((name: string) => void) | undefined;
 }
 
 /**
  * How to add an agent that gg-eval didn't find: have Claude Code look, a prompt for any coding agent, or by hand. Once
  * Claude Code has looked, what it found is here to read, and is saved only when the person says so.
  */
-export function AddHelp({ repo, help, others = false, children, onChoose, more }: Props) {
+export function AddHelp({ repo, help, others = false, children, onChoose, more, onAccept }: Props) {
   const { looked, onLook, onCancel, onDismiss } = useContext(AddHelpContext);
   const name = folderName(repo);
 
@@ -50,7 +52,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
 
   if (looked.at !== 'idle' && looked.outcome.ok) {
     const proposal = looked.outcome.value;
-    if (proposal.agents.length > 0) return <Proposed proposal={proposal} />;
+    if (proposal.agents.length > 0) return <Proposed proposal={proposal} onAccept={onAccept} />;
     return (
       <div className="add-help" role="status">
         <h2>
@@ -105,7 +107,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more }
           </div>
         </details>
       )}
-      <OtherAgentForm repo={repo} />
+      <OtherAgentForm repo={repo} onSaved={onAccept} />
       {(onChoose || more) && (
         <div className="add-more">
           {onChoose && (
@@ -168,7 +170,7 @@ function Ways({
   );
 }
 
-function Proposed({ proposal }: { proposal: Proposal }) {
+function Proposed({ proposal, onAccept }: { proposal: Proposal; onAccept: Props['onAccept'] }) {
   const { looked, saveError, onDismiss, onSave } = useContext(AddHelpContext);
   const saving = looked.at === 'saving';
   const many = proposal.agents.length > 1;
@@ -192,7 +194,15 @@ function Proposed({ proposal }: { proposal: Proposal }) {
       </p>
       {saveError && <Failure outcome={saveError} />}
       <div className="setup-actions">
-        <button type="button" className="go" disabled={saving} onClick={onSave}>
+        <button
+          type="button"
+          className="go"
+          disabled={saving}
+          onClick={() => {
+            if (proposal.agents[0]) onAccept?.(proposal.agents[0].name);
+            onSave();
+          }}
+        >
           {saving ? 'Saving…' : many ? 'Save them' : 'Save it'}
         </button>
         <button type="button" className="pill" disabled={saving} onClick={onDismiss}>
@@ -210,16 +220,16 @@ function LeftOut({ proposal }: { proposal: Proposal }) {
 }
 
 /** The same help, folded away, where some agents were found and the person's own may not be one of them. */
-export function MissingAgent({ repo, help }: { repo: string; help: AgentHelp | null }) {
+export function MissingAgent({ repo, help, onAccept }: Pick<Props, 'repo' | 'help' | 'onAccept'>) {
   const { looked } = useContext(AddHelpContext);
-  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} others />;
+  if (looked.at !== 'idle') return <AddHelp repo={repo} help={help} others onAccept={onAccept} />;
   return (
     <details className="disclosure">
       <summary className="pill">
         Is your agent missing?
         <ChevronIcon />
       </summary>
-      <AddHelp repo={repo} help={help} others>
+      <AddHelp repo={repo} help={help} others onAccept={onAccept}>
         <p>
           gg-eval finds LangGraph, Deep Agents and Claude Code agents by itself. You can add any
           other agent that a Python function or a command can start, or that has a web address.

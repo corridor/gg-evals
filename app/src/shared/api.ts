@@ -159,6 +159,8 @@ export interface FoundAgent {
   sure?: boolean;
   /** Why not, when that is for more than where it is. */
   why?: string | null;
+  /** For a saved command, all of it, and for a web address, where the questions go. */
+  runs?: string | null;
   /** For a saved agent, when it has no key for its model or its address as far as gg-eval sees. */
   missingKey?: MissingKey;
 }

@@ -58,6 +58,8 @@ def main(
         raise typer.Exit(1) from None
 
 
+MOST_RUNS_CHARS = 2000
+
 Json = Annotated[bool, typer.Option("--json", help="Print the result as JSON, for another program to read.")]
 AgreeFolder = Annotated[
     bool,
@@ -214,8 +216,8 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         return _print_json(
             {
                 "listed": [
-                    {"name": a.name, "type": a.type, "about": a.about or _runs(a), "model": getattr(a, "model", None)}
-                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a)}
+                    {"name": a.name, "type": a.type, "about": a.about or _about(a), "model": getattr(a, "model", None)}
+                    | {"id": identity(repo.resolve(), a), "by_hand": by_hand(found, a), "runs": _runs(a)}
                     | _place(found.places.get(a.name))
                     | {"missing_key": missing_key(repo.resolve(), a)}
                     for a in found.listed
@@ -289,13 +291,22 @@ def find(repo: Repo = Path("."), as_json: Json = False) -> None:
         )
 
 
-def _runs(agent: "Agent") -> str | None:
-    """What an agent starts or asks, for a person to see before they run an eval on it."""
+def _about(agent: "Agent") -> str | None:
+    runs = _runs(agent, 200)
+    return f"{'Starts' if agent.type == 'command' else 'Asks'} {runs}" if runs else None
+
+
+def _runs(agent: "Agent", most: int = MOST_RUNS_CHARS) -> str | None:
+    """The command that is started or the address that is asked, for a person to see before they run an eval on it."""
     from gg_eval.agents import CommandAgent, HttpAgent
 
     if isinstance(agent, CommandAgent):
-        return f"Starts {_shown(shlex.join(agent.command), 200)}"
-    return f"Asks {_shown(agent.address, 200)}" if isinstance(agent, HttpAgent) else None
+        runs = shlex.join(agent.command)
+    elif isinstance(agent, HttpAgent):
+        runs = agent.address
+    else:
+        return None
+    return _shown(runs, most) + ("…" if len(runs) > most else "")
 
 
 def _aside(place: "Place") -> str:

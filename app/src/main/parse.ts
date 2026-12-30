@@ -277,6 +277,7 @@ function foundAgent(v: unknown, at: string): FoundAgent {
     example: o.example === true,
     worktree: optional(worktree)(o.worktree, `${at}.worktree`),
     byHand: o.by_hand === undefined ? [] : optional(list(text))(o.by_hand, `${at}.by_hand`),
+    ...given('runs', optionalText(o.runs, `${at}.runs`)),
     ...given('missingKey', optional(missingKey)(o.missing_key, `${at}.missing_key`)),
   };
 }

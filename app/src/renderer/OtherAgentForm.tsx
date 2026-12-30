@@ -9,8 +9,14 @@ import { api } from './ui';
 const KINDS = { command: 'Command', http: 'Web address' } as const;
 const ASKED = { chat: "Like OpenAI's chat API", own: 'With my own JSON' } as const;
 
+interface Props {
+  repo: string;
+  /** Hears its name, once it is saved. */
+  onSaved?: ((name: string) => void) | undefined;
+}
+
 /** Adding an agent in any language, by the command that starts it or the web address where it answers. */
-export function OtherAgentForm({ repo }: { repo: string }) {
+export function OtherAgentForm({ repo, onSaved }: Props) {
   return (
     <details className="disclosure">
       <summary className="pill">
@@ -22,13 +28,13 @@ export function OtherAgentForm({ repo }: { repo: string }) {
           For an agent in any language. gg-eval asks it each question and grades its answer. It
           can&apos;t run the evals that hand an agent their own tools.
         </p>
-        <Fields repo={repo} />
+        <Fields repo={repo} onSaved={onSaved} />
       </div>
     </details>
   );
 }
 
-function Fields({ repo }: { repo: string }) {
+function Fields({ repo, onSaved }: Props) {
   const { onAdded } = useContext(AddHelpContext);
   const [kind, setKind] = useState<keyof typeof KINDS>('command');
   const [asked, setAsked] = useState<keyof typeof ASKED>('chat');
@@ -36,7 +42,7 @@ function Fields({ repo }: { repo: string }) {
   const typed = (name: string) =>
     form.current?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value ?? '';
   const { saving, problem, go, onKeyDown } = useSaving(
-    () => {
+    async () => {
       const shared = { name: typed('name').trim(), answer: typed('answer') };
       const agent: OtherAgent =
         kind === 'command'
@@ -48,10 +54,12 @@ function Fields({ repo }: { repo: string }) {
                 variable: typed('variable').trim(),
               },
             };
-      return api.addOther(repo, agent);
+      const outcome = await api.addOther(repo, agent);
+      return outcome.ok ? { ok: true as const, value: agent.name } : outcome;
     },
-    () => {
-      onAdded(repo);
+    (name) => {
+      onSaved?.(name);
+      onAdded(repo, name);
     },
   );
   return (
