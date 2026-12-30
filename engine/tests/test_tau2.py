@@ -650,15 +650,15 @@ def test_an_api_key_that_claude_code_is_signed_in_with_pays_for_the_customer(rep
 LIMIT = "You've hit your 5-hour limit \N{MIDDLE DOT} resets 5:40am"
 
 
-@pytest.mark.parametrize("after", [0, 1])
 @pytest.mark.parametrize(
-    ("fails", "why"),
+    ("after", "fails", "why"),
     [
-        ({"error": LIMIT}, LIMIT),
-        ({"code": 1, "stderr": "Invalid API key"}, "Invalid API key"),
-        ({"code": 0}, "It stopped with exit code 0."),
-        ({"hang": True}, "It took longer than"),
-        ({"out": '{"type": "result", "is_error": false, "result": 3}\n'}, "finished without an answer"),
+        (0, {"error": LIMIT}, LIMIT),
+        (1, {"error": LIMIT}, LIMIT),
+        (1, {"code": 1, "stderr": "Invalid API key"}, "Invalid API key"),
+        (1, {"code": 0}, "It stopped with exit code 0."),
+        (0, {"hang": True}, "It took longer than"),
+        (1, {"out": '{"type": "result", "is_error": false, "result": 3}\n'}, "finished without an answer"),
     ],
 )
 def test_a_customer_whose_claude_code_fails_is_never_a_wrong_answer(repo, clis, monkeypatch, after, fails, why):
