@@ -11,6 +11,7 @@ import {
   starterEval,
 } from '../src/renderer/first/moments';
 import type { FirstProps } from '../src/renderer/first/use-first';
+import { evalNeed } from '../src/renderer/needs';
 import { AddHelpContext, type AddHelpState, type Looked } from '../src/renderer/proposal';
 import { NEW_DRAFT } from '../src/renderer/recent';
 import type {
@@ -224,6 +225,15 @@ describe('the screen', () => {
 
   it('shows the code that Claude Code wrote before it is saved', () => {
     expect(screen({ found: foundWith({ help }) }, proposed)).toContain('def answer(question)');
+  });
+
+  it('says in the words of the full screen what the grader needs when no model is connected', () => {
+    const need = evalNeed(entry('q'), status(false));
+    expect(need?.missing).toBe(true);
+    const html = screen({ ...ready, status: ok(status(false)) });
+    expect(html).toContain(need?.say);
+    expect(main(html)[0]).toContain('disabled');
+    expect(screen(ready)).not.toContain(need?.say);
   });
 
   it('says what runs, who pays and which key is missing before the run starts', () => {

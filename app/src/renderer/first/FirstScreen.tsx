@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
 import { folderName } from '../format';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
+import { NeedLine } from '../NeedLine';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
 import { Failure, Whole } from '../ui';
@@ -273,6 +274,11 @@ function Run({ first }: { first: First }) {
     <>
       <h3>{run.entry.title}</h3>
       <RunAbout run={run} agent={agent} />
+      {run.connect && props.status?.ok && (
+        <p className="first-need">
+          <NeedLine entry={run.entry} status={props.status.value} />
+        </p>
+      )}
       <Connect first={first} />
       <div className="setup-actions">
         {run.blocked && !run.connect && props.status ? (
