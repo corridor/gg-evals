@@ -41,6 +41,13 @@ export class RepoStore {
     return this.list();
   }
 
+  /** Takes one folder off the list. Nothing in the folder is touched. */
+  forget(folder: unknown): string[] {
+    this.recent = this.recent.filter((p) => p !== folder);
+    this.write();
+    return this.list();
+  }
+
   /** Returns the folder if it's one the person chose and it still exists, or null. */
   allowed(folder: unknown): string | null {
     if (typeof folder !== 'string') return null;

@@ -14,6 +14,7 @@ import { Composer, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
 import { moreTasks } from './evals';
+import type { FindReason } from './finding';
 import { folderName } from './format';
 import { againGrader, cliNeeds, clisBlock } from './grader';
 import { partnerOf } from './history';
@@ -25,6 +26,7 @@ import { RunCard } from './RunCard';
 import {
   canRunAgain,
   choiceInFolder,
+  howAgain,
   modelsForMore,
   NEW_DRAFT,
   recentRuns,
@@ -34,6 +36,7 @@ import {
   shownFor,
 } from './recent';
 import { Sidebar } from './Sidebar';
+import { meant } from './saving';
 import { lookOnReturn, statusLooks } from './status-look';
 import { countsOf, MAX_TILES, nextTiles, resultCounts, total } from './task-tiles';
 import { api, failed, Loading } from './ui';
@@ -75,15 +78,17 @@ export function App() {
   const [starting, setStarting] = useState(true);
   const [repo, setRepo] = useState<string | null>(null);
   const [found, setFound] = useState<Outcome<FindResult> | null>(null);
-  const [finding, setFinding] = useState(false);
+  // Why the agents are being looked for, or null when they aren't.
+  const [finding, setFinding] = useState<FindReason | null>(null);
+  const finds = useRef(0);
   const [choice, setChoice] = useState<RunChoice>({ agent: null, evalId: null });
   const [draft, setDraft] = useState<Draft>(NEW_DRAFT);
   const [suggestions, setSuggestions] = useState<Record<string, Outcome<SuggestResult>>>({});
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
   const [settingUp, setSettingUp] = useState(false);
-  // A folder chosen from Open Recent that is no longer there.
-  const [gone, setGone] = useState<string | null>(null);
+  // A folder just taken off the list: chosen from Open Recent and no longer there, or removed by the person.
+  const [gone, setGone] = useState<{ folder: string; missing: boolean } | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
@@ -157,13 +162,16 @@ export function App() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: checkStatus reads what it needs through refs.
   useEffect(() => lookOnReturn(window, () => void checkStatus(true)), []);
 
-  const find = useCallback((folder: string) => {
-    setFinding(true);
+  const find = useCallback((folder: string, why: FindReason) => {
+    finds.current += 1;
+    const mine = finds.current;
+    setFinding(why);
     void api.find(folder).then((outcome) => {
-      // A find that was stopped because the person left the repository says nothing about it.
-      if (openFolder.current !== folder || stopped(outcome)) return;
+      // A find that was stopped because the person left the repository says nothing about it, nor does one from before
+      // the last change to gg-eval.yaml.
+      if (openFolder.current !== folder || finds.current !== mine || stopped(outcome)) return;
       setFound(outcome);
-      setFinding(false);
+      setFinding(null);
     });
   }, []);
 
@@ -174,26 +182,49 @@ export function App() {
     });
   }, []);
 
+  /** Leaves the folder that is open for another, or for none. */
+  const leaveFor = useCallback((folder: string | null) => {
+    const left = openFolder.current;
+    if (left !== null && left !== folder) void api.leaveRepo(left);
+    openFolder.current = folder;
+    setRepo(folder);
+    setFound(null);
+    setResults(null);
+    setShown(null);
+    setPlace({ at: 'list' });
+    setAgentOpen(null);
+    setGone(null);
+    return left;
+  }, []);
+
   const openRepo = useCallback(
     (folder: string) => {
-      const left = openFolder.current;
-      if (left !== null && left !== folder) void api.leaveRepo(left);
-      openFolder.current = folder;
-      setRepo(folder);
-      setFound(null);
-      setResults(null);
-      setShown(null);
-      setPlace({ at: 'list' });
-      setAgentOpen(null);
+      const left = leaveFor(folder);
       const kept = choiceInFolder(left, folder, choiceNow.current, draftNow.current);
       setChoice(kept.choice);
       setDraft(kept.draft);
       if (left !== folder) void look(folder);
-      find(folder);
+      find(folder, 'open');
       loadResults(folder);
     },
-    [find, loadResults, look],
+    [find, leaveFor, loadResults, look],
   );
+
+  /** Back to the first screen. */
+  const closeRepo = () => {
+    if (openFolder.current === null) return;
+    leaveFor(null);
+    setFinding(null);
+    setChoice({ agent: null, evalId: null });
+    setSection('run');
+    void look(null);
+  };
+
+  const forgetRepo = async (folder: string) => {
+    setRecent(await api.forgetRepo(folder));
+    if (openFolder.current === folder) closeRepo();
+    setGone({ folder, missing: false });
+  };
 
   useEffect(() => {
     let answered = false;
@@ -257,6 +288,7 @@ export function App() {
       id,
       evalId,
       agent: agentName,
+      agentId: listed.find((a) => a.name === agentName)?.id ?? null,
       tasks,
       userModel,
       grader,
@@ -286,14 +318,33 @@ export function App() {
 
   const addAgents = async (names: string[]) => {
     if (!repo) return null;
-    const outcome = await api.add(repo, names);
-    if (outcome.ok && openFolder.current === repo) find(repo);
+    const outcome = await api.add(repo, meant(names, found?.ok ? found.value.found : []));
+    if (openFolder.current === repo) {
+      if (outcome.ok) find(repo, 'saved');
+      // The engine may have refused as the list is from before a change.
+      else if (outcome.reason === 'engine') find(repo, 'again');
+    }
     return outcome;
   };
 
-  const addHelp = useProposal(repo, status, finding, {
+  const removeAgent = async (name: string) => {
+    if (!repo) return null;
+    const outcome = await api.remove(repo, [name]).catch(failed);
+    if (outcome.ok && openFolder.current === repo) {
+      // Off the list at once, and among those found once they are looked for again.
+      setFound((f) =>
+        f?.ok
+          ? { ...f, value: { ...f.value, listed: f.value.listed.filter((a) => a.name !== name) } }
+          : f,
+      );
+      find(repo, 'removed');
+    }
+    return outcome;
+  };
+
+  const addHelp = useProposal(repo, status, finding !== null, {
     onSaved: (folder) => {
-      if (openFolder.current === folder) find(folder);
+      if (openFolder.current === folder) find(folder, 'saved');
     },
     onFailed: () => void checkStatus(true),
   });
@@ -346,15 +397,14 @@ export function App() {
       openRecent: (folder) => {
         void api.recentRepos().then((list) => {
           setRecent(list);
-          if (list.includes(folder)) {
-            setGone(null);
-            openRepo(folder);
-          } else setGone(folder);
+          if (list.includes(folder)) openRepo(folder);
+          else setGone({ folder, missing: true });
         });
       },
       recentChanged: () => {
         void api.recentRepos().then(setRecent);
       },
+      closeFolder: closeRepo,
       show: goTo,
       start: () => startNow.current?.(),
       cancel: () => void api.cancelRun(),
@@ -384,7 +434,7 @@ export function App() {
           found={found}
           finding={finding}
           onFindAgain={() => {
-            if (repo) find(repo);
+            if (repo) find(repo, 'again');
           }}
           onAdd={addAgents}
           onAgents={() => {
@@ -392,7 +442,8 @@ export function App() {
           }}
           agents={listed.map((a) => ({
             name: a.name,
-            hint: a.about ?? a.type,
+            id: a.id ?? null,
+            hint: a.about ?? a.file ?? a.type,
             type: a.type,
             model: a.model,
             missingKey: a.missingKey,
@@ -440,12 +491,14 @@ export function App() {
     // The exact one that ran, for an agent whose model is chosen for each run.
     const listedAgent = listed.find((a) => a.name === agentName) ?? null;
     const opens = listedAgent?.type === 'claude-code' && listedAgent.model === null;
-    const how: RunHow = shownRun?.how ?? {
-      agentOn: shownResult?.agentOn ?? null,
-      agentModel: opens ? (shownResult?.agentModel ?? null) : null,
-      runOn: shownResult?.runOn ?? null,
-      agentChecked: false,
-    };
+    const how: RunHow = shownRun
+      ? howAgain(shownRun, listed)
+      : {
+          agentOn: shownResult?.agentOn ?? null,
+          agentModel: opens ? (shownResult?.agentModel ?? null) : null,
+          runOn: shownResult?.runOn ?? null,
+          agentChecked: false,
+        };
     const here = shownRun === null || shownRun.repo === repo;
     const sameAgent = here && listed.some((a) => a.name === agentName) ? agentName : agent;
     const canRun = canRunAgain({
@@ -516,6 +569,8 @@ export function App() {
         recent={recent}
         onPick={openRepo}
         onChoose={() => void chooseRepo()}
+        onForget={(folder) => void forgetRepo(folder)}
+        onClose={closeRepo}
         agentCount={listed.length}
         runs={recentList}
         shown={shown}
@@ -540,8 +595,10 @@ export function App() {
         {gone !== null && (
           <div className="folder-gone" role="alert">
             <p>
-              <strong>{folderName(gone)}</strong> isn't there any more, so it is off the recent
-              folders. It may have been moved or deleted.
+              <strong>{folderName(gone.folder)}</strong>
+              {gone.missing
+                ? " isn't there any more, so it is off the recent folders. It may have been moved or deleted."
+                : ' is off the list. Its files and saved results are still in the folder. To get it back, choose the folder again.'}
             </p>
             <button
               type="button"
@@ -607,9 +664,10 @@ export function App() {
               setSection('results');
             }}
             onFindAgain={() => {
-              if (repo) find(repo);
+              if (repo) find(repo, 'again');
             }}
             onAdd={addAgents}
+            onRemove={removeAgent}
             onSuggest={(name) => {
               compose({ agent: name, evalId: null });
             }}

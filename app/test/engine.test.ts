@@ -8,6 +8,7 @@ import type { EngineCommand } from '../src/main/engine-command';
 import { parseCatalog, parseFind, parseResults, parseRun, parseStatus } from '../src/main/parse';
 import { ProgressReader } from '../src/main/progress';
 import type { RunProgress } from '../src/shared/api';
+import { idOf } from './ids';
 
 const fake = path.join(import.meta.dirname, 'fake-engine.mjs');
 let dir: string;
@@ -266,7 +267,7 @@ describe('callEngine', () => {
     const state = path.join(dir, 'state.json');
     const out = await callEngine(
       engine({ FAKE_ENGINE_STATE: state }),
-      engineArgs.add('/repo', ['research']),
+      engineArgs.add('/repo', [{ name: 'research', id: idOf('research', 'research/graph.py') }]),
       {
         cwd: dir,
       },

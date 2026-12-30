@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type EvalFilter,
   evalRows,
+  firstSentence,
   kindCounts,
   listEvals,
   moreTasks,
@@ -196,5 +197,18 @@ describe('findings from the review of the redesign', () => {
     expect(loading.thinking).toBe(true);
     expect(loading.rows).toEqual([]);
     expect(evalRows(catalog, 'retail', null, true).rows.map((r) => r.id)).toEqual(['retail']);
+  });
+});
+
+describe('firstSentence', () => {
+  it('is all that a suggestion says in its row', () => {
+    const reason =
+      'It answers questions, e.g. about v2.0 of a product. It has no tools. So this fits.';
+    expect(firstSentence(reason)).toBe('It answers questions, e.g. about v2.0 of a product.');
+    expect(firstSentence('No full stop')).toBe('No full stop');
+    expect(firstSentence('')).toBe('');
+    const suggestions = [{ evalId: 'simple', title: 'Simple', reason, cantRun: null }];
+    const fits = { profile: '', model: 'm', read: [], suggestions };
+    expect(evalRows(catalog, '', fits, false).rows[0]?.text).toBe(firstSentence(reason));
   });
 });

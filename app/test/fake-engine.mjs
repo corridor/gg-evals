@@ -19,6 +19,10 @@
 //   claude-out, they are signed out
 // FAKE_CLIS_FILE: a file holding one of those, read at each `status`, to change it while the app runs
 // FAKE_AGENTS=none: `find` finds no agent until one that `propose` proposed is saved
+// FAKE_AGENTS=many: `find` finds agents in several folders, in examples and in a git worktree too
+// FAKE_FIND_MS: how long `find` takes (default 0)
+// FAKE_ADD=moved: the names of the agents found mean other agents by the time that `add` looks
+// FAKE_REMOVE=fail: gg-eval.yaml is laid out in a way that `remove` can't take an agent out of
 // FAKE_PROPOSAL: what `propose` finds: agent (default), none, or fail. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPENAI_KEY=1, FAKE_ANTHROPIC_KEY=1: run as if OPENAI_API_KEY or ANTHROPIC_API_KEY were set
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
@@ -35,6 +39,7 @@
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -94,11 +99,50 @@ function keep(next) {
   if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
 }
 
-const found = [
-  { name: 'research', type: 'langgraph', about: 'LangGraph, research in langgraph.json' },
-  { name: 'support', type: 'langgraph', about: 'Deep Agents, agent in apps/support/agent.py' },
-  { name: 'claude-code', type: 'claude-code', about: 'Claude Code, on claude-sonnet-5-5' },
-];
+const inPlace = (file, more) => ({ file, example: false, worktree: null, ...more });
+const deepAgent = (name, file, more) => ({
+  name,
+  type: 'langgraph',
+  about: `Deep Agents, agent in ${file}`,
+  ...inPlace(file, more),
+});
+const claudeCode = {
+  name: 'claude-code',
+  type: 'claude-code',
+  about: env.FAKE_OPEN_MODEL === '1' ? 'Claude Code' : 'Claude Code, on claude-sonnet-5-5',
+  ...inPlace('CLAUDE.md'),
+};
+const inWorktree = { worktree: { folder: 'shop-returns', of: 'shop' } };
+const found =
+  env.FAKE_AGENTS === 'many'
+    ? [
+        ...['test_agent', 'fixtures', 'broken'].map((name) =>
+          deepAgent(`${name}-agent`, `shop/fixtures/${name}/agent.py`, { example: true }),
+        ),
+        ...['a', 'b', 'c', 'd', 'e'].map((name) =>
+          deepAgent(`playground-${name}-agent`, `playground/${name}/agent.py`, { example: true }),
+        ),
+        deepAgent('refunds', 'shop/support/refunds.py'),
+        deepAgent('support-agent', 'shop/support/agent.py'),
+        deepAgent('research-agent', 'research/src/research/agent.py'),
+        deepAgent('shop-returns-refunds', 'shop-returns/support/refunds.py', inWorktree),
+        deepAgent('shop-returns-support-agent', 'shop-returns/support/agent.py', inWorktree),
+        claudeCode,
+      ]
+    : [
+        {
+          name: 'research',
+          type: 'langgraph',
+          about: 'LangGraph, research in langgraph.json',
+          ...inPlace('research/graph.py'),
+        },
+        deepAgent('support', 'apps/support/agent.py'),
+        claudeCode,
+      ];
+
+const idOf = (a) => createHash('sha256').update(`${a.name} ${a.file}`).digest('hex');
+/** What saving a saved agent again wouldn't write. */
+const byHand = { research: ['about', 'with_tools'] };
 
 const saidAbout = { research: 'Answers research questions from the web, with sources.' };
 
@@ -1206,9 +1250,10 @@ async function answer() {
     case 'catalog':
       return print(old ? oldCatalog() : catalog);
     case 'find': {
+      await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [PROPOSAL.agents[0]] : [];
+        const listed = names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : [];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
@@ -1218,12 +1263,14 @@ async function answer() {
           .filter((a) => names.has(a.name))
           .map((a) => ({
             ...a,
+            id: idOf(a),
+            by_hand: byHand[a.name] ?? [],
             about: saidAbout[a.name] ?? null,
             model:
               a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
             missing_key: null,
           })),
-        new: found.filter((a) => !names.has(a.name)),
+        new: found.filter((a) => !names.has(a.name)).map((a) => ({ ...a, id: idOf(a) })),
         out_of_reach: [
           {
             file: 'apps/triage/graph.py',
@@ -1237,8 +1284,30 @@ async function answer() {
       });
     }
     case 'add': {
+      const ids = options.filter((a) => a.startsWith('--id=')).map((a) => a.slice(5));
+      const moved = positional.find(
+        (name, i) =>
+          env.FAKE_ADD === 'moved' || idOf(found.find((a) => a.name === name)) !== ids[i],
+      );
+      if (moved !== undefined) {
+        process.stderr.write(
+          `${moved} isn't the agent it was when you chose it, so nothing was saved. Check what is found now.\n`,
+        );
+        process.exit(1);
+      }
       const s = state();
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
+      return;
+    }
+    case 'remove': {
+      if (env.FAKE_REMOVE === 'fail') {
+        process.stderr.write(
+          `Can't take ${positional.join(', ')} out of gg-eval.yaml as it's laid out, so it's unchanged. Open it and remove the lines yourself.\n`,
+        );
+        process.exit(1);
+      }
+      const s = state();
+      keep({ ...s, saved: s.saved.filter((name) => !positional.includes(name)) });
       return;
     }
     case 'results':
@@ -1263,7 +1332,7 @@ async function answer() {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       return print({
         profile: `${positional[0]} answers research questions by searching the web and summarizing what it finds.`,
-        model: option('model') ?? 'claude-code/claude-sonnet-5-5',
+        model: option('model') ?? 'claude-code/sonnet',
         read: ['langgraph.json', 'apps/research/graph.py', 'apps/research/tools.py'],
         suggestions: [
           {

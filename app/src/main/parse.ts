@@ -267,9 +267,14 @@ function foundAgent(v: unknown, at: string): FoundAgent {
   const o = object(v, at);
   return {
     name: text(o.name, `${at}.name`),
+    id: optionalText(o.id, `${at}.id`),
     type: text(o.type, `${at}.type`),
     about: optionalText(o.about, `${at}.about`),
     model: optionalText(o.model, `${at}.model`),
+    file: optionalText(o.file, `${at}.file`),
+    example: o.example === true,
+    worktree: optional(worktree)(o.worktree, `${at}.worktree`),
+    byHand: o.by_hand === undefined ? [] : optional(list(text))(o.by_hand, `${at}.by_hand`),
     ...given('missingKey', optional(missingKey)(o.missing_key, `${at}.missing_key`)),
   };
 }
@@ -280,6 +285,11 @@ function missingKey(v: unknown, at: string): MissingKey {
     provider: text(o.provider, `${at}.provider`),
     variable: text(o.variable, `${at}.variable`),
   };
+}
+
+function worktree(v: unknown, at: string): { folder: string; of: string } {
+  const o = object(v, at);
+  return { folder: text(o.folder, `${at}.folder`), of: text(o.of, `${at}.of`) };
 }
 
 function outOfReach(v: unknown, at: string): OutOfReach {
