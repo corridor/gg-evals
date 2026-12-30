@@ -622,11 +622,6 @@ def says(*lines: str):
     return answer
 
 
-def heard(spec: dict) -> str:
-    content = json.loads(spec["prompt"])["message"]["content"]
-    return "".join(part["text"] for part in content)
-
-
 def test_claude_code_plays_the_customer(repo, clis):
     clis.newest["haiku"] = "claude-haiku-5-5"
     clis.answer = says("Hi, I need a sum.", "Please add 2 and 3.", "Thanks. ###STOP###")
@@ -652,7 +647,7 @@ def test_claude_code_plays_the_customer(repo, clis):
         sample = prompts[instructions]
         args = talk[0]["args"]
         assert args[args.index("--system-prompt-file") + 1] == name and args[args.index("--tools") + 1] == ""
-        assert [heard(spec) for spec in talk] == [m.text for m in sample.messages if m.role == "user"]
+        assert [spec["prompt"] for spec in talk] == [m.text for m in sample.messages if m.role == "user"]
         assert [m.text for m in sample.messages if m.role == "assistant"][0] == "Hi, I need a sum."
         assert talk[0]["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1"
         assert Path(talk[0]["folder"]).exists() is False

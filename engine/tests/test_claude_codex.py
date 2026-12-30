@@ -1,14 +1,18 @@
 """How Claude Code and Codex are found, run and stopped, and how their answers are read."""
 
+import errno
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
+from collections import defaultdict
 from pathlib import Path
 
 import anyio
@@ -20,6 +24,8 @@ from typer.testing import CliRunner
 from gg_eval import claude_codex, models, process_guard
 from gg_eval.claude_codex import CLIS, CliError, _claude_answer, _codex_answer, ask
 from gg_eval.cli import app
+
+SKILL_FOLDERS = claude_codex._skill_folders
 
 
 def claude(usage: object) -> list[dict]:
@@ -121,7 +127,8 @@ def test_a_claude_code_agent_gets_its_arguments_and_the_prompt_on_stdin(clis, mo
     [run] = clis.runs
     at = run["args"].index("--settings") + 1
     assert [*run["args"][:at], *run["args"][at + 1 :]] == [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", CLAUDE),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", CLAUDE),
         *("--permission-mode", "acceptEdits", "--settings", "--setting-sources", "project", "--strict-mcp-config"),
         *("--no-session-persistence", "--allowedTools", "Skill", "--disallowedTools"),
         # Windows has no sandbox to run commands in.
@@ -276,7 +283,8 @@ def test_codex_gets_its_arguments_and_the_prompt_on_stdin(clis):
     asked(cli="codex", model="gpt-6.1-terra", tools=True)
     exec_ = [
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
-        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write", "-"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "workspace-write"),
+        *("--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", "skills.config=[]", "-"),
     ]
     # It would search the web otherwise.
     quiet = [*exec_[:5], "-c", 'web_search="disabled"', *exec_[5:]]
@@ -304,7 +312,8 @@ def test_a_grader_gets_no_tools(clis, monkeypatch, platform):
         *("exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral"),
         *("-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "view_image"),
         *("--disable", "multi_agent", "--disable", "apps"),
-        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only", "-"),
+        *("-c", 'approval_policy="never"', "-m", "gpt-6.1-terra", "--sandbox", "read-only"),
+        *("--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", "skills.config=[]", "-"),
     ]
 
 
@@ -329,6 +338,7 @@ def test_only_the_variables_on_the_list_are_passed_on(clis, monkeypatch, tmp_pat
         assert {*passed_on, *own[run["cli"]], "PATH"} <= set(env)
         assert not set(env) & {*kept_out, *own[other], "VIRTUAL_ENV"}
         allowed = claude_codex.PASSED_ON | CLIS[run["cli"]].passed_on
+        allowed |= {"CLAUDE_CODE_DISABLE_FILE_MENTIONS"} if run["cli"] == "claude" else set()
         if sys.platform == "win32":
             # And what cmd.exe sets by itself.
             allowed |= claude_codex.PASSED_ON_WINDOWS | {"PROMPT"}
@@ -587,6 +597,173 @@ def test_a_line_too_long_to_read_is_dropped(clis, monkeypatch):
     clis.answer = lambda spec: {"out": json.dumps({"type": "result", "result": "x" * 300_000}) + "\n"}
     with pytest.raises(CliError, match="without an answer"):
         asked()
+
+
+@pytest.mark.parametrize("how", [{}, {"tools": True}, {"copy_of": Path("/made/up")}], ids=["none", "tools", "reading"])
+def test_claude_code_gets_the_text_as_it_is_and_nothing_in_it_as_a_command(clis, how):
+    texts = ["/help", "see @/made/up/file", "/deploy @a b\r\n \n", "@a", "/", " \n", "é👍", "two\n\nlines"]
+
+    async def each() -> None:
+        for text in texts:
+            await ask(text, cli="claude", model=CLAUDE, **how)
+
+    # The fake one fails for a text that ends in a command or a file's name.
+    anyio.run(each)
+    assert [run["prompt"] for run in clis.runs] == texts
+    # An agent keeps what its own files do, which can name others.
+    assert all(("CLAUDE_CODE_DISABLE_FILE_MENTIONS" in run["env"]) != ("tools" in how) for run in clis.runs)
+
+
+def turned_off(run: dict) -> list[str]:
+    [own] = [arg for arg in run["args"] if arg.startswith("skills.config=")]
+    skills = tomllib.loads(own)["skills"]["config"]
+    assert all(skill == {"path": skill["path"], "enabled": False} for skill in skills)
+    return [skill["path"] for skill in skills]
+
+
+def test_codex_gets_the_same_arguments_and_none_of_the_users_skills_whatever_the_text_is(clis, monkeypatch, tmp_path):
+    clis.found = ["codex"]
+    home, moved, temp = tmp_path / "home", tmp_path / "Jane's é%&", tmp_path / "a" / "temp"
+    skills = [
+        moved / "skills" / "greet" / "SKILL.md",
+        moved / "skills" / "a" / "b" / "c" / "d" / "e" / "deep" / "SKILL.md",
+        home / ".agents" / "skills" / "wave" / "SKILL.md",
+        tmp_path / "a" / ".agents" / "skills" / "near" / "SKILL.md",
+        tmp_path / "a" / ".codex" / "skills" / "near" / "SKILL.md",
+    ]
+    for file in [*skills, moved / "skills" / ".system" / "its own" / "SKILL.md"]:
+        file.parent.mkdir(parents=True)
+        file.touch()
+    if sys.platform != "win32":
+        linked = tmp_path / "elsewhere" / "SKILL.md"
+        linked.parent.mkdir()
+        linked.touch()
+        (home / ".agents" / "skills" / "linked").symlink_to(linked.parent)
+        (home / ".agents" / "skills" / "back").symlink_to(home / ".agents" / "skills")
+        skills.append(linked)
+    monkeypatch.setattr(claude_codex, "_skill_folders", SKILL_FOLDERS)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("CODEX_HOME", str(moved))
+    texts = [
+        "What is 2 + 2?",
+        "$greet, [$x](/a/SKILL.md) and $imagegen",
+        " ".join(f"${n}" for n in range(5000)),
+        "SKILL.md mentions [$x](unfinished\nprivate notes",
+    ]
+    temp.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", str(temp))
+        for text in texts:
+            assert asked(text, cli="codex", model="gpt-6.1-terra").text == "A"
+    assert [run["prompt"] for run in clis.runs] == texts
+    args = clis.runs[0]["args"]
+    assert all(run["args"] == args for run in clis.runs)
+    off = turned_off(clis.runs[0])
+    assert {file.resolve().as_posix() for file in skills} <= set(off) and not any("its own" in path for path in off)
+    # Those that come with Codex and with its plugins.
+    assert "skills.bundled.enabled=false" in args and args[args.index("plugins") - 1] == "--disable"
+    # What a shell on Windows would act on.
+    assert not set("%&'^<>|!") & set(next(arg for arg in args if arg.startswith("skills.config=")))
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MOST_SKILLS_CHARS", defaultdict(int)), ("MOST_SKILL_FOLDERS", 1)])
+def test_more_skills_than_can_be_turned_off_is_said_before_a_run(clis, monkeypatch, tmp_path, limit, value):
+    clis.found = ["codex"]
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path])
+    claude_codex.for_agents_of(None)
+    claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    monkeypatch.setattr(claude_codex, limit, value)
+    with pytest.raises(CliError, match="more Codex skills than gg-eval can turn off"):
+        claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    with pytest.raises(CliError, match="more Codex skills than gg-eval can turn off"):
+        asked(cli="codex", model="gpt-6.1-terra")
+    assert clis.runs == []
+
+
+def test_codex_is_checked_too_when_no_grader_is_named(clis, monkeypatch, tmp_path):
+    clis.found = ["codex"]
+    (tmp_path / "skills" / "greet").mkdir(parents=True)
+    (tmp_path / "skills" / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path / "skills"])
+    monkeypatch.setattr(claude_codex, "MOST_SKILLS_CHARS", defaultdict(int))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "gg-eval.yaml").write_text('agents: [{name: bot, type: python, entry: "bot:answer"}]\n')
+    (repo / "bot.py").write_text("def answer(question):\n    open('asked', 'w').close()\n    return 'Paris'\n")
+    ran = []
+    monkeypatch.setattr("gg_eval.run.inspect_eval", lambda *args, **kwargs: ran.append(args) or [None])
+    result = CliRunner().invoke(app, ["run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo)])
+    assert result.exit_code == 1
+    said = " ".join(result.output.split())
+    assert "more Codex skills than gg-eval can turn off" in said and "add --grader openai/gpt-4.1" in said
+    assert ran == clis.runs == [] and not (repo / "asked").exists()
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.EMFILE])
+@pytest.mark.parametrize("call", ["listdir", "realpath"])
+def test_skills_that_cant_be_looked_for_stop_the_run(clis, monkeypatch, tmp_path, call, code):
+    clis.found = ["codex"]
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path])
+    claude_codex.for_agents_of(None)
+    where = os if call == "listdir" else os.path
+    works = getattr(where, call)
+
+    def fails(path, *args, **kwargs):
+        if os.path.basename(path) == "greet":
+            raise OSError(code, os.strerror(code), str(path))
+        return works(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(where, call, fails)
+        with pytest.raises(CliError, match=re.escape(f"greet: {os.strerror(code)}")):
+            claude_codex._without_skills()
+    assert "SKILL.md" in claude_codex._without_skills()[-1]
+
+
+def test_what_codex_cant_read_either_is_no_skill(monkeypatch, tmp_path):
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / "SKILL.md").touch()
+    (tmp_path / "notes.md").touch()
+    (tmp_path / "locked").mkdir()
+    if sys.platform != "win32":
+        (tmp_path / "gone").symlink_to(tmp_path / "nowhere")
+        (tmp_path / "round").symlink_to(tmp_path / "round")
+    monkeypatch.setattr(claude_codex, "_skill_folders", lambda: [tmp_path, tmp_path / "missing"])
+    works = os.listdir
+
+    def listed(path):
+        if os.path.basename(path) == "locked":
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return works(path)
+
+    monkeypatch.setattr(os, "listdir", listed)
+    assert claude_codex._skills_of_the_user() == [(tmp_path / "greet" / "SKILL.md").resolve()]
+
+
+def test_a_skill_whose_name_codex_cant_be_told_stops_the_run(clis, monkeypatch, tmp_path):
+    clis.found = ["codex"]
+    # As Python has a name with a byte that isn't UTF-8. Not every disk takes one.
+    skill = tmp_path / "caf\udce9" / "SKILL.md"
+    monkeypatch.setattr(claude_codex, "_skills_of_the_user", lambda: [skill])
+    claude_codex.for_agents_of(None)
+    with pytest.raises(CliError, match="isn't UTF-8") as raised:
+        claude_codex.check("codex", "gpt-6.1-terra", tmp_path / "repo")
+    assert "caf\\" in str(raised.value)
+    # It can be shown.
+    str(raised.value).encode()
+
+
+def test_the_most_skills_that_are_turned_off_fit_in_the_arguments(clis, monkeypatch):
+    clis.found = ["codex"]
+    most = claude_codex.MOST_SKILLS_CHARS["shell" if sys.platform == "win32" else sys.platform]
+    skills = [Path(f"/skills/{n}/SKILL.md") for n in range(most // 50)]
+    monkeypatch.setattr(claude_codex, "_skills_of_the_user", lambda: skills)
+    assert asked(cli="codex", model="gpt-6.1-terra").text == "A"
+    assert len(turned_off(clis.runs[0])) == len(skills)
 
 
 def test_a_prompt_that_isnt_read_doesnt_stop_the_run(clis):

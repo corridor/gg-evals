@@ -76,13 +76,18 @@ class FakeClis:
         if args == ["debug", "models"]:
             return {"out": json.dumps({"models": self.catalog}) + "\n"}
         spec = {**seen, "model": args[args.index("--model" if name == "claude" else "-m") + 1]}
+        if name == "claude":
+            parts = [part["text"] for part in json.loads(seen["prompt"])["message"]["content"]]
+            # Where the real one looks for its own commands and for files to read, whoever wrote the text.
+            assert len(parts[-1].strip()) <= 1
+            spec["prompt"] = "".join(parts)
         self.runs.append(spec)
         answer = self.answer(spec)
         # Where it runs, and how it is set up, which only its first line says.
         init = {"type": "system", "subtype": "init", "cwd": seen["folder"], "apiKeySource": "x"}
         init["model"] = self.newest.get(spec["model"], spec["model"])
         steps = [init, *_as_allowed(self.steps(spec), args)] if name == "claude" else []
-        if "--input-format" in args:
+        if "--system-prompt-file" in args:
             # In a conversation, Claude Code's own messages say which model spoke.
             text = answer if isinstance(answer, str) else ""
             steps.append({"type": "assistant", "message": {"model": init["model"], "content": text}})
@@ -182,6 +187,8 @@ def no_real_clis(monkeypatch):
     """No test may start the real ones, which would spend the user's subscription."""
     monkeypatch.setattr("gg_eval.claude_codex._repo", "not said")
     monkeypatch.setattr("gg_eval.claude_codex._sign_ins", {})
+    # Nor look at the user's own skills.
+    monkeypatch.setattr("gg_eval.claude_codex._skill_folders", list)
     names = [name + ending for name in TITLES for ending in ("", ".exe", ".cmd", ".bat")]
     folders = os.environ["PATH"].split(os.pathsep)
     kept = [folder for folder in folders if not any(os.path.exists(os.path.join(folder, name)) for name in names)]
