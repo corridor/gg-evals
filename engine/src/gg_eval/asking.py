@@ -252,6 +252,8 @@ async def post(url: str, headers: dict[str, str], body: Any) -> str:
                     data += chunk
                     if len(data) > MOST_REPLY_BYTES:
                         raise AskError(f"{url} answered with more than {MOST_REPLY_BYTES // 1_000_000} MB.")
+    except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.ProxyError) as err:
+        raise AskError(f"{url} couldn't be reached: {str(err) or type(err).__name__}") from None
     except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError) as err:
         raise AskError(f"{url} didn't answer: {str(err) or type(err).__name__}") from None
     if 300 <= status < 400:

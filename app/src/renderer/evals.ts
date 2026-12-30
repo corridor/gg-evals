@@ -75,6 +75,12 @@ export function moreTasks(ran: number, tasks: number): TaskCount | null {
   return taskSteps(tasks).find((n) => n > ran) ?? 'all';
 }
 
+/** How many tasks a run was asked for, from its result: those that ended, and those that gg-eval didn't start. */
+export function askedFor(r: Pick<RunResult, 'evalTasks' | 'notRun'>, ran: number): TaskCount {
+  const asked = ran + (r.notRun ?? 0);
+  return asked >= r.evalTasks ? 'all' : asked;
+}
+
 /**
  * How far from the score shown the whole eval's could be, in points either way, from this many tasks. The engine's 95%
  * range, at its widest: a score near half.

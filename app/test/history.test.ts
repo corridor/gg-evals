@@ -119,6 +119,13 @@ describe('a run with no score', () => {
       'All 2 tasks failed, so there is no score. The first failure said: AgentError(no answer)',
     );
     expect(noScoreShort(r)).toBe('all 2 tasks failed');
+    const failure = { reason: 'Your agent stopped.', help: null, tasks: 1, error: 'x' };
+    expect(noScoreText({ ...r, failures: [{ ...failure, tasks: 2 }] })).toBe(
+      'All 2 tasks failed, so there is no score. Your agent stopped.',
+    );
+    expect(noScoreText({ ...r, failures: [failure, failure] })).toBe(
+      'All 2 tasks failed, so there is no score. The first failure: Your agent stopped.',
+    );
     expect(noScoreText(run(0, 0, { errors: ['x'] }))).toMatch(/^The one task failed/);
     expect(noScoreText(run(0, 0))).toBe('No task was graded, so there is no score.');
   });

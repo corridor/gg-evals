@@ -28,6 +28,8 @@ from gg_eval import agents, asking, own_keys, propose
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, CommandAgent, HttpAgent, PythonAgent, load_agents, parse_agents
 from gg_eval.cli import app
+from gg_eval.failures import Failure, why
+from gg_eval.first_tasks import TASKS_AT_ONCE
 from gg_eval.suggest import read_agent
 
 KEY = "made-up-key-0123456789"
@@ -332,13 +334,13 @@ def test_a_python_program_reads_and_writes_utf_8_on_windows_too(tmp_path, monkey
 def test_an_answer_can_be_a_field_of_json(tmp_path):
     code = "import json, sys; print(json.dumps({'steps': [{'text': 'é ' + sys.stdin.read()}], 'n': 4, 'none': None}))"
     assert ask(coded(tmp_path, code, answer="steps.0.text"), tmp_path, "q") == "é q"
-    for path, why in {
+    for path, problem in {
         "text": "has no `text`",
         "steps.1.text": "has no `steps.1.text`",
         "n": "`n` in its answer is int, not text",
         "none": "is empty",
     }.items():
-        with pytest.raises(AgentError, match=why):
+        with pytest.raises(AgentError, match=problem):
             ask(coded(tmp_path, code, answer=path), tmp_path)
     with pytest.raises(AgentError, match="isn't JSON: thinking"):
         ask(coded(tmp_path, "print('thinking')", answer="text"), tmp_path)
@@ -728,7 +730,7 @@ def test_this_computer_is_asked_through_no_proxy(tmp_path, server, monkeypatch):
 def test_an_address_that_doesnt_answer_says_so(tmp_path, server, monkeypatch):
     with serving() as gone:
         url = gone.url
-    with pytest.raises(AgentError, match="didn't answer"):
+    with pytest.raises(AgentError, match="couldn't be reached"):
         ask(http(url), tmp_path)
     server.answer = lambda seen: (200, "<html>", {})
     with pytest.raises(AgentError, match="isn't JSON: <html>"):
@@ -1011,6 +1013,72 @@ def test_a_folder_is_where_its_link_leads(tmp_path, small_eval):
     leads(repo / "a")
     assert run(repo, "--limit=1", f"--agree={shown['agree']}").exit_code == 0
     assert (repo / "a" / "started").exists()
+
+
+def test_a_command_that_fails_says_why_in_its_own_words(tmp_path, monkeypatch):
+    def failure(agent) -> Failure:
+        with pytest.raises(AgentError) as failed:
+            ask(agent, tmp_path)
+        found = why(str(failed.value), "bot")
+        assert "ython" not in (found.help or "")
+        return found
+
+    # As Node.js prints one, with more after it.
+    printed = "bot.js:3\\n  throw new Error(q)\\n\\nError: OPENAI_API_KEY is missing\\n    at f (bot.js:3)\\n\\nNode.js"
+    own = failure(coded(tmp_path, f"import sys; print('{printed}', file=sys.stderr); sys.exit(3)"))
+    assert own.reason == "Your agent ended with exit code 3: Error: OPENAI_API_KEY is missing" and not own.setup
+    last = failure(coded(tmp_path, "import sys; print('Loading'); print('No luck'); sys.exit(1)"))
+    assert last.reason == "Your agent ended with exit code 1: No luck" and not last.setup
+    assert failure(coded(tmp_path, "import sys; sys.exit(1)")).reason.endswith("exit code 1: It didn't say why.")
+    gone = failure(coded(tmp_path, "import sys; print('env: tsx: No such file or directory'); sys.exit(127)"))
+    assert gone.reason == "Your agent starts a program that wasn't found: env: tsx: No such file or directory"
+    assert gone.setup and "`command`" in str(gone.help)
+    assert not failure(coded(tmp_path, "print('{}')", answer="text")).setup
+
+    async def fails(*args, **options):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(agents, "_run", fails)
+    not_started = failure(command("bot.py"))
+    assert not_started.reason.endswith(": No such file or directory") and not_started.setup
+
+
+def test_an_address_that_cant_work_says_why(tmp_path, server):
+    def failure(agent) -> Failure:
+        with pytest.raises(AgentError) as failed:
+            ask(agent, tmp_path)
+        return why(str(failed.value), "bot")
+
+    with serving() as gone:
+        url = gone.url
+    unreached = failure(http(url))
+    assert unreached.reason.startswith(f"gg-eval couldn't reach your agent at {url}/chat/completions: ")
+    assert unreached.setup and "`url` in gg-eval.yaml" in str(unreached.help)
+    for status in (401, 403):
+        # Not with what it says, which can differ each time.
+        server.answer = lambda seen, status=status: (status, f"No. Request {len(server.seen)}.", {})
+        refused = failure(http(server.url))
+        assert refused == failure(http(server.url))
+        assert refused.setup and f"error {status}" in refused.reason and "`headers`" in str(refused.help)
+    for status, said in ((404, "gone"), (500, f"{server.url} answered with error 401"), (200, "couldn't start x: y")):
+        server.answer = lambda seen, status=status, said=said: (status, said, {})
+        other = failure(http(server.url))
+        assert not other.setup and said in other.reason
+
+
+@pytest.mark.parametrize(("status", "asked"), [(401, TASKS_AT_ONCE), (500, 6)])
+def test_a_run_stops_early_only_for_what_is_wrong_with_the_setup(tmp_path, clis, server, monkeypatch, status, asked):
+    samples = [Sample(input=f"What is {n} plus {n}?", target=str(n + n), id=n) for n in range(1, 7)]
+    task = replace(
+        run_module.TASKS["simpleqa_verified"],
+        task=lambda _: Task(dataset=MemoryDataset(samples), scorer=simpleqa_scorer()),
+    )
+    monkeypatch.setitem(run_module.TASKS, "simpleqa_verified", task)
+    server.answer = lambda seen: (status, "no", {})
+    assert gg_eval("add-http", f"--repo={tmp_path}", "--", "bot", server.url).exit_code == 0
+    result = json.loads(run(tmp_path, "--full", "--json").stdout)
+    assert (len(server.seen), result["not_run"]) == (asked, 6 - asked)
+    assert [failure["tasks"] for failure in result["failures"]] == [asked]
 
 
 def test_a_command_starts_in_the_folder_that_was_agreed_to(tmp_path, small_eval, monkeypatch):

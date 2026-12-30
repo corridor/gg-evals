@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  askedFor,
   type EvalFilter,
   evalRows,
   firstSentence,
@@ -91,6 +92,11 @@ describe('how many tasks', () => {
     expect(moreTasks(8, 114)).toBe(20);
     expect(moreTasks(100, 114)).toBe('all');
     expect(moreTasks(114, 114)).toBeNull();
+    // Again after a run that stopped early: as many as it was asked for, and not as it started.
+    expect(askedFor({ evalTasks: 114, notRun: 16 }, 4)).toBe(20);
+    expect(askedFor({ evalTasks: 114, notRun: 110 }, 4)).toBe('all');
+    expect(askedFor({ evalTasks: 114 }, 20)).toBe(20);
+    expect(askedFor({ evalTasks: 114 }, 114)).toBe('all');
   });
 
   it("says how wide the engine's range is at its widest", () => {

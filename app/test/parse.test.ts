@@ -67,6 +67,15 @@ describe('parseRun', () => {
     expect(r.publishedGrader).toBe('openai/gpt-4.1-2025-04-14');
   });
 
+  it('reads why tasks failed, which an older engine leaves out', () => {
+    const failure = { reason: 'It stopped.', help: null, tasks: 1, error: 'x' };
+    const r = parseRun({ ...run, failures: [failure], not_run: 6 });
+    expect([r.failures, r.notRun]).toEqual([[failure], 6]);
+    const old = parseRun(run);
+    expect([old.failures, old.notRun]).toEqual([undefined, undefined]);
+    expect(() => parseRun({ ...run, failures: [{ ...failure, reason: 3 }] })).toThrow(ShapeError);
+  });
+
   it('keeps scores of other evals as they come', () => {
     expect(parseRun({ ...run, scores: { pass: 2, fail: 3 } }).scores).toEqual([
       { name: 'pass', count: 2 },
@@ -422,6 +431,22 @@ describe('parseFind', () => {
     expect(() => parseFind({ listed: [bad], new: [] })).toThrow(ShapeError);
   });
 
+  it("reads which key an agent's model needs and lacks", () => {
+    const agent = { name: 'a', type: 'langgraph', about: null, model: null };
+    const missing_key = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const listed = [
+      { ...agent, missing_key },
+      { ...agent, missing_key: null },
+      { ...agent, type: 'http', missing_key: { provider: null, variable: 'BOT_ENTRY' } },
+    ];
+    const found = parseFind({ listed, new: [] }).listed;
+    expect(found.map((a) => a.missingKey)).toEqual([
+      missing_key,
+      undefined,
+      { provider: null, variable: 'BOT_ENTRY' },
+    ]);
+  });
+
   it('refuses the wrong shape', () => {
     expect(() => parseFind({ listed: 'research' })).toThrow(ShapeError);
     expect(() => parseFind({ listed: [], new: [], skipped: 'icloud' })).toThrow(ShapeError);
@@ -521,6 +546,12 @@ describe('parseShow', () => {
     agent: 'bot',
     tasks: [task],
   };
+
+  it('reads why a task failed, which an older engine leaves out', () => {
+    const failure = { reason: 'It stopped.', help: null };
+    const [failed, old] = parseShow({ ...doc, tasks: [{ ...task, failure }, task] }).tasks;
+    expect([failed?.failure, old?.failure]).toEqual([failure, undefined]);
+  });
 
   it("reads each task's texts, grade and steps", () => {
     const run = parseShow(doc);

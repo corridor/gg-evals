@@ -49,7 +49,7 @@ export function RunCard({ run, result, entry, openRepo, onAgain, onMore, onOther
   const asked = run ? (run.tasks === 'all' ? (entry?.tasks ?? null) : run.tasks) : null;
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);
   const failure = run?.outcome && !run.outcome.ok ? run.outcome : null;
-  const more = result ? moreTasks(total(counts), result.evalTasks) : null;
+  const more = result && result.graded > 0 ? moreTasks(total(counts), result.evalTasks) : null;
   const model = result
     ? modelOf(result)
     : (run?.agentModel ?? modelNames(run?.progress.agentModels));

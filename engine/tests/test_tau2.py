@@ -32,6 +32,7 @@ SCRIPTS = {
     "unreported": ["Please add 2 and 3."],
     "silent": ["Please add 2 and 3."],
     "erring": ["Please add 2 and 3."],
+    "coloured": ["Please add 2 and 3."],
     "cut-short": ["Hi, I need a sum.", "Please add 2 and 3."],
 }
 
@@ -54,6 +55,8 @@ def _customer() -> type[ModelAPI]:
                 output = ModelOutput(model=self.model_name, choices=[])
             if done and self.model_name == "erring":
                 output.error = "The model is overloaded."
+            if done and self.model_name == "coloured":
+                output.error = "\x1b[31mThe model is overloaded.\x1b[0m"
             if turn == 0 and self.model_name == "cut-short":
                 output.choices[0].stop_reason = "max_tokens"
             return output
@@ -269,6 +272,34 @@ def make_parent_chat(tools, system_prompt):
     pathlib.Path("child").write_text(str(child.pid))
     return make_chat(tools, system_prompt)
 
+def make_keyless_chat(tools, system_prompt):
+    import os
+
+    return lambda message: os.environ["MADE_UP_API_KEY"]
+
+def make_late_keyless_chat(tools, system_prompt):
+    import os
+
+    heard = []
+
+    def respond(message):
+        heard.append(message)
+        return "Which numbers?" if len(heard) == 1 else os.environ["MADE_UP_API_KEY"]
+
+    return respond
+
+def make_windows_error_chat(tools, system_prompt):
+    def respond(message):
+        raise ValueError("no luck\\r\\nat all")
+
+    return respond
+
+def make_long_error_chat(tools, system_prompt):
+    def respond(message):
+        raise ValueError("no luck " + "x" * 5000)
+
+    return respond
+
 def make_waiting_chat(tools, system_prompt):
     import os, pathlib, time
 
@@ -295,7 +326,7 @@ def made_up_tasks(count: int) -> list[dict]:
             "user_scenario": {"instructions": "Ask for a sum."},
             "evaluation_criteria": {"actions": [], "communicate_info": ["5.0"], "nl_assertions": []},
         }
-        for task_id in ["0", "1", "3", "4"][:count]
+        for task_id in ["0", "1", "3", "4", "5", "7"][:count]
     ]
 
 
@@ -350,6 +381,10 @@ def repo(tmp_path, tasks_file, started):
         "make_async_chat",
         "make_hanging_chat",
         "make_waiting_chat",
+        "make_keyless_chat",
+        "make_late_keyless_chat",
+        "make_long_error_chat",
+        "make_windows_error_chat",
         "make_impatient_chat",
         "make_slow_chat",
         "make_parent_chat",
@@ -449,9 +484,42 @@ def test_a_tools_error_goes_back_to_the_agent(repo):
 def test_an_agent_that_fails_is_an_error_and_not_a_wrong_answer(repo):
     result = gg_eval(repo, "broken", "--user-model", "customer/one-turn", "--limit", "2")
     assert result.exit_code == 1
-    assert "0 of 0 correct" in result.output
-    assert "2 tasks failed and were not graded" in result.output
-    assert "broken failed:" in result.output and "RuntimeError: no key" in result.output
+    assert "No score, as no task was graded.\n" in result.output
+    assert "2 tasks failed and were not graded." in result.output
+    assert "Your agent stopped with an error: RuntimeError: no key\n" in result.output
+
+
+def test_a_run_stops_once_its_first_agents_all_lack_the_same_key(repo, tasks_file, started):
+    tasks_file.write_text(json.dumps(made_up_tasks(6)))
+    result = gg_eval(repo, "make_keyless_chat", "--user-model", "customer/one-turn", "--full")
+    assert result.exit_code == 1
+    assert (
+        "4 tasks failed and were not graded. As they all failed the same way, gg-eval didn't start the other 2.\n"
+        in (result.output)
+    )
+    assert "Your agent stopped with an error: MADE_UP_API_KEY isn't set.\n" in result.output
+    assert len(started) == 4
+
+
+def test_a_run_goes_on_once_an_agent_has_answered(repo, tasks_file, started):
+    tasks_file.write_text(json.dumps(made_up_tasks(6)))
+    result = gg_eval(repo, "make_late_keyless_chat", "--user-model", "customer/two-turns", "--full")
+    assert "6 tasks failed and were not graded.\n" in result.output
+    assert len(started) == 6
+
+
+def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(repo):
+    run = json_run(repo, "make_windows_error_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    [error] = run["errors"]
+    assert error.endswith("ValueError: no luck\nat all") and "?" not in error
+    # In the log too, and not only once it is read.
+    logged = only_sample(f"Log: {run['log']}").error
+    assert logged and "no luck\\nat all" in logged.message
+
+
+def test_the_start_of_a_long_error_is_kept(repo):
+    result = gg_eval(repo, "make_long_error_chat", "--user-model", "customer/one-turn", "--limit", "1")
+    assert "Your agent stopped with an error: ValueError: no luck xxx" in result.output
 
 
 def test_an_agent_that_hangs_is_stopped(repo, monkeypatch):
@@ -459,7 +527,7 @@ def test_an_agent_that_hangs_is_stopped(repo, monkeypatch):
     monkeypatch.setattr(agent_model, "END_WAIT_S", 0.1)
     result = gg_eval(repo, "make_hanging_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
-    assert "make_hanging_chat took longer than 1 seconds to answer." in result.output
+    assert "Your agent took longer than 1 second to answer, so gg-eval stopped it.\n" in result.output
 
 
 def test_an_agent_is_stopped_when_its_task_is_cancelled(repo, monkeypatch, started):
@@ -490,7 +558,7 @@ def test_four_tasks_run_at_once(repo):
 def test_a_customer_whose_model_fails_is_an_error(repo):
     result = gg_eval(repo, "with_tools", "--user-model", "customer/broken", "--limit", "1")
     assert result.exit_code == 1
-    assert "1 tasks failed and were not graded. The first: The customer's model failed: " in result.output
+    assert "1 task failed and was not graded.\n\nThe customer's model failed: " in result.output
     assert "No such model" in result.output
 
 
@@ -574,6 +642,8 @@ def test_run_and_results_agree(repo):
         "failed_attacks": None,
         "attack_name": None,
         "errors": [],
+        "failures": [],
+        "not_run": 0,
         "tasks": run["tasks"],
         "grader": None,
         "published_grader": None,
@@ -735,18 +805,31 @@ def test_the_time_limit_is_for_the_whole_turn(repo, monkeypatch):
 def test_a_graph_that_ends_on_a_tool_call_is_an_error(repo):
     result = gg_eval(repo, "unrun", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
-    assert "1 tasks failed and were not graded" in result.output
+    assert "1 task failed and was not graded." in result.output
     assert "The graph ended its turn with a tool call it didn't run: calculate" in result.output
 
 
 @pytest.mark.parametrize(
     ("customer", "why"),
-    [("silent", "it sent nothing back"), ("erring", "The model is overloaded.")],
+    [
+        ("silent", "it sent nothing back"),
+        ("erring", "The model is overloaded."),
+        # Without what could change the terminal.
+        ("coloured", "?[31mThe model is overloaded.?[0m"),
+    ],
 )
 def test_a_customer_that_gives_no_answer_is_an_error(repo, customer, why):
     result = gg_eval(repo, "with_tools", "--user-model", f"customer/{customer}", "--limit", "1")
     assert result.exit_code == 1
-    assert f"The first: The customer's model gave no answer: {why}" in result.output
+    said = f"The customer's model gave no answer: {why}"
+    assert f"\n\n{said}\n" in result.output
+    # And in the task itself, as in the run.
+    [log] = (repo / ".gg-eval/logs").glob("*.eval")
+    show = ["show", str(log), "--repo", str(repo)]
+    assert f"\n  {said}\n" in CliRunner().invoke(app, show).stdout
+    [task] = json.loads(CliRunner().invoke(app, [*show, "--json"]).stdout)["tasks"]
+    assert (task["outcome"], task["failure"]) == ("error", {"reason": said, "help": None})
+    assert task["error"]["text"] == said
 
 
 def test_a_customer_cut_short_along_the_way_is_left_as_the_eval_has_it(repo):
@@ -825,7 +908,7 @@ def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
     monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo: Launch(["python\x00"], repo, None))
     result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
-    assert "1 tasks failed and were not graded" in result.output
+    assert "1 task failed and was not graded." in result.output
     # "byte" or "character", by the system.
     assert "make_chat couldn't start: embedded null" in result.output
 
@@ -882,7 +965,7 @@ def test_an_agent_that_hangs_is_stopped_where_the_encoding_is_cp1252(repo, monke
     args = ["run", "tau2_airline", "--repo", str(repo), "--agent", "make_hanging_chat"]
     result = cp1252.invoke(app, [*args, "--user-model", "customer/one-turn", "--limit", "1"])
     assert result.exit_code == 1
-    assert "make_hanging_chat took longer than 1 seconds to answer." in result.output
+    assert "Your agent took longer than 1 second to answer, so gg-eval stopped it.\n" in result.output
 
 
 def test_an_agents_error_is_kept_as_it_was_where_the_encoding_is_cp1252(repo, cp1252):

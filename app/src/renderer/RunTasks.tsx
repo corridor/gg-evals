@@ -94,8 +94,8 @@ export function RunTasks({
         Tasks
       </h2>
       <p className="muted run-tasks-about">
-        Each one is a question or a job your agent was given. Open one to see its answer and grade.{' '}
-        <HowItWorks />
+        Each one is a question or a job your agent was given. Open one to see{' '}
+        {result.graded > 0 ? 'its answer and grade' : 'what happened'}. <HowItWorks />
       </p>
       <ul className="task-rows">
         {shown.map((t, i) => {
@@ -259,7 +259,20 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           <>
             <dt>Error</dt>
             <dd>
-              <Plain text={t.error} label={`Error, task ${t.id}`} />
+              {t.failure ? (
+                <div className="failure">
+                  <p>
+                    <strong>{t.failure.reason}</strong>
+                  </p>
+                  {t.failure.help && <p>{t.failure.help}</p>}
+                  <details>
+                    <summary>Full error</summary>
+                    <Plain text={t.error} label={`Error, task ${t.id}`} />
+                  </details>
+                </div>
+              ) : (
+                <Plain text={t.error} label={`Error, task ${t.id}`} />
+              )}
             </dd>
           </>
         )}

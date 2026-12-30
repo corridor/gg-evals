@@ -46,7 +46,7 @@ def answer(q):
     write(tmp_path, {"bot.py": code})
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 5)
     began = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AgentError, match="a took longer than 5 seconds to answer."):
         ask(tmp_path, "bot:answer")
     assert time.monotonic() - began < 30
     assert not psutil.pid_exists(int((tmp_path / "pid").read_text()))
@@ -73,6 +73,42 @@ def answer(q):
     ran = [tuple(map(float, file.read_text().split())) for file in tmp_path.glob("*.ran")]
     at_once = [sum(began <= when < ended for began, ended in ran) for when, _ in ran]
     assert len(ran) == 6 and max(at_once) == 2
+
+
+def test_the_start_of_a_long_error_is_kept(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck ' + 'x' * 5000)\n"})
+    with pytest.raises(AgentError, match=r'^a failed:\n  File ".*bot\.py", line 2, in answer\nValueError: no luck xxx'):
+        ask(tmp_path, "bot:answer")
+
+
+def test_lines_that_end_as_on_windows_are_plain_ones_in_an_error(tmp_path):
+    write(tmp_path, {"bot.py": "def answer(q):\n    raise ValueError('no luck\\r\\nat all\\r\\n')\n"})
+    with pytest.raises(AgentError) as failed:
+        ask(tmp_path, "bot:answer")
+    assert "ValueError: no luck\nat all" in str(failed.value) and "\r" not in str(failed.value)
+
+
+@pytest.mark.parametrize(("ends", "printed"), [("\n", "\n"), ("\n", "\r\n"), ("\r\n", "\r\n"), ("\r\n", "\r\r\n")])
+def test_a_secret_of_several_lines_is_left_out_however_they_end(ends, printed):
+    lines = ["made-up-line-one", "made-up-line-two"]
+    text = agents.for_an_error(f"ValueError: {printed.join(lines)}", {"MADE_UP_SECRET": ends.join(lines)})
+    assert text == "ValueError: [MADE_UP_SECRET]"
+
+
+def test_every_line_end_that_an_agent_prints_is_made_a_plain_one():
+    assert agents.for_an_error("one\r\ntwo\r\r\nthree\nfour", {}) == "one\ntwo\nthree\nfour"
+    # In no time, though there is no line end after them.
+    assert len(agents.for_an_error("x" + "\r" * 199_000 + "x", {})) == agents.MOST_ERROR_CHARS
+
+
+def test_one_that_cant_be_started_is_an_error_of_the_agents(tmp_path, monkeypatch):
+    async def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    write(tmp_path, {"bot.py": "def answer(q):\n    return q\n"})
+    monkeypatch.setattr(anyio, "open_process", refused)
+    with pytest.raises(AgentError, match="^a couldn't start: .*Permission denied"):
+        ask(tmp_path, "bot:answer")
 
 
 def test_an_exit_that_is_missed_isnt_waited_for_without_end(tmp_path, monkeypatch):
@@ -105,7 +141,7 @@ def test_an_exit_that_is_missed_isnt_waited_for_without_end(tmp_path, monkeypatc
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 1)
     monkeypatch.setattr(agents.inspects, "LOST_SUBPROCESS_WAIT_TIMEOUT", 1)
     began = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AgentError, match="took longer than 1 seconds"):
         ask(tmp_path, "bot:answer")
     assert time.monotonic() - began < 15
 

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from gg_eval import asking, claude_codex, models, own_keys
 from gg_eval.asking import QUESTION, AskError
 from gg_eval.claude_codex import Answer
+from gg_eval.failures import end_of, plain_lines
 from gg_eval.started import Started, start
 
 AGENTS_FILE = "gg-eval.yaml"
@@ -263,6 +264,15 @@ def redact_part(text: str, env: Mapping[str, str] | None = None, *, start: bool 
     return redact(text, env)
 
 
+def for_an_error(text: str, env: Mapping[str, str] | None) -> str:
+    """The end of what an agent wrote, fit to go in an error."""
+    if "\r\n" in text:
+        # First as it is, and then as it was before Windows printed each \n as \r\n, for a secret of several lines.
+        text = own_keys.without_secrets(text, lambda name: SECRET_NAME.search(name.upper()), env or {})
+        text = text.replace("\r\n", "\n")
+    return end_of(plain_lines(redact_part(text, env)), MOST_ERROR_CHARS)
+
+
 def _without_password(word: re.Match) -> str:
     """A word without the password of an address in it, such as postgres://user:password@host.
 
@@ -297,11 +307,11 @@ def _ask(agent: PythonAgent | LangGraphAgent, launch: Launch) -> Ask:
                 with anyio.fail_after(TASK_TIMEOUT_S):
                     ended = await _run(launch, json.dumps(question))
         except TimeoutError:
-            raise
+            return _too_long(agent.name)
         except OSError as err:
             return AgentError(f"{agent.name} couldn't start: {redact(str(err), launch.env)}")
         if ended.code != 0:
-            return AgentError(f"{agent.name} failed:\n{redact_part(ended.printed, launch.env)[-MOST_ERROR_CHARS:]}")
+            return AgentError(f"{agent.name} failed:\n{for_an_error(ended.printed, launch.env)}")
         try:
             answer = json.loads(own_keys.without_models_keys(ended.said, launch.env))
             return Answer(answer["text"], reported_usage(answer["usage"]), models=answer["models"])
@@ -548,7 +558,7 @@ class CommandAgent(BaseModel):
                     most = asking.MOST_REPLY_BYTES // 1_000_000
                     return AgentError(f"{self.name} printed more than {most} MB, so gg-eval stopped it.")
                 if ended.code != 0:
-                    ending = redact_part(ended.printed.strip() or ended.said)[-MOST_ERROR_CHARS:]
+                    ending = for_an_error(ended.printed.strip() or ended.said, None)
                     return AgentError(f"{self.name} failed. It ended with exit code {ended.code}:\n{ending}")
                 text = asking.pick(ended.said, self.answer) if self.answer else ended.said.strip()
             except AskError as err:
@@ -557,8 +567,11 @@ class CommandAgent(BaseModel):
                 return _too_long(self.name)
             except OSError as err:
                 too_long = err.errno == errno.E2BIG or getattr(err, "winerror", None) == WINDOWS_TOO_LONG
-                why = f"The question is too long for an argument. Leave out {QUESTION}." if too_long else err.strerror
-                return AgentError(f"{self.name} couldn't start {self.command[0]}: {why}")
+                if too_long:
+                    return AgentError(
+                        f"{self.name} failed. The question is too long for an argument. Leave out {QUESTION}."
+                    )
+                return AgentError(f"{self.name} couldn't start {self.command[0]}: {err.strerror}")
             return Answer(own_keys.without_models_keys(text, None))
 
         return _asks(told)
@@ -729,7 +742,7 @@ def _failed(name: str, why: str, said: str | None, env: Mapping[str, str] | None
 
 
 def _too_long(name: str) -> AgentError:
-    return AgentError(f"{name} took longer than {TASK_TIMEOUT_S / 60:g} minutes to answer.")
+    return AgentError(f"{name} took longer than {TASK_TIMEOUT_S} seconds to answer.")
 
 
 Agent = Annotated[
