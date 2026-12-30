@@ -1,6 +1,7 @@
 import {
   type CatalogEntry,
   CLAUDE_NAMES,
+  cliOf,
   customerModelProblem,
   DEFAULT_TASKS,
   type FoundAgent,
@@ -8,11 +9,12 @@ import {
   type Outcome,
   type RunHow,
   type RunResult,
+  type Status,
   type TaskCount,
 } from '../shared/api';
 import type { RunChoice, Section } from './App';
 import type { Draft } from './Composer';
-import { hasGrader } from './grader';
+import { cliNeeds, clisBlock, hasGrader } from './grader';
 import type { Progress } from './progress';
 import type { Tile } from './task-tiles';
 import type { Timing } from './time-left';
@@ -114,12 +116,16 @@ export function canRunAgain(o: {
   here: boolean;
   sameAgent: boolean;
   running: boolean;
-  clisDown: boolean;
+  /** Claude Code and Codex as they are, or null when that isn't known. */
+  clis: Status['clis'] | null;
+  agentType: string | null;
   tasks: TaskCount;
   how: RunHow;
 }): boolean {
-  if (!o.here || !o.sameAgent || o.running || o.clisDown || o.tasks === 0) return false;
+  if (!o.here || !o.sameAgent || o.running || o.tasks === 0) return false;
   if (o.entry === null || o.entry.cantRun !== null) return false;
+  const needs = cliNeeds(o.entry, o.grader, o.agentType, o.how.agentOn, o.userModel);
+  if (o.clis !== null && clisBlock(o.clis, needs)) return false;
   if (o.grader !== null && graderModelProblem(o.grader) !== null) return false;
   // A run that is kept doesn't say that the person confirmed what its agent is on, so they are asked again.
   if (o.entry.couldLookAdversarial !== null) {
@@ -129,7 +135,11 @@ export function canRunAgain(o: {
   }
   // The engine refuses a customer it can't use, so the run would only fail.
   if (o.entry.publishedUserModel !== null)
-    return o.userModel !== null && customerModelProblem(o.userModel) === null;
+    return (
+      o.userModel !== null &&
+      customerModelProblem(o.userModel) === null &&
+      !(o.entry.customerHasTools && cliOf(o.userModel) !== null)
+    );
   return true;
 }
 
@@ -174,17 +184,26 @@ export function modelsForMore(
   return ran === null ? others : { ...others, [agent.name]: ran };
 }
 
-/** What the composer keeps when a folder is opened. */
+/** What is kept of the choices when a folder is opened: `first` is whether no run in the one left came of them yet. */
 export function choiceInFolder(
   left: string | null,
   folder: string,
   choice: RunChoice,
   draft: Draft,
+  first: boolean,
 ): { choice: RunChoice; draft: Draft } {
   if (left === folder) return { choice, draft };
+  const { evalId } = choice;
+  if (!first || evalId === null) return { choice: { agent: null, evalId: null }, draft: NEW_DRAFT };
+  // By name, so that nothing about an agent goes along: what was confirmed of one is for the folder it is in.
+  const grader = draft.graders[evalId];
   return {
-    choice: { agent: null, evalId: null },
-    draft: NEW_DRAFT,
+    choice: { agent: null, evalId },
+    draft: {
+      ...NEW_DRAFT,
+      tasks: draft.tasks,
+      graders: grader === undefined ? {} : { [evalId]: grader },
+    },
   };
 }
 

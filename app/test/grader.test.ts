@@ -75,6 +75,25 @@ describe('whether a run needs Claude Code or Codex', () => {
   });
 });
 
+describe("a tools eval's customer", () => {
+  const retail = { kind: 'tools', customerHasTools: false };
+
+  it('needs Claude Code when that plays it', () => {
+    const needs = cliNeeds(retail, null, 'python', null, 'claude-code/claude-sonnet-5-5');
+    expect(needs).toEqual({ any: false, clis: ['claude'] });
+    expect(clisBlock(clis([]), needs)).toBe(true);
+    expect(clisBlock(clis(['codex']), needs)).toBe(true);
+    expect(clisBlock(clis(['claude']), needs)).toBe(false);
+  });
+
+  it('needs neither with a model on an API key, or one that the engine refuses anyway', () => {
+    expect(cliNeeds(retail, null, 'python', null, PUBLISHED)).toBeNull();
+    expect(cliNeeds(retail, null, 'python', null, 'codex/gpt-6.1-terra')).toBeNull();
+    const telecom = { ...retail, customerHasTools: true };
+    expect(cliNeeds(telecom, null, 'python', null, 'claude-code/sonnet')).toBeNull();
+  });
+});
+
 describe('cliNeeds and clisBlock', () => {
   const question = { kind: 'question' };
 

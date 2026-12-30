@@ -251,6 +251,7 @@ function catalogEntry(v: unknown, at: string): CatalogEntry {
     cantRun: optionalText(o.cant_run, `${at}.cant_run`),
     publishedGrader: optionalText(o.published_grader, `${at}.published_grader`),
     publishedUserModel: optionalText(o.published_user_model, `${at}.published_user_model`),
+    ...(o.customer_has_tools === true && { customerHasTools: true }),
     note: optionalText(o.note, `${at}.note`),
     published: publishedScores(o.published, `${at}.published`),
     publishedNote: optional(shortText(300))(o.published_note, `${at}.published_note`),

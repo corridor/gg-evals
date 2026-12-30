@@ -263,6 +263,10 @@ def test_a_customer_is_held_to_it_too(repo, clis, monkeypatch):
     customer = "anthropic/claude-sonnet-5-6"
     said = refused(clis, run(repo, "graph", "--run-on", "api-key", *args, customer, eval="tau2_retail"))
     assert "the token of a Claude subscription" in said and "--user-model" in said
+    # However Claude Code is signed in.
+    clis.by_key = {"claude"}
+    said = refused(clis, run(repo, "graph", "--run-on", "api-key", *args, "claude-code/haiku", eval="tau2_retail"))
+    assert "It uses Claude Code's own sign-in" in said
 
 
 def test_a_subscription_isnt_told_of_it_by_suggest(repo, clis):

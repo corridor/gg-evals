@@ -181,7 +181,7 @@ class AgentModel(ModelAPI):
             messages.append({"type": "user", "text": "\n\n".join(said)})
             store().set(CALLS, [*store().get(CALLS, []), []])
         try:
-            event = await _apart(self._exchange(runner, messages))
+            event = await apart(self._exchange(runner, messages))
         except TimeoutError:
             self._fail(f"{self.model_name} took longer than {TURN_TIMEOUT_S} seconds to answer.")
         except (anyio.IncompleteRead, anyio.BrokenResourceError, anyio.DelimiterNotFound, ValueError):
@@ -251,20 +251,27 @@ class AgentModel(ModelAPI):
             self.tell((active.sample.id, active.epoch), error)
 
     def _fail(self, message: str) -> NoReturn:
-        error = _Failed(message)
         self._tell(message)
-        # The eval's own loop catches whatever its model raises and carries on, which would score a broken agent as one
-        # that answered wrong. So this ends the task, with the error as its outcome.
-        active = sample_active()
-        if active is not None:
-            active.sentinel_failed(error)
-        raise error
+        end_task(message)
 
     async def end(self, state: TaskState) -> None:
         """Stops the agent's process for a task, and what it started, however the task ended."""
         runner = self.runners.pop(state.store.get(RUNNER), None)
         if runner is not None:
             await runner.close()
+
+
+def end_task(message: str) -> NoReturn:
+    """Ends the task that is going on, with this error as its outcome.
+
+    The eval's own loop catches whatever a model raises and carries on, which would score an agent that is broken, or
+    whose customer is, as one that answered wrong.
+    """
+    error = _Failed(message)
+    active = sample_active()
+    if active is not None:
+        active.sentinel_failed(error)
+    raise error
 
 
 class _Failed(AgentError):
@@ -293,7 +300,7 @@ def _by_name(specs: list[dict]) -> dict[str, dict]:
     return {spec["name"]: spec for spec in specs}
 
 
-async def _apart[T](work: Coroutine[Any, Any, T]) -> T:
+async def apart[T](work: Coroutine[Any, Any, T]) -> T:
     """Does the work in a task that can't reach the task it's for.
 
     A deadline's timer stays in the event loop until its time, even once it is cancelled, and keeps what the task that

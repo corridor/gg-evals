@@ -7,6 +7,7 @@ import {
   agentOnOr,
   agentRow,
   entered,
+  firstChoice,
   graderOr,
   listsNote,
   type ModelGroup,
@@ -62,7 +63,7 @@ describe("what can't be used", () => {
       for (const c of agentChoices(local, on))
         if (c.problem !== null && !/Choose/.test(c.problem)) expect(c.fix).not.toBeNull();
     }
-    const [customer] = off(modelGroups('customer', null, local));
+    const [customer] = off(modelGroups('customer with tools', null, local));
     expect(customer?.fix).toEqual({ instead: 'Choose one on an API key or on this computer.' });
   });
 });
@@ -208,7 +209,7 @@ describe('modelRow', () => {
   });
 
   it("says what is wrong with a name that can't be used", () => {
-    expect(modelRow('customer', 'claude-code/claude-sonnet-5-5', status()).problem).not.toBeNull();
+    expect(modelRow('customer', 'codex/gpt-6.1-terra', status()).problem).toMatch(/of its own/);
     expect(modelRow('customer', '', status()).problem).not.toBeNull();
     expect(modelRow('grader', 'gpt', status()).problem).not.toBeNull();
   });
@@ -328,9 +329,35 @@ describe('modelGroups', () => {
     expect(keys?.choices[0]?.value).toBe('claude-code/claude-sonnet-5-5');
   });
 
-  it("doesn't offer Claude Code or Codex for a customer", () => {
-    const [first] = modelGroups('customer', PUBLISHED, status());
-    expect(first?.choices.every((c) => c.problem !== null)).toBe(true);
+  it("offers Claude Code for a customer without tools, and never Codex, whose instructions can't be replaced", () => {
+    const both = status({ clis: { claude: IN, codex: IN } });
+    const plan = (role: 'customer' | 'customer with tools', s = both) =>
+      modelGroups(role, PUBLISHED, s)[0]?.choices ?? [];
+    const codex = (choices: ModelGroup['choices']) =>
+      choices.filter((c) => c.value.startsWith('codex/')).map((c) => c.problem);
+    const claude = plan('customer').filter((c) => c.value.startsWith('claude-code/'));
+    expect(claude.length).toBeGreaterThan(1);
+    expect(claude.every((c) => c.problem === null)).toBe(true);
+    expect(claude[0]?.about).toBe('on your Claude plan, asked many times in each task');
+    expect(claude.some((c) => c.recommended)).toBe(false);
+    expect(codex(plan('customer'))).toEqual([expect.stringMatching(/instructions of its own/)]);
+    const tools = plan('customer with tools');
+    expect(tools.map((c) => c.problem)).toEqual([
+      expect.stringMatching(/tools that this customer has/),
+      expect.stringMatching(/instructions of its own/),
+    ]);
+    // It is offered, and the published one stays the choice until the person picks it.
+    expect(firstChoice('customer', PUBLISHED, both)?.value).toBe('claude-code/claude-sonnet-5-5');
+    expect(firstChoice('customer with tools', PUBLISHED, both)).toBeNull();
+  });
+
+  it('never has a subscription play a customer where the eval could look adversarial', () => {
+    const both = status({ clis: { claude: IN, codex: IN } });
+    for (const on of ['api-key', 'local'] as const) {
+      expect(firstChoice('customer', PUBLISHED, both, on)).toBeNull();
+      const row = modelRow('customer', 'claude-code/claude-sonnet-5-5', both, true, on);
+      expect(row.problem).toMatch(/never runs on/);
+    }
   });
 });
 
@@ -581,6 +608,45 @@ describe('the Models section', () => {
     const tools = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null };
     expect(parts(section(tools, python))).toEqual(['Agent', 'Customer']);
     expect(parts(section({ ...tools, publishedUserModel: null }, python))).toEqual(['Agent']);
+  });
+
+  it('says what the customer is and what can be done, where no model can play them', () => {
+    const python = { type: 'python', model: null };
+    const buttons = (html: string) =>
+      [...html.matchAll(/class="text-button">([^<]+)</g)].map((m) => m[1]);
+    const retail = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null } as const;
+    const telecom = { ...retail, customerHasTools: true };
+    const more = { onAnother: () => {} };
+    const plan = section(retail, python, more);
+    expect(plan).toContain(
+      'a model has to play them. You can use your own Claude Code, add an API key',
+    );
+    expect(buttons(plan)).toEqual([
+      'Use Claude Code, claude-sonnet-5-5',
+      'Add a key',
+      'Choose another eval',
+    ]);
+    const tools = section(telecom, python, more);
+    expect(tools).toContain('a model has to play them. You can add an API key');
+    expect(buttons(tools)).toEqual(['Connect a model', 'Choose another eval']);
+    const bare = { ...more, status: status({ clis: { claude: ABSENT, codex: IN } }) };
+    expect(section(retail, python, bare)).toContain(
+      'play them. You can set up Claude Code, add an API',
+    );
+    // Nothing to explain once there is a model.
+    const keyed = section(retail, python, { ...more, status: status({}, true) });
+    expect(keyed).not.toContain('has to play them');
+  });
+
+  it("says how Claude Code differs from the published results' customer", () => {
+    const python = { type: 'python', model: null };
+    const retail = { kind: 'tools', publishedUserModel: PUBLISHED, publishedGrader: null } as const;
+    const by = (customer: string) =>
+      section(retail, python, { customer, customerChosen: true, status: status({}, true) });
+    expect(by('claude-code/claude-sonnet-5-5')).toContain('temperature of 0');
+    expect(by('claude-code/claude-sonnet-5-5')).toContain('the scores may not compare');
+    expect(by('anthropic/claude-sonnet-4-5')).not.toContain('temperature');
+    expect(by(PUBLISHED)).not.toContain('may not compare');
   });
 
   it("warns of a key that the agent's model needs and lacks", () => {

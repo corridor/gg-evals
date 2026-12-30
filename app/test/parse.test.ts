@@ -363,6 +363,9 @@ describe('parseCatalog', () => {
   it('reads the customer model the published results used', () => {
     const [e] = parseCatalog([{ ...entry, published_user_model: 'openai/gpt-4.1-2025-04-14' }]);
     expect(e?.publishedUserModel).toBe('openai/gpt-4.1-2025-04-14');
+    expect(e?.customerHasTools).toBeUndefined();
+    const [tools] = parseCatalog([{ ...entry, customer_has_tools: true }]);
+    expect(tools?.customerHasTools).toBe(true);
   });
 
   it.each([

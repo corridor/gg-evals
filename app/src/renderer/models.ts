@@ -1,5 +1,6 @@
 import {
   type AgentOn,
+  type CatalogEntry,
   CLAUDE_NAMES,
   CLIS,
   type CliName,
@@ -18,7 +19,10 @@ import type { OtherServer } from '../shared/connect';
 import { CLI_NAMES, cliNames, readyFrom, usableClis } from './cli-setup';
 
 /** The parts of a run that a model can be chosen for here. */
-export type Role = 'grader' | 'customer';
+export type Role = 'grader' | 'customer' | 'customer with tools';
+
+export const customerRole = (entry: Pick<CatalogEntry, 'customerHasTools'>): Role =>
+  entry.customerHasTools ? 'customer with tools' : 'customer';
 
 /** A part of a run in the Models section: which model it is, who pays for it, and what is in the way, if anything. */
 export interface ModelRow {
@@ -57,8 +61,14 @@ const RUNS_HERE = ['vllm', 'sglang', 'llama-cpp-python', 'hf'];
 /** As in openai/azure/MODEL, which is on an account at that cloud. */
 const CLOUDS = ['azure', 'bedrock', 'vertex'];
 const HERE = 'this computer, at no cost';
-const CLIS_CANT_TALK =
-  "It can't play a customer, who needs a system prompt and a conversation of many turns.";
+
+/** Why Claude Code or Codex can't have a role, however it is set up, or null when it can. */
+function cantPlay(role: Role, cli: CliName): string | null {
+  if (role === 'grader') return null;
+  if (cli === 'codex')
+    return "It adds instructions of its own to the customer's, and they can't be turned off.";
+  return role === 'customer' ? null : "It can't be given the tools that this customer has.";
+}
 
 /**
  * Why a model can't be used for an eval that could look adversarial, or null when it can, as far as the app knows. The
@@ -259,6 +269,9 @@ export function modelRow(
   const wrong = role === 'grader' ? graderModelProblem(model) : customerModelProblem(model);
   if (wrong !== null) return { ...EMPTY, name: model || 'No model yet', problem: wrong };
   const row = named(model, status);
+  const cli = cliOf(model);
+  const cant = cli && cantPlay(role, cli);
+  if (cant) return { ...row, problem: cant, note: null };
   const kept = status === null ? null : barred(model, status, on);
   if (kept !== null) return { ...row, problem: kept, note: null };
   return chosen ? row : { ...row, problem: row.problem ?? row.note, note: null };
@@ -436,14 +449,15 @@ export function modelGroups(
     };
   };
   const cli = (c: CliName): ModelChoice[] => {
-    const problem = role === 'customer' ? CLIS_CANT_TALK : cliProblem(c, status);
+    const cant = cantPlay(role, c);
+    const problem = cant ?? cliProblem(c, status);
     const unless = on === null && role === 'grader' ? defaultGrader(status) : null;
     const own = (name: string): ModelChoice => ({
       ...choice(
         name,
-        `${name === unless ? 'used unless you choose, ' : ''}on ${cliPays(c, status)}`,
+        `${name === unless ? 'used unless you choose, ' : ''}on ${cliPays(c, status)}${role === 'grader' ? '' : ', asked many times in each task'}`,
         problem,
-        role === 'customer'
+        cant !== null
           ? { instead: 'Choose one on an API key or on this computer.' }
           : { setUp: `Set up ${CLI_NAMES[c]}` },
       ),
@@ -537,27 +551,30 @@ export function modelGroups(
 /** Whether a choice is a provider alone, whose model has to be typed. */
 export const needsName = (value: string): boolean => value.endsWith('/');
 
-/**
- * What to offer in one click where a role has no model that can be used: the published one if it can be, or else the
- * first that is connected. Null when there is none. It is only ever used once the person picks it.
- */
-export const firstChoice = (
+/** What is connected that a role can be given, with a provider alone where its models aren't known. */
+export const usableChoices = (
   role: Role,
   published: string | null,
   status: Status,
   on: RunOn | null = null,
-): ModelChoice | null =>
+): ModelChoice[] =>
   modelGroups(role, published, status, on)
     .flatMap((g) => g.choices)
-    .find(
+    .filter(
       (c) =>
         c.problem === null &&
-        !needsName(c.value) &&
         // The published one is listed even where the app can't tell if there is a key for it.
         (!c.recommended ||
           status.keys.some((k) => k.set && c.value.startsWith(`${k.provider}/`)) ||
           connectedName(c.value, status)),
-    ) ?? null;
+    );
+
+/**
+ * What to offer in one click where a role has no model that can be used: the published one if it can be, or else the
+ * first that is connected. Null when there is none. It is only ever used once the person picks it.
+ */
+export const firstChoice = (...of: Parameters<typeof usableChoices>): ModelChoice | null =>
+  usableChoices(...of).find((c) => !needsName(c.value)) ?? null;
 
 /** The model that reads an agent to suggest evals. */
 export interface Reader {

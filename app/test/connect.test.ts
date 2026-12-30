@@ -259,7 +259,7 @@ describe('a saved key that can no longer be read', () => {
       expect(modelRow('grader', PUBLISHED, s, chosen)).toMatchObject({ pays: null, problem });
     const groups = modelGroups('grader', PUBLISHED, s).flatMap((g) => g.choices);
     expect(groups.find((c) => c.value === PUBLISHED)?.problem).toBe(problem);
-    expect(firstChoice('customer', PUBLISHED, s)).toBeNull();
+    expect(firstChoice('customer with tools', PUBLISHED, s)).toBeNull();
   });
 
   it('holds back a Claude Code agent that was to run on it, and a provider that is only listed with a key', () => {

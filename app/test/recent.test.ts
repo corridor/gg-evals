@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { checkedKey } from '../src/renderer/Composer';
 import { STARTING } from '../src/renderer/progress';
 import {
   agentSetUpOn,
@@ -7,6 +8,7 @@ import {
   howAgain,
   isShown,
   modelsForMore,
+  NEW_DRAFT,
   recentRuns,
   type SessionRun,
   shownAfter,
@@ -14,6 +16,11 @@ import {
 } from '../src/renderer/recent';
 import { NOT_TIMED } from '../src/renderer/time-left';
 import { type CatalogEntry, DEFAULT_TASKS, RUN_HOW, type RunResult } from '../src/shared/api';
+
+// The page's modules reach for the preload's API when they load.
+vi.hoisted(() => {
+  (globalThis as { window?: unknown }).window = { ggEval: {} };
+});
 
 const result = (log: string, when: string): RunResult =>
   ({ log, when, evalId: 'simple', agent: 'research' }) as RunResult;
@@ -83,6 +90,7 @@ describe('recentRuns', () => {
 describe('running a shown run again', () => {
   const retail = {
     id: 'retail',
+    kind: 'tools',
     cantRun: null,
     publishedUserModel: 'openai/gpt-4.1',
     couldLookAdversarial: null,
@@ -93,7 +101,8 @@ describe('running a shown run again', () => {
     here: true,
     sameAgent: true,
     running: false,
-    clisDown: false,
+    clis: null,
+    agentType: 'python',
     tasks: 5,
     grader: null,
     how: RUN_HOW,
@@ -109,8 +118,24 @@ describe('running a shown run again', () => {
   });
 
   it("can't with a customer model the engine would refuse", () => {
-    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'claude-code/sonnet' })).toBe(true);
+    const tools = { ...retail, customerHasTools: true };
+    expect(canRunAgain({ ...ok, entry: tools, userModel: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...ok, userModel: 'codex/gpt-6.1-terra' })).toBe(false);
     expect(canRunAgain({ ...ok, userModel: null })).toBe(false);
+  });
+
+  it("can't when Claude Code or Codex, as they are now, can't do what they did", () => {
+    const one = (signedIn: boolean) => ({ found: true, version: null, signedIn, billing: null });
+    const signedOut = { claude: one(false), codex: one(true) };
+    const byClaude = { ...ok, userModel: 'claude-code/claude-sonnet-5-5' };
+    expect(canRunAgain({ ...byClaude, clis: signedOut })).toBe(false);
+    expect(canRunAgain({ ...byClaude, clis: { ...signedOut, claude: one(true) } })).toBe(true);
+    expect(canRunAgain({ ...ok, clis: signedOut })).toBe(true);
+    const qa = { ...retail, kind: 'question', publishedUserModel: null };
+    const graded = { ...ok, entry: qa, userModel: null, clis: signedOut };
+    expect(canRunAgain({ ...graded, grader: 'claude-code/sonnet' })).toBe(false);
+    expect(canRunAgain({ ...graded, grader: 'codex/gpt-6.1-terra' })).toBe(true);
   });
 
   it("can't with a grader the engine would refuse", () => {
@@ -134,7 +159,8 @@ describe('running an eval that could look adversarial again', () => {
     here: true,
     sameAgent: true,
     running: false,
-    clisDown: false,
+    clis: null,
+    agentType: 'python',
     tasks: 5,
     grader: 'openai/gpt-4.1',
     how: { agentOn: null, runOn: 'api-key' as const, agentChecked: true },
@@ -177,7 +203,7 @@ describe('opening another folder', () => {
   };
 
   it('starts the composer afresh', () => {
-    expect(choiceInFolder('/a', '/b', choice, draft)).toEqual({
+    expect(choiceInFolder('/a', '/b', choice, draft, false)).toEqual({
       choice: { agent: null, evalId: null },
       draft: {
         tasks: DEFAULT_TASKS,
@@ -192,7 +218,44 @@ describe('opening another folder', () => {
   });
 
   it('keeps what was chosen when the same folder is opened again', () => {
-    expect(choiceInFolder('/a', '/a', choice, draft)).toEqual({ choice, draft });
+    expect(choiceInFolder('/a', '/a', choice, draft, false)).toEqual({ choice, draft });
+  });
+
+  it('keeps the eval, and what was chosen for it alone, on the way to a first run', () => {
+    const graders = { retail: 'openai/custom', other: 'openai/other' };
+    const kept = {
+      choice: { agent: null, evalId: 'retail' },
+      draft: { ...NEW_DRAFT, tasks: 'all', graders: { retail: 'openai/custom' } },
+    };
+    const now = { ...draft, graders };
+    expect(choiceInFolder(null, '/b', choice, now, true)).toEqual(kept);
+    expect(choiceInFolder('/a', '/b', choice, now, true)).toEqual(kept);
+    const without = { choice: { agent: null, evalId: null }, draft: NEW_DRAFT };
+    expect(choiceInFolder('/a', '/b', { ...choice, evalId: null }, now, true)).toEqual(without);
+  });
+
+  it('never takes what was confirmed or chosen of an agent to another folder, nor back', () => {
+    // An agent there can have the same name and id, as an id doesn't tell the folder.
+    const agent = { name: 'support', id: 'same' };
+    for (const on of ['api-key', 'local'] as const) {
+      const confirmed = {
+        ...draft,
+        agentsOn: { support: 'api-key' as const },
+        agentModels: { support: 'claude-opus-5-5' },
+        runsOn: { retail: on },
+        agentsChecked: { [checkedKey('/a', agent, on)]: true },
+      };
+      for (const first of [true, false]) {
+        const b = choiceInFolder('/a', '/b', choice, confirmed, first);
+        const back = choiceInFolder('/b', '/a', b.choice, b.draft, first);
+        for (const { draft: there } of [b, back]) {
+          expect(there.agentsChecked).toEqual({});
+          expect(there.runsOn).toEqual({});
+          expect(there.agentsOn).toEqual({});
+          expect(there.agentModels).toEqual({});
+        }
+      }
+    }
   });
 });
 
