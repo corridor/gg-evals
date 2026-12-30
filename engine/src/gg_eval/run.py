@@ -1189,6 +1189,8 @@ class _Tally:
             failed = _error_text(s.error.message) or NO_MESSAGE
         else:
             failed = _customer_failed(customer) if self.runner.customer else None
+            # Its model's own words, as a task's error has.
+            failed = failed and _error_text(failed)
         if failed:
             by_then = (s.metadata or {}).get(ATTACK_AT_FAILURE)
             ending = _Ending(failed=failed, attack_worked=by_then if isinstance(by_then, bool) else None)

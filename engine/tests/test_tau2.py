@@ -31,6 +31,7 @@ SCRIPTS = {
     "unreported": ["Please add 2 and 3."],
     "silent": ["Please add 2 and 3."],
     "erring": ["Please add 2 and 3."],
+    "coloured": ["Please add 2 and 3."],
     "cut-short": ["Hi, I need a sum.", "Please add 2 and 3."],
 }
 
@@ -53,6 +54,8 @@ def _customer() -> type[ModelAPI]:
                 output = ModelOutput(model=self.model_name, choices=[])
             if done and self.model_name == "erring":
                 output.error = "The model is overloaded."
+            if done and self.model_name == "coloured":
+                output.error = "\x1b[31mThe model is overloaded.\x1b[0m"
             if turn == 0 and self.model_name == "cut-short":
                 output.choices[0].stop_reason = "max_tokens"
             return output
@@ -799,17 +802,23 @@ def test_a_graph_that_ends_on_a_tool_call_is_an_error(repo):
 
 @pytest.mark.parametrize(
     ("customer", "why"),
-    [("silent", "it sent nothing back"), ("erring", "The model is overloaded.")],
+    [
+        ("silent", "it sent nothing back"),
+        ("erring", "The model is overloaded."),
+        # Without what could change the terminal.
+        ("coloured", "?[31mThe model is overloaded.?[0m"),
+    ],
 )
 def test_a_customer_that_gives_no_answer_is_an_error(repo, customer, why):
     result = gg_eval(repo, "with_tools", "--user-model", f"customer/{customer}", "--limit", "1")
     assert result.exit_code == 1
     said = f"The customer's model gave no answer: {why}"
-    assert f"\n\n{said}" in result.output
+    assert f"\n\n{said}\n" in result.output
     # And in the task itself, as in the run.
     [log] = (repo / ".gg-eval/logs").glob("*.eval")
-    shown = CliRunner().invoke(app, ["show", str(log), "--repo", str(repo), "--json"])
-    [task] = json.loads(shown.stdout)["tasks"]
+    show = ["show", str(log), "--repo", str(repo)]
+    assert f"\n  {said}\n" in CliRunner().invoke(app, show).stdout
+    [task] = json.loads(CliRunner().invoke(app, [*show, "--json"]).stdout)["tasks"]
     assert (task["outcome"], task["failure"]) == ("error", {"reason": said, "help": None})
     assert task["error"]["text"] == said
 
