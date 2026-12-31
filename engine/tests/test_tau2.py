@@ -894,16 +894,12 @@ def test_with_tools_is_a_function_in_a_module_or_file(with_tools):
 
 @pytest.mark.parametrize("with_tools", ["agent", "agent:", "a:b:c", "C:/agent.py:build", "a:b()"])
 def test_with_tools_that_isnt_a_function_is_refused(with_tools):
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError, match="with_tools"):
+    with pytest.raises(AgentError, match="with_tools"):
         parse_agents(f"agents: [{{name: a, type: langgraph, graph: 'a:b', with_tools: '{with_tools}'}}]")
 
 
 def test_a_claude_code_agent_has_no_with_tools():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError, match="with_tools"):
+    with pytest.raises(AgentError, match="with_tools"):
         parse_agents("agents: [{name: c, type: claude-code, model: m, with_tools: 'a:b'}]")
 
 
@@ -1133,10 +1129,8 @@ def test_what_an_agent_wrote_or_was_given_isnt_in_a_log_of_the_variables(repo, m
 
 
 def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
-    from pydantic import ValidationError
-
     for with_tools in ["../agent.py:build", "/agent.py:build", "src/../../agent.py:build", "a\x01.py:build"]:
-        with pytest.raises(ValidationError, match="with_tools"):
+        with pytest.raises(AgentError, match="with_tools"):
             parse_agents(
                 json.dumps({"agents": [{"name": "a", "type": "python", "entry": "a:b", "with_tools": with_tools}]})
             )
