@@ -8,6 +8,10 @@ export const canChangeModel = (agent: { type: string; model: string | null }): b
   agent.type === 'langgraph' ||
   (agent.type === 'claude-code' && agent.model === null);
 
+/** What was chosen under a name, which can be that of something every object has, such as `constructor`. */
+export const chosenFor = <T>(all: Record<string, T>, name: string): T | undefined =>
+  Object.hasOwn(all, name) ? all[name] : undefined;
+
 /** The Agent row for one that is put on another model. */
 export function otherModelRow(model: string, status: Status | null, on: RunOn | null): ModelRow {
   const problem = agentOnProblem(model);

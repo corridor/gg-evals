@@ -74,7 +74,9 @@ DEFAULTS: dict[str, Any] = {"n": 1, "truncation": "disabled", "logprobs": False,
 # What has the provider search as the model answers: a field that does so even when it is empty, and the models that
 # always do.
 SEARCH_FIELDS = ("web_search_options", "search_parameters")
-SEARCHES = re.compile(r"-search-(preview|api)|:online$")
+SEARCHES = re.compile(
+    r"-search-(preview|api)|[:-]online\b|-deep-research|(^|[/.-])sonar\b|(^|/)compound(-beta)?(-mini)?$", re.IGNORECASE
+)
 
 
 def _call(body: dict[str, Any], messages: list[ChatMessage]) -> Call:
@@ -126,7 +128,7 @@ def _plain_schema(call: Call, schema: dict[str, Any]) -> dict[str, Any]:
     def plain(node: Any, inside: tuple[str, ...]) -> Any:
         if not isinstance(node, dict):
             return node
-        node = dict(node)
+        node = {k: v for k, v in node.items() if v is not None or k in ("default", "const")}
         ref = node.pop("$ref", None)
         if ref is not None:
             if ref in inside:
@@ -182,7 +184,9 @@ def _own_tool(kind: Any) -> CantPassOn:
 
 
 async def _read_chat(body: dict[str, Any]) -> Call:
-    call = _call(body, await messages_from_openai(body["messages"]))
+    # Without what is null, which the library's own messages have for all that isn't there, and Inspect can't read.
+    messages = [{k: v for k, v in message.items() if v is not None or k == "content"} for message in body["messages"]]
+    call = _call(body, await messages_from_openai(cast(Any, messages)))
     for tool in body.get("tools") or []:
         if tool.get("type") != "function":
             raise _own_tool(tool.get("type"))
@@ -250,7 +254,7 @@ def _openai_usage(usage: ModelUsage | None, asked: str, answered: str) -> dict[s
         f"{asked}_tokens": total_in,
         f"{answered}_tokens": usage.output_tokens,
         "total_tokens": total_in + usage.output_tokens,
-        f"{asked}_tokens_details": {"cached_tokens": read},
+        f"{asked}_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
         f"{answered}_tokens_details": {"reasoning_tokens": usage.reasoning_tokens or 0},
     }
 

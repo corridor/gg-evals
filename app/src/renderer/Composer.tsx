@@ -16,7 +16,7 @@ import {
 import { goingOn } from '../shared/other-model';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
-import { canChangeModel } from './agent-model';
+import { canChangeModel, chosenFor } from './agent-model';
 import { ConnectModel } from './ConnectModel';
 import { cliNames, setUp } from './cli-setup';
 import { Differs } from './Differs';
@@ -149,8 +149,9 @@ export function Composer(props: ComposerProps) {
   const reader = readerOf(status);
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
-    agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
-  const agentModel = (agent && canChangeModel(agent) && draft.agentModels[agent.name]) || null;
+    agent?.type === 'claude-code' ? agentOnOr(chosenFor(draft.agentsOn, agent.name), runOn) : null;
+  const agentModel =
+    (agent && canChangeModel(agent) && chosenFor(draft.agentModels, agent.name)) || null;
   const agentChecked =
     props.repo !== null &&
     agent !== null &&

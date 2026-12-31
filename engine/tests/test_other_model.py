@@ -552,6 +552,29 @@ def test_so_does_one_in_an_eval_with_tools(repo, llama, monkeypatch):
     assert llama.asked == [] and "No runs yet" in _ask("results", "--repo", str(repo)).output
 
 
+@pytest.mark.parametrize("has", ["", "raise RuntimeError('Not with this Python')"])
+def test_no_version_of_a_library_keeps_an_agent_from_starting(tmp_path, has):
+    """Each here lacks what is watched, as websockets did before 11."""
+    for name in ("httpx", "httpx2", "aiohttp", "websockets"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text(has)
+    (tmp_path / "websockets/client.py").write_text("")
+    code = f"""import sys, urllib.request
+sys.path[:0] = [{str(tmp_path)!r}, {os.path.dirname(redirect.__file__)!r}]
+import redirect
+redirect.install()
+try:
+    urllib.request.urlopen("https://api.openai.com/v1/models")
+except redirect.StoppedByGgEval:
+    print("stopped")
+"""
+    server = {redirect.SERVER: "http://127.0.0.1:9", redirect.TOKEN: "made-up"}
+    # Not `env` in full: a test that fails shows it. On Windows, Python needs SYSTEMROOT to have a socket.
+    env = server | {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
+    ran = subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True)
+    assert (ran.stdout.strip(), ran.stderr) == ("stopped", "")
+
+
 @pytest.mark.parametrize("kept_in", ["the environment", ".env"])
 def test_a_model_that_searches_isnt_swapped_for_one_that_doesnt(repo, llama, monkeypatch, kept_in):
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
@@ -991,10 +1014,15 @@ def test_an_eval_with_tools(repo, llama, monkeypatch):
         ("chat", "codex/gpt-5.6-sol", "It uses Codex's own sign-in"),
         ("chat", "openai-api/my-box/claude-sonnet-5-6", "Its name is that of a Claude or ChatGPT model"),
         ("chat", "anthropic/bedrock/claude-sonnet-5-6", "your cloud account"),
+        ("chat", "google/gemini-4-neon", "your cloud account"),
         ("chat", "llama", "Write PROVIDER/MODEL"),
     ],
 )
-def test_what_an_agent_cant_be_put_on(repo, llama, clis, agent, model, says):
+def test_what_an_agent_cant_be_put_on(repo, llama, clis, monkeypatch, agent, model, says):
+    # Without a key, Inspect signs in to Google's own API with the account too.
+    monkeypatch.setenv("GOOGLE_USE_ADC", "yes")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("VERTEX_API_KEY", raising=False)
     ran = run(repo, agent, model=model)
     assert ran.exit_code == 1 and says in words(ran), ran.output
     assert llama.asked == [] and clis.runs == []

@@ -98,9 +98,11 @@ def install() -> None:
     def needs_reading(request) -> bool:
         return _answered(request.method, request.url.host, request.url.path.rstrip("/")) is not None
 
+    # No version of a library, whatever it lacks, keeps the agent from starting. A call that isn't seen for it is still
+    # stopped below, if it goes where services that have models are.
     # httpx2 is what the newer of the same libraries use.
     for name in ("httpx", "httpx2"):
-        with suppress(ImportError):
+        with suppress(Exception):
             httpx = importlib.import_module(name)
             _wrap(httpx.Client, httpx.AsyncClient, redirect, needs_reading)
 
@@ -110,10 +112,10 @@ def install() -> None:
         if (host, port) != ours and (_answered(method, host, path) or _asks_a_model(method, host, path)):
             stop(host, path)
 
-    with suppress(ImportError):
+    with suppress(Exception):
         _watch_aiohttp(importlib.import_module("aiohttp").ClientSession, check, stop)
 
-    with suppress(ImportError):
+    with suppress(Exception):
         _watch_websockets(importlib.import_module("websockets.client").ClientProtocol, stop)
 
     def watch(event, args) -> None:

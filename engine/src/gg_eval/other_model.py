@@ -107,7 +107,7 @@ def check(name: str) -> None:
             " anthropic/claude-sonnet-5-6."
         )
     why = run_on.on_a_subscription(name)
-    if why is None and models.cloud_of(provider, model):
+    if why is None and models.on_a_cloud_account(provider, model):
         why = "It needs your cloud account, which the agent could then use too."
     if why:
         raise OtherModelError(
@@ -324,6 +324,9 @@ class Serving:
             if made.parse_error:
                 # Inspect has no arguments for it then, and an agent would take that as a call without any.
                 raise RuntimeError(f"it called {made.function} with arguments that aren't JSON")
+        # Which Inspect leaves out when it asks over Responses.
+        if call.stop and getattr(model.api, "responses_api", False):
+            self.changed |= {"stop sequences": None}
         # As Inspect says that a model doesn't take a choice of tool that must be used.
         if "tool_choice_degraded" in (output.metadata or {}):
             self.changed |= {"having to use a tool": None}

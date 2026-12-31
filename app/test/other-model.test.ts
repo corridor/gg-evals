@@ -220,6 +220,23 @@ describe('the choice', () => {
     expect(section(CLAUDE)).not.toContain('OPENAI_API_KEY');
   });
 
+  it.each(['constructor', '__proto__', 'toString'])('takes an agent named %s', (name) => {
+    for (const type of ['langgraph', 'claude-code']) {
+      const card = shown(Composer, {
+        repo: '/repo',
+        recent: [],
+        agents: [{ name, type, model: null }],
+        catalog: { ok: true, value: [{ ...entry, needs: [], licenses: ['MIT'] }] },
+        choice: { agent: name, evalId: entry.id },
+        draft: NEW_DRAFT,
+        results: [],
+        status: { ok: true, value: status },
+      });
+      expect(text(card)).toContain(name);
+      expect(card).not.toContain('native code');
+    }
+  });
+
   it('goes by the runs on the same model for its tokens', () => {
     const card = (agentModel: string) =>
       text(
