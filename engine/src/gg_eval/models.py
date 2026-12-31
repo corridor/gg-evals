@@ -379,6 +379,19 @@ def _host(url: str) -> str:
     return urlsplit(url if "//" in url else f"//{url}").hostname or ""
 
 
+def where(url: str) -> str:
+    """The host and port of an address, to show: the rest can have a password or a key in it."""
+    try:
+        said = urlsplit(url if "//" in url else f"//{url}")
+        host, port = said.hostname, said.port
+    except ValueError:
+        host = None
+    if not host:
+        return "its address"
+    host = f"[{host}]" if ":" in host else host
+    return f"{host}:{port}" if port else host
+
+
 def is_here(url: str) -> bool:
     try:
         host = _host(url)
@@ -523,7 +536,7 @@ def prepare(name: str) -> None:
         there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
         # Inspect would try again without end. Through a proxy, only the question itself can tell.
         if there and (is_here(there[1]) or not getproxies()) and not _listens(there[1]):
-            raise ModelError(f"Nothing answers at {there[1]}. Check the address and that the server is running.")
+            raise ModelError(f"Nothing answers at {where(there[1])}. Check the address and that the server is running.")
         if there and is_here(there[1]):
             for variable, value in _no_proxy([HERE, "localhost", "::1"]).items():
                 own_keys.only_here(variable, value)

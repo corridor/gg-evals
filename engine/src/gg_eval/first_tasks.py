@@ -1,12 +1,15 @@
-"""Stops a run whose first tasks all failed with the same error in how the agent is set up, such as a missing API key.
+"""Stops a run whose first tasks all failed with the same error in how the agent is set up, such as a missing API key,
+or whose grader or customer is on a server that stopped.
 
 A run that goes on is as it would have been: the same tasks, in the same order, run and graded the same way.
 """
 
 import math
 from collections.abc import Callable
+from typing import NoReturn
 
 import anyio
+from inspect_ai.log._samples import active_samples
 from inspect_ai.util import EarlyStop
 
 from gg_eval.agents import AgentError
@@ -16,6 +19,10 @@ TASKS_AT_ONCE = 4
 """The tasks that a run has going at once, and so how many have to fail before the rest aren't started."""
 HOLD_S = 60
 """How long the next task may wait to hear how the first ones end. One can end without its agent being asked."""
+
+
+class RunEnded(AgentError):
+    """Why a run has no score. The log has it by this name, as the error of a task that was going on."""
 
 
 class FirstTasks:
@@ -30,6 +37,10 @@ class FirstTasks:
         # Of what is said here, at most one of these is ever set, and it stays: Inspect has started the rest by then, or
         # left them out.
         self.stopped = False
+        self.ended: str | None = None
+        """Why the whole run has no score, whatever its tasks came to."""
+        self.over = anyio.Event()
+        """Set with it, for what Inspect doesn't end: a task that is being graded."""
         self.replaced: AgentError | None = None
         """What stopped it when another folder has taken the place of the one that the user agreed to run code from."""
         self.goes_on = False
@@ -49,6 +60,16 @@ class FirstTasks:
         self.heard.set()
         self.heard = anyio.Event()
 
+    def end(self, why: str) -> NoReturn:
+        """Ends the run without a score: its tasks that are going on, and with them their agents, and those to come."""
+        self.ended = self.ended or why
+        self.heard.set()
+        self.over.set()
+        error = RunEnded(self.ended)
+        for task in active_samples():
+            task.sentinel_failed(error)
+        raise error
+
     def stop_if(self, still: Callable[[], None]) -> Callable[[], None]:
         """`still`, which also stops the run when it fails."""
 
@@ -67,8 +88,10 @@ class FirstTasks:
 
     async def schedule_sample(self, id: str | int, epoch: int) -> EarlyStop | None:
         with anyio.move_on_after(HOLD_S if self.failed else math.inf) as waited:
-            while not (self.stopped or self.goes_on) and 0 < len(self.failed) < len(self.first):
+            while not (self.stopped or self.goes_on or self.ended) and 0 < len(self.failed) < len(self.first):
                 await self.heard.wait()
+        if self.ended:
+            return EarlyStop(id=id, epoch=epoch, reason=self.ended)
         if self.stopped:
             reason = str(self.replaced) if self.replaced else next(iter(self.failed.values()))
             return EarlyStop(id=id, epoch=epoch, reason=reason)
