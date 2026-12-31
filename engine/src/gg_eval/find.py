@@ -14,7 +14,6 @@ from itertools import chain, count
 from pathlib import Path, PurePath
 
 import yaml
-from pydantic import ValidationError
 
 from gg_eval import find_python, store
 from gg_eval.agents import (
@@ -24,11 +23,11 @@ from gg_eval.agents import (
     AgentError,
     ClaudeCodeAgent,
     LangGraphAgent,
-    LangGraphFile,
     PythonAgent,
     _leads_inside,
     claude_paths,
     is_javascript,
+    langgraph_file,
     load_agents,
     parse_agents,
 )
@@ -168,21 +167,12 @@ def find_agents(repo: Path) -> Found:
         folder = path.parent.relative_to(repo)
         shown = path.relative_to(repo).as_posix()
         try:
-            outside, is_file = _leads_outside(repo, path), path.is_file()
-        except OSError:
-            found.skipped.append(shown)
-            continue
-        if outside:
-            found.problems.append(f"Didn't read {shown}: it's a link to a file outside the repository.")
-            continue
-        if not is_file:
-            # Reading something else, such as a pipe, could wait forever.
-            found.problems.append(f"Can't read {shown}: it isn't a file.")
-            continue
-        try:
-            config = LangGraphFile.model_validate_json(path.read_bytes())
-        except ValidationError as err:
-            found.problems.append(f"Can't read {shown}: {err.errors()[0]['msg']}")
+            if _leads_outside(repo, path):
+                found.problems.append(f"Didn't read {shown}: it's a link to a file outside the repository.")
+                continue
+            config = langgraph_file(path, shown)
+        except AgentError as err:
+            found.problems.append(str(err))
             continue
         except OSError:
             found.skipped.append(shown)
@@ -598,12 +588,11 @@ def _leads_to(repo: Path, agent: Agent) -> tuple[Path, str] | None:
     if ":" not in entry:
         # A name in langgraph.json, which says where the graph is.
         try:
-            # Reading anything but a file, such as a pipe, could wait forever.
-            if not _leads_inside(home / LANGGRAPH_FILE, repo) or not (home / LANGGRAPH_FILE).is_file():
+            if not _leads_inside(home / LANGGRAPH_FILE, repo):
                 return None
-            config = LangGraphFile.model_validate_json((home / LANGGRAPH_FILE).read_bytes())
+            config = langgraph_file(home / LANGGRAPH_FILE)
             entry, folders = config.entry(entry), config.dependencies
-        except (OSError, ValidationError, KeyError):
+        except (OSError, AgentError, KeyError):
             return None
     return _target(repo, home, entry, folders, True)
 

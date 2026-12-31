@@ -160,10 +160,11 @@ def test_a_pipe_isnt_waited_for(tmp_path, pipe):
     asking = threading.Thread(target=lambda: said.append(missing_key(tmp_path, agent)), daemon=True)
     asking.start()
     asking.join(5)
-    if asking.is_alive():
-        # Lets go of what waits to read it.
+    if waits := asking.is_alive():
+        # Lets go of it.
         os.close(os.open(tmp_path / pipe, os.O_WRONLY | os.O_NONBLOCK))
-    assert said == [None]
+        asking.join(5)
+    assert not waits and said == [None]
 
 
 def test_a_folder_called_env_is_no_settings(tmp_path):
