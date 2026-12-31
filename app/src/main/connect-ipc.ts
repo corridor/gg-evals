@@ -8,7 +8,7 @@ import type { Connections } from './connections';
 import type { EngineCommand } from './engine-command';
 
 /** The engine's commands that ask a model or its provider. `status` is told which keys there are, and no other command anything. */
-const USES_KEYS = ['suggest', 'run', 'check-model', 'models'];
+const USES_KEYS = ['suggest', 'run', 'try', 'check-model', 'models'];
 
 /**
  * The engine, given what was added in the app where the command needs it. As the first line of its stdin, and never in

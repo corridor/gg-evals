@@ -64,6 +64,9 @@ ANOTHER_WAY = re.compile(
     re.IGNORECASE,
 )
 MAKERS = {"init_chat_model", "create_agent", "create_react_agent", "create_deep_agent", "async_create_deep_agent"}
+CLIENTS = {"OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"}
+MOST_STEPS = 5
+"""From a name to what it stands for, which can be a name too."""
 SETTINGS = re.compile(r"\.env(?!.*(?:example|sample|template)).*")
 MOST_SETTINGS_BYTES = 100_000
 
@@ -122,30 +125,84 @@ def _model(repo: Path, agent: Agent) -> tuple[Provider | None, str | None]:
     # Past these there is more, which wasn't read.
     if len(files) >= MOST_FILES or max(sizes, default=0) >= MOST_PER_FILE or sum(sizes) >= MOST_IN_ALL:
         return None, None
-    code = [text for path, text in files.items() if path.endswith(".py")]
-    if not code or any(ANOTHER_WAY.search(text) for text in code):
+    code = {path: text for path, text in files.items() if path.endswith(".py")}
+    if not code or any(ANOTHER_WAY.search(text) for text in code.values()):
         return None, None
-    trees = [ast.parse(text) for text in code]
-    found = {provider for tree in trees for provider in _in_code(tree)}
+    trees = {path: ast.parse(text) for path, text in code.items()}
+    found = {provider for tree in trees.values() for provider in _in_code(tree)}
     said = getattr(agent, "uses_model", None)
     if said and (named := _of_model(said)):
         found.add(named)
     if len(found) != 1:
         return None, None
     [provider] = found
-    names = {name for tree in trees for name in _names(tree, provider)}
+    names = {name for path in trees for name in _names(path, trees, provider)}
     if said:
-        names.add(re.split("[:/]", said)[-1])
+        # What the user says of it counts where the code doesn't tell.
+        names = (names - {None}) | {_name(re.sub(f"^{provider.prefix}[:/]", "", said))}
     return provider, names.pop() if len(names) == 1 else None
 
 
-def _names(tree: ast.Module, provider: Provider) -> Iterator[str]:
-    """What the code has that can be the name of one of the provider's models, wherever it is."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            name = node.value.removeprefix(f"{provider.prefix}:")
-            if provider.model.match(name) and re.fullmatch(r"[a-z][\w.-]*", name) and re.search(r"\d", name):
-                yield name
+def _names(path: str, trees: dict[str, ast.Module], provider: Provider) -> Iterator[str | None]:
+    """The model at each place where the code picks one, or None where that can't be told from the code alone: the agent
+    can be run on the model that this finds, so it must not be another one that the code only mentions."""
+    known = provider.classes | MAKERS
+
+    def named(value: ast.expr) -> Iterator[str | None]:
+        place = path
+        for _ in range(MOST_STEPS):
+            if not isinstance(value, ast.Name) or (found := _bound(value.id, place, trees)) is None:
+                break
+            value, place = found
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            yield _name(value.value.removeprefix(f"{provider.prefix}:"))
+        elif not (isinstance(value, ast.Call) and _called(value) in known):
+            yield None
+
+    for node in ast.walk(trees[path]):
+        if isinstance(node, ast.Call):
+            given = [k.value for k in node.keywords if k.arg in ("model", "model_name")]
+            if _called(node) in MAKERS:
+                given = given or node.args[:1]
+            for value in given:
+                yield from named(value)
+            # Its library's default, or what a dictionary has. A client is told the model with each question.
+            if not given and _called(node) in known - CLIENTS:
+                yield None
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "model":
+                    yield from named(value)
+
+
+def _bound(name: str, path: str, trees: dict[str, ast.Module]) -> tuple[ast.expr, str] | None:
+    """What a name stands for in a file and the file that says so, or None if it isn't given a value exactly once."""
+    values: list[tuple[ast.expr, str]] = []
+    # A loop, a parameter and such give it one too.
+    given = 0
+    for node in ast.walk(trees[path]):
+        if isinstance(node, ast.Name):
+            given += node.id == name and isinstance(node.ctx, ast.Store)
+        elif isinstance(node, ast.arg):
+            given += node.arg == name
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            values += [(node.value, path) for t in targets if isinstance(t, ast.Name) and t.id == name]
+        elif isinstance(node, ast.ImportFrom):
+            of = [a.name for a in node.names if (a.asname or a.name) == name]
+            given += len(of)
+            files = [p for p in trees if p != path and Path(p).stem == (node.module or "").split(".")[-1]]
+            if of and len(files) == 1:
+                values.append((ast.Name(of[0], ast.Load()), files[0]))
+    return values[0] if given == len(values) == 1 else None
+
+
+def _name(said: str) -> str | None:
+    return said if re.fullmatch(r"[\w.-]+", said) else None
+
+
+def _called(node: ast.Call) -> str | None:
+    return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
 
 
 def _in_code(tree: ast.Module) -> Iterator[Provider]:
@@ -155,7 +212,7 @@ def _in_code(tree: ast.Module) -> Iterator[Provider]:
             if colon and re.fullmatch(r"[\w.-]+", model):
                 yield from (provider for provider in PROVIDERS if provider.prefix == prefix)
         elif isinstance(node, ast.Call):
-            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            called = _called(node)
             yield from (provider for provider in PROVIDERS if called in provider.classes)
             if called in MAKERS:
                 given = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "model")]

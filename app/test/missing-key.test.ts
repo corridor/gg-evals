@@ -25,8 +25,14 @@ const agent = (missingKey: MissingKey, type = 'langgraph') => ({ type, model: nu
 describe('an agent without a key of its own', () => {
   it('runs on its own model with the key that was added', () => {
     expect(ownModelOnKey(agent(OPENAI), status())).toBe('openai/gpt-4.1');
-    const [own] = agentModelGroups(status(), null, null, 'openai/gpt-4.1')[0]?.choices ?? [];
-    expect(own).toMatchObject({ value: 'openai/gpt-4.1', about: 'gpt-4.1, on the key you added' });
+    const listed = status({ models: ['openai/gpt-4.1', 'openai/gpt-9'] });
+    const groups = agentModelGroups(listed, null, null, 'openai/gpt-4.1');
+    // Each once, and its code as it is can still be chosen.
+    expect(groups.flatMap((g) => g.choices).map((c) => c.value)).toEqual([
+      'openai/gpt-4.1',
+      '',
+      'openai/gpt-9',
+    ]);
   });
 
   it('does so only with a key and a model that gg-eval can use for it', () => {

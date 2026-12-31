@@ -57,6 +57,12 @@ def test_code_that_the_agents_own_imports_counts_too(tmp_path):
     (tmp_path / "agent.py").write_text("from models import model\ngraph = create_agent(model)\n")
     (tmp_path / "models.py").write_text("model = ChatOpenAI(model='gpt-4.1')\n")
     assert missing_key(tmp_path, AGENT) == OPENAI
+    (tmp_path / "models.py").write_text("model = ChatOpenAI(model='gpt-4.1')\nmodel = cheaper(model)\n")
+    assert missing_key(tmp_path, AGENT) == OPENAI | {"model": None}
+    (tmp_path / "models.py").write_text("NAME = 'gpt-4.1'\n")
+    (tmp_path / "agent.py").write_text("from models import NAME as M\ngraph = create_agent(ChatOpenAI(model=M))\n")
+    assert missing_key(tmp_path, AGENT) == OPENAI
+    (tmp_path / "agent.py").write_text("from models import model\ngraph = create_agent(model)\n")
     (tmp_path / "models.py").write_text("model = ChatOpenAI(model='gpt-4.1', api_key=mine())\n")
     assert missing_key(tmp_path, AGENT) is None
 
@@ -196,11 +202,22 @@ def test_what_evals_with_tools_start_has_to_need_the_same_key(tmp_path, code, wa
     ("code", "model"),
     [
         ("MODEL = 'gpt-4.1-mini'\ngraph = create_agent(ChatOpenAI(model=MODEL))", "gpt-4.1-mini"),
-        ("graph = create_agent('openai:gpt-4.1')\nNAME = 'gpt-4.1'", "gpt-4.1"),
+        ("graph = create_agent('openai:gpt-4.1')\nEXAMPLE = 'gpt-4.1-nano'", "gpt-4.1"),
+        ("llm = ChatOpenAI(model='gpt-4.1')\ngraph = create_agent(llm, tools=[])", "gpt-4.1"),
+        ("client = OpenAI()\ndef graph(q):\n    return client.responses.create(model='gpt-4.1', input=q)", "gpt-4.1"),
         # Which of them it runs on can't be told.
         ("graph = create_agent('openai:gpt-4.1')\nsmall = ChatOpenAI(model='gpt-4.1-nano')", None),
         ("graph = create_agent(ChatOpenAI(model=pick()))", None),
-        ("graph = create_agent(ChatOpenAI(model=pick()), prompt='gpt-4.1 is a model.')", None),
+        ("graph = create_agent(ChatOpenAI(model=pick()))\nEXAMPLE = 'gpt-4.1'", None),
+        ("graph = create_agent(ChatOpenAI(model=f'gpt-4.1{suffix}'))", None),
+        ("graph = create_agent(ChatOpenAI())\nEXAMPLE = 'gpt-4.1'", None),
+        ("graph = create_agent(ChatOpenAI(**{'model': name}))\nEXAMPLE = 'gpt-4.1'", None),
+        (
+            "MODEL = 'gpt-4.1'\nif cheap:\n    MODEL = 'gpt-4.1-nano'\ngraph = create_agent(ChatOpenAI(model=MODEL))",
+            None,
+        ),
+        ("def build(model='gpt-4.1'):\n    return ChatOpenAI(model=model)\ngraph = create_agent(build())", None),
+        ("graph = create_agent('openai:gpt-4.1', subagents=[{'model': 'openai:gpt-4.1-nano'}])", None),
     ],
 )
 def test_it_says_which_model_the_code_names(tmp_path, code, model):
@@ -212,7 +229,10 @@ def test_the_model_that_gg_eval_yaml_names_counts(tmp_path):
     (tmp_path / "bot.py").write_text("def answer(q):\n    return run(q)\n")
     bot = PythonAgent(name="b", type="python", entry="bot:answer")
     assert missing_key(tmp_path, bot) is None
-    assert missing_key(tmp_path, bot.model_copy(update={"uses_model": "gpt-4.1"})) == OPENAI
+    for said in ("gpt-4.1", "openai/gpt-4.1", "openai:gpt-4.1"):
+        assert missing_key(tmp_path, bot.model_copy(update={"uses_model": said})) == OPENAI
+    tuned = bot.model_copy(update={"uses_model": "openai/ft:gpt-4.1-mini-2025-04-14:org:custom:abc123"})
+    assert missing_key(tmp_path, tuned) == OPENAI | {"model": None}
     assert missing_key(tmp_path, ClaudeCodeAgent(name="c", type="claude-code", model="claude-made-up")) is None
 
 

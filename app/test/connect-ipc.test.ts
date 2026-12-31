@@ -124,6 +124,10 @@ const lines = (name: string): string[][] =>
         .filter(Boolean)
         .map((l) => JSON.parse(l) as string[])
     : [];
+const asksOnce = async (model: string | null) => {
+  await invoke(CHANNELS.tryAgent, repo, 'research', 'Hi?', model);
+  return sentTo().try;
+};
 const SERVER = { id: null, name: 'Box', address: 'http://localhost:1/v1', model: 'm', key: KEY };
 
 describe('connecting over IPC', () => {
@@ -177,6 +181,13 @@ describe('connecting over IPC', () => {
     expect(lines('argv')).toHaveLength(10);
     expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
     expect(lines('argv').find((a) => a[1] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
+  });
+
+  it('gives them for one question only when the agent is put on a model', async () => {
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    expect(await asksOnce(null)).toBeNull();
+    expect(await asksOnce('openai/gpt-4.1')).toEqual({ OPENAI: { key: KEY } });
+    expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
   });
 
   it('asks no provider or server but when it is told to check one', async () => {
