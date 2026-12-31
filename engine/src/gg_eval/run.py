@@ -289,14 +289,13 @@ NO_MESSAGE = "A task failed without saying why."
 UNREPORTED = "gg-eval:tokens_unreported"
 
 NO_COMMANDS = (
-    "On Windows a Claude Code agent can't run commands, as Claude Code has no sandbox there to run them in, so its"
-    " score can be lower than on another system. In WSL2 it can."
+    "On Windows a Claude Code agent can't run commands, so its score can be lower than on another system. In WSL2 it"
+    " can run them."
 )
 
 CLAUDE_CODE_WAS_THE_CUSTOMER = (
-    "Claude Code played the customer. It can't be set to the temperature of 0 that the eval asks for, and it adds a"
-    " line that says it is a Claude agent, its model's name, the date and a few facts about the system to what the eval"
-    " tells the customer."
+    "Claude Code played the customer. It can't use the temperature of 0 that the eval asks for, and it adds a line"
+    " about itself, its model, the date and the system to what the eval tells the customer."
 )
 CLAUDE_CODE_CUSTOMER = GRADERS["claude"]
 """What to suggest for the customer. A fixed version too, as its scores compare only with those of the same one."""

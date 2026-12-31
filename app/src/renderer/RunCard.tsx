@@ -113,7 +113,7 @@ export function RunCard(props: Props) {
         />
         {live && run.progress.tasks === null ? (
           <p className="tally muted">
-            Loading the eval&apos;s tasks, which can take a minute
+            Loading the tasks. This can take a minute.
             <HowButton
               onOpen={() => {
                 setHow(true);
@@ -300,10 +300,11 @@ function Clock({ run, tasks }: { run: SessionRun; tasks: number | null }) {
       clearInterval(t);
     };
   }, []);
+  const left = timeLeft(run.timing, tasks, run.expected, now);
   return (
     <span className="run-clock">
       <span className="elapsed">{duration(Math.max(0, now - run.startedAt) / 1000)}</span>
-      <span className="muted">{timeLeft(run.timing, tasks, run.expected, now)}</span>
+      {left && <span className="muted">{left}</span>}
     </span>
   );
 }

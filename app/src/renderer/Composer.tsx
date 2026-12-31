@@ -443,7 +443,8 @@ function Chosen({
   const count = tasks === 'all' ? entry.tasks : tasks;
   const earlier = earlierTime(results, entry.id, agent, count);
   const published = bestFirst(entry.published);
-  const ofThem = tasks === 'all' ? 'All of them' : `${formatCount(count)} of them`;
+  const some =
+    tasks === 'all' ? 'All tasks' : count === 1 ? '1 task' : `${formatCount(count)} tasks`;
   return (
     <div className="chosen">
       <p className="chosen-about">{entry.description}</p>
@@ -455,24 +456,20 @@ function Chosen({
             {entry.kind === 'question' ? 'questions' : 'jobs'} for your agent. <HowItWorks />
           </dd>
         </div>
-        <div>
-          <dt>{ofThem} take</dt>
-          <dd>{earlier ? aboutTime(earlier.seconds) : 'not known yet'}</dd>
-          <dd className="chosen-small">
-            {earlier
-              ? `by your run of ${formatCount(earlier.tasks)} on ${shortDate(earlier.when)}`
-              : 'a first run will say'}
-          </dd>
-        </div>
-        <div>
-          <dt>{ofThem} use</dt>
-          <dd>
-            {estimate ? `about ${roughTokens(estimate.perTask * count)} tokens` : 'tokens unknown'}
-          </dd>
-          <dd className="chosen-small">
-            {estimate ? tokenSource(estimate) : 'a first run will say'}
-          </dd>
-        </div>
+        {earlier && (
+          <div>
+            <dt>Time for {some}</dt>
+            <dd>{aboutTime(earlier.seconds)}</dd>
+            <dd className="chosen-small">from your run on {shortDate(earlier.when)}</dd>
+          </div>
+        )}
+        {estimate && (
+          <div>
+            <dt>Tokens for {some}</dt>
+            <dd>about {roughTokens(estimate.perTask * count)}</dd>
+            <dd className="chosen-small">{tokenSource(estimate)}</dd>
+          </div>
+        )}
         {entry.needs.length > 0 && (
           <div>
             <dt>Needs</dt>

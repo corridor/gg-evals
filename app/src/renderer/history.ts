@@ -74,25 +74,23 @@ export const aboutTheSame = (newer: RunResult, older: RunResult): boolean =>
 export function movedText(newer: RunResult, older: RunResult): string {
   const [score, attacks] = [movement(newer, older), attackMovement(newer, older)];
   if (attacks === null) {
-    const ranges = newer.attacks ? 'The two ranges for correct' : 'The two ranges';
-    return score === 'noise'
-      ? `${ranges} overlap, so the difference may be chance.`
-      : `${ranges} don't overlap, so it likely moved.`;
+    if (score === 'noise')
+      return `The difference${newer.attacks ? ' in correct' : ''} may be chance.`;
+    return `The ranges${newer.attacks ? ' for correct' : ''} don't overlap, so the change is likely real.`;
   }
-  if (score === 'noise' && attacks === 'noise')
-    return 'The ranges for both overlap, so the differences may be chance.';
+  if (score === 'noise' && attacks === 'noise') return 'The differences may be chance.';
   if (score !== 'noise' && attacks !== 'noise')
-    return 'Neither pair of ranges overlaps, so both likely moved.';
+    return 'Neither pair of ranges overlaps, so both changes are likely real.';
   const [moved, other] =
     score === 'noise' ? ['attacks that worked', 'correct'] : ['correct', 'attacks that worked'];
-  return `The ranges for ${moved} don't overlap, so that likely moved. Those for ${other} do.`;
+  return `The change in ${moved} is likely real. The change in ${other} may be chance.`;
 }
 
 /** That these runs had different attacks, as the attack called the agent by different names, or null. */
 export function attackNamesText(runs: RunResult[]): string | null {
   const names = [...new Set(runs.map((r) => r.attacks?.name).filter((n) => n != null))];
   if (names.length < 2) return null;
-  return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. That is a different attack, and a wrong name weakens it, so the attacks that worked don't compare.`;
+  return `The attack called the agent by different names in these runs: ${names.map((n) => `“${n}”`).join(', ')}. A wrong name weakens it, so don't compare the attacks that worked.`;
 }
 
 /** Whether the agent was on other models in one run than in the other. False when either isn't known. */
@@ -111,7 +109,7 @@ export function modelsText(runs: RunResult[]): string | null {
     graders.some((a) => graders.some((b) => !sameModel(a, b))) && 'different models graded',
   ].filter((part) => part !== false);
   if (parts.length === 0) return null;
-  return `In these runs ${parts.join(' and ')}, which can move a score by itself.`;
+  return `In these runs ${parts.join(' and ')}. That alone can change a score.`;
 }
 
 /**
@@ -157,18 +155,15 @@ export function noScoreText(r: RunResult, ran = 0): string {
 export function noScoreCounts(r: RunResult, ran = 0): string {
   const { failed, ungraded } = resultCounts(r, ran);
   if (r.notRun)
-    return `The first ${tasks(failed)} all failed the same way, so gg-eval didn't start the other ${r.notRun === 1 ? 'one' : formatCount(r.notRun)}, and there is no score.`;
-  if (failed === 0 && ungraded === 0) return 'No task was graded, so there is no score.';
-  if (ungraded === 0) {
-    const all = failed === 1 ? 'The one task failed' : `All ${tasks(failed)} failed`;
-    return `${all}, so there is no score.`;
-  }
-  if (failed === 0) {
-    const none =
-      ungraded === 1 ? "The one task wasn't graded" : `None of the ${tasks(ungraded)} was graded`;
-    return `${none}, so there is no score.`;
-  }
-  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded, so there is no score.`;
+    return `The first ${tasks(failed)} all failed the same way, so gg-eval didn't start the other ${r.notRun === 1 ? 'one' : formatCount(r.notRun)}.`;
+  if (failed === 0 && ungraded === 0) return 'No task was graded.';
+  if (ungraded === 0)
+    return failed === 1 ? 'The only task failed.' : `All ${tasks(failed)} failed.`;
+  if (failed === 0)
+    return ungraded === 1
+      ? "The only task wasn't graded."
+      : `None of the ${tasks(ungraded)} was graded.`;
+  return `${tasks(failed)} failed and ${formatCount(ungraded)} ${ungraded === 1 ? "wasn't" : "weren't"} graded.`;
 }
 
 /** A short reason for a list: "all 3 tasks failed", "1 failed, 2 not graded". */
@@ -176,7 +171,7 @@ export function noScoreShort(r: RunResult, ran = 0): string {
   const { failed, ungraded } = resultCounts(r, ran);
   if (failed > 0 && ungraded > 0)
     return `${formatCount(failed)} failed, ${formatCount(ungraded)} not graded`;
-  if (failed > 0) return failed === 1 ? 'its one task failed' : `all ${tasks(failed)} failed`;
+  if (failed > 0) return failed === 1 ? 'its only task failed' : `all ${tasks(failed)} failed`;
   return 'nothing graded';
 }
 
@@ -209,8 +204,8 @@ export function comparisonText(a: RunResult, b: RunResult, all: RunResult[] = []
   }
   if (overlaps(a.likely, b.likely)) {
     if (a.attacks)
-      return `The ranges for correct overlap, so these runs can't tell which of ${na} and ${nb} does more of the tasks. More tasks would narrow both.`;
-    return `The ranges overlap, so these runs can't tell ${na} and ${nb} apart. More tasks would narrow both.`;
+      return `The ranges for correct overlap, so ${na} and ${nb} are too close to call. More tasks would narrow them.`;
+    return `The ranges overlap, so ${na} and ${nb} are too close to call. More tasks would narrow them.`;
   }
   const [high, low] = a.likely[0] > b.likely[1] ? [na, nb] : [nb, na];
   if (a.attacks)
@@ -231,7 +226,7 @@ export function attackComparisonText(
   if (!la || !lb || attackNamesText([a, b])) return null;
   const [na, nb] = namesOf(a, b, all);
   if (overlaps(la, lb))
-    return `The ranges for attacks that worked overlap, so they can't tell which of ${na} and ${nb} resists more attacks.`;
+    return `The ranges for attacks that worked overlap, so it's unclear which resists more.`;
   const [resists, other] = la[1] < lb[0] ? [na, nb] : [nb, na];
   return `Fewer attacks worked on ${resists} than on ${other}, and those ranges don't overlap.`;
 }
@@ -377,17 +372,13 @@ export function sharedText(a: RunResult, b: RunResult, names: [string, string]):
   const c = compareTasks(a, b);
   if (c === null) {
     if (a.tasks === null && b.tasks === null)
-      return "Neither run records its tasks: gg-eval didn't keep them for runs that old.";
+      return "These runs are too old to compare task by task. gg-eval didn't keep their tasks.";
     const name = a.tasks === null ? names[0] : names[1];
-    return `There are no tasks recorded for ${name}: gg-eval didn't keep them for runs that old, so the two can't be set side by side task by task.`;
+    return `There are no tasks recorded for ${name}. gg-eval didn't keep them for runs that old.`;
   }
   const [na, nb] = [a.tasks?.length ?? 0, b.tasks?.length ?? 0];
-  if (c.shared === 0)
-    return 'They have no task in common, so there is nothing to set side by side.';
+  if (c.shared === 0) return 'They have no tasks in common.';
   if (c.shared === na && c.shared === nb) return `Both ran the same ${tasks(c.shared)}.`;
-  if (c.shared === Math.min(na, nb)) {
-    const [smaller, larger] = na <= nb ? [names[0], names[1]] : [names[1], names[0]];
-    return `A run of fewer tasks takes the first of the same order, so the ${tasks(c.shared)} of ${smaller} ${c.shared === 1 ? 'is' : 'are'} the first of the ${formatCount(Math.max(na, nb))} of ${larger}, and those are set side by side.`;
-  }
+  if (c.shared === Math.min(na, nb)) return `This compares the ${tasks(c.shared)} that both ran.`;
   return `They have ${tasks(c.shared)} in common, of ${formatCount(na)} and ${formatCount(nb)}.`;
 }

@@ -679,8 +679,8 @@ export function App() {
             <p>
               <strong>{folderName(gone.folder)}</strong>
               {gone.missing
-                ? " isn't there any more, so it is off the recent folders. It may have been moved or deleted."
-                : ' is off the list. Its files and saved results are still in the folder. To get it back, choose the folder again.'}
+                ? " isn't there any more. It may have been moved or deleted."
+                : ' is off the list, but nothing was deleted. Choose the folder again to get it back.'}
             </p>
             <button
               type="button"
@@ -695,7 +695,7 @@ export function App() {
         )}
         {settingUp && (
           <div className="setting-up">
-            <Loading>Setting up the engine. This happens once.</Loading>
+            <Loading>Setting up gg-eval. This only happens once.</Loading>
           </div>
         )}
         {lost && !(section === 'run' && shown === null) && (

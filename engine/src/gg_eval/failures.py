@@ -266,8 +266,8 @@ def _known(kind: str, message: str) -> Failure | None:
 
 def _set_a_key(name: str) -> str:
     return (
-        f"{IN_THE_AGENT} Set {name} in your environment or in the .env that your agent reads, then run again. A key"
-        " added in the app is for gg-eval's own models, and your agent doesn't get it."
+        f"{IN_THE_AGENT} Set {name} in your environment or in the .env that your agent reads, then run again."
+        " Your agent doesn't get keys added in the app."
     )
 
 

@@ -79,7 +79,7 @@ export function agentGroups(
     groups.push({
       key: 'examples',
       title: 'Tests, examples and old code',
-      note: 'Going by the names of their folders and files.',
+      note: null,
       closed,
       agents: examples,
     });
@@ -91,7 +91,7 @@ export function agentGroups(
     groups.push({
       key: `worktree ${folder}`,
       title: folder,
-      note: `A git worktree of ${list[0]?.worktree?.of ?? 'a repository'}, so likely the same agents on another branch.`,
+      note: `A git worktree of ${list[0]?.worktree?.of ?? 'a repository'}. Likely the same agents on another branch.`,
       closed,
       agents: list,
     });
@@ -114,14 +114,10 @@ export function foundText(agents: FoundAgent[]): string {
   const elsewhere = agents.filter((a) => a.example || a.worktree);
   const claude = agents.filter((a) => a.type === 'claude-code' && !elsewhere.includes(a));
   const inCode = agents.length - elsewhere.length - claude.length;
-  const kinds = [
-    ...(elsewhere.some((a) => a.example && !a.worktree) ? ['tests', 'examples', 'old code'] : []),
-    ...(elsewhere.some((a) => a.worktree) ? ['worktrees'] : []),
-  ];
   const parts = [
     ...(inCode > 0 ? [`${String(inCode)} in your code`] : []),
     ...(claude.length > 0 ? ['Claude Code'] : []),
-    ...(elsewhere.length > 0 ? [`${String(elsewhere.length)} in ${listOf(kinds, 'or')}`] : []),
+    ...(elsewhere.length > 0 ? [`${String(elsewhere.length)} elsewhere`] : []),
   ];
   return `${String(agents.length)} more found${parts.length > 1 ? `: ${listOf(parts, 'and')}` : ''}`;
 }
@@ -139,5 +135,5 @@ export function whatIs(agent: FoundAgent, saved: boolean): string {
 /** Said under the Claude Code entry, which could be taken for a mistake next to the agents in the code. */
 export const claudeCodeNote = (agent: FoundAgent): string | null =>
   agent.type === 'claude-code'
-    ? `Not an agent in your code: Claude Code itself, with this repository's ${agent.file ?? 'files'}.`
+    ? `This is Claude Code itself, with your ${agent.file ?? 'files'}.`
     : null;

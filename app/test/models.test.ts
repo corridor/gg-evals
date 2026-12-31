@@ -78,12 +78,10 @@ describe('readerOf', () => {
       // The one that is said, and no fixed version that would be old one day.
       model: 'claude-code/sonnet',
       name: 'your Claude Code',
-      on: 'the newest Sonnet',
       uses: 'Uses your Claude plan.',
     });
     expect(of({ clis: { claude: ABSENT, codex: IN } })).toMatchObject({
       model: 'codex/gpt-6.1-terra',
-      on: 'gpt-6.1-terra',
       uses: 'Uses your ChatGPT plan.',
     });
     expect(of(NO_CLIS, true)).toMatchObject({
@@ -128,8 +126,8 @@ describe('modelRow', () => {
   it('says so when a CLI is signed in with an API key, or might be', () => {
     const billed = (billing: CliStatus['billing']) =>
       modelRow('grader', '', status({ clis: { claude: { ...IN, billing }, codex: ABSENT } })).pays;
-    expect(billed('api_key')).toBe('the API key that Claude Code is signed in with');
-    expect(billed(null)).toBe('your Claude plan, if that is how it is signed in');
+    expect(billed('api_key')).toBe("Claude Code's own API key");
+    expect(billed(null)).toBe("your Claude plan, if that's how you're signed in");
   });
 
   it('needs the key of the provider named', () => {
@@ -184,12 +182,12 @@ describe('modelRow', () => {
     const other = { ...openai, payer: 'elsewhere' as const };
     const pays = (name: string) => modelRow('grader', name, status({ keys: [other, token] })).pays;
     expect(pays('anthropic/claude-sonnet-5-6')).toBe(
-      "a token that can be a Claude plan's (ANTHROPIC_AUTH_TOKEN)",
+      'a token that may belong to a Claude plan (ANTHROPIC_AUTH_TOKEN)',
     );
     expect(pays(PUBLISHED)).toBe("a server other than OpenAI's own");
     const groups = modelGroups('grader', PUBLISHED, status({ keys: [other, token] }));
     const choice = groups.flatMap((g) => g.choices).find((c) => c.value === 'anthropic/one');
-    expect(choice?.about).toMatch(/^on a token that can be a Claude plan's/);
+    expect(choice?.about).toMatch(/^on a token that may belong to a Claude plan/);
   });
 
   it('knows a model on this computer from one on another', () => {
@@ -309,7 +307,7 @@ describe('modelGroups', () => {
       "OPENAI_API_KEY isn't set.",
       "ANTHROPIC_API_KEY isn't set.",
     ]);
-    expect(groups.at(-1)?.empty).toMatch(/was found running/);
+    expect(groups.at(-1)?.empty).toMatch(/^No local models found/);
     const locked = {
       name: 'Server on port 8000',
       address: '127.0.0.1:8000',
@@ -318,7 +316,7 @@ describe('modelGroups', () => {
     };
     const local = [{ ...locked, needsKey: true as const }];
     expect(modelGroups('grader', PUBLISHED, status({ local })).at(-1)?.empty).toMatch(
-      /^Server on port 8000 is running, but wants its API key/,
+      /^Server on port 8000 is running, but needs its API key/,
     );
   });
 
@@ -340,11 +338,11 @@ describe('modelGroups', () => {
     expect(claude.every((c) => c.problem === null)).toBe(true);
     expect(claude[0]?.about).toBe('on your Claude plan, asked many times in each task');
     expect(claude.some((c) => c.recommended)).toBe(false);
-    expect(codex(plan('customer'))).toEqual([expect.stringMatching(/instructions of its own/)]);
+    expect(codex(plan('customer'))).toEqual([expect.stringMatching(/its own instructions/)]);
     const tools = plan('customer with tools');
     expect(tools.map((c) => c.problem)).toEqual([
-      expect.stringMatching(/tools that this customer has/),
-      expect.stringMatching(/instructions of its own/),
+      expect.stringMatching(/this customer's tools/),
+      expect.stringMatching(/its own instructions/),
     ]);
     // It is offered, and the published one stays the choice until the person picks it.
     expect(firstChoice('customer', PUBLISHED, both)?.value).toBe('claude-code/claude-sonnet-5-5');
@@ -447,12 +445,12 @@ describe('the models there are now', () => {
     const say = (lists: Parameters<typeof listsNote>[0], asking = false) =>
       listsNote(lists, asking, both);
     expect(say(null)).toBeNull();
-    expect(say(null, true)).toMatch(/^Asking/);
+    expect(say(null, true)).toMatch(/^Getting/);
     expect(say({ ok: true, value: LISTS })).toBeNull();
     expect(say({ ok: true, value: { ...LISTS, failed: ['openai'] } })).toBe(
-      "Couldn't read the list of models from OpenAI, so these are the ones that gg-eval knows.",
+      "Couldn't get the newest models from OpenAI. These may be out of date.",
     );
-    expect(say({ ok: false, reason: 'engine', error: 'x' })).toMatch(/^Couldn't ask/);
+    expect(say({ ok: false, reason: 'engine', error: 'x' })).toMatch(/^Couldn't get/);
   });
 
   it('offers a Claude Code agent the newest of each kind, and finds an exact one', () => {
@@ -483,7 +481,7 @@ describe('an eval that could look adversarial', () => {
     expect(usable(modelGroups('customer', PUBLISHED, all, 'local'))).toEqual(local);
     for (const on of ['api-key', 'local'] as const)
       for (const name of ['codex/gpt-6.1-terra', 'claude-code/claude-sonnet-5-5'])
-        expect(row(name, on)).toMatch(/own sign-in/);
+        expect(row(name, on)).toMatch(/sign-in may be a subscription/);
   });
 
   it("refuses what isn't on this computer when run locally", () => {
@@ -501,9 +499,11 @@ describe('an eval that could look adversarial', () => {
         ? { ...k, payer: 'elsewhere' as const }
         : { ...k, set: true, variable: 'ANTHROPIC_AUTH_TOKEN', payer: 'plan' as const },
     );
-    expect(row('openai/one', 'api-key', { ...all, keys })).toMatch(/another address/);
+    expect(row('openai/one', 'api-key', { ...all, keys })).toMatch(/an address other than/);
     expect(row('openai/azure/one', 'api-key', { ...all, keys })).toBeNull();
-    expect(row('anthropic/one', 'api-key', { ...all, keys })).toMatch(/can be a Claude plan's/);
+    expect(row('anthropic/one', 'api-key', { ...all, keys })).toMatch(
+      /may belong to a Claude plan/,
+    );
     for (const name of [
       'openai-api/local-8317/claude-opus-5-6',
       'openai-api/local-8317/openai/GPT-6.2-sol',
@@ -514,7 +514,8 @@ describe('an eval that could look adversarial', () => {
       'ollama/haiku:latest',
       'openai-api/local-8317/openai/o4-mini',
     ])
-      for (const on of ['api-key', 'local'] as const) expect(row(name, on)).toMatch(/passes on/);
+      for (const on of ['api-key', 'local'] as const)
+        expect(row(name, on)).toMatch(/may be a subscription behind a server/);
     for (const name of ['openai/gpt-oss-120b', 'org/marco-o1', 'opusculum', 'o1x'])
       expect(row(`openai-api/local-1234/${name}`, 'local')).toBeNull();
     // Inspect loads it itself, unless an address is set, which the engine sees.
@@ -553,9 +554,9 @@ describe('paidWords', () => {
     expect(paidWords('plan', 'claude-code/x')).toBe('on your Claude plan');
     expect(paidWords('plan', 'codex/x')).toBe('on your ChatGPT plan');
     // As the screen has it before the run: gg-eval can't tell whose the token is.
-    expect(paidWords('plan', 'anthropic/x')).toBe("on a token that can be a Claude plan's");
+    expect(paidWords('plan', 'anthropic/x')).toBe('on a token that may belong to a Claude plan');
     expect(paidWords('elsewhere', 'openai/x')).toBe('on another server');
-    expect(paidWords('api_key', 'codex/x')).toBe('on the API key that Codex was signed in with');
+    expect(paidWords('api_key', 'codex/x')).toBe("on Codex's own API key");
     expect(paidWords('api_key', PUBLISHED)).toBe('on an API key');
     expect(paidWords('local', 'ollama/x')).toBe('on this computer');
     expect(paidWords(null, PUBLISHED)).toBeNull();
@@ -619,7 +620,7 @@ describe('the Models section', () => {
     const more = { onAnother: () => {} };
     const plan = section(retail, python, more);
     expect(plan).toContain(
-      'a model has to play them. You can use your own Claude Code, add an API key',
+      'a model plays a customer who talks with your agent. You can use your own Claude Code, add an API key',
     );
     expect(buttons(plan)).toEqual([
       'Use Claude Code, claude-sonnet-5-5',
@@ -627,15 +628,17 @@ describe('the Models section', () => {
       'Choose another eval',
     ]);
     const tools = section(telecom, python, more);
-    expect(tools).toContain('a model has to play them. You can add an API key');
+    expect(tools).toContain(
+      'a model plays a customer who talks with your agent. You can add an API key',
+    );
     expect(buttons(tools)).toEqual(['Connect a model', 'Choose another eval']);
     const bare = { ...more, status: status({ clis: { claude: ABSENT, codex: IN } }) };
     expect(section(retail, python, bare)).toContain(
-      'play them. You can set up Claude Code, add an API',
+      'your agent. You can set up Claude Code, add an API',
     );
     // Nothing to explain once there is a model.
     const keyed = section(retail, python, { ...more, status: status({}, true) });
-    expect(keyed).not.toContain('has to play them');
+    expect(keyed).not.toContain('plays a customer');
   });
 
   it("says how Claude Code differs from the published results' customer", () => {
@@ -644,9 +647,9 @@ describe('the Models section', () => {
     const by = (customer: string) =>
       section(retail, python, { customer, customerChosen: true, status: status({}, true) });
     expect(by('claude-code/claude-sonnet-5-5')).toContain('temperature of 0');
-    expect(by('claude-code/claude-sonnet-5-5')).toContain('the scores may not compare');
+    expect(by('claude-code/claude-sonnet-5-5')).toContain('yours may not be comparable');
     expect(by('anthropic/claude-sonnet-4-5')).not.toContain('temperature');
-    expect(by(PUBLISHED)).not.toContain('may not compare');
+    expect(by(PUBLISHED)).not.toContain('may not be comparable');
   });
 
   it("warns of a key that the agent's model needs and lacks", () => {
@@ -658,7 +661,7 @@ describe('the Models section', () => {
     // Of an address, whose code gg-eval doesn't see.
     const address = { type: 'http', model: null };
     const sent = section({}, { ...address, missingKey: { provider: null, variable: 'BOT_ENTRY' } });
-    expect(sent).toContain('It is sent BOT_ENTRY in a header, but that isn&#x27;t set');
+    expect(sent).toContain('It needs BOT_ENTRY, which isn&#x27;t set');
     expect(sent).not.toContain('Its code');
     // Beside what they are to confirm, for an eval that could look adversarial.
     const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
@@ -681,7 +684,7 @@ describe('the Models section', () => {
     expect(open).toContain('newest Sonnet');
     const named = section({}, { type: 'claude-code', model: 'm' }, more);
     expect(named).not.toContain(change);
-    expect(named).toContain('gg-eval.yaml names its model.');
+    expect(named).toContain('Set in gg-eval.yaml.');
     expect(section({}, { type: 'python', model: null }, more)).not.toContain(change);
   });
 

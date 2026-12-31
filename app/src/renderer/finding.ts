@@ -10,4 +10,4 @@ export const refreshText = (why: FindReason): string =>
     ? 'Saved to gg-eval.yaml. Updating the list…'
     : why === 'removed'
       ? 'Removed from gg-eval.yaml. Updating the list…'
-      : 'Looking through the repository again…';
+      : 'Looking again…';

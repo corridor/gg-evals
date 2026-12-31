@@ -34,8 +34,8 @@ export function CliSteps({ clis, need = [] }: { clis: Status['clis']; need?: Cli
   return (
     <>
       <p className="connect-note">
-        gg-eval runs the Claude Code or Codex you&apos;re signed in to, on your computer, so what it
-        does is on your own subscription.
+        gg-eval runs Claude Code or Codex on your computer, with the account you&apos;re signed in
+        to.
       </p>
       <ol className="guide-steps">
         <Step
@@ -54,7 +54,7 @@ export function CliSteps({ clis, need = [] }: { clis: Status['clis']; need?: Cli
               </LinkButton>
             ))}
           </p>
-          <p>If you just installed it and it isn&apos;t found, close gg-eval and open it again.</p>
+          <p>Installed, but not found? Close gg-eval and open it again.</p>
         </Step>
         <Step
           n={2}
@@ -64,7 +64,7 @@ export function CliSteps({ clis, need = [] }: { clis: Status['clis']; need?: Cli
               ? 'Sign in'
               : known
                 ? 'Signed in'
-                : "Sign in, if you haven't: gg-eval couldn't check"
+                : "Sign in, if you haven't yet"
           }
         >
           {signedOut.length > 0 ? (

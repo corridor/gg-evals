@@ -379,11 +379,11 @@ def test_what_is_said_after_a_run(repo):
     assert "1 of 2 correct, 1 wrong\n" in result.output
     assert "Checked by the eval itself.\n" in result.output
     assert "Tokens: agent 84\n" in result.output
-    assert "The multi-turn part of BFCL" in result.output
+    assert "This is only the multi-turn part of BFCL." in result.output
     # What differs from the leaderboard's runs, next to the score.
-    assert "graded with BFCL's own checker after each turn" in result.output
-    assert "the leaderboard stops a model after 20 steps in a turn" in result.output
-    assert "a dict in Python's form where BFCL writes JSON" in result.output
+    assert "BFCL's own checker grades them after each turn" in result.output
+    assert "The leaderboard stops a model after 20 steps in a turn" in result.output
+    assert "a dict in Python's form. BFCL writes JSON." in result.output
     assert "Graded by" not in result.output and "customer" not in result.output
 
 

@@ -142,7 +142,7 @@ describe('the list of what is connected', () => {
     expect(about).toEqual({
       'Claude Code': 'Found on this computer, on your Claude plan.',
       'OpenAI API key': 'Added in this app. Used instead of the one from your shell.',
-      ANTHROPIC_AUTH_TOKEN: "From your shell. It can be a Claude plan's.",
+      ANTHROPIC_AUTH_TOKEN: 'From your shell. It may belong to a Claude plan.',
       'Google API key': 'From a .env file, as GOOGLE_API_KEY.',
       'DeepSeek API key': 'Added in this app, and kept only until you close it.',
       Gateway: 'Added in this app. llama-4 at models.example.com, with a key.',
@@ -182,7 +182,7 @@ describe('with only one kind of model connected', () => {
     expect(defaultGrader(s)).toBeNull();
     const row = modelRow('grader', '', s, false);
     expect(row.name).toBe('No grader yet');
-    expect(row.problem).toMatch(/Choose one/);
+    expect(row.problem).toMatch(/Choose a grader/);
     for (const role of ['grader', 'customer'] as const) {
       const first = firstChoice(role, PUBLISHED, s);
       expect(first).not.toBeNull();

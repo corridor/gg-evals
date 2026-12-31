@@ -48,8 +48,8 @@ export function systemSafe(
   };
 }
 
-const UNREADABLE =
-  "gg-eval can't read this saved key any more, and uses no other in its place, such as one from your shell. Replace or remove it.";
+const UNREADABLE = "gg-eval can't read this saved key any more. Replace it or remove it.";
+const KEY_UNREADABLE = `${UNREADABLE} Until then, one from your shell isn't used either.`;
 const MAX_SERVERS = 50;
 
 interface Entry {
@@ -107,7 +107,7 @@ export class Connections {
         model: k.model === null ? null : `${k.provider}/${k.model}`,
         kept: k.kept,
         revision: k.revision,
-        problem: this.keyOf(k) === null ? UNREADABLE : null,
+        problem: this.keyOf(k) === null ? KEY_UNREADABLE : null,
       })),
       servers: this.servers.map((s) => ({
         id: s.id,
@@ -179,10 +179,10 @@ export class Connections {
     const taken = this.servers.find((s) => s !== before && serversMix(s.id, id));
     if (taken)
       throw new InvalidArgument(
-        `That name is too close to ${taken.name}, which you already have. Give it another one.`,
+        `That's too close to ${taken.name}, which you already have. Try another name.`,
       );
     if (!before && this.servers.length >= MAX_SERVERS)
-      throw new InvalidArgument('That is as many servers as gg-eval keeps. Remove one first.');
+      throw new InvalidArgument("You've reached the most servers gg-eval keeps. Remove one first.");
     // A key is for the address that it was given for. Another path can be someone else's, as at a shared gateway.
     if (typed === null && before?.hasKey && before.address !== address)
       throw new InvalidArgument('The address changed, so paste the key again.');

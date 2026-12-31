@@ -431,12 +431,12 @@ describe('a shared result', () => {
     );
     const html = shareHtml(run);
     expect(html).toContain(
-      'Published results were with openai/gpt-4.1-2025-04-14 as the customer, unless a row says otherwise.',
+      'They were with openai/gpt-4.1-2025-04-14 as the customer, unless a row says otherwise.',
     );
     expect(html).toContain('<td>tasks 1.0.1; customer GPT-5.2; run by Sierra</td>');
     expect(html).toContain('<td>from the paper</td>');
     expect(shareHtml(shared())).toContain(
-      'Published results were graded by openai/gpt-4.1-2025-04-14, unless a row says otherwise.',
+      'They were graded by openai/gpt-4.1-2025-04-14, unless a row says otherwise.',
     );
     // With no published scores, none of their setup goes in.
     const none = sharedRun(result, { ...tau, published: [] }, null, repo, { repository: false });

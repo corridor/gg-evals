@@ -55,18 +55,18 @@ describe('asking an agent a question', () => {
     };
     expect(form('python')).toContain("Runs your agent's own code on this computer");
     expect(form('command')).toContain("Runs your agent's own code on this computer");
-    expect(form('http')).toContain("Sends your question to your agent's web address , where");
+    expect(form('http')).toContain("Sends your question to your agent's web address . Its models");
     expect(form('http')).not.toContain('on this computer');
     expect(form('claude-code', 'plan')).toContain(
       'Uses your Claude plan. Runs your Claude Code in a copy of the project, on the newest Sonnet.',
     );
     expect(form('claude-code', 'plan', 'claude-opus-9')).toContain('project, on claude-opus-9.');
     const onKey = form('claude-code', 'api_key');
-    expect(onKey).toContain('the API key that Claude Code is signed in with, which costs money.');
+    expect(onKey).toContain("Claude Code's own API key, which costs money.");
     expect(onKey).not.toContain('plan');
     for (const billing of [undefined, null])
       expect(form('claude-code', billing)).toContain(
-        'Uses your Claude plan, if that is how it is signed in. An API key costs money.',
+        "Uses your Claude plan, or costs money if you're signed in with an API key.",
       );
   });
 
@@ -83,7 +83,7 @@ describe('asking an agent a question', () => {
     expect(form({})).not.toContain('OPENAI_API_KEY');
     const sent = { type: 'http', missingKey: { provider: null, variable: 'BOT_ENTRY' } };
     expect(form(sent)).toContain(
-      "BOT_ENTRY in a header, but that isn't set in your environment, so it won't be able to answer.",
+      "It needs BOT_ENTRY, which isn't set in your environment, so it won't be able to answer.",
     );
   });
 
@@ -91,7 +91,7 @@ describe('asking an agent a question', () => {
     expect(view({})).toContain('I answer &lt;b&gt;questions&lt;/b&gt;.');
     expect(said(view({}))).toContain('Answered in 2.4 seconds by m-1, m-2.');
     expect(said(view({ models: [], cut: true }))).toContain(
-      'Answered in 2.4 seconds. Only its start is shown.',
+      'Answered in 2.4 seconds. Only the start is shown.',
     );
   });
 

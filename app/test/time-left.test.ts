@@ -17,11 +17,9 @@ const ended = (...ends: number[]): Timing => ({ from: 0, ends: ends.map((s) => s
 describe('the time left in a run', () => {
   it('is not known until as many tasks are done as run at once', () => {
     expect(secondsLeft(ended(10, 10, 10), 100, 10 * S)).toBeNull();
-    expect(timeLeft(ended(10, 10, 10), 100, null, 10 * S)).toBe(
-      'time left not known until 4 tasks are done',
-    );
+    expect(timeLeft(ended(10, 10, 10), 100, null, 10 * S)).toBe('estimating time left…');
     // With no more than that, it never is.
-    expect(timeLeft(ended(10), 3, null, 10 * S)).toBe('time left not known');
+    expect(timeLeft(ended(10), 3, null, 10 * S)).toBe('');
   });
 
   it('minds that four tasks run at a time', () => {
@@ -36,12 +34,12 @@ describe('the time left in a run', () => {
     expect(timeLeft(ended(1, 1, 1), 3, null, S)).toBe('finishing');
   });
 
-  it('goes by an earlier run before then, and says so', () => {
+  it('goes by an earlier run before then', () => {
     const waiting = { from: 0, ends: [] };
-    expect(timeLeft(NOT_TIMED, null, 300, 0)).toBe('about 5 min left, going by an earlier run');
-    expect(timeLeft(waiting, 20, 300, 120 * S)).toBe('about 3 min left, going by an earlier run');
+    expect(timeLeft(NOT_TIMED, null, 300, 0)).toBe('about 5 min left');
+    expect(timeLeft(waiting, 20, 300, 120 * S)).toBe('about 3 min left');
     // It took longer than that one, so that one says no more.
-    expect(timeLeft(waiting, 20, 300, 301 * S)).toContain('not known');
+    expect(timeLeft(waiting, 20, 300, 301 * S)).toContain('estimating');
   });
 });
 

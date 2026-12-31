@@ -114,7 +114,7 @@ def test_the_reason_is_what_the_error_itself_says(raised, reason):
 def test_says_whose_problem_it_is_and_what_to_do():
     missing = why(f"bot failed:\n{FRAMES}KeyError: 'OPENAI_API_KEY'", "bot")
     assert missing.help and missing.help.startswith(f"{IN_THE_AGENT} Set OPENAI_API_KEY in your environment")
-    assert "your agent doesn't get it" in missing.help
+    assert "Your agent doesn't get keys added in the app." in missing.help
     assert why(f"bot failed:\n{FRAMES}ValueError: odd", "bot").help == IN_THE_AGENT
 
 
@@ -303,8 +303,8 @@ def test_a_run_that_failed_says_why_and_nothing_of_a_score(repo, clis):
         "4 tasks failed and were not graded. As they all failed the same way, gg-eval didn't start the other 8.\n\n"
         "Your agent stopped with an error: MADE_UP_API_KEY isn't set.\n"
         "The problem is in your agent, not in gg-eval. Set MADE_UP_API_KEY in your environment or in the .env that your"
-        " agent reads, then run again. A key added in the app is for gg-eval's own models, and your agent doesn't get"
-        " it.\n\n`gg-eval show` with the log above has each task's whole error.\n"
+        " agent reads, then run again. Your agent doesn't get keys added in the app.\n\n`gg-eval show` with"
+        " the log above has each task's whole error.\n"
     )
     assert "no score, 4 failed" in gg_eval(repo, "results").stdout
 

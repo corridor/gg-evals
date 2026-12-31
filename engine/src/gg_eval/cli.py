@@ -312,7 +312,7 @@ def _runs(agent: "Agent", most: int = MOST_RUNS_CHARS) -> str | None:
 def _aside(place: "Place") -> str:
     if place.worktree:
         return f"It's in {place.worktree[0]}, a git worktree of {place.worktree[1]}."
-    return f"It's in {place.file}, which looks like a test, an example or old code by its name."
+    return f"{place.file} looks like a test, an example or old code."
 
 
 def _place(place: "Place | None") -> dict[str, Any]:

@@ -82,13 +82,13 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
           </>
         ) : agent.type === 'http' ? (
           <>
-            <strong>Sends your question to your agent&apos;s web address</strong>, where it uses its
-            own models and tools, which can cost money.
+            <strong>Sends your question to your agent&apos;s web address</strong>. Its models and
+            tools can cost money.
           </>
         ) : (
           <>
-            <strong>Runs your agent&apos;s own code</strong> on this computer, with the models and
-            tools it uses, which can cost money.
+            <strong>Runs your agent&apos;s own code</strong> on this computer. Its models and tools
+            can cost money.
           </>
         )}
       </p>
@@ -126,7 +126,7 @@ export function TriedView({ tried }: { tried: Tried }) {
       <pre className="plain">{tried.answer}</pre>
       <p className="add-note">
         Answered in {tried.seconds.toFixed(1)} seconds{by}.
-        {tried.cut && ' Only its start is shown.'}
+        {tried.cut && ' Only the start is shown.'}
       </p>
     </div>
   );

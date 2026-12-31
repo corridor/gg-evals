@@ -64,10 +64,10 @@ export function AgentsView(props: Props) {
           <h1 className="title">Agents</h1>
         </header>
         <div className="sheet empty">
-          <h2>Where is your agents&apos; code?</h2>
+          <h2>Where are your agents?</h2>
           <p>
-            Choose your repository&apos;s folder. gg-eval looks through it for agents it can run,
-            and only reads files.
+            Choose the folder they&apos;re in. gg-eval looks for agents it can run and only reads
+            files.
           </p>
           <button type="button" className="go" onClick={props.onChoose}>
             Choose folder…
@@ -128,7 +128,7 @@ export function AgentsView(props: Props) {
             {result && finding ? refreshText(finding) : folderName(repo)}
             {result && !finding && (
               <Whole>
-                {`, ${String(result.listed.length + result.found.length - unsaved.length)} saved in gg-eval.yaml${unsaved.length > 0 ? `, ${foundText(unsaved)}` : ''}`}
+                {`, ${String(result.listed.length + result.found.length - unsaved.length)} saved${unsaved.length > 0 ? `, ${foundText(unsaved)}` : ''}`}
               </Whole>
             )}
           </p>
@@ -142,12 +142,12 @@ export function AgentsView(props: Props) {
           }}
           disabled={finding !== null}
         >
-          Find again
+          Look again
         </button>
       </header>
       {finding && !result && (
         <Loading>
-          <Looking key={repo}>Looking through the repository…</Looking>
+          <Looking key={repo}>Looking for agents…</Looking>
         </Loading>
       )}
       {!finding && found && !found.ok && <Failure outcome={found} />}
@@ -165,8 +165,8 @@ export function AgentsView(props: Props) {
             <section className="agent-group found" aria-label="Found, not saved">
               <div className="agent-group-head">
                 <div>
-                  <h2>Found in {folderName(repo)}, not saved yet</h2>
-                  <p>Saving writes them to gg-eval.yaml, so evals can run them.</p>
+                  <h2>Not saved yet</h2>
+                  <p>Save the ones you want to run evals on. They go in gg-eval.yaml.</p>
                 </div>
                 {toSave.length > 0 && (
                   <button
@@ -524,9 +524,9 @@ function AgentPage(
 /** What it takes to have a removed agent back. */
 const afterRemoval = (byHand: string[] | null): string => {
   if (byHand === null)
-    return "gg-eval doesn't find this one by itself, so to have it back you would write its lines there again.";
+    return "gg-eval can't find this one on its own, so you'd have to write those lines again to get it back.";
   if (byHand.length === 0) return 'You can save it again.';
-  return `You can save it again, but what its lines say for ${listOf(byHand, 'and')} is lost.`;
+  return `You can save it again, but you'll lose what the file says for ${listOf(byHand, 'and')}.`;
 };
 
 /** Asks before it takes an agent out of gg-eval.yaml. The person can open the file to copy or remove the lines. */
@@ -553,8 +553,8 @@ export function RemoveAgent({
   return (
     <section className="remove-agent" aria-label={`Remove ${name}`}>
       <p>
-        <strong>Remove {name} from gg-eval.yaml?</strong> Its lines there go, with any comments in
-        them. Its code and its results stay. {afterRemoval(byHand)}
+        <strong>Remove {name} from gg-eval.yaml?</strong> This deletes its lines there, comments
+        included. Its code and results stay. {afterRemoval(byHand)}
       </p>
       {problem && !problem.ok && <Failure outcome={problem} />}
       <div className="agent-actions">
@@ -596,10 +596,10 @@ function OutOfReach({ result }: { result: FindResult }) {
         <section className="agent-group" aria-label="Out of reach">
           <div className="agent-group-head">
             <div>
-              <h2>Code that builds an agent gg-eval can&apos;t run as it is</h2>
+              <h2>Agents gg-eval can&apos;t run as they are</h2>
               <p>
                 To run one, write a function that takes no arguments and returns the agent, then
-                find again.
+                look again.
               </p>
             </div>
           </div>

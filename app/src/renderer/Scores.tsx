@@ -3,7 +3,7 @@ import { Field, OwnRow } from './Field';
 import { failedAttacksText, likelyText, rangeSays } from './format';
 import { graderNote } from './grader';
 import { noScoreCounts, noScoreText } from './history';
-import { publishedCaption } from './PublishedScores';
+import { setupsSay } from './PublishedScores';
 import { bestFirst, comparable, countWithin } from './published';
 import { formatCount, Whole } from './ui';
 
@@ -31,7 +31,7 @@ export function YourRun({
       <h2 id="your-run">
         {title}
         {r.graded < FIRST_LOOK && (
-          <span className="chip">first look: fewer than {FIRST_LOOK} tasks</span>
+          <span className="chip">first look, under {FIRST_LOOK} tasks</span>
         )}
       </h2>
       <OwnRow result={r} />
@@ -61,13 +61,13 @@ export function PublishedResults({
   const grader = r === null || r.grader === null ? null : graderNote(r.grader, r.publishedGrader);
   return (
     <section className="result-part" aria-labelledby="published-results">
-      <h2 id="published-results">Published results</h2>
-      <p className="published-caption">{publishedCaption(entry.publishedTasks)}</p>
+      <h2 id="published-results">Published scores</h2>
+      <p className="published-caption">{setupsSay(entry.publishedTasks)}</p>
       {r?.likely && published.length > 0 && (
         <p>
           {within === 0
-            ? "None is inside your run's range."
-            : `${formatCount(within)} of ${formatCount(published.length)} ${within === 1 ? 'is' : 'are'} inside your run's range, the shaded part, so your run can't be told apart from ${within === 1 ? 'it' : 'them'}.`}
+            ? 'None is inside your range.'
+            : `${formatCount(within)} of ${formatCount(published.length)} ${within === 1 ? 'is' : 'are'} inside your range (shaded), too close to call.`}
         </p>
       )}
       {grader && (

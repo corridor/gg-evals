@@ -224,7 +224,7 @@ def test_a_key_that_is_only_for_gg_eval_is_said_to_be(tmp_path, monkeypatch):
     monkeypatch.setenv(own_keys.ONLY + "OPENAI_API_KEY", "made-up-key-0123456789")
     said = bot(tmp_path, "import os; os.environ['OPENAI_API_KEY']")
     assert "OPENAI_API_KEY isn't set." in said["failure"]["reason"]
-    assert "is for gg-eval's own models, and your agent doesn't get it" in said["failure"]["help"]
+    assert "Your agent doesn't get keys added in the app." in said["failure"]["help"]
 
 
 def test_warns_first_of_a_key_that_the_agent_lacks(tmp_path, monkeypatch):
