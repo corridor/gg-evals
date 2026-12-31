@@ -8,8 +8,36 @@ from pathlib import Path
 
 import pytest
 
+# Whoever runs the tests may have a key in any other variable, under any name. Before gg_eval or Inspect is imported,
+# and for all that the tests start.
+KEPT = """
+PATH HOME USER LOGNAME SHELL LANG LANGUAGE TZ TERM TMPDIR TEMP TMP CI
+SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT OS USERNAME USERPROFILE HOMEDRIVE HOMEPATH PUBLIC
+APPDATA LOCALAPPDATA PROGRAMDATA ALLUSERSPROFILE PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432
+COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE
+VIRTUAL_ENV UV UV_PYTHON UV_CACHE_DIR UV_PYTHON_INSTALL_DIR UV_PROJECT_ENVIRONMENT UV_RUN_RECURSION_DEPTH
+PYTEST_VERSION PYTEST_DEBUG_TEMPROOT PYTHONUTF8
+""".split()
+for _name in [*os.environ]:
+    if _name.upper() not in KEPT and not _name.startswith("LC_"):
+        del os.environ[_name]
+
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 TITLES = {"claude": "Claude Code", "codex": "Codex"}
+
+
+class Variables(dict[str, str]):
+    """A whole environment, of which a test that fails shows the names and no value."""
+
+    def __repr__(self) -> str:
+        return f"variables {', '.join(sorted(self))}"
+
+    def __str__(self) -> str:
+        raise TypeError("having() looks for a text in the values")
+
+    def having(self, text: str) -> list[str]:
+        """The names of those that have it in their name or value."""
+        return sorted(name for name, value in self.items() if text in name or text in value)
 
 
 class FakeClis:
@@ -159,6 +187,12 @@ def own_environment():
 
 
 @pytest.fixture(autouse=True)
+def no_real_dotenv(monkeypatch, tmp_path_factory):
+    """No test may find the .env of whoever runs them, which a command looks for from its folder up."""
+    monkeypatch.chdir(tmp_path_factory.mktemp("started in"))
+
+
+@pytest.fixture(autouse=True)
 def nowhere_else(monkeypatch):
     """No test may ask another computer for anything, such as a provider that a model's name leads to."""
     look_up, connect = socket.getaddrinfo, socket.socket.connect
@@ -210,7 +244,8 @@ def clis(monkeypatch, no_real_clis, tmp_path_factory):
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
-            do = fake.told(json.loads(self.rfile.readline()))
+            seen = json.loads(self.rfile.readline())
+            do = fake.told({**seen, "env": Variables(seen["env"])})
             self.wfile.write(json.dumps(do).encode() + b"\n")
             fake.children += json.loads(self.rfile.readline())
 

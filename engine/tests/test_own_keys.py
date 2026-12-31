@@ -19,6 +19,7 @@ import anyio
 import inspect_ai
 import psutil
 import pytest
+from conftest import Variables
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.model import get_model
@@ -40,10 +41,14 @@ AGENTS = """agents:
   - {name: claude, type: claude-code, model: claude-test}
   - {name: bot, type: python, entry: "bot:answer", with_tools: "bot:make"}
 """
-# An agent that says what it was started with, in both ways that gg-eval starts one.
-BOT = """import json, os, pathlib
+# An agent that says what it was started with, in both ways that gg-eval starts one: the names of all its variables,
+# and the values of those that are asked about.
+BOT = f"""import json, os, pathlib
 def tell():
-    pathlib.Path("env.json").write_text(json.dumps(dict(os.environ)))
+    env = dict(os.environ)
+    asked = {{name: env[name] for name in ("OPENAI_API_KEY", "NO_PROXY", "no_proxy") if name in env}}
+    added = [name for name in env if {ADDED!r} in env[name]]
+    pathlib.Path("env.json").write_text(json.dumps({{"names": [*env], "asked": asked, "added": added}}))
 def answer(question):
     tell()
     return "A"
@@ -118,9 +123,9 @@ def test_one_is_used_in_place_of_the_shells_and_the_dotenvs(clis, monkeypatch, t
     }
     assert [os.environ[name] for name in ("OPENAI_API_KEY", "GOOGLE_API_KEY")] == [ADDED, ADDED]
     # And the agent has what it would have without them.
-    env = own_keys.for_agents()
+    env = Variables(own_keys.for_agents())
     assert (env["OPENAI_API_KEY"], env["GOOGLE_API_KEY"]) == (SHELL, FILE)
-    assert "OPENROUTER_API_KEY" not in env and ADDED not in str(env)
+    assert "OPENROUTER_API_KEY" not in env and not env.having(ADDED)
 
 
 def test_one_is_never_sent_to_another_keys_address_or_mixed_with_its_sign_in(clis, monkeypatch):
@@ -204,7 +209,7 @@ def test_googles_other_sign_ins_dont_take_its_place(monkeypatch, sign_in):
     give(monkeypatch, GOOGLE_API_KEY=ADDED)
     own_keys.take()
     api = get_model("google/gemini-4-neon", memoize=False).api
-    assert api.api_key == ADDED and "GOOGLE_CLOUD_QUOTA_PROJECT" not in os.environ
+    assert api.api_key == ADDED and "GOOGLE_CLOUD_QUOTA_PROJECT" not in [*os.environ]
     assert own_keys.for_agents()[sign_in] == "true"
 
 
@@ -264,7 +269,7 @@ def test_one_whose_name_ends_as_an_address_does_keeps_its_own(monkeypatch):
     give(monkeypatch, MY_BOX_API_API_KEY=ADDED)
     own_keys.take()
     # With no address of its own, the shell's isn't for it either.
-    assert "MY_BOX_API_BASE_URL" not in os.environ
+    assert "MY_BOX_API_BASE_URL" not in [*os.environ]
 
 
 def test_a_server_cant_have_a_name_that_means_something_already(clis, monkeypatch):
@@ -324,7 +329,7 @@ def test_its_own_api_is_where_inspect_has_it(monkeypatch):
         assert get_model(f"{name}/some-model", memoize=False).api.base_url == own_keys.OWN_API[name.upper()]
 
 
-def seen_by(clis, monkeypatch) -> list[dict]:
+def seen_by(clis, monkeypatch) -> list[Variables]:
     """The environment of every start of a CLI from here on, looks at its sign-in included."""
     started, told = [], clis.told
     monkeypatch.setattr(clis, "told", lambda seen: started.append(seen["env"]) or told(seen))
@@ -343,7 +348,7 @@ def test_one_never_pays_for_what_is_on_a_sign_in(repo, clis, monkeypatch, grader
     assert result["paid_by"] == {"agent": "plan", "grader": "plan"} and result["agent_on"] == "sign-in"
     assert len(clis.runs) == 2 and started
     for env in started:
-        assert ADDED not in str(env) and "API_KEY" not in str(env)
+        assert not env.having(ADDED) and not env.having("API_KEY")
 
 
 def test_a_sign_in_never_pays_for_what_is_on_one(repo, clis, monkeypatch):
@@ -354,7 +359,7 @@ def test_a_sign_in_never_pays_for_what_is_on_one(repo, clis, monkeypatch):
     assert json.loads(ran.stdout)["paid_by"]["agent"] == "api_key"
     [spec] = clis.runs
     assert spec["env"]["ANTHROPIC_API_KEY"] == ADDED
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in spec["env"] and SHELL not in str(spec["env"])
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in spec["env"] and not spec["env"].having(SHELL)
 
 
 def run_from_the_app(monkeypatch, repo, sent: dict[str, str]):
@@ -397,7 +402,7 @@ def test_an_agent_on_a_key_gets_the_apps_or_the_users_own_and_never_a_reserved_o
     ran = run_from_the_app(monkeypatch, repo, {own_keys.KEY: ADDED}) if app else ask(*_on_a_key(repo))
     assert ran.exit_code == 0, ran.output
     [spec] = clis.runs
-    assert spec["env"]["ANTHROPIC_API_KEY"] == used and RESERVED not in str(spec["env"])
+    assert spec["env"]["ANTHROPIC_API_KEY"] == used and not spec["env"].having(RESERVED)
     assert f"claude runs on your Anthropic API key, {said}." in ran.stderr
     assert not any(key in ran.output for key in (ADDED, SHELL, FILE, RESERVED))
     if not app:
@@ -450,8 +455,8 @@ def test_the_users_own_agent_isnt_given_one(repo, clis, monkeypatch):
     ran = run(repo, "bot", "--grader", "mockllm/model")
     assert ran.exit_code == 0, ran.output
     env = json.loads((repo / "env.json").read_text())
-    assert env["OPENAI_API_KEY"] == SHELL
-    assert ADDED not in str(env) and "ANTHROPIC_API_KEY" not in env and "MY_BOX" not in str(env)
+    assert env["asked"]["OPENAI_API_KEY"] == SHELL and env["added"] == []
+    assert not [name for name in env["names"] if name == "ANTHROPIC_API_KEY" or "MY_BOX" in name]
 
 
 def test_nor_when_it_is_handed_an_evals_tools(repo, clis, monkeypatch):
@@ -465,7 +470,8 @@ def test_nor_when_it_is_handed_an_evals_tools(repo, clis, monkeypatch):
     give(monkeypatch, OPENAI_API_KEY=ADDED, ANTHROPIC_API_KEY=ADDED)
     run(repo, "bot", "--user-model", "mockllm/model", eval="tau2_airline")
     env = json.loads((repo / "env.json").read_text())
-    assert env["OPENAI_API_KEY"] == SHELL and ADDED not in str(env) and "ANTHROPIC_API_KEY" not in env
+    assert env["asked"]["OPENAI_API_KEY"] == SHELL and env["added"] == []
+    assert "ANTHROPIC_API_KEY" not in env["names"]
 
 
 # With characters that JSON writes in its own way.
@@ -521,12 +527,14 @@ def test_a_key_that_the_app_has_another_for_is_taken_out_too(repo, clis, monkeyp
         monkeypatch.setattr(own_keys, "sent_on_stdin", lambda *, status: {"ANTHROPIC": {own_keys.HELD: ""}})
         on_a_sign_in = [arg if arg != "api-key" else "sign-in" for arg in _on_a_key(repo)]
         ran = ask("--keys-on-stdin", *on_a_sign_in)
-        assert "ANTHROPIC_API_KEY" not in os.environ and own_keys.agent_key("ANTHROPIC") is None
+        assert "ANTHROPIC_API_KEY" not in [*os.environ] and own_keys.agent_key("ANTHROPIC") is None
     else:
         ran = run_from_the_app(monkeypatch, repo, {own_keys.KEY: ADDED})
         assert os.environ["ANTHROPIC_API_KEY"] == ADDED
     [spec] = clis.runs
-    assert RESERVED not in str([spec["env"], dict(os.environ), own_keys.for_agents(), own_keys.set_aside()])
+    for env in (spec["env"], Variables(os.environ), Variables(own_keys.for_agents())):
+        assert not env.having(RESERVED)
+    assert RESERVED not in str(own_keys.set_aside())
     kept = _kept(ran)
     # The app's is never given to gg-eval when it can't be read.
     assert not any(key in kept for key in (SHELL, RESERVED, *([] if held else [ADDED])))
@@ -701,7 +709,9 @@ def test_an_agents_error_shows_neither_key(monkeypatch):
 def test_a_dotenv_cant_give_one(clis, monkeypatch, tmp_path):
     (tmp_path / ".env").write_text(f"GG_EVAL_ONLY_OPENAI_API_KEY={FILE}\n")
     monkeypatch.chdir(tmp_path)
-    assert key_of("openai")["set"] is False and FILE not in str(dict(os.environ))
+    assert key_of("openai")["set"] is False
+    ours = Variables(os.environ)
+    assert not ours.having(FILE)
 
 
 @pytest.mark.parametrize(
@@ -1017,7 +1027,7 @@ def test_the_agents_no_proxy_stays_as_it_was(repo, clis, monkeypatch, box, befor
         give(monkeypatch, MY_BOX_BASE_URL=box.url)
         ran = run(repo, agent, "--grader", "openai-api/my-box/llama", *args)
         assert ran.exit_code == 0, ran.output
-        env = json.loads((repo / "env.json").read_text()) if agent == "bot" else clis.runs[-1]["env"]
+        env = json.loads((repo / "env.json").read_text())["asked"] if agent == "bot" else clis.runs[-1]["env"]
         # Windows takes the two names for one.
         was = {"NO_PROXY": before["NO_PROXY"]} if WINDOWS and before else before
         assert {name: env[name] for name in NO_PROXY if name in env} == was
@@ -1063,9 +1073,10 @@ def test_nothing_is_used_in_place_of_a_key_that_cant_be_read(repo, clis, monkeyp
         with pytest.raises(models.ModelError, match=HELD):
             models.prepare(name)
     assert HELD in (claude_codex.api_key_problem() or "")
-    assert SHELL not in str(dict(os.environ))
+    ours = Variables(os.environ)
+    assert not ours.having(SHELL)
     # The person's own agent has what it had.
-    assert beside.items() <= own_keys.for_agents().items()
+    assert {name: own_keys.for_agents().get(name) for name in beside} == beside
 
 
 def send(*args: str, line: str | bytes | None, **more) -> subprocess.CompletedProcess:
@@ -1168,8 +1179,8 @@ def test_no_program_can_read_them_from_its_environment_or_get_them_from_it():
     code = """import subprocess
 own_keys.take(own_keys.sent_on_stdin(status=False))
 assert os.environ["OPENAI_API_KEY"].startswith("sk-added")
-show = [sys.executable, "-c", "import os; print(sorted(os.environ.items()))"]
-print(subprocess.run(show, capture_output=True).stdout, flush=True)
+show = [sys.executable, "-c", "import json, os; e = os.environ; print(json.dumps({n: 'sk-added' in e[n] for n in e}))"]
+subprocess.run(show)
 time.sleep(60)"""
     with reader(code) as engine:
         assert engine.stdin and engine.stdout
@@ -1178,7 +1189,9 @@ time.sleep(60)"""
         # What it starts without saying its environment, as Inspect does `git`.
         started = engine.stdout.readline()
         try:
-            assert started and ADDED.encode() not in started
-            assert ADDED not in str(psutil.Process(engine.pid).environ())
+            has_it = json.loads(started)
+            assert has_it and not any(has_it.values())
+            its_own = Variables(psutil.Process(engine.pid).environ())
+            assert its_own and not its_own.having(ADDED)
         finally:
             engine.kill()
