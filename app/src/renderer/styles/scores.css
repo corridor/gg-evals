@@ -318,6 +318,17 @@
   padding: 0 12px;
 }
 
+/* Among the others: the whole row is marked as the person's own. */
+.field-mine .field-own {
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--mark) 12%, transparent);
+}
+
+.field-mine .chip {
+  margin-left: 8px;
+  vertical-align: 2px;
+}
+
 .field-own .field-name {
   overflow-wrap: anywhere;
   font-size: 16px;

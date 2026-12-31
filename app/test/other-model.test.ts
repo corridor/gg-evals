@@ -349,7 +349,7 @@ describe('a run on another model', () => {
   ])('is shared without a name that can be private: %s for %s', (model, asked, on, own) => {
     const result: RunResult = { ...other, otherModel: { model, askedFor: [asked], changed: [] } };
     const html = shareHtml(sharedRun(result, null, null, '/repo', { repository: false }));
-    expect(html).toContain(`Ran on ${on} instead of ${own}.`);
+    expect(html).toContain(`Ran on ${on} instead of ${own}, as far as gg-eval can see.`);
     expect(html).not.toMatch(/jane|acme|2025-13/);
   });
 });

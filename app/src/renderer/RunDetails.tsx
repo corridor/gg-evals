@@ -5,7 +5,7 @@ import { sameGrader } from './grader';
 import { ChevronIcon } from './icons';
 import { paidWords } from './models';
 import { RunTasks } from './RunTasks';
-import { PublishedResults, YourRun } from './Scores';
+import { Scores } from './Scores';
 import { folderButton } from './transcript';
 import { api, CopyButton, formatCount, Message, Whole } from './ui';
 
@@ -48,10 +48,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   }
   return (
     <div className="result-body">
-      <YourRun result={result} ran={ran} />
-      {scored && entry && entry.published.length > 0 && (
-        <PublishedResults result={result} entry={entry} />
-      )}
+      <Scores result={result} entry={entry} ran={ran} />
       {scored && note && <p className="run-note">{note}</p>}
       {/* For an attack, it also says when what is said of the failed tasks can be wrong. */}
       {(scored || result.attacks) && <Differs entry={entry} />}

@@ -263,13 +263,19 @@ describe('RunCard', () => {
     const html = card(null, tau2);
     const shown = text(html);
     expect(shown).toContain('3 of 5 correct');
-    expect(shown).toContain('On all 114 tasks it would likely score 23% to 88%. More tasks narrow');
-    // The run, and then, apart from it, what others published.
-    const [yours, published] = shown.split('Published scores Each');
-    expect(yours).toContain('Your run first look, under 20 tasks support 3 of 5 correct');
-    expect(yours).not.toContain('GPT-5 ');
-    expect(published).toContain('2 of 2 are inside your range');
-    expect(published).not.toContain('support');
+    expect(shown).toContain(
+      'The blue bar is the margin of error: on all 114 tasks it would likely score 23% to 88%. More tasks narrow it.',
+    );
+    expect(shown).toContain('2 of 2 published scores are inside it');
+    // Best first, with the run in its place and marked as the person's own.
+    const names = [
+      ...html.matchAll(/class="field-name">(.*?)<\/span>(?=<span class="field-setup)/g),
+    ];
+    expect(names.map((n) => text(n[1] ?? '').trim())).toEqual([
+      'Claude-Sonnet-4.5',
+      'GPT-5',
+      'support your run',
+    ]);
     expect(shown).toContain('Run 20 tasks');
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
   });
@@ -278,7 +284,7 @@ describe('RunCard', () => {
     const models = ['gpt-4.1', 'gpt-4.1-mini'];
     const shown = text(card(null, { ...tau2, agentModels: models }));
     expect(shown).toContain('support on gpt-4.1 and gpt-4.1-mini');
-    expect(shown).toContain('support (gpt-4.1 and gpt-4.1-mini) 3 of 5 correct');
+    expect(shown).toContain('support (gpt-4.1 and gpt-4.1-mini) your run 3 of 5 correct');
     expect(shown).toContain('Agent model gpt-4.1, gpt-4.1-mini');
     expect(text(card(null, tau2))).toContain('support , model not known 3 of 5 correct');
     expect(text(card(null, { ...tau2, agentModel: 'claude-sonnet-5-5' }))).toContain(
@@ -383,7 +389,7 @@ describe('RunCard', () => {
       tasks: [{ id: '1', epoch: null, outcome: 'error' }],
     };
     const only = [
-      'Published scores Each',
+      'Each from its own setup.',
       'Published scores were graded by',
       'Published scores Their grader',
       'Their customer',

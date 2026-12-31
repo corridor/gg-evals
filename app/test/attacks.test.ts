@@ -531,6 +531,20 @@ describe('published scores made on other tasks', () => {
     expect(text(apart)).toContain('Each from its own setup: older version, 629 cases');
   });
 
+  it('have the run in its place among them', () => {
+    const [one] = entry.published;
+    if (!one) throw new Error('none');
+    const place = (scores: number[]) => {
+      const published = scores.map((score) => ({ ...one, score }));
+      const html = renderToStaticMarkup(createElement(views.Field, { published, own: newest }));
+      return [...html.matchAll(/class="field-(row|own)/g)].map((m) => m[1]);
+    };
+    // It scored 70%.
+    expect(place([0.9, 0.5])).toEqual(['row', 'own', 'row']);
+    expect(place([0.6, 0.5])).toEqual(['own', 'row', 'row']);
+    expect(place([0.9, 0.8])).toEqual(['row', 'row', 'own']);
+  });
+
   it('are ten at first when there are many, and says how many there are', () => {
     const [one] = entry.published;
     if (!one) throw new Error('none');
@@ -539,18 +553,18 @@ describe('published scores made on other tasks', () => {
       who: `m${String(i)}`,
       score: i / 20,
     }));
-    const html = renderToStaticMarkup(createElement(views.Field, { published: many, shade: null }));
+    const html = renderToStaticMarkup(createElement(views.Field, { published: many, own: null }));
     expect(html.match(/class="field-row"/g)).toHaveLength(10);
     expect(html).toContain('Show all 20 published scores');
 
-    const opened = renderToStaticMarkup(createElement(Pressed, { published: many, shade: null }));
+    const opened = renderToStaticMarkup(createElement(Pressed, { published: many, own: null }));
     expect(opened.match(/class="field-row"/g)).toHaveLength(20);
     expect(opened).toContain('Show fewer');
   });
 
   it('are not counted inside its range, or drawn under its bar', () => {
-    expect(text(details(entry))).not.toContain('inside your range');
-    expect(text(details(same))).toContain('2 of 3 are inside your range');
+    expect(text(details(entry))).not.toContain('inside it');
+    expect(text(details(same))).toContain('2 of 3 published scores are inside it');
     const list = resultsHtml({ at: 'list' }, [newest]);
     expect(list).not.toContain('published-tick');
     expect(text(list)).toContain('3 published scores (older version, 629 cases)');
