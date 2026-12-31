@@ -463,7 +463,8 @@ export interface TaskKey {
   epoch: number;
 }
 
-export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'invalid' | 'busy';
+/** `declined` is for a run that never started, as the person said no when they were asked about its agent. */
+export type FailureReason = 'engine' | 'uv-missing' | 'cancelled' | 'declined' | 'invalid' | 'busy';
 
 export type Outcome<T> =
   | { ok: true; value: T; warning?: string }

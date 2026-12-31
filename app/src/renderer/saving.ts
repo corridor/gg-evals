@@ -10,6 +10,8 @@ export interface Saving {
 export interface Adding {
   names: string[];
   outcome: Outcome<null> | null;
+  /** Whether the person typed it, rather than chose it. */
+  typed?: boolean;
 }
 
 export const NOT_SAVING: Saving = { pending: [], done: [] };

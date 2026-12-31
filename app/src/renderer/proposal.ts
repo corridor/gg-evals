@@ -19,7 +19,7 @@ export interface AddHelpState {
   /** Puts the proposal, or what went wrong, away. */
   onDismiss: () => void;
   onSave: () => void;
-  /** Hears of an agent that was saved some other way. */
+  /** Hears of an agent that the person typed, once it is saved. */
   onAdded: (repo: string, name: string) => void;
 }
 
@@ -53,7 +53,13 @@ export function useProposal(
   repo: string | null,
   status: Outcome<Status> | null,
   finding: boolean,
-  { onSaved, onFailed }: { onSaved: (repo: string, names: string[]) => void; onFailed: () => void },
+  {
+    onSaved,
+    onFailed,
+  }: {
+    onSaved: (repo: string, names: string[], typed: boolean) => void;
+    onFailed: () => void;
+  },
 ): AddHelpState {
   const [looked, setLooked] = useState<Looked>(IDLE);
   const [saveError, setSaveError] = useState<AddHelpState['saveError']>(null);
@@ -120,6 +126,7 @@ export function useProposal(
           then.current.onSaved(
             repo,
             outcome.value.agents.map((a) => a.name),
+            false,
           );
         if (turn.current !== mine) return;
         setLooked(saved.ok ? IDLE : { at: 'done', outcome });
@@ -128,7 +135,7 @@ export function useProposal(
   }, [repo, looked]);
 
   const onAdded = useCallback((folder: string, name: string) => {
-    then.current.onSaved(folder, [name]);
+    then.current.onSaved(folder, [name], true);
   }, []);
 
   return { status, looked, saveError, onLook, onCancel, onDismiss, onSave, onAdded };

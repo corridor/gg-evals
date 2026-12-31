@@ -86,25 +86,27 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
         </>
       )}
       <Ways name={name} help={help} onLook={onLook} again={looked.at === 'done'} />
-      {help && (
-        <details className="disclosure">
-          <summary className="pill">
-            Write it by hand
-            <ChevronIcon />
-          </summary>
-          <div className="add-by-hand">
-            <p>
-              Put this in a file called <code>gg-eval.yaml</code> at the top of {name}, with your
-              agent&apos;s own name and function. Then look again.
-            </p>
-            <pre className="code">{help.example}</pre>
-            <p>
-              <LinkButton href={AGENTS_FILE_URL}>Everything gg-eval.yaml can say</LinkButton>
-            </p>
-          </div>
-        </details>
-      )}
-      <OtherAgentForm repo={repo} onSaved={onAccept} />
+      <div className="add-by">
+        {help && (
+          <details className="disclosure">
+            <summary className="pill">
+              Write it by hand
+              <ChevronIcon />
+            </summary>
+            <div className="add-by-hand">
+              <p>
+                Put this in a file called <code>gg-eval.yaml</code> at the top of {name}, with your
+                agent&apos;s own name and function. Then look again.
+              </p>
+              <pre className="code">{help.example}</pre>
+              <p>
+                <LinkButton href={AGENTS_FILE_URL}>Everything gg-eval.yaml can say</LinkButton>
+              </p>
+            </div>
+          </details>
+        )}
+        <OtherAgentForm repo={repo} onSaved={onAccept} />
+      </div>
       {(onChoose || more) && (
         <div className="add-more">
           {onChoose && (
