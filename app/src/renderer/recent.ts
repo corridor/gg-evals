@@ -66,6 +66,32 @@ function stateOf(run: SessionRun): RecentRun['state'] {
   return run.outcome.reason === 'cancelled' ? 'stopped' : 'failed';
 }
 
+/** The runs once one has ended. One that the person said no to never was. */
+export const ended = (
+  runs: SessionRun[],
+  id: number,
+  outcome: Outcome<RunResult>,
+  at: number,
+): SessionRun[] =>
+  !outcome.ok && outcome.reason === 'declined'
+    ? runs.filter((r) => r.id !== id)
+    : runs.map((r) => (r.id === id ? { ...r, outcome, finishedAt: at } : r));
+
+/** Whether anything ran in a folder in this session. Until its tasks start, the person can still say no to a run. */
+export const ranIn = (runs: SessionRun[], repo: string | null): boolean =>
+  runs.some((r) => r.repo === repo && (r.outcome !== null || r.progress.tasks !== null));
+
+export interface Where {
+  section: Section;
+  shown: ShownRun | null;
+}
+
+/** Where to be once a run is gone that the person said no to: `before` it, unless they went elsewhere meanwhile. */
+export const backFrom = (now: Where, id: number, before: Where): Where =>
+  now.shown === null || !('id' in now.shown) || now.shown.id !== id
+    ? now
+    : { section: now.section === 'run' ? before.section : now.section, shown: before.shown };
+
 /**
  * This session's runs and the repository's saved ones, newest first and each once: a run that finished here is also
  * in the saved ones as soon as they are read again.

@@ -31,6 +31,8 @@ export interface First {
   agent: FoundAgent | null;
   name: string | null;
   saved: boolean;
+  /** Whether the person typed it, as gg-eval finds none of its kind. */
+  typed: boolean;
   /** The agents to choose from: the likely ones, and with them one picked from the others. */
   options: FoundAgent[];
   /** The ones found that may not be the person's own. */
@@ -101,6 +103,9 @@ export function useFirst(props: FirstProps): First {
 
   return {
     ...{ props, moment, agent, name, saved, options, entry, run, saving, canStart, start },
+    typed: agent
+      ? agent.type === 'command' || agent.type === 'http'
+      : adding?.typed === true && name !== null && adding.names.includes(name),
     chosen: chosenEval,
     others: (result?.found ?? []).filter((a) => !options.some((o) => o.name === a.name)),
     problem: mine?.outcome && !mine.outcome.ok ? mine.outcome : null,

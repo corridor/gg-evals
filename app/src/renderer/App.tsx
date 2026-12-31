@@ -27,16 +27,20 @@ import { type ResultsPlace, ResultsView } from './ResultsView';
 import { RunCard } from './RunCard';
 import {
   agentSetUpOn,
+  backFrom,
   canRunAgain,
   choiceInFolder,
+  ended,
   howAgain,
   modelsForMore,
   NEW_DRAFT,
+  ranIn,
   recentRuns,
   type SessionRun,
   type ShownRun,
   shownAfter,
   shownFor,
+  type Where,
 } from './recent';
 import { Sidebar } from './Sidebar';
 import { type Adding, meant } from './saving';
@@ -70,10 +74,14 @@ export function App() {
   const [place, setPlace] = useState<ResultsPlace>({ at: 'list' });
   const [agentOpen, setAgentOpen] = useState<string | null>(null);
   const mainRef = useRef<HTMLElement>(null);
-  // Each section opens at its top.
+  // Each section opens at its top, but for one that the person is taken back to.
+  const scrolled = useRef(0);
+  const whereNow = useRef<Where>({ section, shown });
+  whereNow.current = { section, shown };
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or what it shows changes.
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0 });
+    mainRef.current?.scrollTo({ top: scrolled.current });
+    scrolled.current = 0;
   }, [section, shown, place, agentOpen]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
   const [checking, setChecking] = useState(false);
@@ -97,6 +105,8 @@ export function App() {
   // Whether the Run screen of the open folder is the one with every choice, whatever its runs.
   const [every, setEvery] = useState(false);
   const firstNow = useRef(true);
+  // The folder whose first screen the person is on.
+  const firstUp = useRef<string | null>(null);
   const [adding, setAdding] = useState<Adding | null>(null);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
@@ -287,12 +297,23 @@ export function App() {
   // With one agent there is nothing to choose.
   const agent = chosen ?? (listed.length === 1 ? (listed[0]?.name ?? null) : null);
   const running = runs.find((r) => r.outcome === null) ?? null;
-  const screen = screenFor({
-    ...{ repo, results, listed: listed.length, every },
-    ranHere: runs.some((r) => r.repo === repo),
+  const saved = results?.ok ? results.value : [];
+  const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
+  const shownResult = shownRun
+    ? shownRun.outcome?.ok
+      ? shownRun.outcome.value
+      : null
+    : shown && 'log' in shown
+      ? (saved.find((r) => r.log === shown.log) ?? null)
+      : null;
+  const composing = section === 'run' && shownRun === null && shownResult === null;
+  const of = {
+    ...{ repo, results, listed: listed.length, every, ranHere: ranIn(runs, repo) },
     chosen: (catalog?.ok && catalog.value.find((e) => e.id === choice.evalId)) || null,
-  });
-  firstNow.current = screen !== 'every';
+  };
+  const screen = screenFor({ ...of, up: composing && repo !== null && firstUp.current === repo });
+  firstUp.current = composing && screen === 'first' ? repo : null;
+  firstNow.current = screenFor({ ...of, up: false }) !== 'every';
   // Once it was up, it stays, whatever is chosen on it.
   useEffect(() => {
     if (screen === 'every') setEvery(true);
@@ -329,6 +350,7 @@ export function App() {
       timing: NOT_TIMED,
       expected: earlierTime(saved, evalId, agentName, count)?.seconds ?? null,
     };
+    const before = { ...whereNow.current, top: mainRef.current?.scrollTop ?? 0 };
     setRuns((list) => [entry, ...list]);
     setShown({ id });
     setSection('run');
@@ -336,9 +358,16 @@ export function App() {
       .run(repo, evalId, agentName, tasks, userModel, grader, how)
       .catch(failed)
       .then((outcome) => {
-        setRuns((list) =>
-          list.map((r) => (r.id === id ? { ...r, outcome, finishedAt: Date.now() } : r)),
-        );
+        setRuns((list) => ended(list, id, outcome, Date.now()));
+        if (!outcome.ok && outcome.reason === 'declined') {
+          const back = backFrom(whereNow.current, id, before);
+          if (back === whereNow.current) return;
+          scrolled.current =
+            whereNow.current.section === 'run' ? before.top : (mainRef.current?.scrollTop ?? 0);
+          setShown(back.shown);
+          setSection(back.section);
+          return;
+        }
         if (outcome.ok && openFolder.current === repo) loadResults(repo);
         // A run that failed may have failed for a sign-in that expired.
         if (!outcome.ok) void checkStatus(true);
@@ -379,9 +408,9 @@ export function App() {
   };
 
   const addHelp = useProposal(repo, status, finding !== null, {
-    onSaved: (folder, names) => {
+    onSaved: (folder, names, typed) => {
       if (openFolder.current !== folder) return;
-      setAdding({ names, outcome: { ok: true, value: null } });
+      setAdding({ names, outcome: { ok: true, value: null }, typed });
       find(folder, 'saved');
     },
     onFailed: () => void checkStatus(true),
@@ -409,7 +438,6 @@ export function App() {
   };
 
   const entries = catalog?.ok ? catalog.value : [];
-  const saved = results?.ok ? results.value : [];
   const recentList = recentRuns(runs, saved);
 
   /**
@@ -452,15 +480,6 @@ export function App() {
       cancel: () => void api.cancelRun(),
     },
   );
-
-  const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
-  const shownResult = shownRun
-    ? shownRun.outcome?.ok
-      ? shownRun.outcome.value
-      : null
-    : shown && 'log' in shown
-      ? (saved.find((r) => r.log === shown.log) ?? null)
-      : null;
 
   /** A run in its card, the same on the Run screen and in Results. */
   const runCard = (shownRun: SessionRun | null, shownResult: RunResult | null) => {

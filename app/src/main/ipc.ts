@@ -95,6 +95,11 @@ const calls = new Map<EngineCall<unknown>, Tracked>();
 /** Calls that a repeat of the same question shares rather than starting another engine. */
 const slots = new Map<string, Promise<Outcome<unknown>>>();
 const STOPPED: Outcome<never> = { ok: false, reason: 'cancelled', error: 'Stopped.' };
+const DECLINED: Outcome<never> = {
+  ok: false,
+  reason: 'declined',
+  error: 'Nothing was run.',
+};
 /** A run waiting for the environment, and whether it was stopped meanwhile. */
 let starting = false;
 let runCancelled = false;
@@ -689,7 +694,7 @@ export function registerIpc(ctx: IpcContext): void {
         if (question === null) return outcome;
         const agreed = await waitFor(askPerson(question));
         if (agreed === null) return ASKING;
-        if (!agreed || runCancelled) return STOPPED;
+        if (!agreed || runCancelled) return DECLINED;
         argv = argvFor(toAgree.agree);
       }
     }),

@@ -367,7 +367,7 @@ describe('a run on an agent that the person has not agreed to', () => {
     const odd = path.join(repo, 'Zürich \u202e日本');
     says({ agree: A, code_from: odd });
     asked.answer = NO;
-    expect(await run()).toMatchObject({ reason: 'cancelled' });
+    expect(await run()).toMatchObject({ reason: 'declined' });
     expect(asked.options[0]?.message).toContain('code from Zürich \\u{202e}日本 on');
     expect(asked.options[0]?.detail).not.toContain('\u202e');
     expect(starts()).toHaveLength(1);
@@ -427,13 +427,21 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(agreements()).toEqual([[], [`--agree=${A}`], [`--agree=${B}`]]);
   });
 
-  it('is stopped when they cancel, and can be started again', async () => {
-    asked.answer = NO;
-    expect(await run()).toMatchObject({ ok: false, reason: 'cancelled' });
-    expect(starts()).toHaveLength(1);
-    asked.answer = YES;
-    expect(await run()).toMatchObject({ ok: true });
-  });
+  it.each([
+    ['an address', { address, variables: [] }],
+    ['a command', { command: ['node', 'bot.js'], folder: '.' }],
+    ['the code of a folder', { code_from: '/x/kiku' }],
+  ])(
+    'is not a run when they cancel the question about %s, and can be started again',
+    async (_, what) => {
+      says({ agree: A, ...what });
+      asked.answer = NO;
+      expect(await run()).toMatchObject({ ok: false, reason: 'declined' });
+      expect(starts()).toHaveLength(1);
+      asked.answer = YES;
+      expect(await run()).toMatchObject({ ok: true });
+    },
+  );
 
   it('takes no agreement from the page', async () => {
     asked.answer = NO;
@@ -452,7 +460,7 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(await run()).toMatchObject({ reason: 'busy' });
     await invoke(CHANNELS.cancelRun);
     release();
-    expect(await first).toMatchObject({ reason: 'cancelled' });
+    expect(await first).toMatchObject({ reason: 'declined' });
     expect(starts()).toHaveLength(1);
   });
 });
