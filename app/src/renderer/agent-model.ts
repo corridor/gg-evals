@@ -25,11 +25,13 @@ export function agentModelGroups(
   status: Status,
   on: RunOn | null,
   lists: ModelLists | null = null,
+  /** Its own model on the person's key, for one that has no key of its own. */
+  onKey: string | null = null,
 ): ModelGroup[] {
   const own = {
-    value: '',
+    value: onKey ?? '',
     name: 'Its own',
-    about: 'the model in its code',
+    about: onKey === null ? 'the model in its code' : `${shortModel(onKey)}, on the key you added`,
     problem: null,
     fix: null,
     recommended: false,

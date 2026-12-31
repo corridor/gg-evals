@@ -376,7 +376,7 @@ export function Field({
 export const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 
 /** Said by both forms that take a key. */
-const NOT_THE_AGENTS = "Your agent's own code can't use this key.";
+const NOT_THE_AGENTS = "gg-eval never gives it to your agent's code.";
 
 /** Exported for the tests. */
 export function KeyForm({

@@ -15,6 +15,7 @@ import { setUp } from '../cli-setup';
 import type { FindReason } from '../finding';
 import { cliNeeds, clisBlock, connectNeeded } from '../grader';
 import { type ModelRows, modelRows } from '../ModelsSection';
+import { ownModelOnKey } from '../missing-key';
 import { agentOnOr, firstChoice, modelRow } from '../models';
 import { afterFinding, type Looked } from '../proposal';
 
@@ -141,8 +142,9 @@ export function firstRun(
       ? firstChoice('grader', entry.publishedGrader, status)
       : null;
   const grader = other?.value ?? null;
+  const agentModel = ownModelOnKey(agent, status);
   const rows = modelRows({
-    ...{ entry, agent, agentOn, status, runOn: null },
+    ...{ entry, agent, agentOn, agentModel, status, runOn: null },
     ...{ grader: grader ?? '', graderChosen: grader !== null },
     ...{ customer: '', customerChosen: false },
   });
@@ -153,7 +155,7 @@ export function firstRun(
     entry,
     tasks: tasksOf(entry, tasks),
     grader,
-    how: { agentOn, agentModel: null, runOn: null, agentChecked: false },
+    how: { agentOn, agentModel, runOn: null, agentChecked: false },
     rows,
     blocked: !clis || clisBlock(clis, needs) || problem,
     connect: status !== null && connectNeeded(status, needs, problem),

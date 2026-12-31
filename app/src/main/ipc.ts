@@ -447,7 +447,7 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
-  handle(CHANNELS.tryAgent, (repo, agent, asked) =>
+  handle(CHANNELS.tryAgent, (repo, agent, asked, model) =>
     inRepo(repo, async (r) => {
       for (let agree: string | null = null; ; ) {
         const given = agree;
@@ -455,7 +455,7 @@ export function registerIpc(ctx: IpcContext): void {
           () => null,
           () => {},
         );
-        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given), {
+        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given, model), {
           parse: parseTry,
           reader,
           // The engine gives the agent 10 minutes, and says so itself.

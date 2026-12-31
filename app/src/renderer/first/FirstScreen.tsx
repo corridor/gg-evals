@@ -287,7 +287,7 @@ function Run({ first }: { first: First }) {
           <button type="button" className="go" onClick={chooseModel}>
             {run.rows.agent?.problem ? 'Choose its model' : 'Choose a grader'}
           </button>
-        ) : agent.missingKey?.provider ? (
+        ) : agent.missingKey?.provider && !run.how.agentModel ? (
           <>
             {canGoAround(agent) && (
               <button type="button" className="go" onClick={chooseModel}>

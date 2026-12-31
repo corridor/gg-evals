@@ -280,7 +280,7 @@ describe('the screen', () => {
   it('says what runs, who pays and which key is missing before the run starts', () => {
     expect(screen(ready)).toContain('own code</strong>');
     expect(screen(ready)).toContain('on your Claude plan');
-    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: null };
     const without = screen({
       ...{ ...picked, found: foundWith({ listed: [agent('bot', { missingKey })] }) },
     });
@@ -293,13 +293,16 @@ describe('the screen', () => {
   });
 
   it('offers another model where a key is missing, for an agent that can be put on one', () => {
-    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: null };
     const row = (more: Partial<FoundAgent>) =>
       screen({ ...picked, found: foundWith({ listed: [agent('bot', more)] }) });
     expect(row({ missingKey })).toContain('Choose another model');
     expect(row({})).not.toContain('Choose another model');
     const address = { type: 'http', runs: 'https://agent.example.com/v1/chat/completions' };
-    const unset = row({ missingKey: { provider: null, variable: 'BOT_KEY' }, ...address });
+    const unset = row({
+      missingKey: { provider: null, variable: 'BOT_KEY', model: null },
+      ...address,
+    });
     expect(unset).toContain('can&#x27;t run without BOT_KEY');
     expect(unset).not.toContain('Choose another model');
     expect(main(unset)[0]).toContain('disabled');

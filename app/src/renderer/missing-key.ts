@@ -10,6 +10,23 @@ export const surelyFails = (agent: Agent | null): boolean => agent?.missingKey?.
 export const canGoAround = (agent: Agent): boolean =>
   canChangeModel(agent) && agent.missingKey?.provider !== 'Google';
 
+/**
+ * The agent's own model on the key that the person added here, as gg-eval can ask it for the agent. It is what such an
+ * agent runs on until they choose, as the key is of no use to its own code.
+ */
+export function ownModelOnKey(
+  agent: Agent,
+  status: Status | null,
+  runOn: RunOn | null = null,
+): string | null {
+  const { missingKey } = agent;
+  if (!missingKey?.model || !canGoAround(agent) || runOn === 'local') return null;
+  const key = status?.keys.find((k) => k.variable === missingKey.variable);
+  return key?.set && key.from === 'app' && key.problem === null && key.payer !== 'plan'
+    ? `${key.provider}/${missingKey.model}`
+    : null;
+}
+
 export function missingKeyText(
   { provider, variable }: MissingKey,
   status: Status | null,

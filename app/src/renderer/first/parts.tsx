@@ -186,7 +186,10 @@ export function RunAbout({
             {agent.type === 'claude-code' && rows.agent ? (
               <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
             ) : (
-              <AgentRuns agent={agent} />
+              <>
+                <AgentRuns agent={agent} />
+                {run.how.agentModel && rows.agent && ` Its model: ${onAccount(rows.agent)}.`}
+              </>
             )}
           </dd>
         </div>
@@ -203,7 +206,7 @@ export function RunAbout({
           </div>
         )}
       </dl>
-      {agent.missingKey && (
+      {agent.missingKey && !run.how.agentModel && (
         <p className="model-problem">{missingKeyText(agent.missingKey, status)}</p>
       )}
       {entry.note && <p className="add-note">{entry.note}</p>}

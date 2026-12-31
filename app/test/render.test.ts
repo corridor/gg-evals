@@ -1025,7 +1025,7 @@ describe('ConnectModel', () => {
         ),
       );
     expect(form(true)).toContain(
-      "Saved encrypted on this computer. Your agent's own code can't use this key.",
+      "Saved encrypted on this computer. gg-eval never gives it to your agent's code.",
     );
     expect(form(false)).not.toMatch(/encrypted|Saved/);
     expect(form(false)).toContain('forgets it when you close the app');

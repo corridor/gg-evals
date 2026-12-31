@@ -16,7 +16,7 @@ import { canChangeModel, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
-import { canGoAround, missingKeyText } from './missing-key';
+import { canGoAround, missingKeyText, ownModelOnKey } from './missing-key';
 import {
   agentChoices,
   agentModels,
@@ -185,7 +185,11 @@ export function ModelsSection(props: ModelsProps) {
               claude.model !== null && 'Set in gg-eval.yaml. Remove it there to choose here.'
             ) : runOn === null ? (
               props.agentModel ? (
-                'Not its own model.'
+                props.agent && props.agentModel === ownModelOnKey(props.agent, status) ? (
+                  'The model in its code. gg-eval asks it for the agent, with the key you added.'
+                ) : (
+                  'Not the model in its code.'
+                )
               ) : (
                 uses
               )
@@ -256,6 +260,7 @@ export function ModelsSection(props: ModelsProps) {
                     ? 'Choose another model'
                     : 'Model'
                 }
+                onKey={ownModelOnKey(props.agent, status, runOn)}
                 lists={now}
                 {...listed}
                 onPick={props.onAgentModel}

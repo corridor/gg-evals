@@ -191,11 +191,11 @@ describe('the choice', () => {
       );
     expect(section('langgraph')).toMatch(/Chosen in its own code.*Change the agent's model/);
     expect(section('claude-code')).toMatch(/newest Sonnet.*Change the agent's model/);
-    expect(section('claude-code')).not.toContain('Not its own model');
+    expect(section('claude-code')).not.toContain('Not the model in its code');
     expect(section('command')).not.toContain("Change the agent's model");
     expect(section('http')).not.toContain("Change the agent's model");
     expect(section('python', CLAUDE)).toMatch(
-      /Agent claude-sonnet-5-6 on your Anthropic API key Not its own model\./,
+      /Agent claude-sonnet-5-6 on your Anthropic API key Not the model in its code\./,
     );
   });
 

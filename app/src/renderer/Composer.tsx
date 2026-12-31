@@ -29,7 +29,7 @@ import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { HowItWorks } from './HowItWorks';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
-import { surelyFails } from './missing-key';
+import { ownModelOnKey, surelyFails } from './missing-key';
 import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
@@ -153,7 +153,10 @@ export function Composer(props: ComposerProps) {
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(chosenFor(draft.agentsOn, agent.name), runOn) : null;
   const agentModel =
-    (agent && canChangeModel(agent) && chosenFor(draft.agentModels, agent.name)) || null;
+    (agent &&
+      canChangeModel(agent) &&
+      (chosenFor(draft.agentModels, agent.name) ?? ownModelOnKey(agent, known, runOn))) ||
+    null;
   const agentChecked =
     props.repo !== null &&
     agent !== null &&

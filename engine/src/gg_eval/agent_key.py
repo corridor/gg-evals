@@ -70,11 +70,12 @@ MOST_SETTINGS_BYTES = 100_000
 
 def missing_key(repo: Path, agent: Agent) -> dict[str, str | None] | None:
     """The provider of the agent's model and the variable for its key, if the agent has no key for it. For a web
-    address, a variable that its headers name and that isn't set, with no provider."""
+    address, a variable that its headers name and that isn't set, with no provider. `model` is the one that its code
+    names, or None when that can't be told."""
     if isinstance(agent, HttpAgent):
         env = own_keys.for_agents()
         unset = [name for name in agent.variables if not _has(env, (name,))]
-        return {"provider": None, "variable": unset[0]} if unset else None
+        return {"provider": None, "variable": unset[0], "model": None} if unset else None
     if not isinstance(agent, PythonAgent | LangGraphAgent):
         return None
     try:
@@ -82,12 +83,14 @@ def missing_key(repo: Path, agent: Agent) -> dict[str, str | None] | None:
         if isinstance(agent, LangGraphAgent) and ":" not in agent.graph:
             agent, more = _in_langgraph_file(repo, agent)
             env |= more
-        provider = _provider(repo, agent)
+        provider, model = _model(repo, agent)
         if agent.with_tools:
             # What an eval with tools of its own starts instead. The one warning is for every eval.
             entry = "graph" if isinstance(agent, LangGraphAgent) else "entry"
-            if _provider(repo, agent.model_copy(update={entry: agent.with_tools})) != provider:
+            other, its_model = _model(repo, agent.model_copy(update={entry: agent.with_tools}))
+            if other != provider:
                 return None
+            model = model if its_model == model else None
         if provider is None:
             return None
         # It asks another address, or an account with a cloud.
@@ -97,7 +100,7 @@ def missing_key(repo: Path, agent: Agent) -> dict[str, str | None] | None:
             return None
     except (OSError, RuntimeError, LookupError, ValidationError, SyntaxError, ValueError):
         return None
-    return {"provider": provider.title, "variable": provider.keys[0]}
+    return {"provider": provider.title, "variable": provider.keys[0], "model": model}
 
 
 def _in_langgraph_file(repo: Path, agent: LangGraphAgent) -> tuple[LangGraphAgent, dict[str, str]]:
@@ -111,21 +114,38 @@ def _in_langgraph_file(repo: Path, agent: LangGraphAgent) -> tuple[LangGraphAgen
     return agent.model_copy(update={"graph": graph, "python_path": [*config.dependencies, *agent.python_path]}), env
 
 
-def _provider(repo: Path, agent: Agent) -> Provider | None:
-    """The one provider that the agent's code uses, or None if there are others, or it can't be told."""
+def _model(repo: Path, agent: Agent) -> tuple[Provider | None, str | None]:
+    """The one provider that the agent's code uses and the one model of it that the code names. Each is None if there
+    are others, or it can't be told."""
     files = read_agent(repo, agent)
     sizes = [len(text) for text in files.values()]
     # Past these there is more, which wasn't read.
     if len(files) >= MOST_FILES or max(sizes, default=0) >= MOST_PER_FILE or sum(sizes) >= MOST_IN_ALL:
-        return None
+        return None, None
     code = [text for path, text in files.items() if path.endswith(".py")]
     if not code or any(ANOTHER_WAY.search(text) for text in code):
-        return None
-    found = {provider for text in code for provider in _in_code(ast.parse(text))}
+        return None, None
+    trees = [ast.parse(text) for text in code]
+    found = {provider for tree in trees for provider in _in_code(tree)}
     said = getattr(agent, "uses_model", None)
     if said and (named := _of_model(said)):
         found.add(named)
-    return found.pop() if len(found) == 1 else None
+    if len(found) != 1:
+        return None, None
+    [provider] = found
+    names = {name for tree in trees for name in _names(tree, provider)}
+    if said:
+        names.add(re.split("[:/]", said)[-1])
+    return provider, names.pop() if len(names) == 1 else None
+
+
+def _names(tree: ast.Module, provider: Provider) -> Iterator[str]:
+    """What the code has that can be the name of one of the provider's models, wherever it is."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            name = node.value.removeprefix(f"{provider.prefix}:")
+            if provider.model.match(name) and re.fullmatch(r"[a-z][\w.-]*", name) and re.search(r"\d", name):
+                yield name
 
 
 def _in_code(tree: ast.Module) -> Iterator[Provider]:

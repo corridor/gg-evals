@@ -1371,7 +1371,7 @@ async function answer() {
                   : null,
               missing_key:
                 env.FAKE_NO_KEY === '1' && a.type !== 'claude-code'
-                  ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
+                  ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: 'gpt-4.1' }
                   : null,
             })),
           ...state().others,

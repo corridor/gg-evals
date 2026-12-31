@@ -29,7 +29,7 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
 }
 
 /** For a run that has no result yet. */
-export const goingOnText = (model: string): string => `On ${shortModel(model)}, not its own model.`;
+export const goingOnText = (model: string): string => `On ${shortModel(model)}, through gg-eval.`;
 
 /** The other model that a run's agent was on, or null for its own. Runs are only compared over time within one. */
 export const otherModelOf = (r: Pick<RunResult, 'otherModel'>): string | null =>

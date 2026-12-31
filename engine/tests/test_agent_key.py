@@ -12,7 +12,7 @@ from gg_eval.agent_key import missing_key
 from gg_eval.agents import ClaudeCodeAgent, CommandAgent, HttpAgent, LangGraphAgent, PythonAgent
 from gg_eval.cli import app
 
-OPENAI = {"provider": "OpenAI", "variable": "OPENAI_API_KEY"}
+OPENAI = {"provider": "OpenAI", "variable": "OPENAI_API_KEY", "model": "gpt-4.1"}
 AGENT = LangGraphAgent(name="a", type="langgraph", graph="agent.py:graph")
 CODE = "from langchain.agents import create_agent\ngraph = create_agent('openai:gpt-4.1')\n"
 
@@ -192,6 +192,22 @@ def test_what_evals_with_tools_start_has_to_need_the_same_key(tmp_path, code, wa
             assert missing == (OPENAI if warns else None)
 
 
+@pytest.mark.parametrize(
+    ("code", "model"),
+    [
+        ("MODEL = 'gpt-4.1-mini'\ngraph = create_agent(ChatOpenAI(model=MODEL))", "gpt-4.1-mini"),
+        ("graph = create_agent('openai:gpt-4.1')\nNAME = 'gpt-4.1'", "gpt-4.1"),
+        # Which of them it runs on can't be told.
+        ("graph = create_agent('openai:gpt-4.1')\nsmall = ChatOpenAI(model='gpt-4.1-nano')", None),
+        ("graph = create_agent(ChatOpenAI(model=pick()))", None),
+        ("graph = create_agent(ChatOpenAI(model=pick()), prompt='gpt-4.1 is a model.')", None),
+    ],
+)
+def test_it_says_which_model_the_code_names(tmp_path, code, model):
+    (tmp_path / "agent.py").write_text(code)
+    assert missing_key(tmp_path, AGENT) == OPENAI | {"model": model}
+
+
 def test_the_model_that_gg_eval_yaml_names_counts(tmp_path):
     (tmp_path / "bot.py").write_text("def answer(q):\n    return run(q)\n")
     bot = PythonAgent(name="b", type="python", entry="bot:answer")
@@ -212,7 +228,7 @@ def test_only_an_address_lacks_a_variable_that_it_is_sent(tmp_path, monkeypatch)
     headers = {"Authorization": "Bearer {BOT_ENTRY}", "X-Version": "2"}
     agent = HttpAgent(name="a", type="http", url="https://a.example.com/v1", headers=headers)
     monkeypatch.delenv("BOT_ENTRY", raising=False)
-    assert missing_key(tmp_path, agent) == {"provider": None, "variable": "BOT_ENTRY"}
+    assert missing_key(tmp_path, agent) == {"provider": None, "variable": "BOT_ENTRY", "model": None}
     monkeypatch.setenv("BOT_ENTRY", "made-up-value")
     assert missing_key(tmp_path, agent) is None
     assert missing_key(tmp_path, agent.model_copy(update={"headers": {}})) is None
