@@ -9,7 +9,6 @@ import { folderName, rangeText } from '../format';
 import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
 import { missingKeyText } from '../ModelsSection';
 import type { ModelRow } from '../models';
-import { NothingSure } from '../NothingSure';
 import { AddHelpContext, afterFinding } from '../proposal';
 import { comparable } from '../published';
 import { Failure, formatCount, Whole } from '../ui';
@@ -39,7 +38,9 @@ export function Unsure({ first }: { first: First }) {
   return (
     <div className="setup">
       {idle && any ? (
-        <NothingSure repo={repo} help={help} onAccept={first.onAccept} />
+        <AddHelp repo={repo} help={help} others onAccept={first.onAccept}>
+          <p>gg-eval isn&apos;t sure which agent is yours.</p>
+        </AddHelp>
       ) : (
         <AddHelp
           repo={repo}

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FirstScreen } from '../src/renderer/first/FirstScreen';
 import {
   firstRun,
+  gradedAs,
   likelyAgents,
   type Moment,
   momentOf,
@@ -177,6 +178,21 @@ it('waits for a model to grade it', () => {
   expect(firstRun(bot, entry('q'), null).blocked).toBe(true);
 });
 
+it('keeps the grader that it found on the way to choosing a model for the agent', () => {
+  const ollama = {
+    name: 'Ollama',
+    address: '127.0.0.1:11434',
+    models: ['ollama/llama3'],
+    problem: null,
+  };
+  const run = firstRun(bot, entry('q'), { ...status(false), local: [ollama] });
+  expect(run.grader).toBe('ollama/llama3');
+  const before = { ...NEW_DRAFT, graders: { other: 'x/y' } };
+  expect(gradedAs(run, before)).toEqual({ graders: { other: 'x/y', q: 'ollama/llama3' } });
+  // The engine's own choice stays the engine's.
+  expect(gradedAs(firstRun(bot, entry('q'), status(true)), before)).toEqual({});
+});
+
 describe('the screen', () => {
   const screen = (more: Partial<FirstProps>, looked: Looked = { at: 'idle' }) => {
     const nothing = () => {};
@@ -255,6 +271,22 @@ describe('the screen', () => {
     expect(without).toContain('OPENAI_API_KEY');
     // It may get the key in a way that gg-eval doesn't see.
     expect(main(without)[0]).not.toContain('disabled');
+  });
+
+  it('offers another model where a key is missing, for an agent that can be put on one', () => {
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const row = (more: Partial<FoundAgent>) =>
+      screen({ found: foundWith({ listed: [agent('bot', more)] }) });
+    expect(row({ missingKey })).toContain('Choose another model');
+    expect(row({})).not.toContain('Choose another model');
+    const address = { type: 'http', runs: 'https://agent.example.com/v1/chat/completions' };
+    expect(row({ missingKey, ...address })).not.toContain('Choose another model');
+  });
+
+  it('asks which agent it is once, and says plainly that gg-eval is not sure', () => {
+    const html = screen({ found: foundWith({ found: [maybe], help }) });
+    expect(html).toContain('isn&#x27;t sure which agent is yours.</p>');
+    expect(html.match(/<h2[^>]*>[^<]*which[^<]*agent/gi)).toHaveLength(1);
   });
 
   it('takes a command or a web address wherever the agent that is meant was not found', () => {

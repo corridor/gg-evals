@@ -10,6 +10,7 @@ import type {
   TaskCount,
 } from '../../shared/api';
 import { DEFAULT_TASKS } from '../../shared/api';
+import type { Draft } from '../Composer';
 import { setUp } from '../cli-setup';
 import type { FindReason } from '../finding';
 import { cliNeeds, clisBlock, connectNeeded } from '../grader';
@@ -160,3 +161,7 @@ export function firstRun(
     missing: clis && needs ? needs.clis.filter((c) => !setUp(clis, [c])) : [],
   };
 }
+
+/** What the screen with every choice has to be told of a grader that only this one chose. */
+export const gradedAs = ({ entry, grader }: FirstRun, draft: Draft): Partial<Draft> =>
+  grader === null ? {} : { graders: { ...draft.graders, [entry.id]: grader } };

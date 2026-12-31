@@ -1,5 +1,6 @@
 import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
+import { canChangeModel } from '../agent-model';
 import { folderName } from '../format';
 import { frameworkName } from '../history';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
@@ -7,7 +8,7 @@ import { NeedLine } from '../NeedLine';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
 import { Failure, Whole } from '../ui';
-import type { Moment } from './moments';
+import { gradedAs, type Moment } from './moments';
 import {
   AgentOptions,
   Connect,
@@ -272,6 +273,10 @@ function Run({ first }: { first: First }) {
       </>
     );
   if (!run) return <div className="setup-actions">{another}</div>;
+  const chooseModel = () => {
+    props.onDraft(gradedAs(run, props.draft));
+    props.onEveryChoice(agent.name, run.entry.id);
+  };
   return (
     <>
       <h3>{run.entry.title}</h3>
@@ -284,19 +289,18 @@ function Run({ first }: { first: First }) {
       <Connect first={first} />
       <div className="setup-actions">
         {run.blocked && !run.connect && props.status ? (
-          <button
-            type="button"
-            className="go"
-            onClick={() => {
-              props.onEveryChoice(agent.name, run.entry.id);
-            }}
-          >
+          <button type="button" className="go" onClick={chooseModel}>
             {run.rows.agent?.problem ? 'Choose its model' : 'Choose a grader'}
           </button>
         ) : (
           <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
             Start
             <ArrowIcon />
+          </button>
+        )}
+        {agent.missingKey && canChangeModel(agent) && !run.blocked && (
+          <button type="button" className="pill" onClick={chooseModel}>
+            Choose another model
           </button>
         )}
         {another}
