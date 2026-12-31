@@ -10,9 +10,6 @@ export interface OnOtherModel {
   changed: string[];
 }
 
-export const UNSEEN =
-  "Calls by gRPC or another program aren't seen, so part of the score can be from its own model.";
-
 const and = (names: string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
 
@@ -26,9 +23,12 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
   if (askedFor.length === 0)
     return `Put on ${used}, but it failed before it asked its model anything.`;
   const own = askedFor.filter((name) => name !== used);
+  const still = own.length > 1 ? 'its own models' : (own[0] ?? 'its own model');
   return [
-    own.length > 0 ? `On ${used}, not its own ${and(own)}.` : `On ${used}, asked through gg-eval.`,
-    UNSEEN,
+    own.length > 0
+      ? `Ran on ${used} instead of ${and(own)}.`
+      : `Ran on ${used}, asked through gg-eval.`,
+    `gg-eval can't see every call, so part of this score may still come from ${still}.`,
     ...(changed.length > 0 ? [`Not passed on to ${used}: ${and(changed)}.`] : []),
   ].join(' ');
 }

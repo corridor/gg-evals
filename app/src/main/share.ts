@@ -163,7 +163,7 @@ function sharedPutOn(model: string): string {
 }
 
 function sharedOtherModel({ model, askedFor, changed }: OnOtherModel): SharedRun['otherModel'] {
-  const own = askedFor.map((name) => (isPublicModel(name) ? name : 'model'));
+  const own = askedFor.map((name) => (isPublicModel(name) ? name : 'its own model'));
   const on = {
     model: sharedPutOn(model),
     askedFor: [...new Set(own)],

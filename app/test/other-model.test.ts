@@ -22,7 +22,7 @@ const { CompareView } = await import('../src/renderer/CompareView');
 
 const CLAUDE = 'anthropic/claude-sonnet-5-6';
 const SAYS =
-  "On claude-sonnet-5-6, not its own gpt-4.1. Calls by gRPC or another program aren't seen, so part of the score can be from its own model.";
+  "Ran on claude-sonnet-5-6 instead of gpt-4.1. gg-eval can't see every call, so part of this score may still come from gpt-4.1.";
 const doc = {
   eval: 'simpleqa_verified',
   agent: 'research',
@@ -94,10 +94,10 @@ describe('what is said of a run on another model', () => {
         changed: ['temperature', 'token limit', 'JSON mode'],
       }),
     ).toBe(
-      "On llama, not its own gpt-4.1 and gpt-4.1-mini. Calls by gRPC or another program aren't seen, so part of the score can be from its own model. Not passed on to llama: temperature, token limit and JSON mode.",
+      "Ran on llama instead of gpt-4.1 and gpt-4.1-mini. gg-eval can't see every call, so part of this score may still come from its own models. Not passed on to llama: temperature, token limit and JSON mode.",
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      "On gpt-4.1, asked through gg-eval. Calls by gRPC or another program aren't seen, so part of the score can be from its own model.",
+      "Ran on gpt-4.1, asked through gg-eval. gg-eval can't see every call, so part of this score may still come from its own model.",
     );
   });
 
@@ -306,19 +306,24 @@ describe('a run on another model', () => {
 
   it("leaves the agent's own history as it was", () => {
     const html = shown(ResultsView, results({ at: 'pair', agent: 'research', evalId: doc.eval }));
-    expect(text(html)).not.toContain('not its own');
+    expect(text(html)).not.toContain('instead of');
     expect(text(shown(AgentsView, agents(null, [other])))).toContain('No runs on its own model');
   });
 
   it.each([
-    ['ollama/janes-llama', 'ft:gpt-4.1:acme::x', 'a local model', 'model'],
-    ['openai-api/acme/gpt-4.1', 'gpt-4o-acme-internal', 'a local model', 'model'],
-    ['openai/gpt-4.1-acme', 'gpt-4.1-2025-13-14', 'a model whose name is not shared', 'model'],
+    ['ollama/janes-llama', 'ft:gpt-4.1:acme::x', 'a local model', 'its own model'],
+    ['openai-api/acme/gpt-4.1', 'gpt-4o-acme-internal', 'a local model', 'its own model'],
+    [
+      'openai/gpt-4.1-acme',
+      'gpt-4.1-2025-13-14',
+      'a model whose name is not shared',
+      'its own model',
+    ],
     ['openrouter/openai/gpt-4.1', 'gpt-4.1-2025-04-14', 'openai/gpt-4.1', 'gpt-4.1-2025-04-14'],
   ])('is shared without a name that can be private: %s for %s', (model, asked, on, own) => {
     const result: RunResult = { ...other, otherModel: { model, askedFor: [asked], changed: [] } };
     const html = shareHtml(sharedRun(result, null, null, '/repo', { repository: false }));
-    expect(html).toContain(`On ${on}, not its own ${own}.`);
+    expect(html).toContain(`Ran on ${on} instead of ${own}.`);
     expect(html).not.toMatch(/jane|acme|2025-13/);
   });
 });

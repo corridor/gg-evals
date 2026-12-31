@@ -1039,7 +1039,7 @@ def show(
     as_json: Json = False,
 ) -> None:
     """Show what a run's tasks asked, what the agent answered, and how it was graded."""
-    from gg_eval.other_model import UNSEEN
+    from gg_eval.other_model import ran_on
     from gg_eval.show import ShowError
     from gg_eval.show import show as read_run
 
@@ -1051,7 +1051,7 @@ def show(
     if as_json:
         return _print_json(run)
     if run["on_model"]:
-        typer.echo(f"On {run['on_model']}, not its own model. {UNSEEN}\n")
+        typer.echo(f"{ran_on(run['on_model'], [])}\n")
     # A run of more than one epoch has each task more than once.
     epochs = any(t["epoch"] != 1 for t in run["tasks"])
     for t in run["tasks"]:

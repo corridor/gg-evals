@@ -60,9 +60,6 @@ class OnOtherModel(TypedDict):
     """What its code set for its model that the other wasn't given."""
 
 
-UNSEEN = "Calls by gRPC or another program aren't seen, so part of the score can be from its own model."
-
-
 class OtherModelError(AgentError):
     pass
 
@@ -73,14 +70,23 @@ def short(name: str) -> str:
     return model.partition("/")[2] or model if provider in models.SERVICES else model or name
 
 
+def ran_on(used: str, own: list[str]) -> str:
+    """`own` is what is known of the models that its code asked for, or none if that isn't known."""
+    return f"Ran on {used} instead of {_and(own) or 'its own model'}. {_cant_see(own)}"
+
+
+def _cant_see(own: list[str]) -> str:
+    still = own[0] if len(own) == 1 else "its own models" if own else "its own model"
+    return f"gg-eval can't see every call, so part of this score may still come from {still}."
+
+
 def said(on: OnOtherModel) -> str:
     """What is to be read wherever the run's score is."""
     used = short(on["model"])
     if not on["asked_for"]:
         return f"Put on {used}, but it failed before it asked its model anything."
     own = [name for name in on["asked_for"] if name != used]
-    text = f"On {used}, not its own {_and(own)}." if own else f"On {used}, asked through gg-eval."
-    text += f" {UNSEEN}"
+    text = ran_on(used, own) if own else f"Ran on {used}, asked through gg-eval. {_cant_see(own)}"
     if on["changed"]:
         text += f" Not passed on to {used}: {_and(on['changed'])}."
     return text
