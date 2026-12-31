@@ -6,7 +6,6 @@ A run that goes on is as it would have been: the same tasks, in the same order, 
 
 import math
 from collections.abc import Callable
-from typing import NoReturn
 
 import anyio
 from inspect_ai.log._samples import active_samples
@@ -60,15 +59,17 @@ class FirstTasks:
         self.heard.set()
         self.heard = anyio.Event()
 
-    def end(self, why: str) -> NoReturn:
-        """Ends the run without a score: its tasks that are going on, and with them their agents, and those to come."""
+    def end(self, why: str) -> None:
+        """Ends the run without a score: its tasks that are going on, and with them their agents, and those to come.
+
+        Doesn't raise the error itself: with INSPECT_TRACEBACK_LOCALS=1, each task's log would have the variables of
+        what called this, and they can have a secret of the agent's in them."""
         self.ended = self.ended or why
         self.heard.set()
         self.over.set()
         error = RunEnded(self.ended)
         for task in active_samples():
             task.sentinel_failed(error)
-        raise error
 
     def stop_if(self, still: Callable[[], None]) -> Callable[[], None]:
         """`still`, which also stops the run when it fails."""

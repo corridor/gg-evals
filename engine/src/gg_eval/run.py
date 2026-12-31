@@ -721,6 +721,7 @@ def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:
             f"The server at {where} stopped, so {name} can't {does} and the run has no score. Start the server, then "
             "run again."
         )
+        raise RunEnded(tasks.ended)
 
     return local_server.Watched(model, gone, tasks.over)
 

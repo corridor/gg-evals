@@ -59,7 +59,14 @@ def sets_things(q):
 
 def says_its_variables(q):
     chat(q)
-    return json.dumps(dict(os.environ))
+    # Only made-up ones, as a test that fails shows what it compares, and the rest are the person's own.
+    names = ["OPENAI_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY", "A_COPY_OF_IT", "AZURE_OPENAI_API_KEY"]
+    names += ["AZURE_OPENAI_ENDPOINT", "SERPER_API_KEY", "OPENAI_BASE_URL"]
+    said = {name: os.environ.get(name) for name in names}
+    said["has the key"] = [name for name, value in os.environ.items() if "made-up-key-" in value]
+    said["is there"] = [name for name in ("ANTHROPIC_AUTH_TOKEN", "AZURE_OPENAI_AD_TOKEN") if name in os.environ]
+    said["asks this computer directly"] = "127.0.0.1" in os.environ["NO_PROXY"]
+    return json.dumps(said)
 
 def azure(q):
     client = openai.AzureOpenAI(azure_endpoint="https://me.openai.azure.com", azure_deployment="my-deployment")
@@ -502,15 +509,12 @@ def test_the_agent_never_has_the_key(repo, monkeypatch):
     env = json.loads(
         json.loads(_ask("show", ran["log"], "--repo", str(repo), "--json").stdout)["tasks"][0]["answer"]["text"]
     )
-    assert KEY not in json.dumps(env)
+    assert env["has the key"] == env["is there"] == []
     assert env["OPENAI_API_KEY"] == env["GROQ_API_KEY"] == env["ANTHROPIC_API_KEY"] == env["A_COPY_OF_IT"]
     assert env["AZURE_OPENAI_API_KEY"] == env["OPENAI_API_KEY"]
     assert env["AZURE_OPENAI_ENDPOINT"] == "https://me.openai.azure.com"
-    assert (
-        not {"ANTHROPIC_AUTH_TOKEN", "AZURE_OPENAI_AD_TOKEN"} & env.keys()
-        and env["SERPER_API_KEY"] == "of-its-search-tool"
-    )
-    assert env["OPENAI_BASE_URL"].startswith("http://127.0.0.1:") and "127.0.0.1" in env["NO_PROXY"]
+    assert env["SERPER_API_KEY"] == "of-its-search-tool"
+    assert env["OPENAI_BASE_URL"].startswith("http://127.0.0.1:") and env["asks this computer directly"]
 
 
 @pytest.mark.parametrize("agent", ["azure", "azure_with_nothing_set", "no_client", "traces", "in_a_child"])
@@ -750,6 +754,44 @@ def test_what_a_run_is_stopped_for_has_no_secret(monkeypatch):
         "chat can't be scored on llama: it called http://ann:[password]@x.com/[SOME_API_KEY]/[A_KEY]. It can only "
         "run on its own model."
     )
+
+
+WITH_A_TOKEN = """
+import os
+from bots import openai
+from langgraph.graph import START, MessagesState, StateGraph
+
+def escapes(state):
+    base = os.environ["ELSEWHERE"] + "/" + os.environ["SHOP_TOKEN"]
+    openai.OpenAI(base_url=base).embeddings.create(model="text-embedding-3-small", input="x")
+
+def answers(state):
+    return {"messages": [("ai", "Paris")]}
+
+escaping, silent = (
+    StateGraph(MessagesState).add_node("n", node).add_edge(START, "n").compile() for node in (escapes, answers)
+)
+"""
+
+
+@pytest.mark.parametrize("tasks", [2])
+@pytest.mark.parametrize(
+    ("graph", "why"), [("escaping", "it called 127.0.0.1/v1/[SHOP_TOKEN]/embeddings,"), ("silent", "without any call")]
+)
+def test_nor_has_its_log_with_the_variables_of_each_function(repo, llama, monkeypatch, graph, why):
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    secret = "made-up-shop-token-0123"
+    graphs = {name: f"./graph.py:{name}" for name in ("escaping", "silent")}
+    (repo / "graph.py").write_text(WITH_A_TOKEN)
+    (repo / "langgraph.json").write_text(json.dumps({"graphs": graphs, "env": {"SHOP_TOKEN": secret}}))
+    of = {"name": "shop", "type": "langgraph", "graph": graph, "python": sys.executable}
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [of]}))
+    ran = _ask("run", "simpleqa_verified", "--repo", str(repo), "--agent", "shop", "--agent-model", MODEL, "--full")
+    assert ran.exit_code == 1 and why in words(ran)
+    kept = everything_kept(repo)
+    assert "can't be scored on llama" in kept and secret not in ran.output
+    # Apart, as a test that fails shows what it compares.
+    assert (secret in kept) is False
 
 
 def test_a_task_that_its_customer_ended_first_says_nothing_of_the_agent():

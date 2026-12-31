@@ -14,7 +14,6 @@ import secrets
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn, TypedDict
@@ -31,7 +30,7 @@ from gg_eval import agent_key, local_server, models, own_keys, run_on
 from gg_eval.agents import MOST_ERROR_CHARS, AgentError, redact
 from gg_eval.claude_codex import Answer
 from gg_eval.failures import NO_ANSWER
-from gg_eval.first_tasks import FirstTasks, RunEnded
+from gg_eval.first_tasks import FirstTasks
 from gg_eval.model_calls import DIALECTS, CantPassOn, Dialect
 from gg_eval.redirect import DEPLOYMENT, SEARCHES, SERVER, STOPPED, TOKEN, TOKEN_HEADER, TRACES
 
@@ -141,8 +140,7 @@ class OtherModel:
 
     def stop(self, why: str, env: Mapping[str, str] | None, then: str = "It can only run on its own model.") -> None:
         """Ends the run. With the agent's environment, as the reason can have a secret of its in it."""
-        with suppress(RunEnded):
-            self.tasks.end(f"{self.agent} can't be scored on {short(self.name)}: {redact(why, env)} {then}")
+        self.tasks.end(f"{self.agent} can't be scored on {short(self.name)}: {redact(why, env)} {then}")
 
     def without_keys(self, env: dict[str, str], instead: str = "none") -> dict[str, str]:
         """The agent's variables, with another value for every key of a model, this one's too."""
