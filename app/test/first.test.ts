@@ -257,6 +257,22 @@ describe('the screen', () => {
     expect(main(without)[0]).not.toContain('disabled');
   });
 
+  it('offers another model where a key is missing, for an agent that can be put on one', () => {
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const row = (more: Partial<FoundAgent>) =>
+      screen({ found: foundWith({ listed: [agent('bot', more)] }) });
+    expect(row({ missingKey })).toContain('Choose another model');
+    expect(row({})).not.toContain('Choose another model');
+    const address = { type: 'http', runs: 'https://agent.example.com/v1/chat/completions' };
+    expect(row({ missingKey, ...address })).not.toContain('Choose another model');
+  });
+
+  it('asks which agent it is once, and says plainly that gg-eval is not sure', () => {
+    const html = screen({ found: foundWith({ found: [maybe], help }) });
+    expect(html).toContain('isn&#x27;t sure which agent is yours.</p>');
+    expect(html.match(/<h2[^>]*>[^<]*which[^<]*agent/gi)).toHaveLength(1);
+  });
+
   it('takes a command or a web address wherever the agent that is meant was not found', () => {
     for (const [found, choice] of [
       [{ help }, null],

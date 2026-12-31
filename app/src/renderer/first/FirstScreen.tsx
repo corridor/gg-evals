@@ -1,5 +1,6 @@
 import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
+import { canChangeModel } from '../agent-model';
 import { folderName } from '../format';
 import { frameworkName } from '../history';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
@@ -297,6 +298,17 @@ function Run({ first }: { first: First }) {
           <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
             Start
             <ArrowIcon />
+          </button>
+        )}
+        {agent.missingKey && canChangeModel(agent) && !run.blocked && (
+          <button
+            type="button"
+            className="pill"
+            onClick={() => {
+              props.onEveryChoice(agent.name, run.entry.id);
+            }}
+          >
+            Choose another model
           </button>
         )}
         {another}
