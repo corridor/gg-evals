@@ -8,7 +8,7 @@ import { api, Failure, Message } from './ui';
 export const ALWAYS_SHARED = [
   "The eval's name and version",
   "The agent's name and type",
-  "The agent's model, if gg-eval knows it, and any other that it was put on",
+  "The agent's model, if gg-eval knows it, and any other it ran on",
   'The grader, or the model that played the customer',
   'When it ran, and how many tasks',
   'The score, and how many tasks ended each way',
@@ -18,7 +18,7 @@ export const ALWAYS_SHARED = [
 ] as const;
 
 export const NEVER_SHARED =
-  "Never in it: the questions, the agent's answers and steps, error messages, file paths, local models' names, or your name.";
+  "Never included: the questions, the agent's answers and steps, error messages, file paths, local models' names, or your name.";
 
 /** The button that opens the dialog, and the dialog: what goes in, the page itself, and saving it. */
 export function ShareButton({ result, repo }: { result: RunResult; repo: string }) {
@@ -150,16 +150,16 @@ export function ShareDialog({
           <p className="muted share-never">{NEVER_SHARED}</p>
         </section>
         <section className="share-preview" aria-labelledby="share-preview-title">
-          <h3 id="share-preview-title">The file, as it will be saved</h3>
+          <h3 id="share-preview-title">Preview</h3>
           {preview === 'loading' ? (
             <p className="muted" role="status">
-              Making the file…
+              Making the preview…
             </p>
           ) : preview.ok ? (
             // Sandboxed, with nothing allowed: the page has no scripts, and a link in it opens nothing.
             <iframe
               className="share-frame"
-              title="The file, as it will be saved"
+              title="Preview"
               sandbox=""
               srcDoc={preview.value.html}
             />

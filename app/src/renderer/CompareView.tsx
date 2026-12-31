@@ -171,7 +171,7 @@ export function CompareView({
         </dl>
         {!sameGrader(a.grader, b.grader) && (
           <p className="compare-note">
-            The two were graded by different models, which can move a score by itself.
+            Different models graded these runs. That alone can change a score.
           </p>
         )}
         {a.agent === b.agent && agentsDiffer(a, b) && (
@@ -182,7 +182,7 @@ export function CompareView({
         )}
         {!sameModel(a.userModel ?? '', b.userModel ?? '') && (
           <p className="compare-note">
-            Different models played the customer, which can move a score by itself.
+            Different models played the customer. That alone can change a score.
           </p>
         )}
 
@@ -454,7 +454,7 @@ function Lanes({
         {a.likely && b.likely && (
           <p>
             On all {total} tasks, {names[0]} would likely score {rangeText(a.likely)} and {names[1]}{' '}
-            {rangeText(b.likely)}: the two bars. <HowItWorks />
+            {rangeText(b.likely)}. <HowItWorks />
           </p>
         )}
         <ul className="range-key">
@@ -465,7 +465,7 @@ function Lanes({
           {published.length > 0 && (
             <li>
               <span className="key-published" aria-hidden="true" />
-              others&apos; published scores
+              published scores
             </li>
           )}
         </ul>

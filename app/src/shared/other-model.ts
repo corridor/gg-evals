@@ -20,8 +20,7 @@ export const shortModel = (name: string): string =>
 /** What is said wherever the run's score is, as the engine says it. */
 export function otherModelText({ model, askedFor, changed }: OnOtherModel): string {
   const used = shortModel(model);
-  if (askedFor.length === 0)
-    return `Put on ${used}, but it failed before it asked its model anything.`;
+  if (askedFor.length === 0) return `Put on ${used}, but failed before asking it anything.`;
   const own = askedFor.filter((name) => name !== used);
   const still = own.length > 1 ? 'its own models' : (own[0] ?? 'its own model');
   return [

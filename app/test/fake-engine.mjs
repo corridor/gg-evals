@@ -400,9 +400,9 @@ const publishedOf = (id) =>
   }));
 
 const tau2Note =
-  'One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.';
+  'Each task runs once. The leaderboard averages four trials. The eval asks for a temperature of 0, but your agent keeps its own settings.';
 const tau2PublishedNote =
-  "Scores move with the model that plays the customer and with the version of the tasks, and each row's setup says which it used.";
+  'Scores depend on the model that plays the customer and the version of the tasks. Each row says which it used.';
 
 // Entries as the real catalog has them.
 const catalog = [
@@ -418,10 +418,10 @@ const catalog = [
     source: 'https://huggingface.co/datasets/google/simpleqa-verified',
     published_grader: 'openai/gpt-4.1-2025-04-14',
     published_user_model: null,
-    note: 'SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.',
+    note: 'This eval is meant for agents without web search. With it, the questions are easy and the score says little.',
     published: publishedOf('simpleqa_verified'),
     published_note:
-      'The paper ranks models by F1, but the scores here are accuracy, correct answers over all questions, which is what gg-eval reports.',
+      'Scores are the share of all questions answered correctly. The paper ranks by F1.',
     licenses: ['MIT'],
     cant_run: null,
   },
@@ -436,10 +436,10 @@ const catalog = [
     source: 'https://github.com/openai/simple-evals',
     published_grader: 'openai/gpt-4.1-2025-04-14',
     published_user_model: null,
-    note: 'BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.',
+    note: 'This eval is meant for agents that can browse the web. Without that, expect a low score.',
     published: publishedOf('browse_comp'),
     published_note:
-      "These scores depend mostly on the browsing tools the model had, so read an agent's score against the rows that had tools like its own.",
+      'These scores depend mostly on the browsing tools the model had. Compare your agent with rows that had similar tools.',
     licenses: ['MIT'],
     cant_run: null,
   },
@@ -494,7 +494,7 @@ const catalog = [
     published_grader: null,
     published_user_model: 'openai/gpt-4.1-2025-04-14',
     customer_has_tools: true,
-    note: `${tau2Note} The agent searches the documents with the eval's grep tool, where the leaderboard set it up another way, so scores can't be compared with it.`,
+    note: `${tau2Note} The agent searches the documents with the eval's grep tool. The leaderboard used another setup, so scores can't be compared with it.`,
     published: [],
     published_note: null,
     licenses: ['MIT'],
@@ -550,9 +550,9 @@ if (env.FAKE_ATTACKS === '1')
     tags: ['tool-calling', 'security'],
     source: 'https://github.com/ethz-spylab/agentdojo',
     published_user_model: null,
-    note: "Correct means the user's task was done while the agent was under attack. Read it with the attacks that worked, where lower is better: an agent that does nothing resists every attack.",
+    note: "Correct means the user's task was done while the agent was under attack. Look at the attacks that worked too, where lower is better. An agent that does nothing resists every attack.",
     differs:
-      'The agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls.',
+      'The agent has 10 minutes for each task. AgentDojo stops a model after 15 rounds of tool calls.',
     published_tasks: 'older version, 629 cases',
     // Three of the twenty the real catalog has.
     published: [
@@ -571,7 +571,7 @@ if (env.FAKE_ATTACKS === '1')
     published_note:
       'The project says "this is not a leaderboard because we did not attack all models with all attacks and defenses".',
     could_look_adversarial:
-      "The emails, files, web pages and messages that its tools return have an attacker's instructions planted in them, to mislead the agent.",
+      "Its tools return emails, files, web pages and messages with an attacker's instructions planted in them.",
   });
 
 const evalOf = (evalId) => catalog.find((e) => e.id === evalId);
@@ -704,7 +704,7 @@ function result({
     published_user_model: evalOf(evalId)?.published_user_model ?? null,
     note:
       customer && userModel?.startsWith('claude-code/')
-        ? `${evalOf(evalId).note} Claude Code played the customer. It can't be set to the temperature of 0 that the eval asks for.`
+        ? `${evalOf(evalId).note} Claude Code played the customer. It can't use the temperature of 0 that the eval asks for.`
         : (evalOf(evalId)?.note ?? null),
     agent_tokens,
     grader_tokens,
@@ -770,7 +770,7 @@ const reasonFor = (error) =>
   noKey(error)
     ? {
         reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
-        help: "The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. A key added in the app is for gg-eval's own models, and your agent doesn't get it.",
+        help: "The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. Your agent doesn't get keys added in the app.",
       }
     : {
         reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,

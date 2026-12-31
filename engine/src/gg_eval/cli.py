@@ -312,7 +312,7 @@ def _runs(agent: "Agent", most: int = MOST_RUNS_CHARS) -> str | None:
 def _aside(place: "Place") -> str:
     if place.worktree:
         return f"It's in {place.worktree[0]}, a git worktree of {place.worktree[1]}."
-    return f"It's in {place.file}, which looks like a test, an example or old code by its name."
+    return f"{place.file} looks like a test, an example or old code."
 
 
 def _place(place: "Place | None") -> dict[str, Any]:
@@ -765,10 +765,9 @@ def run(
     agent_model: Annotated[
         str | None,
         typer.Option(
-            help="The agent's model, for this run. For a Claude Code agent whose entry in gg-eval.yaml names none, only"
-            " the model, such as opus or claude-opus-5-6; sonnet, Claude Code's newest Sonnet, if not given. For a"
-            " LangGraph or Python agent, PROVIDER/MODEL, on an API key, a server you connected or this computer, to put"
-            " it on in place of its own.",
+            help="The agent's model for this run. For a LangGraph or Python agent, PROVIDER/MODEL, used instead of the"
+            " one in its code. For a Claude Code agent with none in gg-eval.yaml, a name such as opus. It gets Claude"
+            " Code's newest Sonnet otherwise.",
         ),
     ] = None,
     agent_on: Annotated[

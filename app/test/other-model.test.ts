@@ -104,7 +104,7 @@ describe('what is said of a run on another model', () => {
 
   it('says when nothing was asked of it, as every task had failed', () => {
     expect(otherModelText({ model: CLAUDE, askedFor: [], changed: [] })).toBe(
-      'Put on claude-sonnet-5-6, but it failed before it asked its model anything.',
+      'Put on claude-sonnet-5-6, but failed before asking it anything.',
     );
   });
 
@@ -237,8 +237,8 @@ describe('the choice', () => {
           status: { ok: true, value: status },
         }),
       );
-    expect(card(CLAUDE)).toContain('about 150 tokens');
-    expect(card('')).toContain('tokens unknown');
+    expect(card(CLAUDE)).toContain('about 150');
+    expect(card('')).not.toContain('Tokens for');
   });
 });
 

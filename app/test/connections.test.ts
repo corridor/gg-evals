@@ -167,7 +167,7 @@ describe('a key added in the app', () => {
       expect(said).not.toBe('');
       if (typeof bad === 'string' && bad !== '') expect(said).not.toContain(bad.slice(0, 5));
     }
-    expect(apiKeyProblem('sk-ant-oat01-made-up')).toMatch(/Claude plan, not an API key/);
+    expect(apiKeyProblem('sk-ant-oat01-made-up')).toMatch(/Claude plan sign-in, not an API key/);
     expect(() => connections.saveKey('PATH', KEY, null)).toThrow();
     expect(envOf(connections)).toEqual({});
   });

@@ -256,7 +256,7 @@ describe('ipc', () => {
     expect(await invoke(CHANNELS.suggest, repo, 'one more', false)).toEqual({
       ok: false,
       reason: 'busy',
-      error: expect.stringContaining('as many engines'),
+      error: expect.stringContaining('gg-eval is busy'),
     });
     expect(await invoke(CHANNELS.run, repo, 'simpleqa_verified', 'research', 1)).toMatchObject({
       reason: 'busy',
@@ -495,7 +495,7 @@ describe('ipc', () => {
         reason: 'engine',
         error:
           "The engine didn't answer within 5 minutes, so gg-eval stopped it. " +
-          'Choose the folder your agents are in, rather than one that holds much more.',
+          'The folder may hold too much. Choose the one your agents are in.',
       });
     } finally {
       vi.useRealTimers();

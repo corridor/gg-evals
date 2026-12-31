@@ -10,12 +10,12 @@ const STEPS: { title: string; text: string }[] = [
   { title: 'Answer', text: 'Your agent gets each task and works on it alone.' },
   {
     title: 'Grade',
-    text: "A grader, which is another model, marks each answer right or wrong. Some evals check the agent's work themselves.",
+    text: 'Another model, the grader, marks each answer right or wrong. Some evals check the work themselves.',
   },
   { title: 'Score', text: 'The share of tasks it got right.' },
   {
     title: 'Range',
-    text: 'A few tasks can be lucky or unlucky. The range is where the score would likely be on all of them, and more tasks narrow it.',
+    text: 'A few tasks only give a rough score. The range is where it would likely land on all of them. More tasks narrow it.',
   },
 ];
 
@@ -87,10 +87,7 @@ export function HowDialog({ onClose }: { onClose: () => void }) {
           ))}
         </ol>
         <RangeKey />
-        <p className="muted">
-          Published scores are other people&apos;s, each from its own setup. They are never part of
-          your run.
-        </p>
+        <p className="muted">Published scores are other people&apos;s, each from its own setup.</p>
       </div>
     </dialog>
   );
@@ -102,11 +99,11 @@ export function RangeKey({ before = false }: { before?: boolean }) {
     <ul className="range-key">
       <li>
         <span className="key-band" aria-hidden="true" />
-        your run&apos;s likely range on the whole eval
+        likely score on the whole eval
       </li>
       <li>
         <span className="key-mark" aria-hidden="true" />
-        what it scored
+        what the run scored
       </li>
       {before && (
         <li>
@@ -116,7 +113,7 @@ export function RangeKey({ before = false }: { before?: boolean }) {
       )}
       <li>
         <span className="key-published" aria-hidden="true" />
-        others&apos; published scores
+        published scores
       </li>
     </ul>
   );

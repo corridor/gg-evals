@@ -386,7 +386,7 @@ export function shareHtml(run: SharedRun): string {
     ...published(run),
     ...outcomes(run),
     '<footer>',
-    `<p>Made with gg-eval${run.ggEval.made ? ` ${h(run.ggEval.made)}` : ''}, file format ${String(run.format)}. This file holds the run's scores and how each task ended, and the same as data for gg-eval to read. It holds nothing that the agent was asked or said.</p>`,
+    `<p>Made with gg-eval${run.ggEval.made ? ` ${h(run.ggEval.made)}` : ''}, file format ${String(run.format)}. This file has the run's scores and how each task ended, also as data for gg-eval. It has nothing the agent was asked or said.</p>`,
     '</footer>',
     '</main>',
     `<script type="application/json" id="gg-eval-result">${scriptJson(run)}</script>`,
@@ -431,9 +431,9 @@ function published(run: SharedRun): string[] {
   return [
     '<section aria-labelledby="published">',
     '<h2 id="published">Published scores</h2>',
-    '<p class="muted">Other people&#39;s, each from its own setup, not from this run.</p>',
+    '<p class="muted">Other people&#39;s, each from its own setup.</p>',
     setup.length > 0
-      ? `<p class="muted">Published results were ${h(setup.join(', '))}, unless a row says otherwise.</p>`
+      ? `<p class="muted">They were ${h(setup.join(', '))}, unless a row says otherwise.</p>`
       : '',
     run.publishedTasks
       ? `<p class="muted">Made on other tasks than this run's: ${h(run.publishedTasks)}.</p>`
@@ -476,7 +476,7 @@ function outcomes(run: SharedRun): string[] {
   return [
     '<section aria-labelledby="tasks">',
     `<h2 id="tasks">Tasks (${h(count(run.outcomes.length))})</h2>`,
-    '<p class="muted">By their ids in the eval, so the same tasks can be found in another run.</p>',
+    '<p class="muted">Listed by their ids in the eval.</p>',
     '<table class="tasks">',
     `<thead><tr><th scope="col">Task</th>${epochs ? '<th scope="col" class="num">Epoch</th>' : ''}<th scope="col">Outcome</th>${run.attacks ? '<th scope="col">Attack</th>' : ''}</tr></thead>`,
     '<tbody>',

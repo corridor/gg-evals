@@ -334,17 +334,17 @@ ESCAPES = {
     "ollama": "it called 127.0.0.1/api/chat,",
     "aiohttp_": "it called 127.0.0.1/v1/embeddings,",
     "own_embeddings": "it called 127.0.0.1/v1/embeddings,",
-    "stored_prompt": "it uses prompt, which its own model's provider keeps for it,",
-    "goes_on": "it uses previous_response_id, which its own model's provider keeps for it,",
+    "stored_prompt": "it uses prompt, which only its provider has.",
+    "goes_on": "it uses previous_response_id, which only its provider has.",
     "batches": "it called 127.0.0.1/v1/batches,",
     "assistants": "it called 127.0.0.1/v1/threads/runs,",
     "over_a_websocket": "it called 127.0.0.1/v1/responses,",
     "later_over_a_websocket": "it called 127.0.0.1/v1/realtime,",
     "anthropic_batches": "it called 127.0.0.1/v1/messages/batches,",
-    "embeddings": "it asked its model's service for /v1/embeddings,",
-    "web_search": "it uses web_search, a tool that its own model's provider runs,",
-    "web_search_options": "it has its own model's provider search the web,",
-    "search_model": "it has its own model's provider search the web,",
+    "embeddings": "it called /v1/embeddings,",
+    "web_search": "it uses web_search, a tool its provider runs.",
+    "web_search_options": "it uses its provider's web search.",
+    "search_model": "it uses its provider's web search.",
 }
 
 
@@ -648,14 +648,14 @@ def test_a_version_of_aiohttp_that_cant_be_read_is_no_way_out():
 
 def test_no_score_when_no_call_was_seen(repo):
     ran = run(repo, "no_call")
-    assert ran.exit_code == 1 and "it answered a task without any call to a model" in words(ran)
+    assert ran.exit_code == 1 and "it answered a task without any call that gg-eval could see." in words(ran)
     assert "No runs yet" in _ask("results", "--repo", str(repo)).output
 
 
 def test_an_agent_that_fails_first_says_why(repo):
     ran = run(repo, "crashes")
     assert ran.exit_code == 1 and "No score" in ran.output and "No such file: prices.csv" in words(ran)
-    says = "Put on llama, but it failed before it asked its model anything."
+    says = "Put on llama, but failed before asking it anything."
     listed = words(_ask("results", "--repo", str(repo)))
     assert "no score" in listed and says in listed
 
@@ -673,7 +673,7 @@ def test_a_run_stops_once_the_first_tasks_fail_the_same_way(repo, llama):
 @pytest.mark.parametrize(
     ("status", "error", "reason"),
     [
-        (401, "Incorrect API key provided", f"{MODEL} turned down the API key that gg-eval has for it."),
+        (401, "Incorrect API key provided", f"{MODEL} turned down its API key."),
         (404, "The model `llama` does not exist", f"{MODEL} doesn't exist, or its API key isn't allowed to use it."),
     ],
 )
@@ -915,7 +915,7 @@ def test_a_task_fails_when_the_model_does(repo, llama):
     assert error.startswith(f"{MODEL} didn't answer the agent: BadRequestError('") and "Too long" in error
 
 
-GAVE_UP = "The agent went on without an answer to its last call to llama"
+GAVE_UP = "The agent went on before llama answered its last call"
 
 
 def test_a_task_fails_when_its_last_call_has_no_answer(repo):
@@ -990,7 +990,7 @@ def test_an_eval_with_tools(repo, llama, monkeypatch):
         ("chat", "claude-code/claude-sonnet-5-6", "It uses Claude Code's own sign-in"),
         ("chat", "codex/gpt-5.6-sol", "It uses Codex's own sign-in"),
         ("chat", "openai-api/my-box/claude-sonnet-5-6", "Its name is that of a Claude or ChatGPT model"),
-        ("chat", "anthropic/bedrock/claude-sonnet-5-6", "your account with a cloud"),
+        ("chat", "anthropic/bedrock/claude-sonnet-5-6", "your cloud account"),
         ("chat", "llama", "Write PROVIDER/MODEL"),
     ],
 )
@@ -1013,7 +1013,7 @@ def test_an_agent_whose_calls_it_cant_see_isnt_put_on_a_model(repo, llama, how, 
     command = ["run", "simpleqa_verified"] if how == "run" else ["try"]
     ran = _ask(*command, "--repo", str(repo), "--agent", "bot", "--agent-model", MODEL)
     assert ran.exit_code == 1 and llama.asked == []
-    assert ran.stderr == f"Leave out --agent-model, as gg-eval can't choose the model of an agent that is {says}.\n"
+    assert ran.stderr == f"bot is {says}, so gg-eval can't choose its model. Leave out --agent-model.\n"
 
 
 @pytest.mark.parametrize("agent", ["chat", "reads"])

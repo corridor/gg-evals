@@ -99,11 +99,13 @@ A LangGraph or Python agent whose code uses a model that you have no key for, su
 uv run gg-eval run simpleqa_verified --agent research --agent-model anthropic/claude-sonnet-5-6 --repo path/to/your/repo
 ```
 
-In the app, it is the Model button of the agent, under Models on the Run screen. It takes a model on an API key, on another server or on this computer, and never one on a Claude or ChatGPT subscription. The result says so wherever it is shown or shared, with the model that the code asked for and any setting that couldn't be passed on, such as the temperature. These runs have a history of their own. `try` takes `--agent-model` too, to ask it one question on that model first.
+In the app, use the agent's Model button under Models on the Run screen. The model can be on an API key, another server or this computer, never on a Claude or ChatGPT subscription. The result says which model it ran on, and lists any setting that couldn't be passed on, such as the temperature. These runs have their own history. `try` takes `--agent-model` too.
 
-gg-eval takes the calls that the agent's code sends in OpenAI's format (Chat Completions and Responses, on Azure too) or Anthropic's (Messages), and asks the other model itself. Your key stays in gg-eval, and nothing in your code changes. The agent's own provider isn't asked, so its key can be missing. If a call to a model can't be answered this way, such as one for embeddings, images or reranking, on your own server too, a provider's own web search, Gemini or Bedrock, gg-eval stops it and the run ends with the reason, in place of a score. So does any other call of OpenAI's or Anthropic's own library, such as for a batch, an assistant or a file, but for one that only reads. It fails too if it saw no call. A task fails if the agent went on without an answer to its last call, as when it stops waiting for one.
+gg-eval takes the calls that the agent's code sends in OpenAI's format (Chat Completions and Responses, on Azure too) or Anthropic's (Messages), and asks the other model itself. Your key stays in gg-eval, and your code doesn't change. The agent doesn't need the key for its own model.
 
-gg-eval sees what the agent's Python process sends. It can't see a call from another program that the agent starts, or from a library with its own networking, such as gRPC, unless it goes to the address that gg-eval gives it. If your agent has some of those beside calls that gg-eval does see, the score is of both models. The result says that this can be so, but not whether it is. An agent that is a command or a web address can't be put on another model, as gg-eval sees none of its calls.
+Some calls can't be answered this way: embeddings, images, reranking, batches, assistants, a provider's own web search, Gemini and Bedrock. gg-eval stops the call, and the run ends with the reason and no score. The same goes for a run where it saw no call. A task fails if the agent goes on before the model has answered its last call.
+
+gg-eval can't see a call from another program that the agent starts, or from a library with its own networking, such as gRPC. Part of the score may then come from the agent's own model, and each result says so. An agent that is a command or a web address can't be put on another model.
 
 ### Finding agents
 

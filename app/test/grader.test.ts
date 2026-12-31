@@ -23,8 +23,8 @@ const clis = (usable: string[]) => {
 };
 describe('graderNote', () => {
   it("speaks up only when the eval has a published grader and this isn't it", () => {
-    expect(graderNote(null, PUBLISHED)).toMatch(/may not compare/);
-    expect(graderNote('claude-code/claude-sonnet-5-5', PUBLISHED)).toMatch(/may not compare/);
+    expect(graderNote(null, PUBLISHED)).toMatch(/may not be comparable/);
+    expect(graderNote('claude-code/claude-sonnet-5-5', PUBLISHED)).toMatch(/may not be comparable/);
     expect(graderNote(PUBLISHED, PUBLISHED)).toBeNull();
     expect(graderNote('openai/gpt-4.1', PUBLISHED)).toBeNull();
     expect(graderNote(null, null)).toBeNull();

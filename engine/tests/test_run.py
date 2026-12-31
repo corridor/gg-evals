@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 from dataclasses import replace
@@ -378,3 +379,48 @@ def test_a_log_folder_that_cannot_be_written_to_is_an_error_in_plain_words(repo,
         (repo / ".gg-eval/logs").chmod(0o755)
     assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
     assert "gg-eval can't write to .gg-eval/logs" in result.output
+
+
+KEY = "sk-made-up-0123456789"
+GRAPHS = {"graphs": {"main": "bot.py:graph"}}
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        (
+            json.dumps(GRAPHS | {"env": {"BOT_KEY": [KEY]}}),
+            "`env` has to be the path of a .env file, or each variable's name with its value as text.",
+        ),
+        (
+            json.dumps({"graphs": {"main": {"file": KEY}}, "dependencies": KEY}),
+            "`graphs` has to be each graph's name with path/to/file.py:variable, or with an object that has that as"
+            " `path`. `dependencies` has to be a list of folders and packages.",
+        ),
+        (f'{{"env": {{"BOT_KEY": "{KEY}"}},}}', "it isn't valid JSON (trailing comma at line 1 column 46)."),
+        (json.dumps([KEY]), "it has to be an object with `graphs` in it."),
+        (json.dumps(GRAPHS | {"env": {"BOT_KEY": KEY}}) + " " * 1_000_000, "it is over 1 MB."),
+    ],
+)
+def test_a_mistake_in_langgraph_json_is_told_without_what_is_in_it(repo, clis, text, wrong):
+    (repo / "app").mkdir()
+    (repo / "app/langgraph.json").write_text(text, encoding="utf-8")
+    agent = f"{{name: graph, type: langgraph, graph: main, folder: app, python: '{sys.executable}'}}"
+    (repo / "gg-eval.yaml").write_text(f"agents: [{agent}]", encoding="utf-8")
+    said = f"Can't read app/langgraph.json: {wrong}\n"
+    ran = gg_eval(repo, "--agent", "graph")
+    assert (ran.exit_code, ran.output) == (1, said)
+    tried = CliRunner().invoke(app, ["try", "--agent", "graph", "--repo", str(repo)])
+    assert (tried.exit_code, tried.output) == (1, said)
+    assert said.strip() in CliRunner().invoke(app, ["find", "--repo", str(repo)]).output
+    # Nor in what is kept of it.
+    assert KEY not in CliRunner().invoke(app, ["results", "--json", "--repo", str(repo)]).output
+    kept = [path for path in repo.rglob("*") if path.is_file() and path.name != "langgraph.json"]
+    assert not any(KEY.encode() in path.read_bytes() for path in kept)
+
+
+def test_a_graphs_name_that_could_be_a_key_isnt_shown(repo, clis):
+    (repo / "langgraph.json").write_text(json.dumps({"graphs": {KEY: "bot.py:a", "web": "bot.py:b"}}))
+    (repo / "gg-eval.yaml").write_text("agents: [{name: graph, type: langgraph, graph: main}]")
+    said = gg_eval(repo, "--agent", "graph").output
+    assert said == "No graph called main in langgraph.json. It has: web.\n"

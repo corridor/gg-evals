@@ -31,12 +31,17 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   const { errors } = result;
   // Without a score there is nothing to compare, or to say how to read.
   const scored = result.graded > 0;
-  const note = scored && result.note;
+  const about = entry?.note ?? null;
+  // The eval's own note is said before the run. Here it is under Details, and what is only true of this run is not.
+  const [told, note] =
+    about !== null && result.note?.startsWith(about)
+      ? [about, result.note.slice(about.length).trim()]
+      : [null, result.note];
   if (!hero) {
     return (
       <>
         <Facts result={result} />
-        {note && <p>{note}</p>}
+        {scored && result.note && <p>{result.note}</p>}
         {errors.length > 0 && <Failures result={result} />}
       </>
     );
@@ -47,7 +52,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
       {scored && entry && entry.published.length > 0 && (
         <PublishedResults result={result} entry={entry} />
       )}
-      {note && <p className="run-note">{note}</p>}
+      {scored && note && <p className="run-note">{note}</p>}
       {/* For an attack, it also says when what is said of the failed tasks can be wrong. */}
       {(scored || result.attacks) && <Differs entry={entry} />}
       {errors.length > 0 && (
@@ -65,6 +70,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
           <ChevronIcon />
         </summary>
         <Facts result={result} />
+        {scored && told && <p className="run-note">{told}</p>}
       </details>
       {repo && (
         <RunTasks
@@ -114,7 +120,7 @@ function Facts({ result: r }: { result: RunResult }) {
         <dt>Agent model</dt>
         <dd>
           {models === '' ? (
-            <span className="muted">Not known: a run has it when the agent reports it</span>
+            <span className="muted">Not reported by the agent</span>
           ) : (
             <code>
               <Whole>{models}</Whole>
@@ -186,7 +192,7 @@ function Facts({ result: r }: { result: RunResult }) {
 
       {r.graded > 0 && (grader || customer) && (
         <>
-          <h3 className="facts-title">Published results</h3>
+          <h3 className="facts-title">Published scores</h3>
           <dl className="facts">
             {grader && (
               <>
@@ -195,7 +201,7 @@ function Facts({ result: r }: { result: RunResult }) {
                   <code>
                     <Whole>{grader}</Whole>
                   </code>
-                  <span className="muted"> Choose it before Start to compare with them.</span>
+                  <span className="muted"> Choose it next time to compare.</span>
                 </dd>
               </>
             )}
@@ -206,7 +212,7 @@ function Facts({ result: r }: { result: RunResult }) {
                   <code>
                     <Whole>{customer}</Whole>
                   </code>
-                  <span className="muted"> Choose it before Start to compare with them.</span>
+                  <span className="muted"> Choose it next time to compare.</span>
                 </dd>
               </>
             )}

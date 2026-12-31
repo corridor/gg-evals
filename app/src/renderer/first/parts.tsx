@@ -178,17 +178,17 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
               <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
             ) : agent.runs && agent.type === 'command' ? (
               <>
-                Starts <code>{agent.runs}</code> on this computer for each task, which can cost
-                money
+                Starts <code>{agent.runs}</code> on this computer for each task. That can cost
+                money.
               </>
             ) : agent.runs ? (
               <>
-                Each task&apos;s question goes to <code>{agent.runs}</code>, which can cost money
+                Each question goes to <code>{agent.runs}</code>. That can cost money.
               </>
             ) : (
               <>
-                <strong>Runs its own code</strong> on this computer, with the models and tools it
-                uses, which can cost money
+                <strong>Runs its own code</strong> on this computer. Its models and tools can cost
+                money.
               </>
             )}
           </dd>
@@ -220,7 +220,7 @@ export function Unlisted({ first: { moment, name, props } }: { first: First }) {
   if (moment === 'saved')
     return (
       <div role="status">
-        <p>Checking what it runs on and which keys it needs…</p>
+        <p>Checking its model and keys…</p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
     );

@@ -25,7 +25,7 @@ export function agentModelGroups(
   const own = {
     value: '',
     name: 'Its own',
-    about: 'The model in its own code',
+    about: 'the model in its code',
     problem: null,
     fix: null,
     recommended: false,

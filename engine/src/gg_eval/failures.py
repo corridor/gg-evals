@@ -186,19 +186,19 @@ def _put_on(model: str, said: str) -> Failure:
     """For the model that the agent was put on, which is gg-eval's to ask."""
     if REFUSED_KEY.search(said) or NO_KEY.search(said):
         return Failure(
-            f"{model} turned down the API key that gg-eval has for it.",
-            "The problem isn't in your agent. Check the key, or choose another model for it.",
+            f"{model} turned down its API key.",
+            "The problem isn't in your agent. Check the key, or choose another model.",
             setup=True,
         )
     if any(pattern.search(said) for pattern in NO_MODEL):
         return Failure(
             f"{model} doesn't exist, or its API key isn't allowed to use it.",
-            "The problem isn't in your agent. Choose another model for it.",
+            "The problem isn't in your agent. Choose another model.",
             setup=True,
         )
     return Failure(
         _short(f"{model}{NO_ANSWER}{said}"),
-        "The problem isn't in your agent, but in the model that you put it on. Check that one, or choose another.",
+        "The problem is in the model, not in your agent. Check it, or choose another.",
     )
 
 
@@ -290,8 +290,8 @@ def _known(kind: str, message: str) -> Failure | None:
 
 def _set_a_key(name: str) -> str:
     return (
-        f"{IN_THE_AGENT} Set {name} in your environment or in the .env that your agent reads, then run again. A key"
-        " added in the app is for gg-eval's own models, and your agent doesn't get it."
+        f"{IN_THE_AGENT} Set {name} in your environment or in the .env that your agent reads, then run again."
+        " Your agent doesn't get keys added in the app."
     )
 
 

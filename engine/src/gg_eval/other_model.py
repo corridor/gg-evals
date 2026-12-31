@@ -86,7 +86,7 @@ def said(on: OnOtherModel) -> str:
     """What is to be read wherever the run's score is."""
     used = short(on["model"])
     if not on["asked_for"]:
-        return f"Put on {used}, but it failed before it asked its model anything."
+        return f"Put on {used}, but failed before asking it anything."
     own = [name for name in on["asked_for"] if name != used]
     text = ran_on(used, own) if own else f"Ran on {used}, asked through gg-eval. {_cant_see(own)}"
     if on["changed"]:
@@ -103,16 +103,15 @@ def check(name: str) -> None:
     provider, _, model = name.partition("/")
     if not model:
         raise OtherModelError(
-            f"{name} isn't the name of a model that an agent with a model in its own code can be put on. Write"
-            " PROVIDER/MODEL, such as anthropic/claude-sonnet-5-6."
+            f"{name} needs its provider before it for this agent. Write PROVIDER/MODEL, such as"
+            " anthropic/claude-sonnet-5-6."
         )
     why = run_on.on_a_subscription(name)
     if why is None and models.cloud_of(provider, model):
-        why = "It would need your account with a cloud, which gg-eval can't keep from the agent."
+        why = "It needs your cloud account, which the agent could then use too."
     if why:
         raise OtherModelError(
-            f"{name} can't answer for the agent. {why} Choose one on an API key, a server you connected or this "
-            "computer with --agent-model."
+            f"{name} can't answer for the agent. {why} Choose a model on an API key, your own server or this computer."
         )
 
 
@@ -265,9 +264,7 @@ class Serving:
 
     async def _was_stopped(self, request: web.Request) -> web.Response:
         where = str((await request.json()).get("where"))
-        self.other.stop(
-            f"it called {self._shown(where)}, and gg-eval can't put that on another model.", self.launch.env
-        )
+        self.other.stop(f"it called {self._shown(where)}, which gg-eval can't redirect.", self.launch.env)
         return web.json_response({})
 
     async def _drop(self, _request: web.Request) -> web.Response:
@@ -276,8 +273,7 @@ class Serving:
     async def _not_served(self, request: web.Request) -> web.Response:
         # Reading, such as a list of models, does nothing that a score could be from.
         if request.method not in ("GET", "HEAD"):
-            what = f"it asked its model's service for {self._shown(request.path)}"
-            self.other.stop(f"{what}, and gg-eval can only pass on questions to a model.", self.launch.env)
+            self.other.stop(f"it called {self._shown(request.path)}, which gg-eval can't redirect.", self.launch.env)
         return _refused(self.other.stopped or "gg-eval doesn't have this.", 404)
 
     async def _answer(self, dialect: Dialect, request: web.Request) -> web.Response:
@@ -288,12 +284,10 @@ class Serving:
             body["model"] = body.get("model") or request.headers.get(DEPLOYMENT) or "unnamed"
             call = await dialect.read(body)
         except CantPassOn as err:
-            self.other.stop(f"{err}, and gg-eval can't pass that on to another model.", self.launch.env)
+            self.other.stop(f"{err}.", self.launch.env)
             return _refused(str(self.other.stopped))
         except Exception as err:
-            self.other.stop(
-                f"gg-eval couldn't read one of its calls to its model ({type(err).__name__}).", self.launch.env
-            )
+            self.other.stop(f"gg-eval couldn't read one of its calls ({type(err).__name__}).", self.launch.env)
             return _refused(str(self.other.stopped))
         self.calls += 1
         self.asked_for[self._shown(call.model)] += 1
@@ -361,8 +355,7 @@ class Serving:
         """For a task that the agent has done: the run has no score if no call of it came here."""
         if not self.calls:
             self.other.stop(
-                "it answered a task without any call to a model that gg-eval could see, so the answer may be another "
-                "model's.",
+                "it answered a task without any call that gg-eval could see.",
                 self.launch.env,
             )
 
@@ -371,8 +364,8 @@ class Serving:
         An agent can ask again when an answer is slow, or ask twice and take the first, but not go on without one."""
         if self.calls > self.answered:
             self.failed = self.failed or (
-                f"The agent went on without an answer to its last call to {short(self.other.name)}, as when it stops "
-                "waiting for one, so what it said may not be from the model."
+                f"The agent went on before {short(self.other.name)} answered its last call, so what it said may not be "
+                "from that model."
             )
 
     def record(self) -> dict[str, Any]:

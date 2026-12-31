@@ -147,7 +147,7 @@ const MAX_ADDRESS = 500;
 export function apiKeyProblem(key: string): string | null {
   if (key === '') return 'Paste the key.';
   if (/^sk-ant-oat/.test(key))
-    return "That is a sign-in to a Claude plan, not an API key. gg-eval uses your plan through Claude Code, as it's signed in.";
+    return "That's a Claude plan sign-in, not an API key. To use your plan, sign in to Claude Code.";
   if (!/^[\x21-\x7e]+$/.test(key))
     return 'A key has no spaces or special characters. Copy it whole.';
   if (key.length < 8) return "That's too short to be a key.";

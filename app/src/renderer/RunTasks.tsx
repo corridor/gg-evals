@@ -94,8 +94,8 @@ export function RunTasks({
         Tasks
       </h2>
       <p className="muted run-tasks-about">
-        Each one is a question or a job your agent was given. Open one to see{' '}
-        {result.graded > 0 ? 'its answer and grade' : 'what happened'}. <HowItWorks />
+        Open one to see {result.graded > 0 ? 'its answer and grade' : 'what happened'}.{' '}
+        <HowItWorks />
       </p>
       <ul className="task-rows">
         {shown.map((t, i) => {
@@ -336,13 +336,13 @@ export function Transcript({ task: t }: { task: TaskTranscript }) {
           {t.stepsCut && (
             <p className="muted">
               {t.stepsRecorded
-                ? "Some of the agent's steps aren't shown here. The log has them."
-                : 'The task had more messages than the app shows. The log has them all.'}
+                ? "Some steps aren't shown here. The log has them."
+                : "Some messages aren't shown here. The log has them all."}
             </p>
           )}
           {t.stepsNotKept && (
             <p className="muted">
-              Past its limits, gg-eval didn&apos;t keep some of the agent&apos;s steps.
+              Some steps went over gg-eval&apos;s limits and weren&apos;t kept.
             </p>
           )}
         </details>
@@ -384,7 +384,7 @@ function Plain({
       {text.cut && (
         <p className="muted log-cut">
           {recorded
-            ? 'Cut at 20,000 characters when it was kept.'
+            ? 'Cut at 20,000 characters.'
             : 'Cut at 20,000 characters. The log has the rest.'}
         </p>
       )}

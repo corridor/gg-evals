@@ -117,7 +117,7 @@ export function EvalSearch(props: Props) {
           <p className="eval-none">
             {suggesting
               ? `No eval in the catalog fits ${agent ?? 'this agent'}.`
-              : 'No eval that can run matches. The Evals screen has all of them.'}
+              : 'None of the evals you can run match. Evals in the sidebar has them all.'}
           </p>
         )}
         {suggesting && fits && (
@@ -146,11 +146,7 @@ export function EvalSearch(props: Props) {
           aria-controls={id}
           aria-activedescendant={rows[active] ? `${id}-${String(active)}` : undefined}
           aria-label="Search evals"
-          placeholder={
-            agent
-              ? `Search evals, or have some suggested for ${agent}`
-              : 'Search evals by name or by what they test'
-          }
+          placeholder="Search evals by name or topic"
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -196,8 +192,7 @@ export function EvalSearch(props: Props) {
       <div className="suggest-strip">
         {agent === null ? (
           <span>
-            Once you choose an agent, {reader?.name ?? 'a model you connect'} can suggest evals that
-            fit it.
+            Choose an agent, and {reader?.name ?? 'a model you connect'} can suggest evals for it.
           </span>
         ) : suggested === null || asking ? (
           <>
@@ -215,11 +210,10 @@ export function EvalSearch(props: Props) {
               {reader ? (
                 <>
                   <strong>{reader.uses}</strong> Sends up to 8 of this agent&apos;s files, such as
-                  its code and README, to {reader.name}
-                  {reader.on && `, on ${reader.on}`}.
+                  its code and README, to {reader.name}.
                 </>
               ) : (
-                'A model you connect can suggest evals that fit this agent.'
+                'Connect a model to get suggestions for this agent.'
               )}
             </span>
           </>
@@ -237,7 +231,7 @@ export function EvalSearch(props: Props) {
                 setActive(0);
               }}
             >
-              {suggesting ? 'Show every eval' : 'Show the suggested'}
+              {suggesting ? 'Show all evals' : 'Show suggestions'}
             </button>
           </>
         )}
@@ -275,7 +269,7 @@ function Why({
         if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
       }}
     >
-      <summary>Why these, and what it read</summary>
+      <summary>Why these?</summary>
       <p>{result.profile}</p>
       {longer.length > 0 && (
         <dl>
@@ -289,7 +283,7 @@ function Why({
       )}
       <p>
         {result.read.length === 0 ? (
-          <>Written by {result.model} from the agent&apos;s description (about) in gg-eval.yaml.</>
+          <>Written by {result.model} from the agent&apos;s description in gg-eval.yaml.</>
         ) : (
           <>
             Written by {result.model}, which read{' '}

@@ -136,8 +136,7 @@ export function FolderList({
             ))}
           </ul>
           <p className="folder-note">
-            Removing one only takes it off this list. Its files and saved results stay in the
-            folder.
+            Removing a folder from this list doesn&apos;t delete anything.
           </p>
         </>
       )}
@@ -147,7 +146,7 @@ export function FolderList({
         </button>
         {repo !== null && (
           <button type="button" className="picker-action" onClick={then(onClose)}>
-            Close {folderName(repo)} and start again
+            Close {folderName(repo)}
           </button>
         )}
       </div>

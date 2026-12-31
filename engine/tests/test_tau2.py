@@ -438,7 +438,7 @@ def test_an_agent_that_uses_the_tools_is_scored_correct(repo, agent):
     assert "1 of 1 correct, 0 wrong\n" in result.output
     assert "Checked by the eval itself. The customer was played by customer/one-turn." in result.output
     assert "use their customer: --user-model openai/gpt-4.1-2025-04-14" in result.output
-    assert "One trial of each task" in result.output
+    assert "Each task runs once." in result.output
     assert "Graded by" not in result.output
     sample = only_sample(result.output)
     assert agent_said(sample) == ["It comes to 5.0. You said: Please add 2 and 3."]
@@ -630,7 +630,7 @@ def test_claude_code_plays_the_customer(repo, clis):
     # The model that it was, who paid, and what isn't as the eval has it.
     assert run["user_model"] == "claude-code/claude-haiku-5-5"
     assert run["paid_by"] == {"customer": "plan"}
-    assert "Claude Code played the customer. It can't be set to the temperature of 0" in run["note"]
+    assert "Claude Code played the customer. It can't use the temperature of 0" in run["note"]
     # Three answers of 15 tokens in each task.
     assert run["user_tokens"] == 90
 

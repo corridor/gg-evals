@@ -83,7 +83,7 @@ export function aboutTime(seconds: number): string {
   return `about ${String(hours)} h${rest > 0 ? ` ${String(rest)} min` : ''}`;
 }
 
-/** What is known of the time left in a run, in a few words. */
+/** What is known of the time left in a run, in a few words, or nothing for one too short to tell. */
 export function timeLeft(
   timing: Timing,
   tasks: number | null,
@@ -94,8 +94,6 @@ export function timeLeft(
   const left = tasks === null ? null : secondsLeft(timing, tasks, now);
   if (left !== null) return `${aboutTime(left)} left`;
   const rest = expected === null ? 0 : expected - (now - (timing.from ?? now)) / 1000;
-  if (rest > 0) return `${aboutTime(rest)} left, going by an earlier run`;
-  return tasks === null || tasks > TASKS_AT_ONCE
-    ? `time left not known until ${String(TASKS_AT_ONCE)} tasks are done`
-    : 'time left not known';
+  if (rest > 0) return `${aboutTime(rest)} left`;
+  return tasks === null || tasks > TASKS_AT_ONCE ? 'estimating time left…' : '';
 }

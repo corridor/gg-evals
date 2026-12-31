@@ -70,6 +70,7 @@
   margin-bottom: 12px;
 }
 
+.add-help > h2 + .setup-actions,
 .add-help .indeterminate + .setup-actions,
 .add-help .add-note + .setup-actions {
   margin-top: 18px;

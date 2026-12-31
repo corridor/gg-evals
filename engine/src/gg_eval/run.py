@@ -291,14 +291,13 @@ NO_MESSAGE = "A task failed without saying why."
 UNREPORTED = "gg-eval:tokens_unreported"
 
 NO_COMMANDS = (
-    "On Windows a Claude Code agent can't run commands, as Claude Code has no sandbox there to run them in, so its"
-    " score can be lower than on another system. In WSL2 it can."
+    "On Windows a Claude Code agent can't run commands, so its score can be lower than on another system. In WSL2 it"
+    " can run them."
 )
 
 CLAUDE_CODE_WAS_THE_CUSTOMER = (
-    "Claude Code played the customer. It can't be set to the temperature of 0 that the eval asks for, and it adds a"
-    " line that says it is a Claude agent, its model's name, the date and a few facts about the system to what the eval"
-    " tells the customer."
+    "Claude Code played the customer. It can't use the temperature of 0 that the eval asks for, and it adds a line"
+    " about itself, its model, the date and the system to what the eval tells the customer."
 )
 CLAUDE_CODE_CUSTOMER = GRADERS["claude"]
 """What to suggest for the customer. A fixed version too, as its scores compare only with those of the same one."""
@@ -681,7 +680,7 @@ def run(
     )
     result = _result(log, samples, e, grader, agent.name, location, user_model)
     if result is None:
-        raise RunError(f"{agent.name} can't be scored, as it isn't known that all of its calls went to {agent_model}.")
+        raise RunError(f"{agent.name} can't be scored, as some of its calls may not have gone to {agent_model}.")
     _keep(repo, result, Path(location))
     return result
 
@@ -692,7 +691,7 @@ def with_model(agent: Agent, agent_model: str | None) -> Agent:
         raise RunError("--agent-model is empty. Name a model, such as opus, or leave it out.")
     if agent_model and isinstance(agent, CommandAgent | HttpAgent):
         what = "a command" if isinstance(agent, CommandAgent) else "at a web address"
-        raise RunError(f"Leave out --agent-model, as gg-eval can't choose the model of an agent that is {what}.")
+        raise RunError(f"{agent.name} is {what}, so gg-eval can't choose its model. Leave out --agent-model.")
     if not isinstance(agent, ClaudeCodeAgent):
         return agent
     if agent.model and agent_model not in (None, agent.model):

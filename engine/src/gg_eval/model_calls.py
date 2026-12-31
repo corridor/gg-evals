@@ -79,12 +79,12 @@ SEARCHES = re.compile(r"-search-(preview|api)|:online$")
 
 def _call(body: dict[str, Any], messages: list[ChatMessage]) -> Call:
     if any(body.get(name) is not None for name in SEARCH_FIELDS) or SEARCHES.search(str(body["model"])):
-        raise CantPassOn("it has its own model's provider search the web")
+        raise CantPassOn("it uses its provider's web search")
     if (body.get("n") or 1) != 1:
         raise CantPassOn("it asks for several answers at once")
     for name in ("previous_response_id", "conversation", "prompt", "container", "mcp_servers", "plugins"):
         if body.get(name):
-            raise CantPassOn(f"it uses {name}, which its own model's provider keeps for it")
+            raise CantPassOn(f"it uses {name}, which only its provider has")
     if body.get("background"):
         raise CantPassOn("it asks for answers to fetch later")
     call = Call(str(body["model"]), messages)
@@ -170,12 +170,12 @@ def _choice(value: Any) -> ToolChoice | None:
         return "any"
     name = (value.get("function") or value).get("name") if value.get("type") == "function" else None
     if name is None:
-        raise CantPassOn("it limits which of its tools can be used, in a way of its own model's provider")
+        raise CantPassOn("it limits which tools can be used, in a way only its provider has")
     return ToolFunction(name=name)
 
 
 def _own_tool(kind: Any) -> CantPassOn:
-    return CantPassOn(f"it uses {kind}, a tool that its own model's provider runs")
+    return CantPassOn(f"it uses {kind}, a tool its provider runs")
 
 
 # OpenAI's Chat Completions.

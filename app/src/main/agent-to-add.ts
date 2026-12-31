@@ -57,8 +57,8 @@ function commandQuestion(
   return {
     message: why === 'try' ? 'Start this command?' : 'Let evals start this command?',
     detail:
-      `${shown}\n\n${why === 'try' ? 'It starts for your question, and evals' : 'Evals'} that you run on this agent ` +
-      `start it once for each question, in ${where}, with your own rights and environment. ` +
+      `${shown}\n\n${why === 'try' ? 'It starts for your question, and evals' : 'Evals'} on this agent ` +
+      `start it once for each question, in ${where}, with your own permissions and environment. ` +
       'Only agree if you know what it does.',
     yes,
   };
@@ -90,16 +90,15 @@ export function agreeQuestion(repo: string, what: ToAgree, why: 'run' | 'try'): 
   }
 }
 
-const CANT_REMEMBER =
-  "gg-eval can't remember your answer for this folder, as the system doesn't say when it was made, so it asks each time.";
+const CANT_REMEMBER = "gg-eval can't remember your answer for this folder, so it asks each time.";
 
 /** What the person is asked before the first run or question that runs a folder's code. */
 function folderQuestion(what: CodeFrom & { remembered?: false }): Question {
   return {
     message: `${runsCode(what)}.`,
     detail:
-      `${shownPaths(what)}\n\nThat code can have your own rights and environment, so only agree if you trust what ` +
-      `is there. ${what.remembered === false ? CANT_REMEMBER : 'gg-eval asks once for each folder.'}`,
+      `${shownPaths(what)}\n\nThat code can have your own permissions and environment. Only agree if you trust it. ` +
+      `${what.remembered === false ? CANT_REMEMBER : 'gg-eval asks once for each folder.'}`,
     yes: 'Run It',
   };
 }
@@ -124,15 +123,15 @@ const shownPath = (folder: string): string =>
 function sendQuestion(address: string, variables: string[], why: 'run' | 'try' = 'run'): Question {
   const keys =
     variables.length > 0
-      ? ` With each goes the key in ${variables.join(' and ')}, from your environment.`
+      ? ` The key in ${variables.join(' and ')}, from your environment, goes with each one.`
       : '';
   return {
     message: `Send ${why === 'try' ? 'your question' : "evals' questions"} to ${shownHost(address)}?`,
     detail:
       (why === 'try'
-        ? `Your question goes to ${address}, and so do those of evals that you run on this agent.`
-        : `Evals that you run on this agent send their questions to ${address}.`) +
-      `${keys} Only agree to an address you trust with them.`,
+        ? `Your question goes to ${address}, and so do the questions of evals on this agent.`
+        : `Evals on this agent send their questions to ${address}.`) +
+      `${keys} Only agree if you trust this address.`,
     yes: why === 'try' ? 'Send It There' : 'Send Them There',
   };
 }
@@ -174,9 +173,7 @@ export function toAdd(repo: string, input: unknown): ToAdd {
   const variable = text(o.variable, 'variable');
   if (variable !== '' && !VARIABLE.test(variable))
     // Without what it was, which can be the key.
-    throw new InvalidArgument(
-      'Write the name of the environment variable, such as MY_API_KEY, and not the key itself.',
-    );
+    throw new InvalidArgument("Enter the variable's name, such as MY_API_KEY, not the key itself.");
   const asks = !isHere(address) || variable !== '';
   return {
     argv: [
