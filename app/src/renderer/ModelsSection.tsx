@@ -161,11 +161,10 @@ export function ModelsSection(props: ModelsProps) {
           warning={props.agent?.missingKey && missingKeyText(props.agent.missingKey)}
           note={
             claude ? (
-              claude.model !== null &&
-              'gg-eval.yaml names its model. Without one there, choose it here.'
+              claude.model !== null && 'Set in gg-eval.yaml. Remove it there to choose here.'
             ) : runOn === null ? (
               props.agent?.missingKey ? null : (
-                'The account or key it uses there pays.'
+                'Paid for by its own account or key.'
               )
             ) : (
               <label className="model-confirm">
@@ -289,7 +288,7 @@ function RunsOn({
   return (
     <div className="runs-on">
       <p>
-        <strong>This eval could look adversarial.</strong> {reason} So it never runs on a Claude or
+        <strong>This eval could look adversarial.</strong> {reason} It never runs on a Claude or
         ChatGPT subscription.{on === 'api-key' && ' A provider can still act on an API account.'}
       </p>
       <fieldset className="segmented">
@@ -316,8 +315,8 @@ function RunsOn({
 
 export const missingKeyText = ({ provider, variable }: MissingKey, then?: string): string =>
   provider === null
-    ? `It is sent ${variable} in a header, but that isn't set in your environment, so ${then ?? "an eval won't start"}. A key added in this app isn't given to your agent.`
-    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then ?? 'every task will fail'}. A key added in this app isn't given to your agent.`;
+    ? `It needs ${variable}, which isn't set in your environment, so ${then ?? "an eval won't start"}. Your agent doesn't get keys added in this app.`
+    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless it gets the key another way, ${then ?? 'every task will fail'}. Your agent doesn't get keys added in this app.`;
 
 function Row({
   label,

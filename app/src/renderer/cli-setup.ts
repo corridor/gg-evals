@@ -103,10 +103,10 @@ export function lostText(
   status: Outcome<Status>,
   others = false,
 ): { say: string; recheck: boolean } | null {
-  const kept = "What you've chosen is kept.";
+  const kept = 'Your choices are kept.';
   if (!status.ok)
     return {
-      say: `The engine didn't answer when the app checked on Claude Code and Codex. ${kept}`,
+      say: `gg-eval couldn't check on Claude Code and Codex. ${kept}`,
       recheck: true,
     };
   if (readyFrom(status)) return null;
@@ -116,7 +116,7 @@ export function lostText(
       ? `You're signed out of ${cliNames(found)}`
       : "Claude Code and Codex aren't on this computer any more";
   const now = others
-    ? 'so choose another model to grade, from those you connected'
+    ? 'so choose another model to grade'
     : "so gg-eval can't suggest evals or grade runs";
   return { say: `${why}, ${now}. ${kept}`, recheck: false };
 }

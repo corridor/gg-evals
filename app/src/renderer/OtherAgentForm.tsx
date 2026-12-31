@@ -24,10 +24,7 @@ export function OtherAgentForm({ repo, onSaved }: Props) {
         <ChevronIcon />
       </summary>
       <div className="add-by-hand">
-        <p>
-          For an agent in any language. gg-eval asks it each question and grades its answer. It
-          can&apos;t run the evals that hand an agent their own tools.
-        </p>
+        <p>For an agent in any language. It can&apos;t run evals that bring their own tools.</p>
         <Fields repo={repo} onSaved={onSaved} />
       </div>
     </details>
@@ -83,7 +80,7 @@ export const fieldsFor = (
     <Fragment key="command">
       <Field
         label="Command"
-        hint="Started once for each question, without a shell. It gets the question on standard input, or in the place of {question}, and what it prints is the answer."
+        hint="Runs once for each question, without a shell. It gets the question on standard input, or where you put {question}. What it prints is the answer."
       >
         {(id, hint) => (
           <input
@@ -118,8 +115,8 @@ export const fieldsFor = (
         label="Web address"
         hint={
           asked === 'chat'
-            ? 'Up to what comes before /chat/completions, which is often /v1. It starts with https, or with http on this computer.'
-            : 'It starts with https, or with http on this computer.'
+            ? 'The part before /chat/completions, often ending in /v1. Use https, or http on this computer.'
+            : 'Use https, or http on this computer.'
         }
       >
         {(id, hint) => (
@@ -137,7 +134,7 @@ export const fieldsFor = (
       <Choice legend="How it is asked" of={ASKED} chosen={asked} onChoose={setAsked} />
       {asked === 'own' && (
         <>
-          <Field label="JSON to send" hint="With {question} where the question goes.">
+          <Field label="JSON to send" hint="Put {question} where the question goes.">
             {(id, hint) => (
               <textarea
                 {...PLAIN}
@@ -162,7 +159,7 @@ export const fieldsFor = (
       </div>
       <Field
         label="Environment variable with its key, if it needs one"
-        hint="Its name, not the key. gg-eval sends the key as a bearer token, and never shows or saves it."
+        hint="The variable's name, not the key. gg-eval sends the key as a bearer token and never shows or saves it."
       >
         {(id, hint) => (
           <input

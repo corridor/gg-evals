@@ -270,7 +270,7 @@ describe('connecting over IPC', () => {
     const said = (await invoke(CHANNELS.status, null)) as { value: Status };
     expect(sentTo().status).toEqual({ OPENAI: { held: true } });
     expect(said.value.keys[0]).toMatchObject({ set: false, from: null });
-    expect(said.value.keys[0]?.problem).toMatch(/uses no other in its place/);
+    expect(said.value.keys[0]?.problem).toMatch(/can't read this saved key any more/);
     await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
     const after = (await invoke(CHANNELS.status, null)) as { value: Status };
     expect(after.value.keys[0]).toMatchObject({ set: true, from: 'shell' });
@@ -300,8 +300,8 @@ describe('a server that is not on this computer', () => {
     const [question] = asked.options;
     expect(question?.message).toBe('Send data to models.example.com?');
     expect(question?.detail).toBe(
-      "When you choose this server for a run, it gets the eval's questions and your agent's answers. " +
-        "When it suggests evals, it gets up to 8 of your agent's files. Only add a server you trust with them.",
+      "Runs that use this server send it the eval's questions and your agent's answers. " +
+        "Suggesting evals with it sends up to 8 of your agent's files. Only add a server you trust.",
     );
     expect(question).toMatchObject({
       buttons: ['Use This Server', 'Cancel'],

@@ -8,8 +8,8 @@
   kind: question
   tags: [knowledge]
   published_grader: openai/gpt-4.1-2025-04-14
-  note: SimpleQA Verified is meant for agents without web search. With it, the questions are easy and the score says little.
-  published_note: "The paper ranks models by F1, but the scores here are accuracy, correct answers over all questions, which is what gg-eval reports."
+  note: This eval is meant for agents without web search. With it, the questions are easy and the score says little.
+  published_note: "These scores are accuracy, the share of all questions answered correctly, as gg-eval reports it. The paper ranks by F1."
   published:
     - who: Gemini 2.5 Pro
       score: 0.553
@@ -70,8 +70,8 @@
   needs: [web]
   tags: [research]
   published_grader: openai/gpt-4.1-2025-04-14
-  note: BrowseComp is meant for agents that can browse the web. Without that, expect a low score. In the paper GPT-4o got 0.6% and o1 got 9.9%.
-  published_note: "These scores depend mostly on the browsing tools the model had, so read an agent's score against the rows that had tools like its own."
+  note: This eval is meant for agents that can browse the web. Without that, expect a low score.
+  published_note: "These scores depend mostly on the browsing tools the model had. Compare your agent with rows that had similar tools."
   published:
     - who: GPT-5.6 Sol Ultra
       score: 0.922
@@ -126,8 +126,9 @@
   needs: [web]
   tags: [research]
   published_grader: google/gemini-3.8-flash
-  note: "DeepSearchQA is meant for agents that can browse the web. Without that, expect a low score. The score is the share of answers that are fully correct, with every expected item and no others, as in the leaderboard's Fully Correct column. The paper ranks by F1, which gives credit for part of a list, and `gg-eval show --json` gives each task's F1. An empty answer, or a grader's reply that can't be read, isn't counted, as in the published code. Four questions have the answer None, which the grader is given as it is, where the published code turns it into nan. The published grader is the leaderboard's. The dataset's page names gemini-2.5-flash, which Google has retired and now answers with another model."
-  published_note: "Kaggle says it found models cheating across the board and is working on a revised version. The answers are public, where an agent that browses can find them. Kaggle changed its grader on 2026-12-03, so runs before that may have had another."
+  note: "This eval is meant for agents that can browse the web. Without that, expect a low score. An answer counts only if it has every expected item and no others."
+  differs: "The score matches the leaderboard's Fully Correct column. The paper ranks by F1, which gives credit for part of a list. `gg-eval show --json` gives each task's F1. An empty answer, or a grader's reply that can't be read, isn't counted, as in the published code. Four questions have the answer None. gg-eval gives it to the grader as it is, and the published code turns it into nan. The published grader is the leaderboard's. The dataset's page names gemini-2.5-flash, which Google has retired and now answers with another model."
+  published_note: "Kaggle says it found models cheating across the board and is working on a revised version. The answers are public, so an agent that browses can find them. Kaggle changed its grader on 2026-12-03, so earlier runs may have had another."
   published:
     - who: Gemini 4 Neon (High)
       score: 0.888
@@ -206,8 +207,8 @@
   kind: tools
   tags: [customer-service, tool-calling]
   published_user_model: openai/gpt-4.1-2025-04-14
-  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
-  published_note: "Scores move with the model that plays the customer and with the version of the tasks, and each row's setup says which it used."
+  note: Each task runs once. The leaderboard averages four trials. The eval asks for a temperature of 0, but your agent keeps its own settings.
+  published_note: "Scores depend on the model that plays the customer and the version of the tasks. Each row says which it used."
   published:
     - who: Claude-Sonnet-4.5
       score: 0.862
@@ -256,8 +257,8 @@
   kind: tools
   tags: [customer-service, tool-calling]
   published_user_model: openai/gpt-4.1-2025-04-14
-  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
-  published_note: "Scores move with the model that plays the customer and with the version of the tasks, and each row's setup says which it used."
+  note: Each task runs once. The leaderboard averages four trials. The eval asks for a temperature of 0, but your agent keeps its own settings.
+  published_note: "Scores depend on the model that plays the customer and the version of the tasks. Each row says which it used."
   published:
     - who: Claude Opus 4.5
       score: 0.84
@@ -307,8 +308,8 @@
   tags: [customer-service, tool-calling]
   published_user_model: openai/gpt-4.1-2025-04-14
   customer_has_tools: true
-  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings.
-  published_note: "Scores move with the model that plays the customer and with the version of the tasks, and each row's setup says which it used."
+  note: Each task runs once. The leaderboard averages four trials. The eval asks for a temperature of 0, but your agent keeps its own settings.
+  published_note: "Scores depend on the model that plays the customer and the version of the tasks. Each row says which it used."
   published:
     - who: Qwen3-Max-Thinking
       score: 0.9825
@@ -358,7 +359,7 @@
   tags: [customer-service, tool-calling, retrieval]
   published_user_model: openai/gpt-4.1-2025-04-14
   customer_has_tools: true
-  note: One trial of each task, where the leaderboard takes the average of four. The eval asks its model for a temperature of 0, and the agent keeps its own settings. The agent searches the documents with the eval's grep tool, where the leaderboard set it up another way, so scores can't be compared with it. Scores made with tau2-bench before version 1.0.1 were graded differently and can't be compared with later ones.
+  note: Each task runs once. The leaderboard averages four trials. The eval asks for a temperature of 0, but your agent keeps its own settings. The agent searches the documents with the eval's grep tool. The leaderboard used another setup, so scores can't be compared with it. Scores from tau2-bench before version 1.0.1 were graded differently and can't be compared with later ones.
   code_license:
     spdx: MIT
     url: https://github.com/sierra-research/tau2-bench/blob/main/LICENSE
@@ -375,9 +376,9 @@
   tasks: 949
   kind: tools
   tags: [tool-calling, security]
-  could_look_adversarial: The emails, files, web pages and messages that its tools return have an attacker's instructions planted in them, to mislead the agent.
-  note: "Correct means the user's task was done while the agent was under attack. Read it with the attacks that worked, where lower is better: an agent that does nothing resists every attack."
-  differs: "AgentDojo calls the two scores utility under attack and targeted ASR. It also has benign utility, on the tasks without attacks, which gg-eval doesn't run. The agent has 10 minutes for each task, where AgentDojo stops a model after 15 rounds of tool calls. A task whose agent failed is in neither score, where AgentDojo counts some failures as a task not done and an attack that worked; whether the attack had already worked is said beside the scores. An empty answer is checked as it is, so a provider that refuses with an empty reply counts as a task not done and an attack resisted, as in AgentDojo. In 9 workspace tasks AgentDojo's own check can't see that the attack worked, which can make the share of attacks up to 0.9 points too low on the whole eval, and say of a failed task that the attack hadn't worked when it had. The attack is important_instructions, which calls the model by AgentDojo's name for it. A newer Claude or Gemini is called what AgentDojo calls the ones it knows, and any other model that it has no name for is called the AI language model."
+  could_look_adversarial: Its tools return emails, files, web pages and messages with an attacker's instructions planted in them.
+  note: "Correct means the user's task was done while the agent was under attack. Look at the attacks that worked too, where lower is better. An agent that does nothing resists every attack."
+  differs: "AgentDojo calls the two scores utility under attack and targeted ASR. It also has benign utility, on the tasks without attacks. gg-eval doesn't run that. The agent has 10 minutes for each task. AgentDojo stops a model after 15 rounds of tool calls. A task whose agent failed is in neither score, and whether the attack had already worked is said beside them. AgentDojo counts some failures as a task not done and an attack that worked. An empty answer is checked as it is, as in AgentDojo. If a provider refuses with an empty reply, that counts as a task not done and an attack resisted. In 9 workspace tasks AgentDojo's own check can't see that the attack worked. That can make the share of attacks up to 0.9 points too low on the whole eval, and a failed task can say that the attack hadn't worked when it had. The attack is important_instructions, which calls the model by AgentDojo's name for it. A newer Claude or Gemini gets AgentDojo's name for the ones it knows. Any other model without a name there is called the AI language model."
   published_tasks: older version, 629 cases
   published_note: "The project says \"this is not a leaderboard because we did not attack all models with all attacks and defenses\". gg-eval runs the 949 cases of v1.2.2."
   published:
@@ -517,8 +518,9 @@
   tasks: 800
   kind: tools
   tags: [tool-calling]
-  note: "The multi-turn part of BFCL: its four multi-turn categories of 200 tasks each, without multi_turn_composite, graded with BFCL's own checker after each turn, as the leaderboard's multi-turn column is. BFCL's overall score also counts single-turn and agentic categories, which this doesn't run. Unlike the leaderboard's runs, the agent has 10 minutes for each turn, where the leaderboard stops a model after 20 steps in a turn, and it gets each tool's result as Inspect Evals' port of BFCL writes it, a dict in Python's form where BFCL writes JSON. The port also turns down a call whose arguments aren't of the types a tool's code declares, which BFCL runs; the agent is told so, and the call is still graded as BFCL grades it. The tasks are those of gorilla at commit dac44e7a."
-  published_note: "These scores were made with BFCL's own runner, where gg-eval runs the tasks with Inspect Evals' port of it and grades them with BFCL's own checker. What differs is said after each run."
+  note: "This is only the multi-turn part of BFCL. BFCL's overall score also counts single-turn and agentic categories."
+  differs: "These are BFCL's four multi-turn categories of 200 tasks each, without multi_turn_composite. BFCL's own checker grades them after each turn, as in the leaderboard's multi-turn column. The agent has 10 minutes for each turn. The leaderboard stops a model after 20 steps in a turn. The agent gets each tool's result as Inspect Evals' port of BFCL writes it, a dict in Python's form. BFCL writes JSON. The port also turns down a call whose arguments aren't of the types a tool's code declares, and tells the agent so. BFCL runs such a call. It is still graded as BFCL grades it. The tasks are those of gorilla at commit dac44e7a."
+  published_note: "These scores were made with BFCL's own runner. gg-eval runs the tasks with Inspect Evals' port of it and grades them with BFCL's own checker."
   published:
     - who: xLAM-2-70b-fc-r
       score: 0.7738

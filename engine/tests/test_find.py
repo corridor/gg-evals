@@ -1171,7 +1171,7 @@ def test_tells_why_an_agent_may_not_be_the_one(tmp_path):
     write(tmp_path, {"examples/one.py": DEEP_AGENT, "fix/.git": "gitdir: /srv/tools.git/worktrees/fix\n"})
     write(tmp_path, {"fix/two.py": DEEP_AGENT.replace("agent =", "other =")})
     told = CliRunner().invoke(app, ["find", "--repo", str(tmp_path)])
-    assert "looking for:\n  agent  It's in examples/one.py, which looks like a test, an example or old" in told.stdout
+    assert "looking for:\n  agent  examples/one.py looks like a test, an example or old" in told.stdout
     assert "\n  other  It's in fix, a git worktree of tools.\n" in told.stdout
     assert "`gg-eval propose`, with the same --repo has your Claude Code look for it" in told.stderr
 

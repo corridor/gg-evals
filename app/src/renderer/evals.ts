@@ -137,12 +137,12 @@ export function tokensPerTask(
 
 /** Which run the estimate goes by, and what it leaves out. */
 export function tokenSource(e: TokenEstimate): string {
-  const by = e.latest ? 'by your last run' : `by your run on ${shortDate(e.when)}`;
+  const by = e.latest ? 'going by your last run' : `going by your run on ${shortDate(e.when)}`;
   const without = [
     ...(e.withAgent ? [] : ["the agent's own"]),
     ...(e.withCustomer ? [] : ["the customer's"]),
   ];
-  return without.length ? `${by}, without ${without.join(' or ')}` : `going ${by}`;
+  return without.length ? `${by}, without ${without.join(' or ')}` : by;
 }
 
 /** The sizes of run offered for an eval, and how many points either way each leaves the score. */

@@ -116,25 +116,25 @@ describe('a run with no score', () => {
   it('says that every task failed, and the first failure', () => {
     const r = run(0, 0, { errors: ['AgentError(no answer)\nTraceback …', 'second'] });
     expect(noScoreText(r)).toBe(
-      'All 2 tasks failed, so there is no score. The first failure said: AgentError(no answer)',
+      'All 2 tasks failed. The first failure said: AgentError(no answer)',
     );
     expect(noScoreShort(r)).toBe('all 2 tasks failed');
     const failure = { reason: 'Your agent stopped.', help: null, tasks: 1, error: 'x' };
     expect(noScoreText({ ...r, failures: [{ ...failure, tasks: 2 }] })).toBe(
-      'All 2 tasks failed, so there is no score. Your agent stopped.',
+      'All 2 tasks failed. Your agent stopped.',
     );
     expect(noScoreText({ ...r, failures: [failure, failure] })).toBe(
-      'All 2 tasks failed, so there is no score. The first failure: Your agent stopped.',
+      'All 2 tasks failed. The first failure: Your agent stopped.',
     );
-    expect(noScoreText(run(0, 0, { errors: ['x'] }))).toMatch(/^The one task failed/);
-    expect(noScoreText(run(0, 0))).toBe('No task was graded, so there is no score.');
+    expect(noScoreText(run(0, 0, { errors: ['x'] }))).toMatch(/^The only task failed/);
+    expect(noScoreText(run(0, 0))).toBe('No task was graded.');
   });
 });
 
 describe('comparisonText', () => {
   it('says two agents can’t be told apart when their ranges overlap', () => {
     expect(comparisonText(run(3, 5), run(2, 5, { agent: 'support' }))).toBe(
-      "The ranges overlap, so these runs can't tell research and support apart. More tasks would narrow both.",
+      'The ranges overlap, so research and support are too close to call. More tasks would narrow them.',
     );
   });
 
@@ -243,14 +243,14 @@ describe('findings from the review of the screens for results', () => {
     const r = run(0, 0, { errors: ['AgentError(timeout)'] });
     expect(noScoreShort(r, 3)).toBe('1 failed, 2 not graded');
     expect(noScoreText(r, 3)).toBe(
-      "1 task failed and 2 weren't graded, so there is no score. The first failure said: AgentError(timeout)",
+      "1 task failed and 2 weren't graded. The first failure said: AgentError(timeout)",
     );
-    expect(noScoreText(run(0, 0), 2)).toBe('None of the 2 tasks was graded, so there is no score.');
+    expect(noScoreText(run(0, 0), 2)).toBe('None of the 2 tasks was graded.');
   });
 
   it('finds the first failure past a blank first line', () => {
     expect(noScoreText(run(0, 0, { errors: ['\nAgent timed out', 'second'] }))).toBe(
-      'All 2 tasks failed, so there is no score. The first failure said: Agent timed out',
+      'All 2 tasks failed. The first failure said: Agent timed out',
     );
   });
 
@@ -335,10 +335,10 @@ describe('two runs task by task', () => {
     expect(compareTasks(a, b)).toMatchObject({ shared: 1, onlyA: 1 });
   });
 
-  it('says "is" of a single shared task', () => {
+  it('says "task" of a single shared one', () => {
     const one = run(1, 1, { tasks: [t('3', 'correct')] });
     const five = run(1, 5, { tasks: ['3', '8', '1', '6', '2'].map((id) => t(id, 'correct')) });
-    expect(sharedText(one, five, names)).toMatch(/1 task of .+ is the first of the 5/);
+    expect(sharedText(one, five, names)).toMatch(/the 1 task that both ran/);
   });
 
   it("sets a smaller run's tasks against the first of a larger one's", () => {
@@ -349,9 +349,7 @@ describe('two runs task by task', () => {
     ];
     const [small, large] = [run(5, 5, { tasks: five }), run(5, 20, { tasks: twenty })];
     expect(compareTasks(large, small)?.shared).toBe(5);
-    expect(sharedText(large, small, names)).toBe(
-      'A run of fewer tasks takes the first of the same order, so the 5 tasks of the Dec 10 run are the first of the 20 of the Dec 18 run, and those are set side by side.',
-    );
+    expect(sharedText(large, small, names)).toBe('This compares the 5 tasks that both ran.');
   });
 
   it('says how many tasks they share, or that they share none', () => {
@@ -360,9 +358,7 @@ describe('two runs task by task', () => {
     expect(sharedText(a, b, names)).toBe('They have 1 task in common, of 2 and 2.');
     const c = run(1, 1, { tasks: [t('9', 'correct')] });
     expect(compareTasks(a, c)?.shared).toBe(0);
-    expect(sharedText(a, c, names)).toBe(
-      'They have no task in common, so there is nothing to set side by side.',
-    );
+    expect(sharedText(a, c, names)).toBe('They have no tasks in common.');
   });
 
   it("says which run doesn't record its tasks", () => {
@@ -370,8 +366,8 @@ describe('two runs task by task', () => {
     const old = run(1, 1, { tasks: null });
     expect(compareTasks(known, old)).toBeNull();
     expect(sharedText(known, old, names)).toBe(
-      "There are no tasks recorded for the Dec 10 run: gg-eval didn't keep them for runs that old, so the two can't be set side by side task by task.",
+      "There are no tasks recorded for the Dec 10 run. gg-eval didn't keep them for runs that old.",
     );
-    expect(sharedText(old, old, names)).toMatch(/^Neither run records its tasks/);
+    expect(sharedText(old, old, names)).toMatch(/^These runs are too old to compare task by task/);
   });
 });

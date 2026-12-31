@@ -65,9 +65,8 @@ const HERE = 'this computer, at no cost';
 /** Why Claude Code or Codex can't have a role, however it is set up, or null when it can. */
 function cantPlay(role: Role, cli: CliName): string | null {
   if (role === 'grader') return null;
-  if (cli === 'codex')
-    return "It adds instructions of its own to the customer's, and they can't be turned off.";
-  return role === 'customer' ? null : "It can't be given the tools that this customer has.";
+  if (cli === 'codex') return "It always adds its own instructions to the customer's.";
+  return role === 'customer' ? null : "It can't use this customer's tools.";
 }
 
 /**
@@ -80,8 +79,8 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
   const [provider = '', ...rest] = name.split('/');
   const cloud = rest.length > 1 && CLOUDS.includes(rest[0] ?? '');
   const key = cloud ? undefined : status.keys.find((k) => k.provider === provider);
-  if (key?.payer === 'plan') return `${key.variable} can be a Claude plan's.`;
-  if (key?.payer === 'elsewhere') return `It's asked at another address than ${key.title}'s own.`;
+  if (key?.payer === 'plan') return `${key.variable} may belong to a Claude plan.`;
+  if (key?.payer === 'elsewhere') return `It goes to an address other than ${key.title}'s.`;
   const here =
     isLocalName(name) || RUNS_HERE.includes(provider) || addedServer(name, status)?.here === true;
   // As in programs that offer a subscription as a server of models. The engine knows if Inspect loads one itself.
@@ -92,7 +91,7 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
       PLAN_MODEL.test(i === 0 && !isLocalName(name) ? part.replace(/^my-/, '') : part),
     )
   )
-    return 'It has the name of Claude or ChatGPT, so it can be a subscription that a server passes on.';
+    return "It's named like Claude or ChatGPT, so it may be a subscription behind a server.";
   const elsewhere =
     !here || /^ollama\/.*[:-]cloud$/.test(name) || Boolean(serverOf(name, status)?.problem);
   return on === 'local' && elsewhere ? "It doesn't run on this computer." : null;
@@ -102,19 +101,19 @@ function barred(name: string, status: Status, on: RunOn | null): string | null {
 const PLAN_MODEL =
   /^(claude|chatgpt|codex|gpt-(?!oss)|(sonnet|opus|haiku)(?![a-z])|o[134](?![a-z0-9]))/i;
 
-const SIGN_IN_BARRED = "Its own sign-in can be a subscription's, which this eval never runs on.";
+const SIGN_IN_BARRED = 'Its sign-in may be a subscription, and this eval never runs on one.';
 
 /** Who pays for the person's own Claude Code or Codex, as it is signed in. */
 export function cliPays(cli: CliName, status: Status): string {
   const { billing } = status.clis[cli];
-  if (billing === 'api_key') return `the API key that ${CLI_NAMES[cli]} is signed in with`;
-  return billing === 'plan' ? PLANS[cli] : `${PLANS[cli]}, if that is how it is signed in`;
+  if (billing === 'api_key') return `${CLI_NAMES[cli]}'s own API key`;
+  return billing === 'plan' ? PLANS[cli] : `${PLANS[cli]}, if that's how you're signed in`;
 }
 
 /** Who pays when Claude Code is started for the person, as a sentence. A key costs money, and a plan doesn't. */
 export function claudeUses(status: Outcome<Status> | null): string {
   if (!status?.ok || status.value.clis.claude.billing === null)
-    return `Uses ${PLANS.claude}, if that is how it is signed in. An API key costs money.`;
+    return `Uses ${PLANS.claude}, or costs money if you're signed in with an API key.`;
   const pays = cliPays('claude', status.value);
   return `Uses ${pays}${status.value.clis.claude.billing === 'api_key' ? ', which costs money' : ''}.`;
 }
@@ -169,7 +168,7 @@ const serverOf = (name: string, status: Status) =>
 
 const isLocalName = (name: string): boolean => /^(ollama|openai-api\/local-\d+)\//.test(name);
 
-const CAN_BE_A_PLAN = "a token that can be a Claude plan's";
+const CAN_BE_A_PLAN = 'a token that may belong to a Claude plan';
 
 /** Why a provider's key can't be used, or null when it can. */
 const keyProblem = (key: KeyProvider): string | null =>
@@ -262,7 +261,7 @@ export function modelRow(
       ...EMPTY,
       name: 'No grader yet',
       problem: connectedAny(status)
-        ? 'Claude Code or Codex grades unless you choose, and neither is set up here. Choose one.'
+        ? "Claude Code and Codex aren't set up here. Choose a grader."
         : 'No model is connected yet.',
     };
   }
@@ -356,7 +355,7 @@ export function agentModels(lists: ModelLists | null): ModelChoice[] {
       ...choice,
       value: name,
       name: claudeName(name),
-      about: i === 0 ? 'used unless you choose' : '',
+      about: i === 0 ? 'default' : '',
     })),
     ...exact.map((name) => ({ ...choice, value: name, name, about: '', extra: true as const })),
   ];
@@ -408,13 +407,13 @@ export function listsNote(
   asking: boolean,
   status: Status,
 ): string | null {
-  if (asking) return 'Asking for the newest models…';
+  if (asking) return 'Getting the newest models…';
   if (lists === null) return null;
-  const known = 'so these are the ones that gg-eval knows';
-  if (!lists.ok) return `Couldn't ask for the newest models, ${known}.`;
+  const known = 'These may be out of date.';
+  if (!lists.ok) return `Couldn't get the newest models. ${known}`;
   const failed = status.keys.filter((k) => lists.value.failed.includes(k.provider));
   if (failed.length === 0) return null;
-  return `Couldn't read the list of models from ${failed.map((k) => k.title).join(', ')}, ${known}.`;
+  return `Couldn't get the newest models from ${failed.map((k) => k.title).join(', ')}. ${known}`;
 }
 
 /**
@@ -455,7 +454,7 @@ export function modelGroups(
     const own = (name: string): ModelChoice => ({
       ...choice(
         name,
-        `${name === unless ? 'used unless you choose, ' : ''}on ${cliPays(c, status)}${role === 'grader' ? '' : ', asked many times in each task'}`,
+        `${name === unless ? 'default, ' : ''}on ${cliPays(c, status)}${role === 'grader' ? '' : ', asked many times in each task'}`,
         problem,
         cant !== null
           ? { instead: 'Choose one on an API key or on this computer.' }
@@ -518,7 +517,7 @@ export function modelGroups(
     models.unshift(
       choice(
         published,
-        `in the published results, on ${first.pays ?? 'your API key'}`,
+        `used for the published scores, on ${first.pays ?? 'your API key'}`,
         first.problem ?? first.note,
         { setUp: 'Add a key' },
       ),
@@ -541,8 +540,8 @@ export function modelGroups(
       choices: [...here, ...servers(true)],
       empty:
         locked.length > 0
-          ? `${locked.map((s) => s.name).join(' and ')} is running, but wants its API key. Add it under Connect a model, Local model.`
-          : 'No program with a model, such as Ollama or LM Studio, was found running.',
+          ? `${locked.map((s) => s.name).join(' and ')} is running, but needs its API key. Add it under Connect a model, Local model.`
+          : 'No local models found. Is Ollama or LM Studio running?',
     },
   ];
   return groups.filter((g) => g.choices.length > 0 || g.empty !== null);
@@ -581,8 +580,6 @@ export interface Reader {
   /** Null for the engine's own choice, which is the first of Claude Code and Codex that can be used. */
   model: string | null;
   name: string;
-  /** Which of its models, for Claude Code or Codex. */
-  on: string | null;
   /** Who pays, as a sentence. */
   uses: string;
 }
@@ -600,7 +597,6 @@ export function readerOf(status: Outcome<Status> | null): Reader | null {
       ? {
           model: null,
           name: 'your Claude Code or Codex',
-          on: null,
           uses: 'Uses your Claude or ChatGPT plan.',
         }
       : null;
@@ -610,7 +606,6 @@ export function readerOf(status: Outcome<Status> | null): Reader | null {
       // Named, as the engine could pick the other one by the time it's asked.
       model: READS[cli],
       name: `your ${CLI_NAMES[cli]}`,
-      on: cli === 'claude' ? claudeOn(null) : shortName(READS[cli]),
       uses: `Uses ${cliPays(cli, status.value)}.`,
     };
   const first = firstChoice('grader', null, status.value);
@@ -619,7 +614,6 @@ export function readerOf(status: Outcome<Status> | null): Reader | null {
   return {
     model: first.value,
     name: first.name,
-    on: null,
     uses: pays === HERE ? `Runs on ${HERE}.` : `Uses ${pays}.`,
   };
 }
@@ -634,7 +628,5 @@ export function paidWords(payer: Payer | null, model: string | null): string | n
   if (payer === 'plan') return `on ${cli === null ? CAN_BE_A_PLAN : PLANS[cli]}`;
   if (payer === 'local') return 'on this computer';
   if (payer === 'elsewhere') return 'on another server';
-  return model !== null && cli !== null
-    ? `on the API key that ${cliNames([cli])} was signed in with`
-    : 'on an API key';
+  return model !== null && cli !== null ? `on ${cliNames([cli])}'s own API key` : 'on an API key';
 }

@@ -230,7 +230,7 @@ describe('an agent at a web address', () => {
     const [question] = asked.options;
     expect(question?.message).toBe("Send evals' questions to agent.example.com?");
     expect(question?.detail).toContain('to https://agent.example.com/v1/chat/completions.');
-    expect(question?.detail).toContain('the key in ACME_API_KEY');
+    expect(question?.detail).toContain('The key in ACME_API_KEY');
     expect(starts()).toEqual([
       [
         'add-http',
@@ -256,9 +256,13 @@ describe('an agent at a web address', () => {
     asked.answer = NO;
     for (const [address, whole] of Object.entries(asks)) {
       await add({ ...HTTP, address });
-      expect(asked.options.at(-1)?.detail).toContain(`send their questions to ${whole}. With`);
+      expect(asked.options.at(-1)?.detail).toContain(
+        `send their questions to ${whole}. The key in`,
+      );
       await add({ ...HTTP, address, model: '', body: '{"q": "{question}"}', answer: 'a' });
-      expect(asked.options.at(-1)?.detail).toContain(`send their questions to ${address}. With`);
+      expect(asked.options.at(-1)?.detail).toContain(
+        `send their questions to ${address}. The key in`,
+      );
     }
   });
 
@@ -332,7 +336,7 @@ describe('a run on an agent that the person has not agreed to', () => {
     expect(await run()).toMatchObject({ ok: true });
     expect(asked.options).toHaveLength(1);
     expect(asked.options[0]?.message).toBe("Send evals' questions to agent.example.com?");
-    expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
+    expect(asked.options[0]?.detail).toContain('The key in ACME_API_KEY');
     expect(agreements()).toEqual([[], [`--agree=${A}`]]);
   });
 
@@ -476,9 +480,9 @@ describe('a question to an agent that the person has not agreed to', () => {
       defaultId: NO,
     });
     expect(asked.options[0]?.detail).toContain(
-      `Your question goes to ${address}, and so do those of evals that you run on this agent.`,
+      `Your question goes to ${address}, and so do the questions of evals on this agent.`,
     );
-    expect(asked.options[0]?.detail).toContain('the key in ACME_API_KEY');
+    expect(asked.options[0]?.detail).toContain('The key in ACME_API_KEY');
     expect(agreements()).toEqual([[], [`--agree=${A}`]]);
   });
 
@@ -502,7 +506,9 @@ describe('a question to an agent that the person has not agreed to', () => {
     expect(agreements()).toEqual([[]]);
     expect(asked.options[0]?.message).toBe('Start this command?');
     expect(asked.options[0]?.detail).toContain('node "my bot.js"\n');
-    expect(asked.options[0]?.detail).toContain('It starts for your question, and evals that');
+    expect(asked.options[0]?.detail).toContain(
+      'It starts for your question, and evals on this agent',
+    );
     asked.answer = YES;
     says({ agree: A, command: ['node', 'a\nb'], folder: '.' });
     expect(await ask()).toMatchObject({ ok: false, reason: 'engine' });

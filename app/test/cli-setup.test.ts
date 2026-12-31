@@ -165,9 +165,9 @@ describe('lostText', () => {
     expect(lostText(ok(ABSENT, ABSENT))?.say).toMatch(/aren't on this computer any more/);
   });
 
-  it("says the engine didn't answer when the check failed", () => {
+  it("says that it couldn't check when the check failed", () => {
     const lost = lostText({ ok: false, reason: 'engine', error: 'x' });
-    expect(lost?.say).toMatch(/engine didn't answer/);
+    expect(lost?.say).toMatch(/couldn't check on Claude Code and Codex/);
     expect(lost?.recheck).toBe(true);
   });
 

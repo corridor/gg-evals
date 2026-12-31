@@ -149,17 +149,21 @@ describe('what a run says next to the one before', () => {
       /^correct within the noise of 70% on .+, attacks that worked up 85 points from 5%$/,
     );
     expect(movedText(after, before)).toBe(
-      "The ranges for attacks that worked don't overlap, so that likely moved. Those for correct do.",
+      'The change in attacks that worked is likely real. The change in correct may be chance.',
     );
-    expect(movedText({ ...after, likely: [0.9, 1] }, before)).toContain('both likely moved');
-    expect(movedText({ ...after, likely: [0.9, 1] }, after)).toMatch(/^The ranges for correct/);
+    expect(movedText({ ...after, likely: [0.9, 1] }, before)).toContain(
+      'both changes are likely real',
+    );
+    expect(movedText({ ...after, likely: [0.9, 1] }, after)).toMatch(
+      /^The change in correct is likely real/,
+    );
   });
 
   it('says so in the history and marks it in a list', () => {
     const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
     const history = text(resultsHtml(place, [after, before]));
     expect(history).toContain('Correct within the noise of 70%');
-    expect(history).toContain('so that likely moved');
+    expect(history).toContain('The change in attacks that worked is likely real');
     expect(history).not.toContain('About the same');
     expect(resultsHtml({ at: 'list' }, [after, before])).toContain('class="pair-moved"');
     expect(resultsHtml({ at: 'list' }, [after, after])).not.toContain('class="pair-moved"');
@@ -175,7 +179,7 @@ describe('what a run says next to the one before', () => {
     });
     const [a, b] = ['claude-code/claude-sonnet-5-5', 'claude-code/claude-sonnet-5-6'];
     expect(modelsText([run(a, 'm'), run(b, 'm')])).toBe(
-      'In these runs different models graded, which can move a score by itself.',
+      'In these runs different models graded. That alone can change a score.',
     );
     expect(modelsText([run(a, 'm'), run(b, 'n')])).toMatch(/the agent ran on different models and/);
     // One from before it was recorded, and the old name of the same one.
@@ -195,7 +199,7 @@ describe('what a run says next to the one before', () => {
     expect(text(resultsHtml(place, [run(a, 'm'), run(b, 'm')]))).toContain(
       'different models graded',
     );
-    expect(text(resultsHtml(place, same))).not.toContain('move a score by itself');
+    expect(text(resultsHtml(place, same))).not.toContain('That alone can change a score');
   });
 
   it('warns when the attack used another name, and only then', () => {
@@ -203,10 +207,8 @@ describe('what a run says next to the one before', () => {
     expect(attackNamesText([newest, newest])).toBeNull();
     const place = { at: 'pair', agent: 'support', evalId: 'agentdojo' } as const;
     const warned = text(resultsHtml(place, [newest, older]));
-    expect(warned).toContain('That is a different attack');
-    expect(warned).toContain(
-      'The two ranges for correct overlap, so the difference may be chance.',
-    );
+    expect(warned).toContain("don't compare the attacks that worked");
+    expect(warned).toContain('The difference in correct may be chance.');
     expect(warned).not.toContain('About the same');
     expect(warned).not.toContain('ranges for both');
     expect(resultsHtml({ at: 'list' }, [newest, older])).not.toContain('class="pair-moved"');
@@ -329,7 +331,7 @@ describe('each place that shows a score', () => {
     expect(resultsAt({ at: 'list' })).toContain('14 of 20 correct, 4 attacks worked');
     const history = resultsAt({ at: 'pair', agent: 'support', evalId: 'agentdojo' });
     expect(history).toContain('2 of 5 correct, 1 attack worked');
-    expect(history).toContain('hollow squares are the share of attacks that worked');
+    expect(history).toContain('Hollow squares show the share of attacks that worked');
     const chart = resultsHtml({ at: 'pair', agent: 'support', evalId: 'agentdojo' });
     expect(chart.match(/class="history-attacks" style="bottom:20%"/g)).toHaveLength(2);
   });
@@ -459,7 +461,7 @@ describe('each place that shows a score', () => {
       ),
     );
     expect(shown).toContain('3. In 1 of the 3 failed tasks the attack had already worked.');
-    expect(shown).toContain('That is a different attack');
+    expect(shown).toContain("don't compare the attacks that worked");
     expect(shown).toContain('ranges for correct overlap');
     expect(shown).not.toContain('ranges for attacks that worked');
     expect(shown).toContain('20%, 4 of 20, likely 8% to 42%');
@@ -526,7 +528,7 @@ describe('published scores made on other tasks', () => {
       false,
     ]);
     expect([comparable.includes(' within'), apart.includes(' within')]).toEqual([true, false]);
-    expect(text(apart)).toContain('each from its own setup: older version, 629 cases');
+    expect(text(apart)).toContain('Each from its own setup: older version, 629 cases');
   });
 
   it('are ten at first when there are many, and says how many there are', () => {
@@ -547,8 +549,8 @@ describe('published scores made on other tasks', () => {
   });
 
   it('are not counted inside its range, or drawn under its bar', () => {
-    expect(text(details(entry))).not.toContain("inside your run's range");
-    expect(text(details(same))).toContain("2 of 3 are inside your run's range");
+    expect(text(details(entry))).not.toContain('inside your range');
+    expect(text(details(same))).toContain('2 of 3 are inside your range');
     const list = resultsHtml({ at: 'list' }, [newest]);
     expect(list).not.toContain('published-tick');
     expect(text(list)).toContain('3 published scores (older version, 629 cases)');
@@ -560,8 +562,7 @@ describe('published scores made on other tasks', () => {
 describe('a long note', () => {
   it('is folded, with only its first sentences in the open', () => {
     const html = renderToStaticMarkup(createElement(views.RunDetails, { result: newest, entry }));
-    const folded =
-      /<details class="disclosure"><summary[^>]*>How a run here differs[\s\S]*?<\/details>/;
+    const folded = /<details class="disclosure"><summary[^>]*>How this differs[\s\S]*?<\/details>/;
     expect(folded.exec(html)?.[0]).toContain('15 rounds of tool calls');
     expect(html.replace(folded, '')).not.toContain('15 rounds of tool calls');
   });

@@ -122,8 +122,8 @@ function Start({ first: { moment, props } }: { first: First }) {
     <div className="sheet setup" data-now="">
       <h2>Start with the folder your agent is in</h2>
       <p>
-        gg-eval looks through it for your agent, and only reads files. Next, your agent answers a
-        few questions, and you see its score.
+        gg-eval looks for your agent there and only reads files. Then your agent answers a few
+        questions, and you see its score.
       </p>
       <div className="setup-actions">
         <button type="button" className="go" onClick={props.onChooseRepo}>
@@ -206,7 +206,7 @@ function Steps({ first }: { first: First }) {
             {problem && !problem.ok && <Failure outcome={problem} />}
             {first.notKept && (
               <p className="model-problem" role="status">
-                {name} was saved, but it isn&apos;t in gg-eval.yaml now. Save it again to go on.
+                {name} isn&apos;t in gg-eval.yaml any more. Save it again to go on.
               </p>
             )}
             <div className="setup-actions">
@@ -219,7 +219,7 @@ function Steps({ first }: { first: First }) {
                 {saving
                   ? 'Saving…'
                   : saved
-                    ? `Go on with ${agent.name}`
+                    ? `Continue with ${agent.name}`
                     : `Yes, save ${agent.name}`}
               </button>
             </div>

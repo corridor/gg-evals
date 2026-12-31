@@ -78,7 +78,7 @@ export function ResultsView(props: Props) {
           <>
             <Head {...props} />
             {results === null ? (
-              <Loading>Reading the runs in this repository…</Loading>
+              <Loading>Loading your runs…</Loading>
             ) : (
               !results.ok && <Failure outcome={results} />
             )}
@@ -142,7 +142,7 @@ function Head({ repo, results, onReload }: Props) {
         </p>
       </div>
       <button type="button" className="pill" onClick={onReload} disabled={results === null}>
-        Read again
+        Refresh
       </button>
     </header>
   );
@@ -162,7 +162,7 @@ function ResultsList(
     <section className="view results-view">
       <Head {...props} />
       <p className="page-lede">
-        The newest run of each agent on each eval, from 0 to 100% correct. <HowItWorks />
+        Each agent&apos;s newest run on each eval, from 0 to 100% correct. <HowItWorks />
       </p>
       <RangeKey before />
       {order.map((evalId) => {
@@ -265,10 +265,7 @@ function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: Catalog
           {models && <p className="history-caution">{models}</p>}
           <HistoryChart runs={pair.runs} published={published} picked={picked} />
 
-          <h3 className="history-list-title">
-            Newest first
-            <span className="muted">choose two to compare</span>
-          </h3>
+          <h3 className="history-list-title">Newest first</h3>
           <ol className="history-runs-list">
             {pair.runs.map((r, i) => {
               const s = share(r);
@@ -357,7 +354,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
   const steps = [
     {
       title: 'Add your agents',
-      text: 'gg-eval looks through your repository for agents it can run. Save the ones you want.',
+      text: 'gg-eval looks through your folder and only reads files. Save the agents you want.',
       done: agents.length > 0,
       action: repo ? 'Find agents' : 'Choose folder…',
       go: () => {
@@ -367,7 +364,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
     },
     {
       title: 'Pick an eval',
-      text: 'Each eval in the catalog is published, with an open license. Suggest finds the ones that fit.',
+      text: 'All of them are published, with an open license. gg-eval can suggest some for your agent.',
       done: false,
       action: 'See the evals',
       go: () => {
@@ -376,7 +373,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
     },
     {
       title: 'Run it',
-      text: 'Start with a few tasks for a first look. The score shows here, with how far to trust it.',
+      text: 'Start with a few tasks for a first look. Your score shows up here.',
       done: false,
       action: 'Run an eval',
       go: () => {
@@ -387,11 +384,11 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
   const next = steps.findIndex((s) => !s.done);
   return (
     <div className="steps-wrap">
-      <h1 className="title hero-title">How good is your agent, really?</h1>
+      <h1 className="title hero-title">How good is your agent?</h1>
       <p className="page-lede">
         {repo
-          ? `No runs in ${folderName(repo)} yet. Three steps to the first score.`
-          : 'Choose your repository to begin. gg-eval only reads its files.'}
+          ? `No runs in ${folderName(repo)} yet. Here's how to get your first score.`
+          : "Choose your agent's folder to begin."}
       </p>
       <ol className="steps">
         {steps.map((s, i) => (

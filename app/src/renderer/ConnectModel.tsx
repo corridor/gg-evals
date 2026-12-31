@@ -47,7 +47,7 @@ const WAY_WORDS: Record<Way, { title: string; about: string }> = {
 };
 
 const SESSION_ONLY =
-  'This computer has no safe place to save a key, so gg-eval has it only until you close it. On Linux, a keyring such as GNOME Keyring or KWallet is one.';
+  'This computer has no safe place for keys, so gg-eval forgets it when you close the app. On Linux, a keyring such as GNOME Keyring or KWallet fixes that.';
 
 /** What the form for a way is open on: a new one, or one to change. */
 interface Open {
@@ -110,7 +110,7 @@ export function ConnectModel(props: ConnectProps) {
       </Heading>
       <p className="guide-why">
         {missing
-          ? `The agent or the grader you chose is on ${names}, so no other model can take its place. Set it up, or change what the run uses.`
+          ? `The agent or grader you chose runs on ${names}. Set it up here, or change what the run uses.`
           : 'Some evals need a model to grade answers or play a customer. Connect as many as you like.'}
       </p>
       {list.length > 0 && (
@@ -377,7 +377,7 @@ export const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 
 /** Said by both forms that take a key. */
 const NOT_THE_AGENTS =
-  "Your own LangGraph, Deep Agents and Python agents don't get this key: they use the ones in their own environment.";
+  "Agents that run their own code don't get this key. They use the ones in their environment.";
 
 /** Exported for the tests. */
 export function KeyForm({
@@ -435,7 +435,7 @@ export function KeyForm({
           <>
             <LinkButton href={service.getKey}>Get a key from {service.title}</LinkButton>
             {theirs &&
-              ` You have one from ${theirs === 'dotenv' ? 'a .env file' : 'your shell'}. gg-eval will use this one instead.`}
+              ` gg-eval will use this one instead of the one from ${theirs === 'dotenv' ? 'a .env file' : 'your shell'}.`}
           </>
         }
       >
@@ -454,7 +454,7 @@ export function KeyForm({
       {!service.suggests && (
         <Field
           label="Model"
-          hint={`As ${service.title} names it. You can type others when you run.`}
+          hint={`The name ${service.title} uses for it. You can type others when you run.`}
         >
           {(id, hint) => (
             <input
@@ -471,7 +471,7 @@ export function KeyForm({
       )}
       <p className="connect-note">
         {status.added?.saves === false
-          ? 'This computer has no safe place to save a key, so gg-eval keeps it only until you close it.'
+          ? 'This computer has no safe place for keys, so gg-eval forgets it when you close the app.'
           : 'Saved on this computer, encrypted, and never shown again.'}{' '}
         {NOT_THE_AGENTS}
       </p>
@@ -539,7 +539,7 @@ export function ServerForm({
       </div>
       <Field
         label="Web address"
-        hint="Up to what comes before /chat/completions, which is often /v1. It starts with https, or with http for a server on this computer."
+        hint="The part before /chat/completions, often ending in /v1. Use https, or http for a server on this computer."
       >
         {(id, hint) => (
           <input
@@ -557,9 +557,7 @@ export function ServerForm({
       <Field
         label="Key, if it needs one"
         hint={
-          server?.hasKey
-            ? 'Leave this empty to keep the key you added. A new address needs it again.'
-            : undefined
+          server?.hasKey ? 'Leave empty to keep your key. A new address needs it again.' : undefined
         }
       >
         {(id, hint) => (
@@ -610,7 +608,7 @@ export function LocalHelp({
         {found && <p className="connect-note">{found}</p>}
         {lockedServers(status).map((s) => (
           <p key={s.address} className="connect-note">
-            {s.name} is running, but wants its API key.{' '}
+            {s.name} is running, but needs its API key.{' '}
             <button
               type="button"
               className="text-button"
@@ -642,8 +640,8 @@ export function LocalHelp({
         ))}
       </dl>
       <p className="connect-note">
-        Other programs that work like OpenAI's API show up too, such as Jan, vLLM and llama.cpp, if
-        they're on their usual port. If yours doesn't,{' '}
+        Jan, vLLM, llama.cpp and similar programs show up too, on their usual ports. If yours
+        doesn't,{' '}
         <button
           type="button"
           className="text-button"

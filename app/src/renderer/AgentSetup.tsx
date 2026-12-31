@@ -50,10 +50,8 @@ export function NoAgents({ name }: { name: string }) {
     <>
       <h2>No agents found in {name}</h2>
       <p>
-        An eval asks an AI agent questions and grades its answers, so a project with no agent in it
-        has nothing to evaluate. gg-eval finds LangGraph, Deep Agents and Claude Code agents by
-        itself. You can add any other agent that a Python function or a command can start, or that
-        has a web address.
+        Is this the right folder? gg-eval finds LangGraph, Deep Agents and Claude Code agents on its
+        own. You can add any other that has a Python function, a command or a web address.
       </p>
     </>
   );
@@ -104,9 +102,7 @@ export function AgentSetup(props: Props) {
       <div className="setup" role="status">
         <h2>{changed ? refreshText(finding) : `Looking for agents in ${folderName(repo)}`}</h2>
         <p>
-          <Looking key={repo}>
-            {!changed && 'LangGraph, Deep Agents and Claude Code agents, so far.'}
-          </Looking>
+          <Looking key={repo}>{!changed && 'LangGraph, Deep Agents and Claude Code.'}</Looking>
         </p>
         <div className="indeterminate" aria-hidden="true" />
       </div>
@@ -200,7 +196,7 @@ function SaveAgents({
       <p role="status">
         {finding
           ? refreshText(finding)
-          : `Found in ${folderName(repo)}. Saving one writes it to gg-eval.yaml there.`}
+          : `Saving one adds it to gg-eval.yaml in ${folderName(repo)}.`}
       </p>
       {problem && !problem.ok && <Failure outcome={problem} />}
       <AgentGroups

@@ -3,7 +3,7 @@ import { AGENTS_FILE_URL, type AgentHelp, type LookProgress, type Proposal } fro
 import { usableClis } from './cli-setup';
 import { folderName } from './format';
 import { ChevronIcon } from './icons';
-import { claudeOn, claudeUses } from './models';
+import { claudeUses } from './models';
 import { OtherAgentForm } from './OtherAgentForm';
 import { AddHelpContext } from './proposal';
 import { CopyButton, Failure, formatCount, LinkButton, Whole } from './ui';
@@ -37,7 +37,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
         <h2>
           Claude Code is looking through <Whole>{name}</Whole>
         </h2>
-        <p>It can take a few minutes. It only reads, and you see what it finds first.</p>
+        <p>This can take a few minutes. You&apos;ll see what it finds before anything is saved.</p>
         {looked.progress && looked.progress.opened > 0 && (
           <p className="add-note look-progress">{lookText(looked.progress)}</p>
         )}
@@ -58,10 +58,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
         <h2>
           Claude Code found no {others ? 'other ' : ''}agent in <Whole>{name}</Whole>
         </h2>
-        <p>
-          {proposal.reason}
-          {!others && ' That leaves nothing here to evaluate.'}
-        </p>
+        <p>{proposal.reason}</p>
         <LeftOut proposal={proposal} />
         <div className="setup-actions">
           {onChoose && !others && (
@@ -70,7 +67,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
             </button>
           )}
           <button type="button" className="pill" onClick={onDismiss}>
-            Add one another way
+            Add it yourself
           </button>
         </div>
       </div>
@@ -157,14 +154,12 @@ function Ways({
           </>
         )}
         {canLook
-          ? `Sends code from ${name}, with any key written in it, to your Claude Code, on ${claudeOn(null)}. It can only read, and you decide what is saved. `
-          : clis?.includes('codex')
-            ? "Codex can't be limited to reading files, so gg-eval doesn't start it for this. "
-            : ''}
+          ? `Sends code from ${name}, including any keys in it, to your Claude Code. It only reads, and you choose what to save. `
+          : ''}
         {help &&
           (canLook
-            ? 'Or give the prompt to any coding agent yourself.'
-            : 'Give the prompt to a coding agent, such as Claude Code or Codex, in your project.')}
+            ? 'Or copy the prompt into any coding agent.'
+            : 'Paste the prompt into a coding agent in your project, such as Claude Code or Codex.')}
       </p>
     </>
   );
@@ -190,7 +185,7 @@ function Proposed({ proposal, onAccept }: { proposal: Proposal; onAccept: Props[
         </>
       )}
       <p className="add-note">
-        Nothing is saved yet. Read it first: gg-eval runs this code when you start an eval.
+        Read it before you save. gg-eval runs this code when you start an eval.
       </p>
       {saveError && <Failure outcome={saveError} />}
       <div className="setup-actions">
@@ -215,7 +210,7 @@ function Proposed({ proposal, onAccept }: { proposal: Proposal; onAccept: Props[
 
 function LeftOut({ proposal }: { proposal: Proposal }) {
   return proposal.leftOut ? (
-    <p className="add-note">There was too much code here for it to be given all of it.</p>
+    <p className="add-note">There was too much code to send, so Claude Code only saw part of it.</p>
   ) : null;
 }
 
@@ -231,8 +226,8 @@ export function MissingAgent({ repo, help, onAccept }: Pick<Props, 'repo' | 'hel
       </summary>
       <AddHelp repo={repo} help={help} others onAccept={onAccept}>
         <p>
-          gg-eval finds LangGraph, Deep Agents and Claude Code agents by itself. You can add any
-          other agent that a Python function or a command can start, or that has a web address.
+          gg-eval finds LangGraph, Deep Agents and Claude Code agents on its own. You can add any
+          other that has a Python function, a command or a web address.
         </p>
       </AddHelp>
     </details>

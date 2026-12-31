@@ -311,7 +311,7 @@ describe('the screen', () => {
     expect(main(save(null))[0]).toContain('disabled');
     expect(save(broken)).toContain('It broke.');
     expect(main(save(broken))[0]).not.toContain('disabled');
-    expect(save(ok(null))).toContain('bot was saved, but');
+    expect(save(ok(null))).toMatch(/bot isn(&#x27;|')t in gg-eval.yaml any more/);
     expect(main(save(ok(null)))[0]).not.toContain('disabled');
   });
 

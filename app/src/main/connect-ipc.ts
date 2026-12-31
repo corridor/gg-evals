@@ -44,8 +44,8 @@ const sendThere = (address: string): Promise<boolean | null> =>
   askPerson({
     message: `Send data to ${shownHost(address)}?`,
     detail:
-      "When you choose this server for a run, it gets the eval's questions and your agent's answers. " +
-      "When it suggests evals, it gets up to 8 of your agent's files. Only add a server you trust with them.",
+      "Runs that use this server send it the eval's questions and your agent's answers. " +
+      "Suggesting evals with it sends up to 8 of your agent's files. Only add a server you trust.",
     yes: 'Use This Server',
   });
 

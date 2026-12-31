@@ -34,9 +34,9 @@ function keyAbout(key: KeyProvider, status: Status): string {
   const own = status.added?.keys.find((k) => k.provider === key.provider);
   const elsewhere =
     key.payer === 'plan'
-      ? " It can be a Claude plan's."
+      ? ' It may belong to a Claude plan.'
       : key.payer === 'elsewhere'
-        ? ` It goes to another address than ${key.title}'s own.`
+        ? ` It goes to an address other than ${key.title}'s.`
         : '';
   if (key.from !== 'app' || !own) {
     const from = key.from === 'dotenv' ? FROM.dotenv : FROM.shell;
@@ -133,7 +133,7 @@ export function localFound(status: Status): string {
   const names = (servers: LocalServer[]) => servers.map((s) => s.name).join(' and ');
   const running = status.local.filter((s) => s.models.length > 0 && s.problem === null);
   if (running.length > 0)
-    return `Found ${names(running)} running. There's nothing else to do: choose a model when you run.`;
+    return `Found ${names(running)} running. You're all set: choose a model when you run.`;
   const empty = status.local.filter((s) => s.models.length === 0 && !s.needsKey);
   if (empty.length > 0)
     return `${names(empty)} ${empty.length > 1 ? 'are running, but have' : 'is running, but has'} no model that can grade yet.`;

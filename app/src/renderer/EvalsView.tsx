@@ -131,7 +131,7 @@ export function EvalsView({ catalog, onReload, onRun, results, agent, status }: 
         </div>
       </div>
 
-      {catalog === null && <Loading>Reading the catalog…</Loading>}
+      {catalog === null && <Loading>Loading the evals…</Loading>}
       {catalog && !catalog.ok && (
         <>
           <Failure outcome={catalog} />
@@ -345,7 +345,7 @@ export function EvalDetail({
           </>
         )}
         <dt>License</dt>
-        <dd>{e.licenses.join(', ') || 'none recorded'}</dd>
+        <dd>{e.licenses.join(', ') || 'not recorded'}</dd>
         {e.publishedGrader && (
           <>
             <dt>Published grader</dt>

@@ -7,7 +7,7 @@ export function Differs({ entry }: { entry: CatalogEntry | null }) {
   return (
     <details className="disclosure">
       <summary className="pill">
-        How a run here differs from the published ones
+        How this differs from published runs
         <ChevronIcon />
       </summary>
       <p className="run-note">{entry.differs}</p>

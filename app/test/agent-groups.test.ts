@@ -90,14 +90,12 @@ describe('agentGroups', () => {
   });
 
   it('says how many there are of each kind, when there is more than one', () => {
-    expect(foundText(MANY)).toBe(
-      '6 more found: 3 in your code, Claude Code and 2 in tests, examples, old code or worktrees',
-    );
+    expect(foundText(MANY)).toBe('6 more found: 3 in your code, Claude Code and 2 elsewhere');
     expect(foundText([agent('a.py'), copy('b/a.py')])).toBe(
-      '2 more found: 1 in your code and 1 in worktrees',
+      '2 more found: 1 in your code and 1 elsewhere',
     );
     expect(foundText([agent('a.py'), example('b/a.py')])).toBe(
-      '2 more found: 1 in your code and 1 in tests, examples or old code',
+      '2 more found: 1 in your code and 1 elsewhere',
     );
     expect(foundText([agent('a.py'), agent('b.py')])).toBe('2 more found');
   });
@@ -166,9 +164,7 @@ describe('the lists of agents', () => {
       expect(html.match(/<details class="agent-folder">/g)).toHaveLength(2);
       expect(text(html)).toContain('Save all 3');
       expect(html).toContain('title="playground/x/agent.py"');
-      expect(text(html)).toContain(
-        'Not an agent in your code: Claude Code itself, with this repository&#x27;s CLAUDE.md.',
-      );
+      expect(text(html)).toContain('This is Claude Code itself, with your CLAUDE.md.');
     }
   });
 
@@ -178,7 +174,7 @@ describe('the lists of agents', () => {
       expect(saved).toContain('Saved to gg-eval.yaml. Updating the list…');
       expect(show('saved')).toContain('title="research/agent.py"');
       expect(saved).not.toContain('Looking');
-      expect(text(show('again'))).toContain('Looking through the repository again…');
+      expect(text(show('again'))).toContain('Looking again…');
       expect(text(show('open', null))).toMatch(/Looking (through|for)/);
     }
     // Nothing was found, so there is no list to keep, and a proposal was just saved.
@@ -213,11 +209,11 @@ describe('the lists of agents', () => {
           }),
         ),
       );
-    expect(asks([])).toContain('Its code and its results stay. You can save it again.');
+    expect(asks([])).toContain('Its code and results stay. You can save it again.');
     expect(asks([])).not.toContain('Open gg-eval.yaml');
     const lost = asks(['about', 'with_tools']);
-    expect(lost).toContain('but what its lines say for about and with_tools is lost.');
-    expect(asks(null)).toContain('doesn&#x27;t find this one by itself');
+    expect(lost).toContain('but you&#x27;ll lose what the file says for about and with_tools.');
+    expect(asks(null)).toContain('can&#x27;t find this one on its own');
     expect(asks(null)).not.toContain('You can save it again');
     // To copy the lines first.
     for (const html of [lost, asks(null)]) expect(html).toContain('Open gg-eval.yaml');
@@ -238,8 +234,8 @@ describe('the lists of agents', () => {
       );
     expect(html('/x/work')).toContain('aria-label="Remove other from this list"');
     expect(html('/x/work')).toContain('aria-label="Remove work from this list"');
-    expect(text(html('/x/work'))).toContain('Its files and saved results stay in the folder.');
-    expect(text(html('/x/work'))).toContain('Close work and start again');
-    expect(text(html(null))).not.toContain('start again');
+    expect(text(html('/x/work'))).toContain('doesn&#x27;t delete anything');
+    expect(text(html('/x/work'))).toContain('Close work');
+    expect(text(html(null))).not.toContain('Close');
   });
 });

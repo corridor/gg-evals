@@ -153,10 +153,7 @@ function refuse(reason: 'invalid' | 'busy', error: string): Outcome<never> {
   return { ok: false, reason, error };
 }
 
-const BUSY = refuse(
-  'busy',
-  'gg-eval is already running as many engines as it will at once. Try again in a moment.',
-);
+const BUSY = refuse('busy', 'gg-eval is busy. Try again in a moment.');
 
 interface Options<T> {
   parse?: (doc: unknown) => T;
@@ -264,8 +261,7 @@ const sameQuestion = (argv: string[]) => {
 };
 
 export const ENGINE_TOO_OLD =
-  "The engine is older than this app: it doesn't know `run --progress`, which the app uses to show how a run " +
-  'is going. Use the engine from the same version of gg-eval as the app.';
+  'The engine is older than this app. Use the one from the same version of gg-eval.';
 
 /*
  * An engine from before `--progress` stops at its options with click's usage error, before the run starts. It isn't
@@ -374,7 +370,7 @@ export function registerIpc(ctx: IpcContext): void {
       call(ctx, () => engineArgs.find(r), {
         parse: parseFind,
         timeoutMs: FIND,
-        ifTooLong: 'Choose the folder your agents are in, rather than one that holds much more.',
+        ifTooLong: 'The folder may hold too much. Choose the one your agents are in.',
         leaves: r,
         slot: sameQuestion,
       }),

@@ -53,7 +53,7 @@ export function customerHelp(entry: CatalogEntry, status: Status, on: RunOn | nu
   else if (role === 'customer' && on === null) ways.push('set up Claude Code');
   if (on !== 'local') ways.push('add an API key');
   ways.push('start a model on this computer');
-  return `Your agent talks with a customer in this eval, and a model has to play them. You can ${ways.join(', ')} or choose another eval.`;
+  return `In this eval a model plays a customer who talks with your agent. You can ${ways.join(', ')} or choose another eval.`;
 }
 
 /** A line for a run whose customer isn't the published results' one, or null. */
@@ -62,6 +62,6 @@ export function customerNote(customer: string, published: string | null): string
   const cli =
     cliOf(customer) === null
       ? ''
-      : " Claude Code can't be set to the temperature of 0 that the eval asks for.";
-  return `Published results had ${published} as the customer, so the scores may not compare.${cli}`;
+      : " Claude Code can't use the temperature of 0 that the eval asks for.";
+  return `Published scores had ${published} as the customer, so yours may not be comparable.${cli}`;
 }

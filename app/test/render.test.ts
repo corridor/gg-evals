@@ -139,7 +139,7 @@ describe('RunDetails', () => {
     expect(shown).not.toMatch(/\bnull\b|undefined|NaN/);
     expect(shown).toContain('Checked by the eval itself');
     expect(shown).toContain('Customer model anthropic/claude-haiku-5-5');
-    expect(shown).toContain('Published results Their customer openai/gpt-4.1-2025-04-14');
+    expect(shown).toContain('Published scores Their customer openai/gpt-4.1-2025-04-14');
     expect(shown).toContain('customer 209,365');
     expect(shown).toContain('for the customer');
     expect(shown).not.toContain('Grader');
@@ -148,7 +148,7 @@ describe('RunDetails', () => {
   it('lists published scores best first, with the caption and the note once', () => {
     const shown = text(renderToStaticMarkup(createElement(RunDetails, { result: tau2, entry })));
     expect(shown.indexOf('Claude-Sonnet-4.5')).toBeLessThan(shown.indexOf('GPT-5 '));
-    expect(shown.match(/each from its own setup/g)).toHaveLength(1);
+    expect(shown.match(/Each from its own setup/g)).toHaveLength(1);
     expect(shown.match(/Scores move with the model/g)).toHaveLength(1);
     expect(shown).not.toMatch(/\bbeat|\bbetter than|\brank/i);
   });
@@ -265,10 +265,10 @@ describe('RunCard', () => {
     expect(shown).toContain('3 of 5 correct');
     expect(shown).toContain('On all 114 tasks it would likely score 23% to 88%. More tasks narrow');
     // The run, and then, apart from it, what others published.
-    const [yours, published] = shown.split('Published results Others');
-    expect(yours).toContain('Your run first look: fewer than 20 tasks support 3 of 5 correct');
+    const [yours, published] = shown.split('Published scores Each');
+    expect(yours).toContain('Your run first look, under 20 tasks support 3 of 5 correct');
     expect(yours).not.toContain('GPT-5 ');
-    expect(published).toContain("2 of 2 are inside your run's range");
+    expect(published).toContain('2 of 2 are inside your range');
     expect(published).not.toContain('support');
     expect(shown).toContain('Run 20 tasks');
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);
@@ -325,14 +325,14 @@ describe('RunCard', () => {
     const html = renderToStaticMarkup(
       createElement(HowPressed, { loading: going(), loaded: going({ event: 'start', tasks: 8 }) }),
     );
-    expect(text(html)).not.toContain("Loading the eval's tasks");
+    expect(text(html)).not.toContain('Loading the tasks');
     expect(html).toContain('id="how-title"');
   });
 
   it('says the time left, and that it is not known before it can be', () => {
-    expect(text(card(going(), null))).toContain('time left not known until 4 tasks are done');
+    expect(text(card(going(), null))).toContain('estimating time left');
     const run = { ...going(), expected: 300 };
-    expect(text(card(run, null))).toContain('about 5 min left, going by an earlier run');
+    expect(text(card(run, null))).toContain('about 5 min left');
   });
 
   it('says there is no score, and why, when every task failed', () => {
@@ -351,7 +351,7 @@ describe('RunCard', () => {
     const html = card(null, failed);
     const shown = text(html);
     expect(shown).toContain('No score all 2 tasks failed');
-    expect(shown).toContain('All 2 tasks failed, so there is no score.');
+    expect(shown).toContain('All 2 tasks failed.');
     expect(shown).toContain(`${NO_KEY.reason} ${NO_KEY.help} Full error Traceback`);
     expect(shown.split(NO_KEY.reason)).toHaveLength(2);
     // The whole error is there to open.
@@ -359,7 +359,7 @@ describe('RunCard', () => {
     expect(shown).not.toContain('0 of 0');
     const early = text(card(null, { ...failed, notRun: 6 }));
     expect(early).toContain(
-      "The first 2 tasks all failed the same way, so gg-eval didn't start the other 6, and there is no score.",
+      "The first 2 tasks all failed the same way, so gg-eval didn't start the other 6.",
     );
   });
 
@@ -383,14 +383,14 @@ describe('RunCard', () => {
       tasks: [{ id: '1', epoch: null, outcome: 'error' }],
     };
     const only = [
-      'Published results Others',
-      'Published results were graded by',
-      'Published results Their grader',
+      'Published scores Each',
+      'Published scores were graded by',
+      'Published scores Their grader',
       'Their customer',
       'Open one to see its answer and grade.',
       'Claude-Sonnet-4.5',
       'Compare with care.',
-      'How a run here differs',
+      'How this differs',
     ];
     const differing = { ...entry, differs: 'One trial of each task.' };
     const shows = (result: RunResult) => {
@@ -437,7 +437,7 @@ describe('CompareView', () => {
     const b = { ...tau2, agent: 'billing', agentModels: ['gpt-4.1'], log: '/repo/y.eval' };
     const shown = compare(tau2, b);
     expect(shown).toContain(
-      'On all 114 tasks, support would likely score 23% to 88% and billing 23% to 88%: the two bars.',
+      'On all 114 tasks, support would likely score 23% to 88% and billing 23% to 88%.',
     );
     expect(shown).toContain('Agent model not known gpt-4.1');
   });
@@ -445,9 +445,7 @@ describe('CompareView', () => {
   it('names two agents and says when their ranges overlap', () => {
     const shown = compare(tau2, { ...tau2, agent: 'billing', log: '/repo/.gg-eval/logs/y.eval' });
     expect(shown).toContain('support against billing on τ²-bench retail');
-    expect(shown).toContain(
-      "The ranges overlap, so these runs can't tell support and billing apart.",
-    );
+    expect(shown).toContain('The ranges overlap, so support and billing are too close to call.');
     expect(shown).toMatch(/Tasks graded 5 5/);
   });
 
@@ -538,9 +536,7 @@ describe('AgentsView', () => {
         }),
       ),
     );
-    expect(shown).toContain(
-      '1 saved in gg-eval.yaml, 2 more found: 1 in your code and Claude Code',
-    );
+    expect(shown).toContain('1 saved, 2 more found: 1 in your code and Claude Code');
     // Claude Code isn't an agent in the code, so it has only its own Save.
     expect(shown).toContain('Save research');
     expect(shown.indexOf('research')).toBeLessThan(shown.indexOf('support'));
@@ -1023,7 +1019,7 @@ describe('ConnectModel', () => {
       );
     expect(form(true)).toContain('Saved on this computer, encrypted');
     expect(form(false)).not.toMatch(/encrypted|Saved/);
-    expect(form(false)).toContain('keeps it only until you close it');
+    expect(form(false)).toContain('forgets it when you close the app');
     expect(text(screen({}))).toContain(
       'Some evals need a model to grade answers or play a customer. Connect as many as you like.',
     );
@@ -1039,7 +1035,7 @@ describe('ConnectModel', () => {
     const help = text(
       renderToStaticMarkup(createElement(LocalHelp, { status: value, onAdd: () => {} })),
     );
-    expect(help).toContain('Server on port 8000 is running, but wants its API key.');
+    expect(help).toContain('Server on port 8000 is running, but needs its API key.');
     expect(help).toContain('Add its key');
     // For a program that isn't found.
     expect(help).toContain("If yours doesn't, add its address");
@@ -1148,10 +1144,10 @@ describe("the Run card's Start and the menu bar's", () => {
     const clis = ['claude'];
     const first = text(card({ evalId: 'simpleqa_verified', clis }));
     expect(first).toContain('questions for your agent. How an eval works');
-    expect(first).toContain('5 of them take not known yet a first run will say');
+    expect(first).not.toContain('Time for');
     const results = [{ ...tau2, evalId: 'simpleqa_verified', seconds: 300 }];
     const again = text(card({ evalId: 'simpleqa_verified', clis, results }));
-    expect(again).toMatch(/5 of them take about 5 min by your run of 5 on Dec 20/);
+    expect(again).toMatch(/Time for 5 tasks about 5 min going by your run on Dec 20/);
   });
 
   it("doesn't wait for Claude Code or Codex for a run that needs neither", () => {
@@ -1252,7 +1248,7 @@ describe('the grader on the run card', () => {
 
   it("says in a line when the grader isn't the published one", () => {
     expect(card(qa)).toContain(
-      'graded by openai/gpt-4.1-2025-04-14, yours by claude-code/claude-sonnet-5-5, so the scores may',
+      'were graded by openai/gpt-4.1-2025-04-14, so yours may not be comparable.',
     );
   });
 
@@ -1371,7 +1367,7 @@ describe("a run's tasks", () => {
     expect(text(steps)).toContain('Calls calculate {&quot;expression&quot;: &quot;1 + 1&quot;}');
     expect(text(steps)).toContain('Tool calculate');
     expect(text(steps)).toContain('Failed It timed out.');
-    expect(text(steps)).toContain('The task had more messages than the app shows.');
+    expect(text(steps)).toContain("Some messages aren't shown here. The log has them all.");
     // A long text scrolls in a box that the keyboard can reach.
     expect(steps).toContain(
       '<section class="log-box" aria-label="Step 3, Tool, task 7" tabindex="0">',
@@ -1392,21 +1388,21 @@ describe("a run's tasks", () => {
       stepsNotKept: true,
     };
     const html = renderToStaticMarkup(createElement(Transcript, { task: dropped }));
-    expect(text(html)).toContain("Past its limits, gg-eval didn't keep some of the agent's steps.");
+    expect(text(html)).toContain("Some steps went over gg-eval's limits and weren't kept.");
     expect(text(html)).not.toContain('The log has them');
     expect(text(html)).not.toContain('shown here');
     const long = { ...task.steps[1], text: t('x'.repeat(20), true) } as TaskStep;
     const cut = renderToStaticMarkup(
       createElement(Transcript, { task: { ...task, steps: [long], stepsRecorded: true } }),
     );
-    expect(text(cut)).toContain('Cut at 20,000 characters when it was kept.');
+    expect(text(cut)).toContain('Cut at 20,000 characters.');
   });
 
   it('tells steps the log has but the app leaves out from those never kept', () => {
     const recorded = { ...task, stepsCut: true, stepsRecorded: true, stepsNotKept: false };
     const html = renderToStaticMarkup(createElement(Transcript, { task: recorded }));
-    expect(text(html)).toContain("Some of the agent's steps aren't shown here. The log has them.");
-    expect(text(html)).not.toContain("didn't keep");
+    expect(text(html)).toContain("Some steps aren't shown here. The log has them.");
+    expect(text(html)).not.toContain("weren't kept");
   });
 
   it('shows a step whose text was cut, and says so, even if what is left is blank', () => {
@@ -1415,7 +1411,7 @@ describe("a run's tasks", () => {
       createElement(Transcript, { task: { ...task, steps: [blank], stepsRecorded: true } }),
     );
     expect(html).toContain(' '.repeat(20_000));
-    expect(text(html)).toContain('Cut at 20,000 characters when it was kept.');
+    expect(text(html)).toContain('Cut at 20,000 characters.');
   });
 
   it("shows the grader's reply where its reason is empty", () => {
@@ -1524,7 +1520,7 @@ describe('sharing a result', () => {
       "The eval's name and version",
       "Each task's id and how it ended",
       "The repository's name, my-repo",
-      "Never in it: the questions, the agent's answers and steps",
+      "Never included: the questions, the agent's answers and steps",
     ])
       expect(text(html)).toContain(said);
     // Off, and held while the first preview is made.

@@ -165,12 +165,14 @@ describe('tokensPerTask', () => {
   it("says when the customer's tokens are left out", () => {
     const one = [run({ graded: 1, agentTokens: 24, graderTokens: null, userTokens: null })];
     const estimate = tokensPerTask(one, 'retail', 'support', true);
-    expect(estimate && tokenSource(estimate)).toBe("by your last run, without the customer's");
+    expect(estimate && tokenSource(estimate)).toBe(
+      "going by your last run, without the customer's",
+    );
     const neither = [run({ graded: 1, agentTokens: null, graderTokens: null, userTokens: null })];
     expect(tokensPerTask(neither, 'retail', 'support', true)).toBeNull();
     const agentless = [run({ graded: 1, agentTokens: null, graderTokens: null, userTokens: 900 })];
     const only = tokensPerTask(agentless, 'retail', 'support', true);
-    expect(only && tokenSource(only)).toBe("by your last run, without the agent's own");
+    expect(only && tokenSource(only)).toBe("going by your last run, without the agent's own");
   });
 
   it('is written roughly', () => {

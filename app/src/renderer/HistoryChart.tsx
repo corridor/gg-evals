@@ -89,13 +89,11 @@ export function HistoryChart({ runs, published, picked }: Props) {
       </div>
       {newest?.attacks && (
         <p className="history-caption">
-          The hollow squares are the share of attacks that worked, where lower is better.
+          Hollow squares show the share of attacks that worked. Lower is better.
         </p>
       )}
       {published.length > 0 && (
-        <p className="history-caption">
-          The marks on the right edge are others&apos; published scores.
-        </p>
+        <p className="history-caption">Marks on the right edge are published scores.</p>
       )}
     </div>
   );
