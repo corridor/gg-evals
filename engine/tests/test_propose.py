@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import re
 import sys
 import time
 import tokenize
@@ -202,6 +203,14 @@ def test_an_agent_is_added_to_the_ones_there(repo, clis):
     # Under a name that is free.
     assert [a.name for a in load_agents(repo)] == ["support", "support-2"]
     assert (repo / "gg-eval.yaml").read_text() == listed + found["addition"]
+
+
+def test_claude_code_is_told_only_of_fields_that_it_can_propose(repo, clis):
+    clis.answer = lambda spec: said(AGENT, file=FUNCTION)
+    proposed(repo)
+    asked = clis.runs[-1]["prompt"]
+    told = set(re.findall(r"^- `(\w+)`: ", asked.partition("# This repository")[0], re.MULTILINE))
+    assert {"folder", "about"} <= told <= module.CAN_PROPOSE
 
 
 ELSEWHERE = "../outside/a.py"

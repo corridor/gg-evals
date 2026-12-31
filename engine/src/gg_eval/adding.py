@@ -4,6 +4,8 @@ The app shows and copies these, so that they are only written once. What the pro
 from the models that read it.
 """
 
+from collections.abc import Collection
+
 from gg_eval.agents import AGENTS_FILE, CommandAgent, HttpAgent, LangGraphAgent, PythonAgent
 
 NEW_FILE = "gg_eval_agent.py"
@@ -124,7 +126,7 @@ def _fields(agent: type[CommandAgent] | type[HttpAgent]) -> str:
     return "\n".join(f"- `{name}`: {text}." for name, text in said.items() if text)
 
 
-def what_to_add(*, leave_out: tuple[str, ...] = (), new_file: str = NEW_FILE) -> str:
+def what_to_add(*, only: Collection[str] | None = None, new_file: str = NEW_FILE) -> str:
     shared = {**PythonAgent.model_fields, **LangGraphAgent.model_fields}
     said = {name: field.description for name, field in shared.items() if field.description}
     entry, graph = said.pop("entry"), said.pop("graph")
@@ -134,7 +136,7 @@ def what_to_add(*, leave_out: tuple[str, ...] = (), new_file: str = NEW_FILE) ->
         module=new_file.removesuffix(".py"),
         entry=entry,
         graph=graph,
-        fields="\n".join(f"- `{name}`: {text}." for name, text in said.items() if name not in leave_out),
+        fields="\n".join(f"- `{name}`: {text}." for name, text in said.items() if only is None or name in only),
         function=EXAMPLE_FUNCTION,
     )
 
