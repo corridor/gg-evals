@@ -76,6 +76,8 @@ CALLED_LIKE_ONE = re.compile(
 )
 
 MOST_AGENTS = 5
+# An interpreter would be a program to run, and `with_tools` more code to look at.
+CAN_PROPOSE = {"name", "type", "entry", "graph", "folder", "python_path", "about"}
 MOST_NEW_CHARS = 20_000
 MOST_LINE_CHARS = 300
 # The user accepts code by reading it, and a letter from elsewhere can look like another or not show at all.
@@ -171,7 +173,7 @@ def propose(repo: Path, *, model: str | None = None, tell: Callable[[dict], None
     if not files:
         raise ProposalError("There is no code in this folder for Claude Code to look through.")
     asked = PROMPT.format(
-        what_to_add=what_to_add(leave_out=("python", "with_tools"), new_file=new_name),
+        what_to_add=what_to_add(only=CAN_PROPOSE, new_file=new_name),
         more=", and some files, as there were too many" if left_out else "",
         likely=_as_likely(likeliest(files)),
         files=_as_listed(files),
@@ -434,9 +436,7 @@ def _refused(what: str) -> ProposalError:
 def _agent(repo: Path, given: dict, taken: set[str]) -> PythonAgent | LangGraphAgent:
     if given.get("type") not in ("python", "langgraph"):
         raise _refused("an agent of a type other than python and langgraph")
-    # An interpreter would be a program to run, and `with_tools` more code to look at.
-    allowed = {"name", "type", "entry", "graph", "folder", "python_path", "about"}
-    if extra := {name for name, value in given.items() if value is not None} - allowed:
+    if extra := {name for name, value in given.items() if value is not None} - CAN_PROPOSE:
         raise _refused(f"an agent with `{sorted(extra)[0]}`")
     try:
         agent = TypeAdapter(Agent).validate_python({k: v for k, v in given.items() if v is not None})
