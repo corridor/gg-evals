@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FirstScreen } from '../src/renderer/first/FirstScreen';
 import {
   firstRun,
+  gradedAs,
   likelyAgents,
   type Moment,
   momentOf,
@@ -175,6 +176,21 @@ it('waits for a model to grade it', () => {
   expect(firstRun(bot, entry('q'), status(true)).blocked).toBe(false);
   expect(firstRun(bot, entry('q'), status(false)).blocked).toBe(true);
   expect(firstRun(bot, entry('q'), null).blocked).toBe(true);
+});
+
+it('keeps the grader that it found on the way to choosing a model for the agent', () => {
+  const ollama = {
+    name: 'Ollama',
+    address: '127.0.0.1:11434',
+    models: ['ollama/llama3'],
+    problem: null,
+  };
+  const run = firstRun(bot, entry('q'), { ...status(false), local: [ollama] });
+  expect(run.grader).toBe('ollama/llama3');
+  const before = { ...NEW_DRAFT, graders: { other: 'x/y' } };
+  expect(gradedAs(run, before)).toEqual({ graders: { other: 'x/y', q: 'ollama/llama3' } });
+  // The engine's own choice stays the engine's.
+  expect(gradedAs(firstRun(bot, entry('q'), status(true)), before)).toEqual({});
 });
 
 describe('the screen', () => {
