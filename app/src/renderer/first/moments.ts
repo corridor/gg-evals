@@ -20,7 +20,7 @@ import { afterFinding, type Looked } from '../proposal';
 /**
  * Which Run screen to show: the first, until the person has run anything here, or the one with every choice, also for
  * someone who asked for that, or chose an eval that needs more of them, once there is an agent. It waits for the folder's
- * runs to be read, so that neither takes the other's place under the person.
+ * runs to be read, so that neither takes the other's place under the person, and no run does that to the first either.
  */
 export function runScreen(o: {
   repo: string | null;
@@ -30,12 +30,15 @@ export function runScreen(o: {
   /** The eval that the person chose. */
   chosen: CatalogEntry | null;
   every: boolean;
+  /** Whether the first is the one that the person is on. */
+  up: boolean;
 }): 'wait' | 'first' | 'every' {
   if (o.repo !== null && o.results === null) return 'wait';
-  if (o.results?.ok && o.results.value.length > 0) return 'every';
+  const ran = !o.results?.ok || o.results.value.length > 0 || o.ranHere;
+  if (!o.up && o.results?.ok && o.results.value.length > 0) return 'every';
   if (o.listed === 0) return 'first';
   const fits = o.chosen === null || fitsFirst(o.chosen);
-  return o.results?.ok && !o.ranHere && !o.every && fits ? 'first' : 'every';
+  return (o.up || !ran) && !o.every && fits ? 'first' : 'every';
 }
 
 /** The agents that the first run is likely for: those saved, then those that gg-eval is sure of. */

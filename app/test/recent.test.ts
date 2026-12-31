@@ -3,12 +3,15 @@ import { checkedKey } from '../src/renderer/Composer';
 import { STARTING } from '../src/renderer/progress';
 import {
   agentSetUpOn,
+  backFrom,
   canRunAgain,
   choiceInFolder,
+  ended,
   howAgain,
   isShown,
   modelsForMore,
   NEW_DRAFT,
+  ranIn,
   recentRuns,
   type SessionRun,
   shownAfter,
@@ -84,6 +87,45 @@ describe('recentRuns', () => {
     expect(isShown(newest, { log: '/b.eval' })).toBe(true);
     expect(isShown(newest, { id: 4 })).toBe(false);
     expect(isShown(running, null)).toBe(false);
+  });
+});
+
+describe('a run that the person said no to', () => {
+  const no = { ok: false, reason: 'declined', error: 'Nothing was run.' } as const;
+  const old = session(1, '2026-12-19T10:00:00Z', { ok: false, reason: 'engine', error: 'x' });
+  const asked = session(2, '2026-12-20T10:00:00Z', null);
+
+  it('is nowhere after it, and one that was stopped still is', () => {
+    expect(ended([asked, old], 2, no, 0)).toEqual([old]);
+    const stopped = { ok: false, reason: 'cancelled', error: 'Stopped.' } as const;
+    expect(recentRuns(ended([asked, old], 2, stopped, 7), []).map((r) => r.state)).toEqual([
+      'stopped',
+      'failed',
+    ]);
+    expect(ended([asked], 2, stopped, 7)[0]?.finishedAt).toBe(7);
+  });
+
+  it("doesn't count as one that ran here, not even while they are asked", () => {
+    expect(ranIn([asked], '/repo')).toBe(false);
+    expect(ranIn(ended([asked], 2, no, 0), '/repo')).toBe(false);
+    const going = { ...asked, progress: { ...STARTING, tasks: 5 } };
+    expect(ranIn([going], '/repo')).toBe(true);
+    expect(ranIn([going], '/other')).toBe(false);
+    expect(ranIn([old], '/repo')).toBe(true);
+  });
+
+  it('leaves the person where they started it, unless they went elsewhere meanwhile', () => {
+    const its = { id: 2 };
+    const composer = { section: 'run', shown: null } as const;
+    const again = { section: 'run', shown: { id: 1 } } as const;
+    const results = { section: 'results', shown: { log: '/a.eval' } } as const;
+    for (const before of [composer, again, results])
+      expect(backFrom({ section: 'run', shown: its }, 2, before)).toEqual(before);
+    expect(backFrom({ section: 'evals', shown: its }, 2, again)).toEqual({
+      section: 'evals',
+      shown: { id: 1 },
+    });
+    for (const now of [again, composer]) expect(backFrom(now, 2, results)).toBe(now);
   });
 });
 

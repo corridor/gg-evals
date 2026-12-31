@@ -38,8 +38,32 @@
   user-select: text;
 }
 
+/* The ways to add one by hand, side by side. What an opened one has goes below them all, so that no button moves. */
+.add-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.add-by > .disclosure {
+  display: contents;
+}
+
+/* Without a gap for what is folded away. */
+.add-by > .disclosure:not([open])::details-content {
+  display: none;
+}
+
+.add-by > .disclosure[open]::details-content {
+  order: 1;
+  flex-basis: 100%;
+  min-width: 0;
+}
+
 .add-by-hand {
-  margin-top: 14px;
+  /* Under the buttons and clear of the edge when it is scrolled to. */
+  scroll-margin: 64px 0 24px;
 }
 
 .add-by-hand .code {
