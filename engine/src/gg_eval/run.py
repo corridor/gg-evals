@@ -14,7 +14,7 @@ from functools import cache
 from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NoReturn, NotRequired, TypedDict
 
 from inspect_ai import Task, task_with
 from inspect_ai import eval as inspect_eval
@@ -28,7 +28,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import agreed, claude_codex, models, other_model, store
+from gg_eval import agreed, claude_codex, local_server, models, other_model, store
 from gg_eval.agent_model import AGENT_MODELS, CALLS
 from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
@@ -48,7 +48,7 @@ from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
 from gg_eval.failures import grouped as grouped_failures
 from gg_eval.failures import plain
-from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks
+from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks, RunEnded
 from gg_eval.other_model import OnOtherModel, OtherModel, Tally
 from gg_eval.pinned import DatasetError
 from gg_eval.run_on import AgentOn, PaidBy, RunOn, check_choice, check_model
@@ -69,9 +69,9 @@ class RunError(Exception):
 class Runner:
     """How gg-eval runs one eval and reads its grades."""
 
-    task: Callable[[str | None], Task]
-    """Takes the grader's name, for an eval whose own task has to be given it, or for one that attacks the agent, the
-    model that the agent uses, if that is known."""
+    task: Callable[[Any], Task]
+    """Takes the grader, by its name or as Inspect's model, for an eval whose own task has to be given it, or for one
+    that attacks the agent, the model that the agent uses, if that is known."""
     grade: Callable[[Any], str | None]
     """Whether a score's value means correct, incorrect or not_attempted, or None when it has no verdict."""
     not_attempted: bool = False
@@ -111,7 +111,7 @@ def _simpleqa_grade(value: Any) -> str | None:
     return next(grade for grade, given in value.items() if given == 1)
 
 
-def _browse_comp(grader: str | None) -> Task:
+def _browse_comp(grader: str | Model | None) -> Task:
     from inspect_evals.browse_comp.browse_comp import browse_comp
     from inspect_evals.browse_comp.prompts import QUERY_TEMPLATE
 
@@ -573,6 +573,8 @@ def run(
         customer = None
         if user_model and claude_codex.own_model(user_model):
             roles["user"], customer = customer_model(user_model)
+        elif user_model:
+            roles["user"] = _until_it_stops(user_model, "play the customer", first)
 
         async def cleanup(state: TaskState) -> None:
             try:
@@ -613,13 +615,18 @@ def run(
             ask = agent.connect(repo)
         else:
             ask = agent.connect(repo, still, other)
-        model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
+        model, roles, solver_, cleanup = (
+            None,
+            {"grader": _until_it_stops(grader, "grade", first)},
+            ask_agent(ask, agent.name, first),
+            None,
+        )
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
     watch = _Watch(progress, e.id, agent.name, _Tally(runner)) if progress else None
     try:
         uses_model = agent_model or getattr(agent, "uses_model", None)
-        task = runner.task(uses_model if runner.attack_worked else grader)
+        task = runner.task(uses_model if runner.attack_worked else roles.get("grader"))
         # Inspect refuses one for a dataset that adds tasks as it goes, which no eval here has.
         if task.sample_source is None:
             task = task_with(task, early_stopping=first)
@@ -663,6 +670,8 @@ def run(
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
     if first.replaced:
         raise first.replaced
+    if first.ended:
+        raise RunError(first.ended)
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     if other and other.stopped:
@@ -697,6 +706,25 @@ def put_on(agent: Agent, model: str) -> OtherModel:
     other_model.check(model)
     _check_model(model, "answer for the agent")
     return OtherModel(model, agent.name)
+
+
+def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:
+    """A grader or customer, as one that ends the run once its server has stopped if it is on this computer."""
+    # One that Inspect loads itself would be loaded twice.
+    if claude_codex.own_model(name) or models.loaded_by_inspect(name.partition("/")[0]):
+        return name
+    # Not one that Inspect kept from before, which can have another address.
+    model = get_model(name, memoize=False)
+    if not local_server.is_here(model):
+        return name
+
+    def gone(where: str) -> NoReturn:
+        tasks.end(
+            f"The server at {where} stopped, so {name} can't {does} and the run has no score. Start the server, then "
+            "run again."
+        )
+
+    return local_server.Watched(model, gone, tasks.over)
 
 
 def _check_model(name: str, does: str) -> None:
@@ -785,6 +813,8 @@ def _from_log(file: Path, evals: dict[str, Eval]) -> Result | None:
     user_model = said.get("user_model") or getattr(roles.get("user"), "model", None)
     name = (said.get("agent") or {}).get("name")
     if not (e and log.status == "success" and isinstance(name, str)):
+        return None
+    if any(s.error and s.error.message.startswith(f"{RunEnded.__name__}(") for s in log.samples or []):
         return None
     if not _checked_as_it_is(TASKS[e.id], grader, user_model):
         return None

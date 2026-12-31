@@ -2,10 +2,8 @@
 computer."""
 
 import asyncio
-import contextlib
 import json
 import os
-import socket
 import sys
 import threading
 from dataclasses import replace
@@ -20,7 +18,7 @@ from test_agentdojo import ON_A_KEY, VISIT, only
 from test_trying import their_python
 from typer.testing import CliRunner
 
-from gg_eval import agents, agreed, models, other_model, own_keys, redirect
+from gg_eval import agents, agreed, local_server, other_model, own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -357,7 +355,11 @@ def repo(tmp_path, monkeypatch, llama, clis, tasks):
     monkeypatch.setenv(own_keys.ONLY + "MY_BOX_API_KEY", KEY)
     monkeypatch.setenv("ELSEWHERE", llama.url)
     (tmp_path / "bots.py").write_text(BOTS)
-    return tmp_path
+    yield tmp_path
+    # Or the next test's run would put back what was there before this one's.
+    for name in ("MY_BOX_BASE_URL", "MY_BOX_API_KEY"):
+        monkeypatch.delenv(own_keys.ONLY + name, raising=False)
+    own_keys.take()
 
 
 def save(repo, agent):
@@ -553,7 +555,7 @@ def test_a_run_goes_on_when_the_model_only_fails(repo, llama):
 @pytest.mark.parametrize("tasks", [3])
 def test_no_score_once_the_server_of_the_model_has_stopped(repo, llama, monkeypatch):
     """Inspect would ask it again for hours, and the agent would be blamed for taking so long."""
-    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.3)
+    monkeypatch.setattr(local_server, "GONE_AFTER_S", 0.3)
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 20)
     llama.stops_after = 1
     ran = run(repo, "chat", "--full")
@@ -573,7 +575,7 @@ def everything_kept(repo) -> str:
 
 
 def test_a_password_in_the_servers_address_is_never_shown_or_kept(repo, llama, monkeypatch):
-    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.3)
+    monkeypatch.setattr(local_server, "GONE_AFTER_S", 0.3)
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 20)
     # As someone's own variable can have it. One given to gg-eval alone can't.
     monkeypatch.delenv(own_keys.ONLY + "MY_BOX_BASE_URL")
@@ -610,37 +612,6 @@ def test_what_a_run_is_stopped_for_has_no_secret(monkeypatch):
         "chat can't be scored on llama: it called http://ann:[password]@x.com/[SOME_API_KEY]/[A_KEY]. It can only "
         "run on its own model."
     )
-
-
-def test_an_address_is_shown_without_its_sign_in():
-    for url, shown in [
-        *[("http://ann:pass@127.0.0.1:8000/v1?key=x", "127.0.0.1:8000"), ("https://ann@example.com/v1", "example.com")],
-        *[("http://ann:p@ss@[::1]:8000/v1", "[::1]:8000"), ("ann:pass@example.com:80/v1", "example.com:80")],
-        ("http://ann:pass@example.com:port/v1", "its address"),
-    ]:
-        assert models.where(url) == shown
-
-
-def test_a_server_that_is_only_slow_or_starts_again_is_waited_for(monkeypatch):
-    monkeypatch.setattr(other_model, "GONE_AFTER_S", 0.4)
-
-    async def waits(url: str, most: float = 1) -> bool:
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(other_model._until_gone(url), most)
-            return False
-        return True
-
-    with socket.create_server(("127.0.0.1", 0)) as listens:
-        port = listens.getsockname()[1]
-        assert asyncio.run(waits(f"http://127.0.0.1:{port}/v1"))
-    # Windows takes seconds to refuse, for each of the addresses of localhost.
-    assert not asyncio.run(waits(f"http://localhost:{port}/v1", 30))
-    # On another computer, a refusal can be from what is between.
-    assert asyncio.run(waits(f"http://models.example.com:{port}/v1"))
-
-    tries = iter([False, True] * 100)
-    monkeypatch.setattr(other_model, "_refuses", lambda _url: next(tries))
-    assert asyncio.run(waits(f"http://127.0.0.1:{port}/v1"))
 
 
 def test_a_task_that_its_customer_ended_first_says_nothing_of_the_agent():

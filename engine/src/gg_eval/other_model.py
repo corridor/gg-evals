@@ -11,22 +11,21 @@ import asyncio
 import contextvars
 import hmac
 import secrets
-import socket
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from functools import partial
-from typing import TYPE_CHECKING, Annotated, Any, TypedDict
-from urllib.parse import urlsplit
+from functools import cached_property, partial
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, TypedDict
 
+import anyio
 from aiohttp import web
 from inspect_ai.log import EvalSample
 from inspect_ai.model import ChatMessageAssistant, GenerateConfig, Model, ModelOutput, ModelUsage, get_model
 from inspect_ai.solver._task_state import sample_state
 from pydantic import ConfigDict, Field, with_config
 
-from gg_eval import models, own_keys, run_on
+from gg_eval import local_server, models, own_keys, run_on
 from gg_eval.agents import MOST_ERROR_CHARS, AgentError, redact
 from gg_eval.claude_codex import Answer
 from gg_eval.failures import NO_ANSWER
@@ -40,8 +39,6 @@ RECORD = "gg-eval:other_model"
 """Where a task's metadata has what became of its agent's calls."""
 MOST_BODY_BYTES = 100_000_000
 MOST_NAMES = 20
-GONE_AFTER_S = 30
-"""How long a model's server on this computer can refuse to be reached, as while it starts again."""
 # What an agent could sign in with or be billed to besides a key, or have added to its calls.
 NOT_FOR_IT = (
     *("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
@@ -68,28 +65,6 @@ UNSEEN = "Calls by gRPC or another program aren't seen, so part of the score can
 
 class OtherModelError(AgentError):
     pass
-
-
-async def _until_gone(url: str) -> None:
-    """Returns once a server on this computer has refused to be reached for a while. A slow one doesn't refuse."""
-    since = None
-    while True:
-        await asyncio.sleep(GONE_AFTER_S / 10)
-        if not models.is_here(url) or not await asyncio.to_thread(_refuses, url):
-            since = None
-        elif time.monotonic() - (since := since or time.monotonic()) >= GONE_AFTER_S:
-            return
-
-
-def _refuses(url: str) -> bool:
-    at = urlsplit(url)
-    try:
-        socket.create_connection((at.hostname, at.port or (443 if at.scheme == "https" else 80)), timeout=5).close()
-    except ConnectionRefusedError:
-        return True
-    except OSError:
-        pass
-    return False
 
 
 def short(name: str) -> str:
@@ -141,11 +116,22 @@ class OtherModel:
     agent: str
     stopped: str | None = None
     """Why the run can't have a score, once that is known. No more is asked of the model then."""
+    over: anyio.Event = field(default_factory=anyio.Event)
+
+    @cached_property
+    def model(self) -> Model:
+        model = get_model(self.name)
+        return local_server.Watched(model, self._gone, self.over) if local_server.is_here(model) else model
+
+    def _gone(self, where: str) -> NoReturn:
+        self.stop(f"the server at {where} stopped answering.", None, "Start it, and run again.")
+        raise RuntimeError(self.stopped)
 
     def stop(self, why: str, env: Mapping[str, str] | None, then: str = "It can only run on its own model.") -> None:
         """With the agent's environment, as the reason can have a secret of its in it."""
         why = f"{redact(why, env)} {then}"
         self.stopped = self.stopped or f"{self.agent} can't be scored on {short(self.name)}: {why}"
+        self.over.set()
 
     def ask(self, launch: "Launch", ask_with: "Callable[[Launch], Ask]") -> "Ask":
         """How the agent is asked a question, given how it is with its own model."""
@@ -226,7 +212,7 @@ class Serving:
     def _environment(self, env: dict[str, str], port: int) -> dict[str, str]:
         """The agent's, with every model's key in it swapped for the token, and the server as OpenAI's and Anthropic's
         address. A library that asks another service then gets no answer there."""
-        key = getattr(get_model(self.other.name).api, "api_key", None) or ""
+        key = getattr(self.other.model.api, "api_key", None) or ""
         # Without a proxy, which would be sent what is for this computer.
         direct = {
             name: _with(env.get(name) or env.get(name.swapcase()), models.HERE) for name in ("NO_PROXY", "no_proxy")
@@ -294,7 +280,7 @@ class Serving:
         self.asked_for[self._shown(call.model)] += 1
         self.changed |= dict.fromkeys(call.changed)
         try:
-            output = await self._ask(get_model(self.other.name), call)
+            output = await self._ask(self.other.model, call)
         except asyncio.CancelledError:
             # The agent stopped waiting, and what the call used isn't known.
             self.used = None
@@ -317,20 +303,7 @@ class Serving:
         config = GenerateConfig(
             stop_seqs=call.stop, response_schema=call.schema, parallel_tool_calls=call.parallel_tool_calls
         )
-        # Inspect asks a server that has stopped again and again, for hours.
-        asked = asyncio.ensure_future(model.generate(messages, call.tools, call.tool_choice, config))
-        gone = asyncio.ensure_future(_until_gone(url := str(getattr(model.api, "base_url", None) or "")))
-        try:
-            await asyncio.wait((asked, gone), return_when=asyncio.FIRST_COMPLETED)
-            if not asked.done():
-                self.other.stop(
-                    f"the server at {models.where(url)} stopped answering.", self.launch.env, "Start it, and run again."
-                )
-                raise RuntimeError(self.other.stopped)
-            output = asked.result()
-        finally:
-            asked.cancel()
-            gone.cancel()
+        output = await model.generate(messages, call.tools, call.tool_choice, config)
         self.used = self.used + output.usage if self.used and output.usage else None
         if output.error or not output.choices:
             raise RuntimeError(output.error or "it sent nothing back")
