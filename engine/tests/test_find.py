@@ -1056,14 +1056,14 @@ def test_a_missing_home_does_not_crash(tmp_path, monkeypatch):
 
 def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
     write(tmp_path, {"langgraph.json": "{}"})
-    real = Path.read_bytes
+    real = Path.open
 
-    def read_bytes(self):
+    def opened(self, *args, **more):
         if self.name == "langgraph.json":
             raise OSError(11, None)
-        return real(self)
+        return real(self, *args, **more)
 
-    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "open", opened)
     found = find_agents(tmp_path)
     assert found.skipped == ["langgraph.json"] and found.problems == []
 

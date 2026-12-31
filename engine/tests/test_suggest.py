@@ -343,10 +343,11 @@ def test_a_langgraph_json_that_is_a_pipe_isnt_waited_for(repo):
     reading = threading.Thread(target=lambda: said.append(list(read_agent(repo, NAMED))), daemon=True)
     reading.start()
     reading.join(5)
-    if reading.is_alive():
-        # Lets go of what waits to read it.
+    if waits := reading.is_alive():
+        # Lets go of it.
         os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
-    assert said == [["README.md"]]
+        reading.join(5)
+    assert not waits and said == [["README.md"]]
 
 
 def test_a_langgraph_json_that_is_too_long_isnt_read(repo, monkeypatch):
@@ -354,7 +355,9 @@ def test_a_langgraph_json_that_is_too_long_isnt_read(repo, monkeypatch):
     write(repo, {"langgraph.json": listed})
     assert "shop/bot.py" in read_agent(repo, NAMED) and _leads_to(repo, NAMED)
     write(repo, {"langgraph.json": listed + " " * 1_000_000})
-    read, real = [], Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read.append(path.name) or real(path))
+    # As if it had grown since it was looked at.
+    small, stat = (repo / "gg-eval.yaml").stat(), Path.stat
+    monkeypatch.setattr(
+        Path, "stat", lambda path, **more: small if path.name == "langgraph.json" else stat(path, **more)
+    )
     assert list(read_agent(repo, NAMED)) == ["README.md"] and _leads_to(repo, NAMED) is None
-    assert "langgraph.json" not in read

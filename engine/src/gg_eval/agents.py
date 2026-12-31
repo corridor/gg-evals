@@ -166,10 +166,12 @@ def langgraph_file(path: Path, shown: str = LANGGRAPH_FILE) -> LangGraphFile:
     if not path.is_file():
         # Reading something else, such as a pipe, could wait forever.
         raise AgentError(f"Can't read {shown}: it isn't a file.")
-    if path.stat().st_size > MOST_LANGGRAPH_BYTES:
+    with path.open("rb") as file:
+        text = file.read(MOST_LANGGRAPH_BYTES + 1)
+    if len(text) > MOST_LANGGRAPH_BYTES:
         raise AgentError(f"Can't read {shown}: it is over {MOST_LANGGRAPH_BYTES // 1_000_000} MB.")
     try:
-        return LangGraphFile.model_validate_json(path.read_bytes())
+        return LangGraphFile.model_validate_json(text)
     except ValidationError as err:
         [first, *_] = errors = err.errors()
         if first["type"] == "json_invalid":
