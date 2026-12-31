@@ -157,7 +157,7 @@ function Steps({ first }: { first: First }) {
   const now = stepOf(moment);
   const proposed = looked.at === 'done' && looked.outcome.ok ? looked.outcome.value.agents : [];
   const one =
-    (now === 3 && !first.typed) ||
+    (now === 3 && !first.typed && first.options.length < 2) ||
     (moment === 'found' && first.options.length === 1) ||
     looked.at === 'saving' ||
     proposed.length === 1;
@@ -232,7 +232,7 @@ function Steps({ first }: { first: First }) {
           <Reading first={first} />
         )}
       </Step>
-      <Step n={3} now={now} title={entry ? `Run ${tasksText(tasks, entry)}` : 'Choose an eval'}>
+      <Step n={3} now={now} title={entry ? `Run ${tasksText(tasks, entry)}` : 'Which eval?'}>
         {moment === 'ready' ? <Run first={first} /> : <Unlisted first={first} />}
       </Step>
     </ol>

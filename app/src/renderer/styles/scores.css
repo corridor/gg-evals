@@ -325,8 +325,7 @@
 }
 
 .field-mine .chip {
-  margin-left: 8px;
-  vertical-align: 2px;
+  margin-right: 8px;
 }
 
 .field-own .field-name {
@@ -473,10 +472,6 @@
 .result-part .field + .likely,
 .result-part > .published-note {
   margin-top: 14px;
-}
-
-.grader-note {
-  color: var(--ink-2);
 }
 
 /* What each mark on a bar is. */

@@ -267,14 +267,15 @@ describe('RunCard', () => {
       'The blue bar is the margin of error: on all 114 tasks it would likely score 23% to 88%. More tasks narrow it.',
     );
     expect(shown).toContain('2 of 2 published scores are inside it');
-    // Best first, with the run in its place and marked as the person's own.
+    expect(shown).toContain('support your run 3 of 5 correct');
+    // Best first, with the run in its place.
     const names = [
       ...html.matchAll(/class="field-name">(.*?)<\/span>(?=<span class="field-setup)/g),
     ];
     expect(names.map((n) => text(n[1] ?? '').trim())).toEqual([
       'Claude-Sonnet-4.5',
       'GPT-5',
-      'support your run',
+      'support',
     ]);
     expect(shown).toContain('Run 20 tasks');
     expect([tiles(html, 'correct'), tiles(html, 'wrong')]).toEqual([3, 2]);

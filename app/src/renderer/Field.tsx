@@ -29,9 +29,11 @@ function Own({ result, among = false }: { result: RunResult; among?: boolean }) 
       <span className="field-who">
         <span className="field-name">
           <Whole>{withModel(result.agent, modelOf(result))}</Whole>
-          {among && <span className="chip">your run</span>}
         </span>
-        <span className="field-setup">{scoreText(result)}</span>
+        <span className="field-setup">
+          {among && <span className="chip">your run</span>}
+          {scoreText(result)}
+        </span>
       </span>
       <span className="field-plot">
         {result.likely && <span className="field-range" style={band(result.likely)} />}

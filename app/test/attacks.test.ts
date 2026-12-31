@@ -537,7 +537,7 @@ describe('published scores made on other tasks', () => {
     const place = (scores: number[]) => {
       const published = scores.map((score) => ({ ...one, score }));
       const html = renderToStaticMarkup(createElement(views.Field, { published, own: newest }));
-      return [...html.matchAll(/class="field-(row|own)/g)].map((m) => m[1]);
+      return [...html.matchAll(/class="field-(row|own)[ "]/g)].map((m) => m[1]);
     };
     // It scored 70%.
     expect(place([0.9, 0.5])).toEqual(['row', 'own', 'row']);
