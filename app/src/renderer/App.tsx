@@ -105,6 +105,8 @@ export function App() {
   // Whether the Run screen of the open folder is the one with every choice, whatever its runs.
   const [every, setEvery] = useState(false);
   const firstNow = useRef(true);
+  // The folder whose first screen the person is on.
+  const firstUp = useRef<string | null>(null);
   const [adding, setAdding] = useState<Adding | null>(null);
   const [results, setResults] = useState<Outcome<RunResult[]> | null>(null);
   const choiceNow = useRef(choice);
@@ -295,12 +297,23 @@ export function App() {
   // With one agent there is nothing to choose.
   const agent = chosen ?? (listed.length === 1 ? (listed[0]?.name ?? null) : null);
   const running = runs.find((r) => r.outcome === null) ?? null;
-  const screen = screenFor({
-    ...{ repo, results, listed: listed.length, every },
-    ranHere: ranIn(runs, repo),
+  const saved = results?.ok ? results.value : [];
+  const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
+  const shownResult = shownRun
+    ? shownRun.outcome?.ok
+      ? shownRun.outcome.value
+      : null
+    : shown && 'log' in shown
+      ? (saved.find((r) => r.log === shown.log) ?? null)
+      : null;
+  const composing = section === 'run' && shownRun === null && shownResult === null;
+  const of = {
+    ...{ repo, results, listed: listed.length, every, ranHere: ranIn(runs, repo) },
     chosen: (catalog?.ok && catalog.value.find((e) => e.id === choice.evalId)) || null,
-  });
-  firstNow.current = screen !== 'every';
+  };
+  const screen = screenFor({ ...of, up: composing && repo !== null && firstUp.current === repo });
+  firstUp.current = composing && screen === 'first' ? repo : null;
+  firstNow.current = screenFor({ ...of, up: false }) !== 'every';
   // Once it was up, it stays, whatever is chosen on it.
   useEffect(() => {
     if (screen === 'every') setEvery(true);
@@ -425,7 +438,6 @@ export function App() {
   };
 
   const entries = catalog?.ok ? catalog.value : [];
-  const saved = results?.ok ? results.value : [];
   const recentList = recentRuns(runs, saved);
 
   /**
@@ -468,15 +480,6 @@ export function App() {
       cancel: () => void api.cancelRun(),
     },
   );
-
-  const shownRun = shown && 'id' in shown ? (runs.find((r) => r.id === shown.id) ?? null) : null;
-  const shownResult = shownRun
-    ? shownRun.outcome?.ok
-      ? shownRun.outcome.value
-      : null
-    : shown && 'log' in shown
-      ? (saved.find((r) => r.log === shown.log) ?? null)
-      : null;
 
   /** A run in its card, the same on the Run screen and in Results. */
   const runCard = (shownRun: SessionRun | null, shownResult: RunResult | null) => {
