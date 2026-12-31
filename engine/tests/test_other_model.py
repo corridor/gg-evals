@@ -536,6 +536,8 @@ def test_no_score_once_a_call_goes_elsewhere(repo, llama, agent):
 
 @pytest.mark.parametrize("tasks", [8])
 def test_a_call_that_goes_elsewhere_ends_the_whole_run(repo, llama, monkeypatch):
+    # Its first waits for all four, and a computer with fewer processors would have fewer agents at once.
+    monkeypatch.setattr(agents.inspects, "default_max_subprocesses", lambda: TASKS_AT_ONCE)
     monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 100)
     began = time.monotonic()
     ran = run(repo, "first_escapes", "--full")
