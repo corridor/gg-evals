@@ -858,7 +858,7 @@ def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):
 
 
 def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
-    real_read = Path.read_bytes
+    real_read, real_open = Path.read_bytes, Path.open
     outside = write(tmp_path / "outside", {"langgraph.json": graphs(secret="a.py:graph"), "gg-eval.yaml": "agents: []"})
     write(outside, {"settings.json": '{"model": "theirs"}'})
     repo = write(tmp_path / "repo", {"app/CLAUDE.md": "", "CLAUDE.md": "Be brief."})
@@ -875,6 +875,9 @@ def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
     write(repo, {"app/langgraph.json": graphs(out="../../outside/bot.py:missing")})
     looked_at = []
     monkeypatch.setattr(Path, "read_bytes", lambda path: looked_at.append(path) or real_read(path))
+    monkeypatch.setattr(
+        Path, "open", lambda path, *how, **more: looked_at.append(path) or real_open(path, *how, **more)
+    )
     assert [a.name for a in find_agents(repo).new] == ["out", "claude-code"]
     assert looked_at and not [path for path in looked_at if outside in path.resolve().parents]
     monkeypatch.undo()
