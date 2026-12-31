@@ -35,6 +35,7 @@ from gg_eval.started import Started, start
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
+MOST_LANGGRAPH_BYTES = 1_000_000
 RUNNER = Path(__file__).with_name("python_runner.py")
 # What the runner needs.
 OLDEST_PYTHON = (3, 9)
@@ -141,15 +142,46 @@ class LangGraphEntry(BaseModel):
 
 
 class LangGraphFile(BaseModel):
-    """The parts of langgraph.json that decide how a graph is loaded."""
+    """The parts of langgraph.json that decide how a graph is loaded. Read by `langgraph_file`."""
 
-    graphs: dict[str, str | LangGraphEntry] = {}
-    dependencies: list[str] = []
-    env: dict[str, str] | str = {}
+    # `env` can hold keys.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    graphs: dict[str, str | LangGraphEntry] = Field(
+        default={},
+        description="each graph's name with path/to/file.py:variable, or with an object that has that as `path`",
+    )
+    dependencies: list[str] = Field(default=[], description="a list of folders and packages")
+    env: dict[str, str] | str = Field(
+        default={}, description="the path of a .env file, or each variable's name with its value as text"
+    )
 
     def entry(self, name: str) -> str:
         graph = self.graphs[name]
         return graph if isinstance(graph, str) else graph.path
+
+
+def langgraph_file(path: Path, shown: str = LANGGRAPH_FILE) -> LangGraphFile:
+    """Fails with what is wrong, never with what is in the file. Raises OSError where the system won't read it."""
+    if not path.is_file():
+        # Reading something else, such as a pipe, could wait forever.
+        raise AgentError(f"Can't read {shown}: it isn't a file.")
+    with path.open("rb") as file:
+        text = file.read(MOST_LANGGRAPH_BYTES + 1)
+    if len(text) > MOST_LANGGRAPH_BYTES:
+        raise AgentError(f"Can't read {shown}: it is over {MOST_LANGGRAPH_BYTES // 1_000_000} MB.")
+    try:
+        return LangGraphFile.model_validate_json(text)
+    except ValidationError as err:
+        [first, *_] = errors = err.errors()
+        if first["type"] == "json_invalid":
+            wrong = f"it isn't valid JSON ({first['ctx']['error']})."
+        elif not first["loc"]:
+            wrong = "it has to be an object with `graphs` in it."
+        else:
+            fields = dict.fromkeys(str(error["loc"][0]) for error in errors)
+            wrong = " ".join(f"`{f}` has to be {LangGraphFile.model_fields[f].description}." for f in fields)
+        raise AgentError(f"Can't read {shown}: {wrong}") from None
 
 
 def is_javascript(entry: str) -> bool:
@@ -191,9 +223,9 @@ class LangGraphAgent(_RunsInPython):
         path = home / LANGGRAPH_FILE
         if not path.is_file():
             raise AgentError(f"{self.name} needs a {LANGGRAPH_FILE}, or `graph` set to path/to/file.py:variable.")
-        config = LangGraphFile.model_validate_json(path.read_bytes())
+        config = langgraph_file(path, PurePath(self.folder, LANGGRAPH_FILE).as_posix())
         if self.graph not in config.graphs:
-            names = ", ".join(config.graphs) or "none"
+            names = ", ".join(filter(_can_be_shown, config.graphs)) or "none"
             raise AgentError(f"No graph called {self.graph} in {LANGGRAPH_FILE}. It has: {names}.")
         entry = config.entry(self.graph)
         if is_javascript(entry):

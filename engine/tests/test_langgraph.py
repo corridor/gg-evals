@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from gg_eval.agents import Agent, AgentError, LangGraphAgent
 from gg_eval.claude_codex import Answer
@@ -420,5 +419,5 @@ def test_mistakes_in_langgraph_json_are_explained(repo):
     with pytest.raises(AgentError, match="written in JavaScript"):
         ask(repo, graph="web")
     configure(repo, graphs={"main": {}})
-    with pytest.raises(ValidationError, match="path"):
+    with pytest.raises(AgentError, match="`graphs` has to be .* `path`"):
         ask(repo, graph="main")

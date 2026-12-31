@@ -858,7 +858,7 @@ def test_a_package_that_hides_another_of_its_name_is_not_taken_for_it(tmp_path):
 
 
 def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
-    real_read = Path.read_bytes
+    real_read, real_open = Path.read_bytes, Path.open
     outside = write(tmp_path / "outside", {"langgraph.json": graphs(secret="a.py:graph"), "gg-eval.yaml": "agents: []"})
     write(outside, {"settings.json": '{"model": "theirs"}'})
     repo = write(tmp_path / "repo", {"app/CLAUDE.md": "", "CLAUDE.md": "Be brief."})
@@ -875,6 +875,9 @@ def test_files_outside_the_repository_are_not_read(tmp_path, monkeypatch):
     write(repo, {"app/langgraph.json": graphs(out="../../outside/bot.py:missing")})
     looked_at = []
     monkeypatch.setattr(Path, "read_bytes", lambda path: looked_at.append(path) or real_read(path))
+    monkeypatch.setattr(
+        Path, "open", lambda path, *how, **more: looked_at.append(path) or real_open(path, *how, **more)
+    )
     assert [a.name for a in find_agents(repo).new] == ["out", "claude-code"]
     assert looked_at and not [path for path in looked_at if outside in path.resolve().parents]
     monkeypatch.undo()
@@ -1056,14 +1059,14 @@ def test_a_missing_home_does_not_crash(tmp_path, monkeypatch):
 
 def test_an_unreadable_langgraph_json_is_skipped(tmp_path, monkeypatch):
     write(tmp_path, {"langgraph.json": "{}"})
-    real = Path.read_bytes
+    real = Path.open
 
-    def read_bytes(self):
+    def opened(self, *args, **more):
         if self.name == "langgraph.json":
             raise OSError(11, None)
-        return real(self)
+        return real(self, *args, **more)
 
-    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "open", opened)
     found = find_agents(tmp_path)
     assert found.skipped == ["langgraph.json"] and found.problems == []
 
