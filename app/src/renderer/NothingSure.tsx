@@ -23,7 +23,6 @@ export function NothingSure({
   return (
     <AddHelp repo={repo} help={help} others onChoose={onChoose} more={more} onAccept={onAccept}>
       <h2>gg-eval isn&apos;t sure which agent is yours</h2>
-      <p>It may be one of those below, or one that gg-eval didn&apos;t find.</p>
     </AddHelp>
   );
 }

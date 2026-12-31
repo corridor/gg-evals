@@ -150,7 +150,7 @@ describe('tokensPerTask', () => {
     ];
     const estimate = tokensPerTask(runs, 'retail', 'support');
     expect(estimate).toMatchObject({ perTask: 2000, latest: true });
-    expect(estimate && tokenSource(estimate)).toBe('going by your last run');
+    expect(estimate && tokenSource(estimate)).toBe('from your last run');
   });
 
   it('names an older run it goes by, when the newest has failed tasks', () => {
@@ -159,20 +159,18 @@ describe('tokensPerTask', () => {
       run({ agentTokens: 100, when: '2026-12-10T10:00:00Z' }),
     ];
     const estimate = tokensPerTask(runs, 'retail', 'support');
-    expect(estimate && tokenSource(estimate)).toBe('going by your run on Dec 10');
+    expect(estimate && tokenSource(estimate)).toBe('from your run on Dec 10');
   });
 
   it("says when the customer's tokens are left out", () => {
     const one = [run({ graded: 1, agentTokens: 24, graderTokens: null, userTokens: null })];
     const estimate = tokensPerTask(one, 'retail', 'support', true);
-    expect(estimate && tokenSource(estimate)).toBe(
-      "going by your last run, without the customer's",
-    );
+    expect(estimate && tokenSource(estimate)).toBe("from your last run, without the customer's");
     const neither = [run({ graded: 1, agentTokens: null, graderTokens: null, userTokens: null })];
     expect(tokensPerTask(neither, 'retail', 'support', true)).toBeNull();
     const agentless = [run({ graded: 1, agentTokens: null, graderTokens: null, userTokens: 900 })];
     const only = tokensPerTask(agentless, 'retail', 'support', true);
-    expect(only && tokenSource(only)).toBe("going by your last run, without the agent's own");
+    expect(only && tokenSource(only)).toBe("from your last run, without the agent's own");
   });
 
   it('is written roughly', () => {

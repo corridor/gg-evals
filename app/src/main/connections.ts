@@ -49,6 +49,7 @@ export function systemSafe(
 }
 
 const UNREADABLE = "gg-eval can't read this saved key any more. Replace it or remove it.";
+const KEY_UNREADABLE = `${UNREADABLE} Until then, one from your shell isn't used either.`;
 const MAX_SERVERS = 50;
 
 interface Entry {
@@ -106,7 +107,7 @@ export class Connections {
         model: k.model === null ? null : `${k.provider}/${k.model}`,
         kept: k.kept,
         revision: k.revision,
-        problem: this.keyOf(k) === null ? UNREADABLE : null,
+        problem: this.keyOf(k) === null ? KEY_UNREADABLE : null,
       })),
       servers: this.servers.map((s) => ({
         id: s.id,

@@ -914,7 +914,7 @@ describe('CliSteps', () => {
 
   it('starts with installing Claude Code or Codex', () => {
     const html = guide(usable());
-    expect(text(html)).toContain('your own subscription');
+    expect(text(html)).toContain("with the account you're signed in to");
     expect(text(html)).toContain('Get Claude Code');
     expect(text(html)).toContain('Get Codex');
     expect(marks(html)).toEqual(['now', 'later', 'later']);
@@ -1147,7 +1147,7 @@ describe("the Run card's Start and the menu bar's", () => {
     expect(first).not.toContain('Time for');
     const results = [{ ...tau2, evalId: 'simpleqa_verified', seconds: 300 }];
     const again = text(card({ evalId: 'simpleqa_verified', clis, results }));
-    expect(again).toMatch(/Time for 5 tasks about 5 min going by your run on Dec 20/);
+    expect(again).toMatch(/Time for 5 tasks about 5 min from your run on Dec 20/);
   });
 
   it("doesn't wait for Claude Code or Codex for a run that needs neither", () => {

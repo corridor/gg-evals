@@ -421,7 +421,7 @@ const catalog = [
     note: 'This eval is meant for agents without web search. With it, the questions are easy and the score says little.',
     published: publishedOf('simpleqa_verified'),
     published_note:
-      'These scores are accuracy, the share of all questions answered correctly, as gg-eval reports it. The paper ranks by F1.',
+      'Scores are the share of all questions answered correctly. The paper ranks by F1.',
     licenses: ['MIT'],
     cant_run: null,
   },

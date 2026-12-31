@@ -460,7 +460,7 @@ function Chosen({
           <div>
             <dt>Time for {some}</dt>
             <dd>{aboutTime(earlier.seconds)}</dd>
-            <dd className="chosen-small">going by your run on {shortDate(earlier.when)}</dd>
+            <dd className="chosen-small">from your run on {shortDate(earlier.when)}</dd>
           </div>
         )}
         {estimate && (

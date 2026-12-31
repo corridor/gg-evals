@@ -137,7 +137,7 @@ export function tokensPerTask(
 
 /** Which run the estimate goes by, and what it leaves out. */
 export function tokenSource(e: TokenEstimate): string {
-  const by = e.latest ? 'going by your last run' : `going by your run on ${shortDate(e.when)}`;
+  const by = e.latest ? 'from your last run' : `from your run on ${shortDate(e.when)}`;
   const without = [
     ...(e.withAgent ? [] : ["the agent's own"]),
     ...(e.withCustomer ? [] : ["the customer's"]),

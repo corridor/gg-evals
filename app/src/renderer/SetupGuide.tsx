@@ -34,7 +34,8 @@ export function CliSteps({ clis, need = [] }: { clis: Status['clis']; need?: Cli
   return (
     <>
       <p className="connect-note">
-        gg-eval runs Claude Code or Codex on your computer, so it uses your own subscription.
+        gg-eval runs Claude Code or Codex on your computer, with the account you&apos;re signed in
+        to.
       </p>
       <ol className="guide-steps">
         <Step

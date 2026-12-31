@@ -270,7 +270,9 @@ describe('connecting over IPC', () => {
     const said = (await invoke(CHANNELS.status, null)) as { value: Status };
     expect(sentTo().status).toEqual({ OPENAI: { held: true } });
     expect(said.value.keys[0]).toMatchObject({ set: false, from: null });
-    expect(said.value.keys[0]?.problem).toMatch(/can't read this saved key any more/);
+    expect(said.value.keys[0]?.problem).toMatch(
+      /can't read this saved key any more.*one from your shell isn't used either/,
+    );
     await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
     const after = (await invoke(CHANNELS.status, null)) as { value: Status };
     expect(after.value.keys[0]).toMatchObject({ set: true, from: 'shell' });
