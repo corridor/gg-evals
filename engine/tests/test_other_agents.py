@@ -1400,3 +1400,13 @@ def test_suggest_reads_a_commands_own_code_and_no_other_file(tmp_path):
 def test_claude_code_isnt_told_where_an_agent_answers():
     said = propose._as_added([http("https://agent.example.com/hook/123"), command("bot.py")])
     assert '{"name": "bot", "type": "http"}' in said and "agent.example.com" not in said and "bot.py" in said
+
+
+@pytest.mark.parametrize("folder", [f"/{KEY}", "/\x1b[31m", "/sk-made-up-0123456789"])
+def test_adding_a_command_says_nothing_of_the_folder_of_its_program(tmp_path, monkeypatch, folder):
+    monkeypatch.setenv("BOT_KEY", KEY)
+    added = gg_eval("add-command", f"--repo={tmp_path}", "--", "bot", f"{folder}/bash", "-c", "x")
+    assert added.exit_code == 1 and not (tmp_path / "gg-eval.yaml").exists()
+    assert folder[1:] not in added.output and "\x1b" not in added.output
+    if "\x1b" in folder:
+        assert "right after bash, as anything else" in added.output
