@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 import anyio
 import yaml
@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 from inspect_ai.model import ModelUsage
 from inspect_ai.util import _subprocess as inspects
 from inspect_ai.util import concurrency
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
 
 from gg_eval import asking, claude_codex, models, own_keys
 from gg_eval.asking import QUESTION, AskError
@@ -870,14 +870,24 @@ class AgentsFile(BaseModel):
     @classmethod
     def _none_left(cls, agents: object) -> object:
         # `agents:` with nothing under it, as it is once the last one is removed.
-        return [] if agents is None else agents
+        if agents is None:
+            return []
+        if not isinstance(agents, list):
+            # Pydantic would also take a set.
+            raise ValueError("`agents` has to be a list, with each agent as `- name: my-agent` and its other fields")
+        return agents
 
     @field_validator("agents")
     @classmethod
     def _names_differ(cls, agents: list[Agent]) -> list[Agent]:
         names = [a.name for a in agents]
-        if repeated := {n for n in names if names.count(n) > 1}:
-            raise ValueError(f"more than one agent is called {', '.join(sorted(repeated))}")
+        if repeated := sorted({n for n in names if names.count(n) > 1}):
+            shown = [name for name in repeated if _can_be_shown(name)]
+            wrong = [f"more than one agent is called {', '.join(shown)}"] if shown else []
+            for hidden in (name for name in repeated if name not in shown):
+                places = " and ".join(str(n) for n, name in enumerate(names, 1) if name == hidden)
+                wrong.append(f"agents {places} in the list have the same name")
+            raise ValueError(", and ".join(wrong))
         return agents
 
 
@@ -920,11 +930,20 @@ def parse_agents(text: str) -> list[Agent]:
     try:
         loaded = yaml.safe_load(text)
     except yaml.YAMLError as err:
-        raise AgentError(f"{AGENTS_FILE} isn't valid YAML: {err}") from None
+        # Without the lines that it shows, or the name of an alias or a tag: a key can be in either.
+        mark, problem = getattr(err, "problem_mark", None), getattr(err, "problem", None) or ""
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        why = f": {problem}" if where and problem and not re.search("alias|anchor|tag", problem) else ""
+        raise AgentError(f"{AGENTS_FILE} isn't valid YAML{where}{why}.") from None
     except (ValueError, RecursionError):
         # A date that doesn't exist, or lists inside lists too deep to read.
         raise AgentError(f"{AGENTS_FILE} isn't valid YAML.") from None
-    agents = AgentsFile.model_validate(loaded).agents
+    try:
+        agents = AgentsFile.model_validate(loaded).agents
+    except ValidationError as err:
+        # Each line says where, so equal ones are of one mistake.
+        wrong = "\n".join(f"  {line}" for line in dict.fromkeys(_mistake(e, loaded) for e in err.errors()))
+        raise AgentError(f"{AGENTS_FILE} has something to put right:\n\n{wrong}") from None
     for agent in agents:
         if isinstance(agent, ClaudeCodeAgent) and agent.model is not None and not agent.model.strip():
             raise AgentError(
@@ -932,6 +951,70 @@ def parse_agents(text: str) -> list[Agent]:
                 " choose it for each run."
             )
     return agents
+
+
+def _can_be_shown(text: Any) -> bool:
+    return isinstance(text, str) and bool(text.strip()) and text.isprintable() and not asking.key_problem([text])
+
+
+def _mistake(error: Mapping[str, Any], loaded: Any) -> str:
+    """What to put right in gg-eval.yaml, from one of pydantic's errors. Never with a value, which can be a key."""
+    kind, at = error["type"], error["loc"]
+    said = str(error["ctx"]["error"]).rstrip(".") if kind == "value_error" else ""
+    if len(at) < 2:
+        said = said or "the file has to have `agents:` with a list of agents under it, and nothing else"
+        return f"{said[:1].upper()}{said[1:]}."
+    agents, agent = loaded["agents"], loaded["agents"][at[1]]
+    who = f"Agent {at[1] + 1} in the list"
+    if not isinstance(agent, dict):
+        return f"{who}: has to have fields, such as `name: my-agent`."
+    if _can_be_shown(name := agent.get("name")):
+        alone = sum(isinstance(one, dict) and one.get("name") == name for one in agents) == 1
+        who = name if alone else f"{name} ({who[0].lower()}{who[1:]})"
+    kinds = {get_args(one.model_fields["type"].annotation)[0]: one for one in get_args(get_args(Agent)[0])}
+    if len(at) == 2:
+        return f"{who}: `type` has to be one of {', '.join(kinds)}."
+    if len(at) == 3 or (said and at[3] == "headers"):
+        # These name the field themselves.
+        return f"{who}: {said if _can_be_shown(said) else 'one of `headers` has a name that looks like a key'}."
+    fields = kinds[at[2]].model_fields
+    if at[3] not in fields:
+        field = f"`{at[3]}`" if _can_be_shown(str(at[3])) else f"its field {_place_in(agent, at[3])[0]}"
+        can = ", ".join(dict.fromkeys(["name", "type", *fields]))
+        return f"{who}: {field} isn't a field of a {at[2]} agent. It can have {can}."
+    field = f"`{at[3]}`"
+    if said:
+        return f"{who}: {field} {said}."
+    if len(at) > 4:
+        field = f"{'the name of ' if at[-1] == '[key]' else ''}part {_place_of(at[4:], agent[at[3]])} of {field}"
+    what = {
+        "string_type": "has to be text",
+        "list_type": "has to be a list",
+        "dict_type": "has to have names with a value for each",
+        "bool_type": "has to be true or false",
+        "bool_parsing": "has to be true or false",
+        "invalid-json-value": "has to be something that JSON has, so a date goes in quotes",
+    }.get(kind)
+    if what:
+        return f"{who}: {field} {what}."
+    about = fields[at[3]].description
+    what = "is missing" if kind == "missing" else "isn't written as it has to be"
+    return f"{who}: {field} {what}{f' ({about})' if about else ''}."
+
+
+def _place_of(at: tuple[Any, ...], value: Any) -> str:
+    """Where a part of a field is, by numbers: a name in it can be a key."""
+    places = []
+    # Pydantic puts what it took each part for after it.
+    for step in at[::2]:
+        place, value = _place_in(value, step) if isinstance(value, dict) else (step + 1, list(value)[step])
+        places.append(str(place))
+    return ".".join(places)
+
+
+def _place_in(names: dict[Any, Any], name: str | int) -> tuple[int, Any]:
+    """Which one it is, and what it has. Pydantic writes a name that is neither text nor a number as Python would."""
+    return next((n, value) for n, (one, value) in enumerate(names.items(), 1) if one == name or repr(one) == name)
 
 
 def load_agent(repo: Path, name: str) -> Agent:
