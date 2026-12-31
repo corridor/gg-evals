@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import sys
@@ -210,6 +211,9 @@ def test_what_evals_with_tools_start_has_to_need_the_same_key(tmp_path, code, wa
         ("graph = create_agent(ChatOpenAI(model=pick()))", None),
         ("graph = create_agent(ChatOpenAI(model=pick()))\nEXAMPLE = 'gpt-4.1'", None),
         ("graph = create_agent(ChatOpenAI(model=f'gpt-4.1{suffix}'))", None),
+        ("llm = ChatOpenAI(model='gpt-4.1')\nOpenAI().responses.create(**params)", None),
+        ("graph = create_agent(ChatOpenAI(model=pick()))\nCAR = {'model': 'sedan'}", None),
+        ("client = OpenAI()\nclient.responses.create(**params)\nCAR = {'model': 'sedan'}", None),
         ("graph = create_agent(ChatOpenAI())\nEXAMPLE = 'gpt-4.1'", None),
         ("graph = create_agent(ChatOpenAI(**{'model': name}))\nEXAMPLE = 'gpt-4.1'", None),
         (
@@ -223,6 +227,22 @@ def test_what_evals_with_tools_start_has_to_need_the_same_key(tmp_path, code, wa
 def test_it_says_which_model_the_code_names(tmp_path, code, model):
     (tmp_path / "agent.py").write_text(code)
     assert missing_key(tmp_path, AGENT) == OPENAI | {"model": model}
+
+
+@pytest.mark.parametrize(
+    ("line", "place", "model"),
+    [
+        ("from prod.config import MODEL", "prod/config.py", "gpt-4.1"),
+        ("from .config import MODEL", "config.py", "gpt-4.1"),
+        # Another file of that name isn't the one that is imported.
+        ("from prod.config import MODEL", "dev/config.py", None),
+        ("from config import MODEL", "dev/config.py", None),
+    ],
+)
+def test_a_model_is_only_taken_from_the_file_that_the_import_names(line, place, model):
+    code = {"agent.py": f"{line}\nllm = ChatOpenAI(model=MODEL)", place: "MODEL = 'gpt-4.1'"}
+    trees = {path: ast.parse(text) for path, text in code.items()}
+    assert list(agent_key._names("agent.py", trees, agent_key.PROVIDERS[0])) == [model]
 
 
 def test_the_model_that_gg_eval_yaml_names_counts(tmp_path):

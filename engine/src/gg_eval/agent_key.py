@@ -64,6 +64,8 @@ ANOTHER_WAY = re.compile(
     re.IGNORECASE,
 )
 MAKERS = {"init_chat_model", "create_agent", "create_react_agent", "create_deep_agent", "async_create_deep_agent"}
+ASKS = {"create", "parse", "stream", "bind", "with_options", "with_raw_response"}
+"""How a client's calls that name a model end."""
 CLIENTS = {"OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"}
 MOST_STEPS = 5
 """From a name to what it stands for, which can be a name too."""
@@ -145,7 +147,8 @@ def _model(repo: Path, agent: Agent) -> tuple[Provider | None, str | None]:
 
 def _names(path: str, trees: dict[str, ast.Module], provider: Provider) -> Iterator[str | None]:
     """The model at each place where the code picks one, or None where that can't be told from the code alone: the agent
-    can be run on the model that this finds, so it must not be another one that the code only mentions."""
+    can be run on the model that this finds, so it must not be another one that the code only mentions. Whatever could
+    pick one and can't be read is None too, as finding none only leaves the choice to the person."""
     known = provider.classes | MAKERS
 
     def named(value: ast.expr) -> Iterator[str | None]:
@@ -155,7 +158,8 @@ def _names(path: str, trees: dict[str, ast.Module], provider: Provider) -> Itera
                 break
             value, place = found
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            yield _name(value.value.removeprefix(f"{provider.prefix}:"))
+            name = value.value.removeprefix(f"{provider.prefix}:")
+            yield name if _name(name) and provider.model.match(name) else None
         elif not (isinstance(value, ast.Call) and _called(value) in known):
             yield None
 
@@ -167,7 +171,8 @@ def _names(path: str, trees: dict[str, ast.Module], provider: Provider) -> Itera
             for value in given:
                 yield from named(value)
             # Its library's default, or what a dictionary has. A client is told the model with each question.
-            if not given and _called(node) in known - CLIENTS:
+            asks = _called(node) in known - CLIENTS or _called(node) in ASKS
+            if asks and (any(k.arg is None for k in node.keywords) or (not given and _called(node) in known)):
                 yield None
         elif isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values, strict=True):
@@ -191,7 +196,11 @@ def _bound(name: str, path: str, trees: dict[str, ast.Module]) -> tuple[ast.expr
         elif isinstance(node, ast.ImportFrom):
             of = [a.name for a in node.names if (a.asname or a.name) == name]
             given += len(of)
-            files = [p for p in trees if p != path and Path(p).stem == (node.module or "").split(".")[-1]]
+            # Where Python would look: from the file's own folder, or for a whole name from any that it is in.
+            above = list(Path(path).parents)
+            folders = above[node.level - 1 : node.level] if node.level else above
+            module = f"{(node.module or '').replace('.', '/')}.py"
+            files = [f for folder in folders if (f := (folder / module).as_posix()) in trees]
             if of and len(files) == 1:
                 values.append((ast.Name(of[0], ast.Load()), files[0]))
     return values[0] if given == len(values) == 1 else None
