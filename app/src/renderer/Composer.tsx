@@ -29,6 +29,7 @@ import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { HowItWorks } from './HowItWorks';
 import { ArrowIcon, CloseIcon } from './icons';
 import { ModelsSection, modelRows } from './ModelsSection';
+import { ownModelOnKey, surelyFails } from './missing-key';
 import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
@@ -86,6 +87,7 @@ export interface ComposerProps {
     type: string;
     model: string | null;
     missingKey?: MissingKey;
+    runs?: string | null;
   }[];
   catalog: Outcome<CatalogEntry[]> | null;
   onReloadCatalog: () => void;
@@ -151,7 +153,10 @@ export function Composer(props: ComposerProps) {
   const agentOn =
     agent?.type === 'claude-code' ? agentOnOr(chosenFor(draft.agentsOn, agent.name), runOn) : null;
   const agentModel =
-    (agent && canChangeModel(agent) && chosenFor(draft.agentModels, agent.name)) || null;
+    (agent &&
+      canChangeModel(agent) &&
+      (chosenFor(draft.agentModels, agent.name) ?? ownModelOnKey(agent, known, runOn))) ||
+    null;
   const agentChecked =
     props.repo !== null &&
     agent !== null &&
@@ -204,11 +209,13 @@ export function Composer(props: ComposerProps) {
   else if (needed && known && !connectedAny(known)) waiting = 'Connect a model';
   else if (clis !== null && clisBlock(clis, needs)) waiting = 'Choose a grader';
   else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
+  else if (surelyFails(agent)) waiting = `Set ${agent?.missingKey?.variable ?? 'its key'} first`;
   else if (runOn !== null && agentOn === null && !agentChecked)
     waiting = 'Check what the agent uses';
   else if (rows?.grader?.problem) waiting = 'The grader needs a look';
   else if (rows?.customer?.problem) waiting = 'Choose who plays the customer';
   const canStart = waiting === null && !running;
+  const likelyFails = entry !== null && Boolean(agent?.missingKey) && !agentModel;
 
   const start = () => {
     if (canStart && entry && choice.agent !== null)
@@ -421,12 +428,18 @@ export function Composer(props: ComposerProps) {
               </span>
               <button
                 type="submit"
-                className="go"
+                className={likelyFails && canStart ? 'pill' : 'go'}
                 disabled={!canStart}
                 aria-describedby="start-wait"
               >
-                Start
-                <ArrowIcon />
+                {likelyFails && canStart ? (
+                  'Run anyway'
+                ) : (
+                  <>
+                    Start
+                    <ArrowIcon />
+                  </>
+                )}
               </button>
             </footer>
           </>

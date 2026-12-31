@@ -18,7 +18,8 @@ const api: GgEvalApi = {
   propose: (repo) => ipcRenderer.invoke(CHANNELS.propose, repo),
   cancelPropose: () => ipcRenderer.invoke(CHANNELS.cancelPropose),
   accept: (repo, id) => ipcRenderer.invoke(CHANNELS.accept, repo, id),
-  tryAgent: (repo, agent, question) => ipcRenderer.invoke(CHANNELS.tryAgent, repo, agent, question),
+  tryAgent: (repo, agent, question, model) =>
+    ipcRenderer.invoke(CHANNELS.tryAgent, repo, agent, question, model),
   cancelTry: () => ipcRenderer.invoke(CHANNELS.cancelTry),
   onLookProgress: (listener) => {
     const heard = (_event: IpcRendererEvent, progress: LookProgress) => {

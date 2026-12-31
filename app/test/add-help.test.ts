@@ -161,7 +161,7 @@ describe('where no agent was found', () => {
       expect(shown).toContain('agents: - name: support');
       expect(shown).toContain('gg_eval_agent.py');
       expect(shown).toContain('def answer(question): ...');
-      expect(shown).toContain('Read it before you save.');
+      expect(shown).toContain('gg-eval runs this code when you start an eval.');
       expect(shown).toMatch(/Save it .*Don't save/);
     }
   });

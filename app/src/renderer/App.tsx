@@ -100,8 +100,8 @@ export function App() {
   const [asking, setAsking] = useState<Record<string, true>>({});
   const askingNow = useRef(new Set<string>());
   const [settingUp, setSettingUp] = useState(false);
-  // A folder just taken off the list: chosen from Open Recent and no longer there, or removed by the person.
-  const [gone, setGone] = useState<{ folder: string; missing: boolean } | null>(null);
+  // A folder chosen from Open Recent that is no longer there, and so was taken off the list.
+  const [gone, setGone] = useState<string | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
   // Whether the Run screen of the open folder is the one with every choice, whatever its runs.
   const [every, setEvery] = useState(false);
@@ -248,7 +248,6 @@ export function App() {
   const forgetRepo = async (folder: string) => {
     setRecent(await api.forgetRepo(folder));
     if (openFolder.current === folder) closeRepo();
-    setGone({ folder, missing: false });
   };
 
   useEffect(() => {
@@ -469,7 +468,7 @@ export function App() {
         void api.recentRepos().then((list) => {
           setRecent(list);
           if (list.includes(folder)) openRepo(folder);
-          else setGone({ folder, missing: true });
+          else setGone(folder);
         });
       },
       recentChanged: () => {
@@ -597,6 +596,7 @@ export function App() {
           type: a.type,
           model: a.model,
           missingKey: a.missingKey,
+          runs: a.runs,
         })),
         catalog,
         onReloadCatalog: loadCatalog,
@@ -682,10 +682,8 @@ export function App() {
         {gone !== null && (
           <div className="folder-gone" role="alert">
             <p>
-              <strong>{folderName(gone.folder)}</strong>
-              {gone.missing
-                ? " isn't there any more. It may have been moved or deleted."
-                : ' is off the list, but nothing was deleted. Choose the folder again to get it back.'}
+              <strong>{folderName(gone)}</strong>
+              {" isn't there any more. It may have been moved or deleted."}
             </p>
             <button
               type="button"

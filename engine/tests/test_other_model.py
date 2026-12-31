@@ -478,10 +478,7 @@ def test_its_calls_go_to_the_chosen_model(repo, llama):
 
 
 def test_every_place_that_has_the_score_says_so(repo):
-    says = (
-        "Ran on llama instead of gpt-4.1. gg-eval can't see every call, so part of this score may still come from"
-        " gpt-4.1."
-    )
+    says = "Ran on llama instead of gpt-4.1, as far as gg-eval can see."
     changed = " Not passed on to llama: token limit, temperature and JSON mode."
     assert says + changed in words(run(repo, "sets_things"))
     assert says + changed in words(_ask("results", "--repo", str(repo)))
@@ -492,10 +489,7 @@ def test_every_place_that_has_the_score_says_so(repo):
     [read] = json.loads(_ask("results", "--repo", str(repo), "--json").stdout)
     assert listed == read and read["other_model"]["asked_for"] == ["gpt-4.1"]
     shown = _ask("show", listed["log"], "--repo", str(repo))
-    assert words(shown).startswith(
-        f"Ran on {MODEL} instead of its own model. gg-eval can't see every call, so part of this score may still come"
-        " from its own model."
-    )
+    assert words(shown).startswith(f"Ran on {MODEL} instead of its own model, as far as gg-eval can see.")
 
 
 def test_the_agent_never_has_the_key(repo, monkeypatch):

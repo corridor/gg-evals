@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { type FoundAgent, MAX_QUESTION, type Outcome, type Tried } from '../shared/api';
-import { missingKeyText } from './ModelsSection';
+import { missingKeyText, ownModelOnKey } from './missing-key';
 import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
 import { api, Failure, Message } from './ui';
@@ -8,6 +8,8 @@ import { api, Failure, Message } from './ui';
 /** Asks a saved agent one question, so that the person sees it work before they run an eval on it. */
 export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
   const { status } = useContext(AddHelpContext);
+  const known = status?.ok ? status.value : null;
+  const onKey = ownModelOnKey(agent, known);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [outcome, setOutcome] = useState<Outcome<Tried> | null>(null);
@@ -28,7 +30,7 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
     setAsking(true);
     setOutcome(null);
     void api
-      .tryAgent(repo, agent.name, question)
+      .tryAgent(repo, agent.name, question, onKey)
       .catch((err): Outcome<never> => ({ ok: false, reason: 'engine', error: String(err) }))
       .then((answer) => {
         if (turn.current !== mine) return;
@@ -69,10 +71,8 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
           </button>
         )}
       </form>
-      {agent.missingKey && (
-        <p className="model-problem">
-          {missingKeyText(agent.missingKey, "it won't be able to answer")}
-        </p>
+      {agent.missingKey && onKey === null && (
+        <p className="model-problem">{missingKeyText(agent.missingKey, known, { trying: true })}</p>
       )}
       <p className="add-note" id="try-note">
         {agent.type === 'claude-code' ? (

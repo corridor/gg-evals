@@ -376,8 +376,7 @@ export function Field({
 export const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 
 /** Said by both forms that take a key. */
-const NOT_THE_AGENTS =
-  "Agents that run their own code don't get this key. They use the ones in their environment.";
+const NOT_THE_AGENTS = "gg-eval never gives it to your agent's code.";
 
 /** Exported for the tests. */
 export function KeyForm({
@@ -472,7 +471,7 @@ export function KeyForm({
       <p className="connect-note">
         {status.added?.saves === false
           ? 'This computer has no safe place for keys, so gg-eval forgets it when you close the app.'
-          : 'Saved on this computer, encrypted, and never shown again.'}{' '}
+          : 'Saved encrypted on this computer.'}{' '}
         {NOT_THE_AGENTS}
       </p>
       <SaveRow saving={saving} problem={problem} onSave={go} />

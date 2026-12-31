@@ -37,7 +37,7 @@ export function AddHelp({ repo, help, others = false, children, onChoose, more, 
         <h2>
           Claude Code is looking through <Whole>{name}</Whole>
         </h2>
-        <p>This can take a few minutes. You&apos;ll see what it finds before anything is saved.</p>
+        <p>This can take a few minutes.</p>
         {looked.progress && looked.progress.opened > 0 && (
           <p className="add-note look-progress">{lookText(looked.progress)}</p>
         )}
@@ -155,9 +155,7 @@ function Ways({
             <strong>{claudeUses(status)}</strong>{' '}
           </>
         )}
-        {canLook
-          ? `Sends code from ${name}, including any keys in it, to your Claude Code. It only reads, and you choose what to save. `
-          : ''}
+        {canLook ? `Sends code from ${name}, including any keys in it, to your Claude Code. ` : ''}
         {help &&
           (canLook
             ? 'Or copy the prompt into any coding agent.'
@@ -186,9 +184,7 @@ function Proposed({ proposal, onAccept }: { proposal: Proposal; onAccept: Props[
           <pre className="code">{proposal.file.text}</pre>
         </>
       )}
-      <p className="add-note">
-        Read it before you save. gg-eval runs this code when you start an eval.
-      </p>
+      <p className="add-note">gg-eval runs this code when you start an eval.</p>
       {saveError && <Failure outcome={saveError} />}
       <div className="setup-actions">
         <button

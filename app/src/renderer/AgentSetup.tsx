@@ -72,7 +72,7 @@ export function AgentSetup(props: Props) {
     return (
       <div className="setup">
         <h2>Where is your agent&apos;s code?</h2>
-        <p>gg-eval looks through the folder for agents it can run. It only reads files.</p>
+        <p>gg-eval looks through the folder for agents it can run.</p>
         <div className="setup-actions">
           <button type="button" className="go" onClick={onChoose}>
             Choose folder…

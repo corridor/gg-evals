@@ -8,7 +8,7 @@
   kind: question
   tags: [knowledge]
   published_grader: openai/gpt-4.1-2025-04-14
-  note: This eval is meant for agents without web search. With it, the questions are easy and the score says little.
+  note: This eval is meant for agents without web search, which makes it too easy.
   published_note: "Scores are the share of all questions answered correctly. The paper ranks by F1."
   published:
     - who: Gemini 2.5 Pro

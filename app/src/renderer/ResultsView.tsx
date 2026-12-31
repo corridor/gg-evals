@@ -369,7 +369,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
   const steps = [
     {
       title: 'Add your agents',
-      text: 'gg-eval looks through your folder and only reads files. Save the agents you want.',
+      text: 'gg-eval looks through your folder. Save the agents you want.',
       done: agents.length > 0,
       action: repo ? 'Find agents' : 'Choose folder…',
       go: () => {
@@ -379,7 +379,7 @@ function Steps({ repo, agents, onChoose, onSection }: Props) {
     },
     {
       title: 'Pick an eval',
-      text: 'All of them are published, with an open license. gg-eval can suggest some for your agent.',
+      text: 'gg-eval can suggest some for your agent.',
       done: false,
       action: 'See the evals',
       go: () => {

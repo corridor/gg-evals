@@ -15,6 +15,7 @@ import { setUp } from '../cli-setup';
 import type { FindReason } from '../finding';
 import { cliNeeds, clisBlock, connectNeeded } from '../grader';
 import { type ModelRows, modelRows } from '../ModelsSection';
+import { ownModelOnKey } from '../missing-key';
 import { agentOnOr, firstChoice, modelRow } from '../models';
 import { afterFinding, type Looked } from '../proposal';
 
@@ -75,8 +76,10 @@ export function momentOf(o: {
   looked: Looked;
   /** The agent that the person said it is, by its name, saved or not. */
   chosen: string | null;
-  /** The agent it is about: that one, or the likeliest. */
+  /** The agent it is about: that one, or the only one. */
   agent: FoundAgent | null;
+  /** Whether there are more than one to choose from. */
+  several: boolean;
   /** Whether the person went back to choose another agent. */
   choosing: boolean;
 }): Moment {
@@ -93,6 +96,7 @@ export function momentOf(o: {
   }
   if (!found.ok) return finding ? 'reading' : 'unread';
   if (agent) return !choosing && isListed(found, agent.name) ? 'ready' : 'found';
+  if (o.several) return 'found';
   if (found.value.found.length > 0) return 'unsure';
   return finding ? 'reading' : 'none';
 }
@@ -104,12 +108,8 @@ const fitsFirst = (e: CatalogEntry): boolean =>
   e.couldLookAdversarial === null &&
   e.publishedUserModel === null;
 
-/**
- * The eval for a first run when the person chose none: the first in the catalog that any agent can answer, with nothing to install or to connect.
- * One that fits the agent better takes a model to read its code, which the person has to ask for.
- */
-export const starterEval = (entries: CatalogEntry[]): CatalogEntry | null =>
-  entries.find((e) => fitsFirst(e) && e.needs.length === 0) ?? null;
+export const onlyOne = (agents: FoundAgent[]): FoundAgent | null =>
+  agents.length === 1 ? (agents[0] ?? null) : null;
 
 export interface FirstRun {
   entry: CatalogEntry;
@@ -142,8 +142,9 @@ export function firstRun(
       ? firstChoice('grader', entry.publishedGrader, status)
       : null;
   const grader = other?.value ?? null;
+  const agentModel = ownModelOnKey(agent, status);
   const rows = modelRows({
-    ...{ entry, agent, agentOn, status, runOn: null },
+    ...{ entry, agent, agentOn, agentModel, status, runOn: null },
     ...{ grader: grader ?? '', graderChosen: grader !== null },
     ...{ customer: '', customerChosen: false },
   });
@@ -154,7 +155,7 @@ export function firstRun(
     entry,
     tasks: tasksOf(entry, tasks),
     grader,
-    how: { agentOn, agentModel: null, runOn: null, agentChecked: false },
+    how: { agentOn, agentModel, runOn: null, agentChecked: false },
     rows,
     blocked: !clis || clisBlock(clis, needs) || problem,
     connect: status !== null && connectNeeded(status, needs, problem),

@@ -3,7 +3,7 @@ import type { PublishedScore, RunResult } from '../shared/api';
 import { attackShare, modelOf, percent, scoreText, share, withModel } from './format';
 import { OutIcon } from './icons';
 import { PublishedCard } from './PublishedScores';
-import { at, band, dotAt, publishedPercent } from './published';
+import { at, band, dotAt, placeAmong, publishedPercent } from './published';
 import { api, Whole } from './ui';
 
 /** Past this many, the rest wait for a click, so that they don't push what follows off the page. */
@@ -13,27 +13,37 @@ const FIRST_ROWS = 10;
  * The run on a line from 0 to 100%: a bar over where its score on the whole eval likely is, marked at what it scored.
  */
 export function OwnRow({ result }: { result: RunResult }) {
+  return (
+    <div className="field">
+      <Own result={result} />
+      <FieldAxis />
+    </div>
+  );
+}
+
+function Own({ result, among = false }: { result: RunResult; among?: boolean }) {
   const scored = share(result);
   if (scored === null) return null;
   return (
-    <div className="field">
-      <div className="field-own">
-        <span className="field-who">
-          <span className="field-name">
-            <Whole>{withModel(result.agent, modelOf(result))}</Whole>
-          </span>
-          <span className="field-setup">{scoreText(result)}</span>
+    <div className="field-own">
+      <span className="field-who">
+        <span className="field-name">
+          <Whole>{withModel(result.agent, modelOf(result))}</Whole>
         </span>
-        <span className="field-plot">
-          {result.likely && <span className="field-range" style={band(result.likely)} />}
-          <span className="field-mark" style={{ left: at(scored) }} />
+        <span className="field-setup">
+          {among && <span className="chip">your run</span>}
+          {scoreText(result)}
         </span>
-        <span className="field-score">
-          {percent(scored)}
-          <AttackPart share={attackShare(result)} />
-        </span>
-      </div>
-      <FieldAxis />
+      </span>
+      <span className="field-plot">
+        {result.likely && <span className="field-range" style={band(result.likely)} />}
+        <span className="field-mark" style={{ left: at(scored) }} />
+      </span>
+      <span className="field-score">
+        {/* As exact as the others are, or it could look out of its place. */}
+        {among ? publishedPercent(scored) : percent(scored)}
+        <AttackPart share={attackShare(result)} />
+      </span>
     </div>
   );
 }
@@ -41,19 +51,27 @@ export function OwnRow({ result }: { result: RunResult }) {
 interface Props {
   /** Best first. */
   published: PublishedScore[];
-  /** Where the run's score on the whole eval likely is, or null when it isn't on the tasks these were made on. */
-  shade: [number, number] | null;
+  /** The run to place among them, or null when it has no score or isn't on the tasks these were made on. */
+  own: RunResult | null;
 }
 
 /**
- * Published scores on one line from 0 to 100%, a row each. The run's range runs down through every row, so the scores
+ * Published scores on one line from 0 to 100%, a row each, with the run in its place among them. The run's range runs down through every row, so the scores
  * it can't be told apart from are the ones it crosses. Each row opens its source.
  */
-export function Field({ published, shade }: Props) {
+export function Field({ published, own }: Props) {
   const [active, setActive] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const shown = all ? published : published.slice(0, FIRST_ROWS);
   const base = useId();
+  const scored = own && share(own);
+  const shade = own?.likely ?? null;
+  const place = scored === null ? -1 : placeAmong(published, scored);
+  const ownRow = own && scored !== null && (
+    <li key="own" className="field-mine">
+      <Own result={own} among />
+    </li>
+  );
 
   return (
     <div className="field">
@@ -61,7 +79,8 @@ export function Field({ published, shade }: Props) {
         {shown.map((s, i) => {
           const id = `${base}-${String(i)}`;
           const within = shade !== null && s.score >= shade[0] && s.score <= shade[1];
-          return (
+          return [
+            i === place && ownRow,
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, where the same name can appear twice.
             <li key={i} className={active === i ? 'active' : undefined}>
               <button
@@ -103,9 +122,10 @@ export function Field({ published, shade }: Props) {
               <div className="field-card" hidden={active !== i}>
                 <PublishedCard scores={[s]} id={id} />
               </div>
-            </li>
-          );
+            </li>,
+          ];
         })}
+        {place >= shown.length && ownRow}
       </ol>
       {published.length > FIRST_ROWS && (
         <button

@@ -189,7 +189,9 @@ function start<T>(
   if (!setupDone && timeoutMs !== undefined) timeoutMs = Math.max(timeoutMs, SETUP);
   let c: EngineCall<T>;
   try {
-    c = callEngine(ctx.engine(argv[0]), argv, {
+    // One question needs what was added in the app only for an agent that is put on a model.
+    const own = argv[0] === 'try' && !argv.some((a) => a.startsWith('--agent-model='));
+    c = callEngine(ctx.engine(own ? undefined : argv[0]), argv, {
       cwd: os.homedir(),
       parse: options.parse,
       reader: options.reader,
@@ -447,7 +449,7 @@ export function registerIpc(ctx: IpcContext): void {
     inRepo(repo, (r) => write(r, () => engineArgs.accept(r, id))),
   );
 
-  handle(CHANNELS.tryAgent, (repo, agent, asked) =>
+  handle(CHANNELS.tryAgent, (repo, agent, asked, model) =>
     inRepo(repo, async (r) => {
       for (let agree: string | null = null; ; ) {
         const given = agree;
@@ -455,7 +457,7 @@ export function registerIpc(ctx: IpcContext): void {
           () => null,
           () => {},
         );
-        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given), {
+        const outcome = await call(ctx, () => engineArgs.tryAgent(r, agent, asked, given, model), {
           parse: parseTry,
           reader,
           // The engine gives the agent 10 minutes, and says so itself.

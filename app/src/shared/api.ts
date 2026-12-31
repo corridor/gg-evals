@@ -176,6 +176,8 @@ export interface MissingKey {
   provider: string | null;
   /** The variable that the key is read from. */
   variable: string;
+  /** The model that its code names, without the provider, or null when that can't be told. */
+  model: string | null;
 }
 
 /** An agent in any language, as the person describes it. What is left empty isn't used. */
@@ -524,7 +526,13 @@ export interface GgEvalApi extends ConnectApi {
   /** Saves the proposal with this id, just as it was shown. */
   accept(repo: string, id: string): Promise<Outcome<null>>;
   /** Asks a saved agent one question the way a run would. An empty question is the engine's own. */
-  tryAgent(repo: string, agent: string, question: string): Promise<Outcome<Tried>>;
+  /** `model` is what to ask it on in place of the model in its code. */
+  tryAgent(
+    repo: string,
+    agent: string,
+    question: string,
+    model?: string | null,
+  ): Promise<Outcome<Tried>>;
   cancelTry(): Promise<void>;
   /** `model` reads the agent; null for the engine's own choice, the person's Claude Code or Codex. */
   suggest(

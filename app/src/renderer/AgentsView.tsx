@@ -73,10 +73,7 @@ export function AgentsView(props: Props) {
         </header>
         <div className="sheet empty">
           <h2>Where are your agents?</h2>
-          <p>
-            Choose the folder they&apos;re in. gg-eval looks for agents it can run and only reads
-            files.
-          </p>
+          <p>Choose the folder they&apos;re in, and gg-eval looks for agents it can run.</p>
           <button type="button" className="go" onClick={props.onChoose}>
             Choose folder…
           </button>
@@ -533,12 +530,12 @@ function AgentPage(
   );
 }
 
-/** What it takes to have a removed agent back. */
-const afterRemoval = (byHand: string[] | null): string => {
+/** What can't be had back by saving a removed agent again. */
+const afterRemoval = (byHand: string[] | null): string | null => {
   if (byHand === null)
     return "gg-eval can't find this one on its own, so you'd have to write those lines again to get it back.";
-  if (byHand.length === 0) return 'You can save it again.';
-  return `You can save it again, but you'll lose what the file says for ${listOf(byHand, 'and')}.`;
+  if (byHand.length === 0) return null;
+  return `You'll lose what the file says for ${listOf(byHand, 'and')}.`;
 };
 
 /** Asks before it takes an agent out of gg-eval.yaml. The person can open the file to copy or remove the lines. */
@@ -565,8 +562,7 @@ export function RemoveAgent({
   return (
     <section className="remove-agent" aria-label={`Remove ${name}`}>
       <p>
-        <strong>Remove {name} from gg-eval.yaml?</strong> This deletes its lines there, comments
-        included. Its code and results stay. {afterRemoval(byHand)}
+        <strong>Remove {name} from gg-eval.yaml?</strong> {afterRemoval(byHand)}
       </p>
       {problem && !problem.ok && <Failure outcome={problem} />}
       <div className="agent-actions">

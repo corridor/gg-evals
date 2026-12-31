@@ -455,17 +455,21 @@ describe('parseFind', () => {
 
   it("reads which key an agent's model needs and lacks", () => {
     const agent = { name: 'a', type: 'langgraph', about: null, model: null };
-    const missing_key = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const missing_key = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: 'gpt-4.1' };
     const listed = [
       { ...agent, missing_key },
       { ...agent, missing_key: null },
-      { ...agent, type: 'http', missing_key: { provider: null, variable: 'BOT_ENTRY' } },
+      {
+        ...agent,
+        type: 'http',
+        missing_key: { provider: null, variable: 'BOT_ENTRY', model: null },
+      },
     ];
     const found = parseFind({ listed, new: [] }).listed;
     expect(found.map((a) => a.missingKey)).toEqual([
       missing_key,
       undefined,
-      { provider: null, variable: 'BOT_ENTRY' },
+      { provider: null, variable: 'BOT_ENTRY', model: null },
     ]);
   });
 

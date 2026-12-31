@@ -289,6 +289,7 @@ function missingKey(v: unknown, at: string): MissingKey {
   return {
     provider: optionalText(o.provider, `${at}.provider`),
     variable: text(o.variable, `${at}.variable`),
+    model: optionalText(o.model, `${at}.model`),
   };
 }
 

@@ -32,6 +32,13 @@ export function rangeSays(likely: [number, number], graded: number, evalTasks: n
   return `On all ${count(evalTasks)} tasks it would likely score ${rangeText(likely)}. More tasks narrow this.`;
 }
 
+/** The same where the bar is drawn among other people's scores, so that nobody has to guess what it is. */
+export function barSays(likely: [number, number], graded: number, evalTasks: number): string {
+  if (graded >= evalTasks)
+    return `The blue bar is the margin of error: another run would likely score ${rangeText(likely)}.`;
+  return `The blue bar is the margin of error: on all ${count(evalTasks)} tasks it would likely score ${rangeText(likely)}. More tasks narrow it.`;
+}
+
 /** The models in a few words: "gpt-4.1", "gpt-4.1 and gpt-4.1-mini", "gpt-4.1 and 2 more". Null for none. */
 export function modelNames(models: string[] | null | undefined): string | null {
   const [first, second] = models ?? [];

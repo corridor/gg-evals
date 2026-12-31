@@ -24,6 +24,8 @@ export function AgentModelPicker({
   runOn,
   model,
   lists,
+  say,
+  onKey,
   ...rest
 }: {
   status: Status;
@@ -35,12 +37,15 @@ export function AgentModelPicker({
   onOpen: () => void;
   onConnect: () => void;
   note: string | null;
+  say: string;
+  /** The agent's own model on the person's key, or null when it runs on its own. */
+  onKey: string | null;
 }) {
   return (
     <ModelPicker
       name="agent's model"
-      say="Model"
-      groups={agentModelGroups(status, runOn, lists)}
+      say={say}
+      groups={agentModelGroups(status, runOn, lists, onKey)}
       selected={model}
       check={agentOnProblem}
       {...rest}

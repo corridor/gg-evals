@@ -653,16 +653,20 @@ describe('the Models section', () => {
   });
 
   it("warns of a key that the agent's model needs and lacks", () => {
-    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: null };
     const python = { type: 'python', model: null };
-    const warns = 'OPENAI_API_KEY isn&#x27;t set in your environment or its .env.';
+    const warns =
+      'needs an OpenAI API key, and gg-eval didn&#x27;t find one. The run will most likely fail.';
     expect(section({}, { ...python, missingKey })).toContain(warns);
     expect(section({}, python)).not.toContain(warns);
     // Of an address, whose code gg-eval doesn't see.
     const address = { type: 'http', model: null };
-    const sent = section({}, { ...address, missingKey: { provider: null, variable: 'BOT_ENTRY' } });
-    expect(sent).toContain('It needs BOT_ENTRY, which isn&#x27;t set');
-    expect(sent).not.toContain('Its code');
+    const sent = section(
+      {},
+      { ...address, missingKey: { provider: null, variable: 'BOT_ENTRY', model: null } },
+    );
+    expect(sent).toContain('can&#x27;t run without BOT_ENTRY');
+    expect(sent).not.toContain('API key');
     // Beside what they are to confirm, for an eval that could look adversarial.
     const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
     const both = section(bait, { ...python, missingKey }, { runOn: 'api-key', grader: PUBLISHED });

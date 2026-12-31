@@ -10,7 +10,7 @@ import { canRunNow } from './needs';
 import { Picker } from './Picker';
 import { bestFirst, publishedCount, publishedText } from './published';
 import { RangeBar } from './RangeBar';
-import { PublishedResults, YourRun } from './Scores';
+import { Scores } from './Scores';
 import { api, Failure, formatCount, Loading } from './ui';
 
 interface Props {
@@ -379,13 +379,11 @@ export function EvalDetail({
       </dl>
       {e.note && <p className="eval-detail-note">{e.note}</p>}
       <Differs entry={e} />
-      {result?.likely && (
-        <YourRun
-          result={result}
-          title={result === runs[0] ? 'Your newest run' : 'Your newest run with a score'}
-        />
-      )}
-      {e.published.length > 0 && <PublishedResults result={result} entry={e} />}
+      <Scores
+        result={result?.likely ? result : null}
+        entry={e}
+        title={result === runs[0] ? 'Your newest run' : 'Your newest run with a score'}
+      />
     </aside>
   );
 }

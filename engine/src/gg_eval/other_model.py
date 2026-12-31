@@ -74,12 +74,7 @@ def short(name: str) -> str:
 
 def ran_on(used: str, own: list[str]) -> str:
     """`own` is what is known of the models that its code asked for, or none if that isn't known."""
-    return f"Ran on {used} instead of {_and(own) or 'its own model'}. {_cant_see(own)}"
-
-
-def _cant_see(own: list[str]) -> str:
-    still = own[0] if len(own) == 1 else "its own models" if own else "its own model"
-    return f"gg-eval can't see every call, so part of this score may still come from {still}."
+    return f"Ran on {used} instead of {_and(own) or 'its own model'}, as far as gg-eval can see."
 
 
 def said(on: OnOtherModel) -> str:
@@ -88,7 +83,7 @@ def said(on: OnOtherModel) -> str:
     if not on["asked_for"]:
         return f"Put on {used}, but failed before asking it anything."
     own = [name for name in on["asked_for"] if name != used]
-    text = ran_on(used, own) if own else f"Ran on {used}, asked through gg-eval. {_cant_see(own)}"
+    text = ran_on(used, own) if own else f"Ran on {used} through gg-eval, as far as gg-eval can see."
     if on["changed"]:
         text += f" Not passed on to {used}: {_and(on['changed'])}."
     return text

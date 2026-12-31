@@ -123,6 +123,14 @@ export function graderModel(value: unknown, customer: string | null): string | n
   return value;
 }
 
+function modelOfAgent(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new InvalidArgument("The agent's model is not a name.");
+  const problem = agentModelProblem(value) && agentOnProblem(value);
+  if (problem) throw new InvalidArgument(problem);
+  return value;
+}
+
 /** How the run is to be made, each part one that the engine knows. */
 export function runHow(value: unknown): RunHow {
   if (value === null || value === undefined) return RUN_HOW;
@@ -131,17 +139,12 @@ export function runHow(value: unknown): RunHow {
   const { agentOn = null, agentModel = null, runOn = null, agentChecked = false } = o;
   if (agentOn !== null && !AGENT_ON.includes(agentOn as AgentOn))
     throw new InvalidArgument("The agent can't run on that.");
-  if (agentModel !== null) {
-    if (typeof agentModel !== 'string')
-      throw new InvalidArgument("The agent's model is not a name.");
-    const problem = agentModelProblem(agentModel) && agentOnProblem(agentModel);
-    if (problem) throw new InvalidArgument(problem);
-  }
+  const model = modelOfAgent(agentModel);
   if (runOn !== null && !RUN_ON.includes(runOn as RunOn))
     throw new InvalidArgument("The eval can't run on that.");
   return {
     agentOn: agentOn as AgentOn | null,
-    ...(agentModel === null ? {} : { agentModel }),
+    ...(model === null ? {} : { agentModel: model }),
     runOn: runOn as RunOn | null,
     agentChecked: flag(agentChecked),
   };
@@ -255,13 +258,16 @@ export const engineArgs = {
     agent: unknown,
     asked: unknown,
     agree: string | null = null,
+    on: unknown = null,
   ): string[] => {
     const ask = question(asked);
+    const model = modelOfAgent(on);
     return [
       'try',
       `--agent=${plainName(agent, 'agent')}`,
       `--repo=${absolutePath(repo)}`,
       ...(ask === null ? [] : [`--question=${ask}`]),
+      ...(model === null ? [] : [`--agent-model=${model}`]),
       ...(agree === null ? [] : [`--agree=${agree}`]),
       '--json',
       '--progress',

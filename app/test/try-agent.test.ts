@@ -78,13 +78,11 @@ describe('asking an agent a question', () => {
         renderToStaticMarkup(createElement(TryAgent, { repo: '/x', agent: { ...agent, ...more } })),
       );
     expect(form({ missingKey })).toMatch(
-      /OPENAI_API_KEY isn't set in your environment.* it won't be able to answer\./,
+      /needs an OpenAI API key, and gg-eval didn't find one\. It most likely can't answer\..*set OPENAI_API_KEY/,
     );
     expect(form({})).not.toContain('OPENAI_API_KEY');
     const sent = { type: 'http', missingKey: { provider: null, variable: 'BOT_ENTRY' } };
-    expect(form(sent)).toContain(
-      "It needs BOT_ENTRY, which isn't set in your environment, so it won't be able to answer.",
-    );
+    expect(form(sent)).toContain("This agent can't run without BOT_ENTRY.");
   });
 
   it('shows the answer as text, how long it took and the models', () => {

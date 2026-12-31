@@ -318,6 +318,16 @@
   padding: 0 12px;
 }
 
+/* Among the others: the whole row is marked as the person's own. */
+.field-mine .field-own {
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--mark) 12%, transparent);
+}
+
+.field-mine .chip {
+  margin-right: 8px;
+}
+
 .field-own .field-name {
   overflow-wrap: anywhere;
   font-size: 16px;
@@ -462,10 +472,6 @@
 .result-part .field + .likely,
 .result-part > .published-note {
   margin-top: 14px;
-}
-
-.grader-note {
-  color: var(--ink-2);
 }
 
 /* What each mark on a bar is. */

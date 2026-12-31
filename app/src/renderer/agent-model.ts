@@ -25,17 +25,28 @@ export function agentModelGroups(
   status: Status,
   on: RunOn | null,
   lists: ModelLists | null = null,
+  /** Its own model on the person's key, for one that has no key of its own. */
+  onKey: string | null = null,
 ): ModelGroup[] {
-  const own = {
-    value: '',
-    name: 'Its own',
-    about: 'the model in its code',
-    problem: null,
-    fix: null,
-    recommended: false,
-  };
+  const rest = { problem: null, fix: null, recommended: false };
+  const own =
+    onKey === null
+      ? [{ value: '', name: 'Its own', about: 'the model in its code', ...rest }]
+      : [
+          { value: onKey, name: shortModel(onKey), about: 'on the key you added', ...rest },
+          // Its code can have a key that gg-eval didn't find, or need what only the provider itself does.
+          {
+            value: '',
+            name: 'Its own',
+            about: 'as its code asks for it, without that key',
+            ...rest,
+          },
+        ];
   const others = modelGroups('customer', null, status, on ?? 'api-key', lists)
-    .map((g) => ({ ...g, choices: g.choices.filter((c) => cliOf(c.value) === null) }))
+    .map((g) => ({
+      ...g,
+      choices: g.choices.filter((c) => cliOf(c.value) === null && c.value !== onKey),
+    }))
     .filter((g) => g.choices.length > 0 || g.empty !== null);
-  return [{ title: "The agent's own", choices: [own], empty: null }, ...others];
+  return [{ title: "The agent's own", choices: own, empty: null }, ...others];
 }

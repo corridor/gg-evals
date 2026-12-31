@@ -1,13 +1,14 @@
 import { type RefObject, useContext, useEffect, useState } from 'react';
-import type { CatalogEntry, FoundAgent, TaskCount } from '../../shared/api';
+import type { CatalogEntry, FoundAgent, Status, TaskCount } from '../../shared/api';
 import { AddHelp, MissingAgent } from '../AddHelp';
 import { AgentGroups, AgentWhere } from '../AgentGroups';
+import { AgentRuns } from '../AgentRuns';
 import { AgentSetup } from '../AgentSetup';
 import { agentGroups } from '../agent-groups';
 import { ConnectModel } from '../ConnectModel';
 import { folderName, rangeText } from '../format';
 import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
-import { missingKeyText } from '../ModelsSection';
+import { missingKeyText } from '../missing-key';
 import type { ModelRow } from '../models';
 import { AddHelpContext, afterFinding } from '../proposal';
 import { comparable } from '../published';
@@ -96,11 +97,10 @@ function Others({ first }: { first: First }) {
   );
 }
 
-/** The agent it is about, or the ones it could be, with the likeliest chosen. */
+/** The agent it is about, or the ones it could be. */
 export function AgentOptions({ first }: { first: First }) {
   const { agent, options } = first;
-  if (!agent) return null;
-  if (options.length === 1) return <AgentLine agent={agent} saved={first.saved} />;
+  if (agent && options.length === 1) return <AgentLine agent={agent} saved={first.saved} />;
   return (
     <fieldset className="first-options" disabled={first.saving}>
       <legend className="visually-hidden">Which agent</legend>
@@ -110,7 +110,7 @@ export function AgentOptions({ first }: { first: First }) {
             type="radio"
             name="first-agent"
             className="visually-hidden"
-            checked={a.name === agent.name}
+            checked={a.name === agent?.name}
             onChange={() => {
               first.pick(a.name);
             }}
@@ -120,7 +120,7 @@ export function AgentOptions({ first }: { first: First }) {
             saved={first.props.found?.ok === true && first.props.found.value.listed.includes(a)}
           />
           <span className="first-tick" aria-hidden="true">
-            {a.name === agent.name && <CheckIcon />}
+            {a.name === agent?.name && <CheckIcon />}
           </span>
         </label>
       ))}
@@ -161,7 +161,15 @@ export function NotThisOne({ first }: { first: First }) {
 }
 
 /** What the first run is made of, what it runs, and who pays for each part of it. */
-export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
+export function RunAbout({
+  run,
+  agent,
+  status,
+}: {
+  run: FirstRun;
+  agent: FoundAgent;
+  status: Status | null;
+}) {
   const { entry, rows } = run;
   const others = comparable(entry).map((s) => s.score);
   return (
@@ -177,19 +185,10 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           <dd>
             {agent.type === 'claude-code' && rows.agent ? (
               <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
-            ) : agent.runs && agent.type === 'command' ? (
-              <>
-                Starts <code>{agent.runs}</code> on this computer for each task. That can cost
-                money.
-              </>
-            ) : agent.runs ? (
-              <>
-                Each question goes to <code>{agent.runs}</code>. That can cost money.
-              </>
             ) : (
               <>
-                <strong>Runs its own code</strong> on this computer. Its models and tools can cost
-                money.
+                <AgentRuns agent={agent} />
+                {run.how.agentModel && rows.agent && ` Its model: ${onAccount(rows.agent)}.`}
               </>
             )}
           </dd>
@@ -207,7 +206,9 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           </div>
         )}
       </dl>
-      {agent.missingKey && <p className="model-problem">{missingKeyText(agent.missingKey)}</p>}
+      {agent.missingKey && !run.how.agentModel && (
+        <p className="model-problem">{missingKeyText(agent.missingKey, status)}</p>
+      )}
       {entry.note && <p className="add-note">{entry.note}</p>}
     </>
   );
@@ -288,7 +289,8 @@ export function momentText({ moment, name: known, saving, options, run }: First)
     return options.length > 1 ? `Found ${formatCount(options.length)} agents` : `Found ${name}`;
   if (moment === 'unlisted') return `Couldn't read ${name}`;
   if (moment === 'unsure') return 'Nothing sure was found';
-  if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;
+  if (moment === 'ready')
+    return `${name} is saved. Next, ${run ? run.entry.title : 'choose an eval'}`;
   return '';
 }
 

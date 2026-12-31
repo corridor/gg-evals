@@ -9,7 +9,6 @@ import {
   type Moment,
   momentOf,
   runScreen,
-  starterEval,
 } from '../src/renderer/first/moments';
 import type { FirstProps } from '../src/renderer/first/use-first';
 import { evalNeed } from '../src/renderer/needs';
@@ -108,7 +107,8 @@ describe('where the person is', () => {
   const at = (more: Partial<Parameters<typeof momentOf>[0]>) =>
     momentOf({
       ...{ starting: false, repo: '/x', found: foundWith({}), finding: null },
-      ...{ looked: { at: 'idle' }, chosen: null, agent: null, choosing: false, ...more },
+      ...{ looked: { at: 'idle' }, chosen: null, agent: null, choosing: false, several: false },
+      ...more,
     });
   const found = foundWith({ found: [bot] });
   const listed = foundWith({ listed: [bot] });
@@ -124,6 +124,8 @@ describe('where the person is', () => {
     expect(at({ found, agent: bot })).toBe('found');
     expect(at({ found: listed, agent: bot })).toBe('ready');
     expect(at({ found: listed, agent: bot, choosing: true })).toBe('found');
+    // Which of several it is, is for the person to say.
+    expect(at({ found: listed, several: true })).toBe('found');
   });
 
   it('is ready only once the folder was read again with the chosen agent saved in it', () => {
@@ -157,19 +159,6 @@ describe('where the person is', () => {
 it('is about a saved agent before one that was found, and never one that may not be theirs', () => {
   const saved = agent('saved', { sure: undefined });
   expect(likelyAgents(result({ listed: [saved], found: [maybe, bot] }))).toEqual([saved, bot]);
-});
-
-it('runs an eval that needs nothing more', () => {
-  const plain = entry('plain');
-  const others = [
-    entry('tools', { kind: 'tools' }),
-    entry('docker', { needs: ['docker'] }),
-    entry('attack', { couldLookAdversarial: 'It attacks.' }),
-    entry('broken', { cantRun: 'It is gone.' }),
-    entry('customer', { publishedUserModel: 'x/y' }),
-  ];
-  expect(starterEval([...others, plain])).toBe(plain);
-  expect(starterEval(others)).toBeNull();
 });
 
 it('waits for a model to grade it', () => {
@@ -220,7 +209,9 @@ describe('the screen', () => {
     html.replace(/<details.*?<\/details>/g, '').match(/<button[^>]*class="go[ "][^>]*>/g) ?? [];
 
   const help = { prompt: 'Find it', example: 'agents: []' };
-  const ready = { found: foundWith({ listed: [bot] }) };
+  const saved = { found: foundWith({ listed: [bot] }) };
+  const picked = { choice: { agent: null, evalId: 'q' } };
+  const ready = { ...saved, ...picked };
   const proposal = {
     ...{ id: '1', reason: 'It is there.', agents: [bot], addition: 'agents:' },
     ...{ file: { path: 'wrapper.py', text: 'def answer(question)' }, leftOut: false },
@@ -233,8 +224,8 @@ describe('the screen', () => {
       ['none', { found: foundWith({ help }) }],
       ['unsure', { found: foundWith({ found: [maybe], help }) }],
       ['found', { found: foundWith({ found: [bot] }) }],
-      ['found', { found: foundWith({ found: [bot, agent('other')] }) }],
       ['helped', { found: foundWith({ help }) }, proposed],
+      ['ready', saved],
       ['ready', ready],
     ];
     for (const [moment, props, looked] of moments) {
@@ -244,10 +235,33 @@ describe('the screen', () => {
     }
   });
 
-  it('offers each of several agents, with the first chosen', () => {
-    const html = screen({ found: foundWith({ found: [bot, agent('other')] }) });
-    const radios = html.match(/<input type="radio"[^>]*name="first-agent"[^>]*>/g) ?? [];
-    expect(radios.map((r) => r.includes('checked'))).toEqual([true, false]);
+  it('chooses none of several agents, saved or not, and goes on once the person has', () => {
+    const two = [bot, agent('other')];
+    for (const some of [{ found: two }, { listed: two }]) {
+      const ticked = (html: string) =>
+        (html.match(/<input type="radio"[^>]*name="first-agent"[^>]*>/g) ?? []).map((r) =>
+          r.includes('checked'),
+        );
+      const html = screen({ found: foundWith(some) });
+      expect(ticked(html)).toEqual([false, false]);
+      expect(main(html)).toHaveLength(1);
+      expect(main(html)[0]).toContain('disabled');
+    }
+    const other = screen({
+      ...{ found: foundWith({ listed: two }), choice: { agent: 'other', evalId: null } },
+    });
+    expect(other).toContain('other is saved. Next, choose an eval');
+    // With one saved there is nothing to choose, whatever else was found.
+    const one = screen({ found: foundWith({ listed: [bot], found: [agent('other')] }) });
+    expect(one).toContain('bot is saved. Next, choose an eval');
+  });
+
+  it('chooses no eval for the person', () => {
+    const html = screen(saved);
+    expect(html).not.toContain('Eval q');
+    expect(html).toMatch(/class="go"[^>]*>Choose an eval</);
+    expect(html).not.toMatch(/>Start</);
+    expect(screen(ready)).toContain('Eval q');
   });
 
   it('shows the code that Claude Code wrote before it is saved', () => {
@@ -266,21 +280,32 @@ describe('the screen', () => {
   it('says what runs, who pays and which key is missing before the run starts', () => {
     expect(screen(ready)).toContain('own code</strong>');
     expect(screen(ready)).toContain('on your Claude plan');
-    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
-    const without = screen({ found: foundWith({ listed: [agent('bot', { missingKey })] }) });
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: null };
+    const without = screen({
+      ...{ ...picked, found: foundWith({ listed: [agent('bot', { missingKey })] }) },
+    });
     expect(without).toContain('OPENAI_API_KEY');
+    expect(without).toContain('will most likely fail');
+    expect(without).toMatch(/>Run anyway</);
+    expect(without).not.toMatch(/>Start</);
     // It may get the key in a way that gg-eval doesn't see.
     expect(main(without)[0]).not.toContain('disabled');
   });
 
   it('offers another model where a key is missing, for an agent that can be put on one', () => {
-    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY' };
+    const missingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: null };
     const row = (more: Partial<FoundAgent>) =>
-      screen({ found: foundWith({ listed: [agent('bot', more)] }) });
+      screen({ ...picked, found: foundWith({ listed: [agent('bot', more)] }) });
     expect(row({ missingKey })).toContain('Choose another model');
     expect(row({})).not.toContain('Choose another model');
     const address = { type: 'http', runs: 'https://agent.example.com/v1/chat/completions' };
-    expect(row({ missingKey, ...address })).not.toContain('Choose another model');
+    const unset = row({
+      missingKey: { provider: null, variable: 'BOT_KEY', model: null },
+      ...address,
+    });
+    expect(unset).toContain('can&#x27;t run without BOT_KEY');
+    expect(unset).not.toContain('Choose another model');
+    expect(main(unset)[0]).toContain('disabled');
   });
 
   it('asks which agent it is once, and says plainly that gg-eval is not sure', () => {
@@ -311,6 +336,7 @@ describe('the screen', () => {
         found: foundWith({
           listed: [agent('bot', { about: `Starts ${more.runs ?? ''}`, ...more })],
         }),
+        ...picked,
       });
     const command = row({ type: 'command', runs: 'node bot.js --fast' });
     expect(command).toContain('Starts <code>node bot.js --fast</code>');
@@ -350,9 +376,9 @@ describe('the screen', () => {
       catalog: ok([entry('q'), entry('web', { needs: ['web'] })]),
       choice: { agent: null, evalId: 'web' },
     };
-    for (const more of [{ repo: null, found: null }, { found: foundWith({ found: [bot] }) }, ready])
+    for (const more of [{ repo: null, found: null }, { found: foundWith({ found: [bot] }) }, saved])
       expect(screen({ ...chosen, ...more })).toContain('Eval web');
-    expect(screen({ ...chosen, ...ready })).not.toContain('Eval q');
+    expect(screen({ ...chosen, ...saved })).not.toContain('Eval q');
   });
 
   const chosen = { choice: { agent: 'bot', evalId: null } };
