@@ -349,9 +349,14 @@ describe('modelsForMore', () => {
     expect(modelsForMore(chosen, agent, null)).toEqual({ other: 'haiku' });
   });
 
-  it('leaves alone those of an agent that names its model, or chooses it in its code', () => {
+  it('has the other model that an agent with one in its code was put on, or its own', () => {
+    const python = { ...agent, type: 'python' };
+    expect(modelsForMore({}, python, 'openai/gpt-4.1')).toEqual({ open: 'openai/gpt-4.1' });
+    expect(modelsForMore({ open: 'openai/gpt-4.1' }, python, null)).toEqual({});
+  });
+
+  it('leaves alone those of an agent that names its model', () => {
     expect(modelsForMore(chosen, { ...agent, model: 'opus' }, 'claude-opus-5-6')).toBe(chosen);
-    expect(modelsForMore(chosen, { ...agent, type: 'python' }, null)).toBe(chosen);
     expect(modelsForMore(chosen, null, 'claude-opus-5-6')).toBe(chosen);
   });
 });

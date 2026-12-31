@@ -8,7 +8,15 @@ import { kindName } from './evals';
 import { canSave, type FindReason, refreshText } from './finding';
 import { failedToo, folderName, listOf, percentText, share } from './format';
 import { RangeKey } from './HowItWorks';
-import { type CanRun, canRun, frameworkName, noScoreShort, type Pair, pairsOf } from './history';
+import {
+  type CanRun,
+  canRun,
+  frameworkName,
+  noScoreShort,
+  type Pair,
+  pairKey,
+  pairsOf,
+} from './history';
 import { ArrowIcon, CheckIcon, CloseIcon, FrameworkIcon, KindIcon } from './icons';
 import { NothingSure, nothingSure } from './NothingSure';
 import { PairRow } from './PairRow';
@@ -34,7 +42,7 @@ interface Props {
   onSuggest: (name: string) => void;
   onRun: (name: string) => void;
   onChoose: () => void;
-  onOpenPair: (agent: string, evalId: string) => void;
+  onOpenPair: (agent: string, evalId: string, onModel: string | null) => void;
 }
 
 export function AgentsView(props: Props) {
@@ -267,7 +275,9 @@ const MAX_SCORES = 4;
 
 /** One agent: how it is built and where, whether it is saved, what it can run, and its newest scores. */
 function AgentCard(props: CardProps) {
-  const { agent, saved, pairs, catalog, adding } = props;
+  const { agent, saved, catalog, adding } = props;
+  // Its page has those on another model than its own too, with what that means.
+  const pairs = props.pairs.filter((p) => p.onModel === null);
   const titleOf = (id: string) => catalog.find((e) => e.id === id)?.title ?? id;
   return (
     <li className={`agent-card${saved ? '' : ' unsaved'}`}>
@@ -316,7 +326,9 @@ function AgentCard(props: CardProps) {
         {props.resultsFailed ? (
           <p className="muted">Its runs couldn&apos;t be read</p>
         ) : pairs.length === 0 ? (
-          <p className="muted">No runs yet</p>
+          <p className="muted">
+            {props.pairs.length > 0 ? 'No runs on its own model yet' : 'No runs yet'}
+          </p>
         ) : (
           <ul>
             {pairs.slice(0, MAX_SCORES).map((p) => {
@@ -502,13 +514,13 @@ function AgentPage(
             {pairs.map((p) => {
               const entry = catalog.find((e) => e.id === p.evalId);
               return (
-                <li key={p.evalId}>
+                <li key={pairKey(p.agent, p.evalId, p.onModel)}>
                   <PairRow
                     pair={p}
                     name={entry?.title ?? p.evalId}
                     published={comparable(entry)}
                     onOpen={() => {
-                      props.onOpenPair(agent.name, p.evalId);
+                      props.onOpenPair(agent.name, p.evalId, p.onModel);
                     }}
                   />
                 </li>

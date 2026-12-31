@@ -41,6 +41,7 @@ from inspect_ai.util import store
 
 from gg_eval import own_keys
 from gg_eval.agents import AgentError, Launch, for_an_error, redact, reported_usage
+from gg_eval.other_model import RECORD, OtherModel, Serving
 
 # How long the agent may take over a turn: from the customer's message to its reply, tool calls included.
 TURN_TIMEOUT_S = 600
@@ -76,6 +77,10 @@ class _Runner:
     started: bool = False
     deadline: float = math.inf
     """When the agent's turn runs out, by anyio's clock."""
+    on: Serving | None = None
+    """What answers in the place of its own model, if another does."""
+    acted: bool = False
+    """Whether it has replied or called a tool."""
 
     async def send(self, message: dict) -> None:
         assert self.process.stdin
@@ -97,6 +102,13 @@ class _Runner:
         return for_an_error(text, self.env)
 
     async def close(self) -> None:
+        try:
+            await self._end()
+        finally:
+            if self.on:
+                await self.on.close()
+
+    async def _end(self) -> None:
         # The agent's own ending first, such as the exit of a graph's context manager. A child that never reads could
         # keep this waiting, as could one that doesn't end.
         with anyio.move_on_after(END_WAIT_S):
@@ -138,9 +150,10 @@ class _Runner:
 class AgentModel(ModelAPI):
     """The user's agent, in the place of the model that an eval would test."""
 
-    def __init__(self, model_name: str, launch: Launch) -> None:
+    def __init__(self, model_name: str, launch: Launch, other: OtherModel | None = None) -> None:
         super().__init__(model_name)
         self.launch = launch
+        self.other = other
         self.runners: dict[str, _Runner] = {}
         self.tell: Callable[[tuple[str | int, int], str | None], None] = lambda task, error: None
         """Told of each task's failure, or None for one whose agent has answered. See first_tasks.py."""
@@ -189,9 +202,15 @@ class AgentModel(ModelAPI):
             self._fail(f"{self.model_name} took longer than {TURN_TIMEOUT_S} seconds to answer.")
         except (anyio.IncompleteRead, anyio.BrokenResourceError, anyio.DelimiterNotFound, ValueError):
             self._fail(f"{self.model_name} stopped:\n{runner.printed()}")
+        if runner.on:
+            if event.get("type") == "reply":
+                runner.on.check_answered()
+            if runner.on.problem:
+                self._fail(runner.on.problem)
         # And the message that this call returns, which the agent sent.
         runner.seen = len(input) + 1
         if event.get("type") in ("tool_call", "reply"):
+            runner.acted = True
             self._tell(None)
         match event.get("type"):
             case "tool_call":
@@ -203,8 +222,9 @@ class AgentModel(ModelAPI):
                 )
             case "reply":
                 output = ModelOutput.from_content(model=self.model_name, content=event["text"])
-                output.usage = reported_usage(event["usage"])
-                output.metadata = {AGENT_MODELS: event["models"]}
+                output.usage = runner.on.take_used() if runner.on else reported_usage(event["usage"])
+                # On another model, the agent is told that its own answered.
+                output.metadata = {AGENT_MODELS: None if runner.on else event["models"]}
                 return output
             case _:
                 why = runner.said(event["message"]) if event.get("message") else runner.printed()
@@ -230,27 +250,36 @@ class AgentModel(ModelAPI):
             self._fail(f"The eval sent {self.model_name} nothing to start with.")
         key = uuid.uuid4().hex
         store().set(RUNNER, key)
+        on = await self._on_other()
+        launch = on.launch if on else self.launch
         errors = tempfile.TemporaryFile()
         try:
             process = await anyio.open_process(
-                self.launch.command,
-                **self.launch.there(),
+                launch.command,
+                **launch.there(),
                 stderr=errors,
                 # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
                 start_new_session=not WINDOWS,
             )
-        except AgentError as err:
-            errors.close()
-            self._fail(str(err))
         except Exception as err:
             errors.close()
+            if on:
+                await on.close()
+            if isinstance(err, AgentError):
+                self._fail(str(err))
             self._fail(f"{self.model_name} couldn't start: {redact(str(err), self.launch.env)}")
         assert process.stdout
-        runner = _Runner(process, BufferedByteReceiveStream(process.stdout), errors, self.launch.env)
+        runner = _Runner(process, BufferedByteReceiveStream(process.stdout), errors, self.launch.env, on=on)
         # The system prompt goes in the agent's start, and the rest as what the user says.
         runner.seen = 1 if isinstance(input[0], ChatMessageSystem) else 0
         self.runners[key] = runner
         return runner
+
+    async def _on_other(self) -> Serving | None:
+        try:
+            return await Serving.start(self.other, self.launch) if self.other else None
+        except AgentError as err:
+            self._fail(str(err))
 
     def _tell(self, error: str | None) -> None:
         active = sample_active()
@@ -266,6 +295,10 @@ class AgentModel(ModelAPI):
         runner = self.runners.pop(state.store.get(RUNNER), None)
         if runner is not None:
             await runner.close()
+            if runner.on:
+                if runner.acted:
+                    runner.on.check_seen()
+                state.metadata[RECORD] = runner.on.record()
 
 
 def end_task(message: str) -> NoReturn:
@@ -318,13 +351,14 @@ async def apart[T](work: Coroutine[Any, Any, T]) -> T:
     return await asyncio.get_running_loop().create_task(work, context=contextvars.Context())
 
 
-def agent_model(name: str, launch: Launch) -> tuple[Model, AgentModel]:
-    """The agent as Inspect's model, and its API, which ends each task's process.
+def agent_model(name: str, launch: Launch, other: OtherModel | None = None) -> tuple[Model, AgentModel]:
+    """The agent as Inspect's model, and its API, which ends each task's process. With `other`, the agent is on that
+    model and not its own.
 
     Made here and not by name through Inspect, which would write the agent's variables, given to it in `launch`, to the
     log.
     """
-    api = cast(Any, _registered)(name, launch)
+    api = cast(Any, _registered)(name, launch, other)
     return Model(api, GenerateConfig()), api
 
 

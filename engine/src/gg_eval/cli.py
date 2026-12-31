@@ -623,6 +623,7 @@ def try_(
         str | None,
         typer.Option(metavar="ID", help="Try an agent that `gg-eval propose` proposed, before it's saved."),
     ] = None,
+    agent_model: Annotated[str | None, typer.Option(help="The agent's model, as for `run`.")] = None,
     agent_on: Annotated[
         Literal["sign-in", "api-key"] | None, typer.Option(help="What a Claude Code agent runs on, as for `run`.")
     ] = None,
@@ -646,6 +647,7 @@ def try_(
     """
     from gg_eval.agents import AgentError
     from gg_eval.propose import ProposalError
+    from gg_eval.run import RunError
     from gg_eval.trying import MOST_ANSWER_CHARS, QUESTION, try_agent
 
     def warn(missing: dict[str, str | None]) -> None:
@@ -661,6 +663,7 @@ def try_(
             agent,
             question or QUESTION,
             proposal=proposal,
+            agent_model=agent_model,
             agent_on=agent_on,
             agree=agree,
             agree_folder=agree_folder,
@@ -669,7 +672,7 @@ def try_(
 
     try:
         tried = _once_agreed(ask, agree, as_json, _print_json if as_json and progress else None)
-    except (AgentError, ProposalError, ValidationError) as err:
+    except (AgentError, ProposalError, RunError, ValidationError) as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1) from None
     if as_json:
@@ -762,8 +765,9 @@ def run(
     agent_model: Annotated[
         str | None,
         typer.Option(
-            help="The model of a Claude Code agent whose entry in gg-eval.yaml names none, such as opus or"
-            " claude-opus-5-6. sonnet, Claude Code's newest Sonnet, if not given."
+            help="The agent's model for this run. For a LangGraph or Python agent, PROVIDER/MODEL, used instead of the"
+            " one in its code. For a Claude Code agent with none in gg-eval.yaml, a name such as opus. It gets Claude"
+            " Code's newest Sonnet otherwise.",
         ),
     ] = None,
     agent_on: Annotated[
@@ -870,10 +874,14 @@ def run(
 
 def _say_score(result: "Result") -> None:
     """The score, and what is to be known to compare it with others."""
+    from gg_eval.other_model import said as on_other_model
+
     grades = f"{result.correct} of {result.graded} correct, {result.incorrect} wrong"
     if result.not_attempted is not None:
         grades += f", {result.not_attempted} not attempted"
     typer.echo(grades)
+    if result.other_model:
+        typer.echo(on_other_model(result.other_model))
     if result.likely:
         typer.echo(f"On the whole eval that would likely be between {result.likely[0]:.0%} and {result.likely[1]:.0%}.")
     if result.attacks_likely:
@@ -1001,6 +1009,7 @@ def _says_progress(as_json: bool) -> Callable[[dict[str, Any]], None]:
 @app.command()
 def results(repo: Repo = Path("."), as_json: Json = False) -> None:
     """List the runs so far in your repository, the newest first."""
+    from gg_eval.other_model import said as on_other_model
     from gg_eval.run import results as past_results
 
     found = past_results(repo.resolve())
@@ -1010,8 +1019,10 @@ def results(repo: Repo = Path("."), as_json: Json = False) -> None:
         typer.echo("No runs yet. `gg-eval run EVAL --agent NAME` makes the first.")
     rows = [(r.when[:16].replace("T", " "), r.eval, _shown(r.agent), _score(r)) for r in found]
     widths = [max(len(row[n]) for row in rows) + 2 for n in range(3)] if rows else []
-    for row in rows:
+    for r, row in zip(found, rows, strict=True):
         typer.echo("".join(f"{cell:<{width}}" for cell, width in zip(row, widths, strict=False)) + row[3])
+        if r.other_model:
+            typer.echo(f"  {on_other_model(r.other_model)}")
 
 
 SHORT_STEP = 160
@@ -1027,6 +1038,7 @@ def show(
     as_json: Json = False,
 ) -> None:
     """Show what a run's tasks asked, what the agent answered, and how it was graded."""
+    from gg_eval.other_model import ran_on
     from gg_eval.show import ShowError
     from gg_eval.show import show as read_run
 
@@ -1037,6 +1049,8 @@ def show(
         raise typer.Exit(1) from None
     if as_json:
         return _print_json(run)
+    if run["on_model"]:
+        typer.echo(f"{ran_on(run['on_model'], [])}\n")
     # A run of more than one epoch has each task more than once.
     epochs = any(t["epoch"] != 1 for t in run["tasks"])
     for t in run["tasks"]:

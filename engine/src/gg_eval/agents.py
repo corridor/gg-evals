@@ -15,8 +15,9 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePath
-from typing import Annotated, Any, Literal, Self, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, get_args
 
 import anyio
 import yaml
@@ -32,6 +33,9 @@ from gg_eval.asking import QUESTION, AskError
 from gg_eval.claude_codex import Answer
 from gg_eval.failures import end_of, last_error, plain_lines
 from gg_eval.started import Started, start
+
+if TYPE_CHECKING:
+    from gg_eval.other_model import OtherModel
 
 AGENTS_FILE = "gg-eval.yaml"
 LANGGRAPH_FILE = "langgraph.json"
@@ -122,19 +126,19 @@ class PythonAgent(_RunsInPython):
     type: Literal["python"]
     entry: str = Field(pattern=r"^[\w.]+:\w+$", description="module:function, taking the question and returning text")
 
-    def connect(self, repo: Path, still: Callable[[], None] = lambda: None) -> Ask:
-        """`still` is as in Launch."""
-        return ask_launched(self.name, self.launch(repo, still))
+    def connect(self, repo: Path, still: Callable[[], None] = lambda: None, other: "OtherModel | None" = None) -> Ask:
+        """`still` is as in Launch. With `other`, on that model and not its own."""
+        return ask_launched(self.name, self.launch(repo, still, other), other)
 
-    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
-        return _launch(self, repo, still, "python", self.entry)
+        return _launch(self, repo, still, other, "python", self.entry)
 
-    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
-        return _launch(self, repo, still, "python-tools", self.with_tools)
+        return _launch(self, repo, still, other, "python-tools", self.with_tools)
 
 
 class LangGraphEntry(BaseModel):
@@ -198,22 +202,22 @@ class LangGraphAgent(_RunsInPython):
         " made with no arguments is written as Class.variable"
     )
 
-    def connect(self, repo: Path, still: Callable[[], None] = lambda: None) -> Ask:
-        """`still` is as in Launch."""
-        return ask_launched(self.name, self.launch(repo, still))
+    def connect(self, repo: Path, still: Callable[[], None] = lambda: None, other: "OtherModel | None" = None) -> Ask:
+        """`still` is as in Launch. With `other`, on that model and not its own."""
+        return ask_launched(self.name, self.launch(repo, still, other), other)
 
-    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, still, "langgraph", entry, folders=folders, env=env)
+        return _launch(self, repo, still, other, "langgraph", entry, folders=folders, env=env)
 
-    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
         # The graph's own folders and variables from langgraph.json, which the code that builds it needs too.
         _, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, still, "langgraph-tools", self.with_tools, folders=folders, env=env)
+        return _launch(self, repo, still, other, "langgraph-tools", self.with_tools, folders=folders, env=env)
 
     def _from_langgraph_file(self, repo: Path) -> tuple[str, list[str], dict[str, str] | None]:
         """Where the graph is, and the folders to import from and the variables it gets, as `langgraph dev` has them."""
@@ -248,11 +252,13 @@ class Launch:
     """Variables to add to the user's own."""
     new_file: tuple[str, str] | None = None
     """The path and text of a Python file that the agent needs and that isn't saved. It's loaded as if it were there."""
+    given: Callable[[dict[str, str]], dict[str, str]] = dict
+    """What the agent gets in place of all of those, when it is put on another model."""
     still: Callable[[], None] = lambda: None
     """Called right before each start, to fail if this is no longer what the user agreed to. See agreed.py."""
 
     def environment(self) -> dict[str, str]:
-        return own_keys.for_agents() | (self.env or {})
+        return self.given(own_keys.for_agents() | (self.env or {}))
 
     def there(self) -> dict[str, Any]:
         """The folder and variables to start a program with. All that is started for an agent takes them from here,
@@ -265,6 +271,7 @@ def _launch(
     agent: PythonAgent | LangGraphAgent,
     repo: Path,
     still: Callable[[], None],
+    other: "OtherModel | None",
     kind: str,
     entry: str,
     *,
@@ -285,7 +292,7 @@ def _launch(
         # A .env that adds to PATH has all of gg-eval's in it.
         env = {"PATH": path} | (env or {})
         env["PATH"] = env["PATH"].replace(os.environ["PATH"], path)
-    launch = Launch([], home, env, still=still)
+    launch = Launch([], home, env, given=other.without_keys if other else dict, still=still)
     return replace(launch, command=[_interpreter(agent, repo, launch), str(RUNNER), kind, entry, *folders])
 
 
@@ -377,7 +384,10 @@ def _asks(told: Callable[[str], Awaitable[Answer | AgentError]]) -> Ask:
     return ask
 
 
-def ask_launched(name: str, launch: Launch) -> Ask:
+def ask_launched(name: str, launch: Launch, other: "OtherModel | None" = None) -> Ask:
+    if other:
+        return other.ask(launch, partial(ask_launched, name))
+
     async def told(question: str) -> Answer | AgentError:
         asked = {"question": question, "new_file": launch.new_file} if launch.new_file else question
         try:

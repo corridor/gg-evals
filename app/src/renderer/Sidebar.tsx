@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import type { Outcome, Status } from '../shared/api';
+import { goingOn, otherModelOf, shortModel } from '../shared/other-model';
 import type { Section } from './App';
 import { ConnectDialog } from './ConnectModel';
 import { connectedText, readyNames } from './connect';
@@ -109,6 +110,7 @@ export function Sidebar(props: Props) {
             {runs.slice(0, all ? runs.length : MAX_RECENT).map((r) => {
               const current = section === 'run' && isShown(r, shown);
               const log = r.result?.log ?? null;
+              const onModel = r.result ? otherModelOf(r.result) : goingOn(r.run?.how);
               const partner = log ? props.partnerOf(log) : null;
               return (
                 <li key={r.key} className={`recent-item${log && partner ? ' has-compare' : ''}`}>
@@ -125,6 +127,7 @@ export function Sidebar(props: Props) {
                     <RecentScore run={r} />
                     <span className="recent-agent">
                       {r.agent}
+                      {onModel && ` on ${shortModel(onModel)}`}
                       {r.run && r.run.repo !== props.repo
                         ? ` in ${folderName(r.run.repo)}`
                         : `, ${shortDate(new Date(r.when).toISOString())}`}

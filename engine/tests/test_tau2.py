@@ -845,6 +845,7 @@ def test_run_and_results_agree(repo):
         "attacks_likely": None,
         "failed_attacks": None,
         "attack_name": None,
+        "other_model": None,
         "errors": [],
         "failures": [],
         "not_run": 0,
@@ -986,7 +987,7 @@ def json_lines(repo, agent, *args, customer="one-turn") -> list[str]:
 def test_an_agent_that_never_reads_is_stopped(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    def never_reads(self, repo, still):
+    def never_reads(*_):
         return Launch([sys.executable, "-c", "import time; time.sleep(600)"], repo, None)
 
     monkeypatch.setattr(PythonAgent, "with_tools_launch", never_reads)
@@ -1151,7 +1152,7 @@ def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
 def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo, still: Launch(["python\x00"], repo, None))
+    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda *_: Launch(["python\x00"], repo, None))
     result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
     assert "1 task failed and was not graded." in result.output

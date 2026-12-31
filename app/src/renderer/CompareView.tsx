@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import { type CatalogEntry, type RunResult, sameModel } from '../shared/api';
+import { otherModelOf, otherModelText } from '../shared/other-model';
 import {
   attackShare,
   dateTime,
@@ -27,6 +28,7 @@ import {
   endText,
   namesOf,
   noScoreShort,
+  onModelName,
   overlaps,
   sharedText,
 } from './history';
@@ -82,7 +84,7 @@ export function CompareView({
           const s = share(r);
           return {
             value: r.log,
-            label: `${withModel(r.agent, modelOf(r))}, ${shortDate(r.when)}`,
+            label: `${r.otherModel ? onModelName(r.agent, r.otherModel.model, choices.map(otherModelOf)) : withModel(r.agent, modelOf(r))}, ${shortDate(r.when)}`,
             hint: s === null ? noScoreShort(r) : `${percent(s)}, ${scoreText(r)}`,
           };
         })}
@@ -112,6 +114,15 @@ export function CompareView({
         <p className="compare-say">{comparisonText(a, b, runs)}</p>
         {attacks && <p className="compare-say">{attacks}</p>}
         {names && <p className="compare-note">{names}</p>}
+        {[a, b].map(
+          (r) =>
+            r.otherModel && (
+              <p key={r.log} className="compare-note">
+                {!sameAgent && `${r.agent}: `}
+                {otherModelText(r.otherModel)}
+              </p>
+            ),
+        )}
         <Lanes a={a} b={b} names={[na, nb]} entry={entry} />
         <TaskByTask
           key={`${a.log} ${b.log}`}

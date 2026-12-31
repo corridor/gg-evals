@@ -1,4 +1,5 @@
 import { type RunProgress, type RunResult, TASKS_AT_ONCE } from '../shared/api';
+import { otherModelOf } from '../shared/other-model';
 import { resultCounts, total } from './task-tiles';
 
 /** When a run's tasks started and each time one ended, in milliseconds, to tell how long the rest will take. */
@@ -52,11 +53,14 @@ export function earlierTime(
   evalId: string,
   agent: string | null,
   tasks: number,
+  /** The other model that the agent is to be put on, as for `tokensPerTask`. */
+  onModel: string | null = null,
 ): Earlier | null {
   const run = results.find(
     (r) =>
       r.evalId === evalId &&
       r.agent === agent &&
+      otherModelOf(r) === onModel &&
       r.seconds !== undefined &&
       r.graded > 0 &&
       r.errors.length === 0,

@@ -12,7 +12,9 @@ import {
   type Status,
   type TaskCount,
 } from '../shared/api';
+import { goingOn, shortModel } from '../shared/other-model';
 import type { RunChoice, Section } from './App';
+import { canChangeModel } from './agent-model';
 import type { Draft } from './Composer';
 import { cliNeeds, clisBlock, hasGrader } from './grader';
 import type { Progress } from './progress';
@@ -23,7 +25,7 @@ export interface SessionRun {
   id: number;
   evalId: string;
   agent: string;
-  /** The model that a Claude Code agent was started with. Its result has the exact one. */
+  /** The model that a Claude Code agent was started with, or another was put on. Its result has the exact one. */
   agentModel: string | null;
   /** Which agent the name meant then, as the engine has it. */
   agentId?: string | null;
@@ -189,23 +191,26 @@ export const NEW_DRAFT: Draft = {
   agentsChecked: {},
 };
 
-/** The model that a run starts its agent with, or null for an agent that chooses in its own code. */
+/** The model that a run starts its agent with, or null for the one in its own code. */
 export const agentSetUpOn = (
   agent: { type: string; model: string | null } | null,
   how: RunHow,
-): string | null =>
-  agent?.type === 'claude-code' ? (agent.model ?? how.agentModel ?? CLAUDE_NAMES[0]) : null;
+): string | null => {
+  if (agent?.type === 'claude-code') return agent.model ?? how.agentModel ?? CLAUDE_NAMES[0];
+  const other = goingOn(how);
+  return other && shortModel(other);
+};
 
 /**
- * The agents' chosen models for more tasks of a run: for its agent, when it names none itself, the one that `ran`, or no
- * choice when the run doesn't say. What was chosen since was for another run.
+ * The agents' chosen models for more tasks of a run: for its agent, when its model can be chosen, the one that `ran`, or
+ * no choice when the run doesn't say or was on the agent's own. What was chosen since was for another run.
  */
 export function modelsForMore(
   chosen: Draft['agentModels'],
   agent: { name: string; type: string; model: string | null } | null,
   ran: string | null,
 ): Draft['agentModels'] {
-  if (agent?.type !== 'claude-code' || agent.model !== null) return chosen;
+  if (agent === null || !canChangeModel(agent)) return chosen;
   const { [agent.name]: _, ...others } = chosen;
   return ran === null ? others : { ...others, [agent.name]: ran };
 }

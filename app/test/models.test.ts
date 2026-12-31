@@ -676,7 +676,7 @@ describe('the Models section', () => {
     expect(section({}, { type: 'langgraph', model: null })).not.toContain(change);
   });
 
-  it("has the agent's model to choose only when the agent names none", () => {
+  it("has the agent's model to choose unless gg-eval.yaml names it", () => {
     const change = 'aria-label="Change the agent&#x27;s model"';
     const more = { onAgentModel: () => {} };
     const open = section({}, { type: 'claude-code', model: null }, more);
@@ -685,7 +685,9 @@ describe('the Models section', () => {
     const named = section({}, { type: 'claude-code', model: 'm' }, more);
     expect(named).not.toContain(change);
     expect(named).toContain('Set in gg-eval.yaml.');
-    expect(section({}, { type: 'python', model: null }, more)).not.toContain(change);
+    const python = section({}, { type: 'python', model: null }, more);
+    expect(python).toContain(change);
+    expect(python).toContain('Chosen in its own code');
   });
 
   it('opens at the model that is chosen, or else the first that can be', () => {

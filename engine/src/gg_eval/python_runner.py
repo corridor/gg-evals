@@ -55,6 +55,7 @@ def main() -> None:
     # Python put this file's folder first on the path, where gg_eval's modules would hide the agent's own.
     sys.path[0] = os.getcwd()
     sys.path += folders
+    on_another_model()
 
     if kind.endswith("-tools"):
         # And whatever the agent reads from stdin, it doesn't take from what gg-eval sends.
@@ -96,6 +97,12 @@ class NotSaved(importlib.machinery.SourceFileLoader):
 
     def get_data(self, path):
         return self.text.encode()
+
+
+def on_another_model() -> None:
+    """For a run that puts the agent on another model, has its calls go to gg-eval: see redirect.py."""
+    if "GG_EVAL_MODEL_SERVER" in os.environ:
+        load(f"{os.path.join(os.path.dirname(os.path.abspath(__file__)), 'redirect.py')}:install")()
 
 
 def load(entry: str):
@@ -421,3 +428,5 @@ async def function_turns(make, start: dict, engine: Engine):
 # Agents that start worker processes make Python load this file again in each one.
 if __name__ == "__main__":
     main()
+elif __name__ == "__mp_main__":
+    on_another_model()

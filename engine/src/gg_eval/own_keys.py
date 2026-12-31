@@ -48,7 +48,8 @@ OWN_API = {
 """Where each service's own API is, as Inspect has them."""
 OPENAIS_OWN = ("OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_ADMIN_KEY", "OPENAI_CUSTOM_HEADERS")
 """What OpenAI's library adds to every question, whoever it asks. Most of Inspect's providers use it: see models.py."""
-GOOGLES_OTHERS = ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE", "GOOGLE_USE_ADC")
+GOOGLE_ADC = "GOOGLE_USE_ADC"
+GOOGLES_OTHERS = ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE", GOOGLE_ADC)
 """What has Google's models asked for at another service, or signed in to without the key, when it's switched on."""
 # What else decides who is asked and who pays: another way to sign in, or the account that a key is used for.
 GOES_WITH = {

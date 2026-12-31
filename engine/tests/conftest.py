@@ -313,8 +313,10 @@ def tasks_add_up(monkeypatch):
     result = run_module._result
 
     def kept(*args, **kwargs):
-        made.append(result(*args, **kwargs))
-        return made[-1]
+        said = result(*args, **kwargs)
+        # None for a run that has no score, as its agent's calls didn't all go where they should.
+        made.extend([said] if said else [])
+        return said
 
     monkeypatch.setattr(run_module, "_result", kept)
     yield made

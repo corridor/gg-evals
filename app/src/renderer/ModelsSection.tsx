@@ -11,6 +11,7 @@ import {
   type RunOn,
   type Status,
 } from '../shared/api';
+import { canChangeModel, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
@@ -27,6 +28,7 @@ import {
   modelRow,
 } from './models';
 import { customerHelp, customerNote } from './needs';
+import { AgentModelPicker } from './OtherModel';
 import { api, failed, Whole } from './ui';
 
 /** The rows of the Models section, for the parts the eval has. The customer's and grader's are null without one. */
@@ -42,7 +44,10 @@ export interface ModelsProps {
   entry: CatalogEntry;
   agent: { type: string; model: string | null; missingKey?: MissingKey } | null;
   agentOn: AgentOn | null;
-  /** What the person chose for a Claude Code agent that names no model, or null for the engine's own choice. */
+  /**
+   * What the person chose for a Claude Code agent that names no model, or the model that another agent is put on in place
+   * of the one in its own code. Null for the engine's own choice, and the agent's.
+   */
   agentModel?: string | null;
   /** Empty for the engine's own choice. */
   grader: string;
@@ -84,7 +89,10 @@ export function modelRows(
   >,
 ): ModelRows {
   return {
-    agent: o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.agentModel),
+    agent:
+      o.agentModel && o.agent?.type !== 'claude-code'
+        ? otherModelRow(o.agentModel, o.status, o.runOn)
+        : o.agent && agentRow(o.agent, o.agentOn, o.status, o.runOn, o.agentModel),
     grader: hasGrader(o.entry)
       ? modelRow('grader', o.grader, o.status, o.graderChosen, o.runOn)
       : null,
@@ -148,7 +156,7 @@ export function ModelsSection(props: ModelsProps) {
           label="Agent"
           row={rows.agent}
           offer={
-            status && rows.agent.problem && runOn !== 'local'
+            status && rows.agent.problem && runOn !== 'local' && !props.agentModel
               ? {
                   ...connect,
                   say:
@@ -158,12 +166,19 @@ export function ModelsSection(props: ModelsProps) {
                 }
               : null
           }
-          warning={props.agent?.missingKey && missingKeyText(props.agent.missingKey)}
+          warning={
+            // On another model, it needs no key for its own.
+            props.agentModel || !props.agent?.missingKey
+              ? undefined
+              : `${missingKeyText(props.agent.missingKey)}${canChangeModel(props.agent) ? ' Or choose another model for this run.' : ''}`
+          }
           note={
             claude ? (
               claude.model !== null && 'Set in gg-eval.yaml. Remove it there to choose here.'
             ) : runOn === null ? (
-              props.agent?.missingKey ? null : (
+              props.agentModel ? (
+                'Not its own model.'
+              ) : props.agent?.missingKey ? null : (
                 'Paid for by its own account or key.'
               )
             ) : (
@@ -215,6 +230,21 @@ export function ModelsSection(props: ModelsProps) {
               />
             </div>
           )}
+          {status &&
+            props.agent &&
+            !claude &&
+            canChangeModel(props.agent) &&
+            props.onAgentModel && (
+              <AgentModelPicker
+                onConnect={props.onConnect}
+                status={status}
+                runOn={runOn}
+                model={props.agentModel ?? ''}
+                lists={now}
+                {...listed}
+                onPick={props.onAgentModel}
+              />
+            )}
         </Row>
       )}
       {shown && rows.grader && (

@@ -9,6 +9,7 @@ import type {
   SuggestResult,
   TaskCount,
 } from '../shared/api';
+import { goingOn, otherModelOf } from '../shared/other-model';
 import { AgentsView } from './AgentsView';
 import { Composer, type ComposerProps, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
@@ -348,7 +349,7 @@ export function App() {
       progress: STARTING,
       tiles: [],
       timing: NOT_TIMED,
-      expected: earlierTime(saved, evalId, agentName, count)?.seconds ?? null,
+      expected: earlierTime(saved, evalId, agentName, count, goingOn(how))?.seconds ?? null,
     };
     const before = { ...whereNow.current, top: mainRef.current?.scrollTop ?? 0 };
     setRuns((list) => [entry, ...list]);
@@ -503,7 +504,9 @@ export function App() {
       ? howAgain(shownRun, listed)
       : {
           agentOn: shownResult?.agentOn ?? null,
-          agentModel: opens ? (shownResult?.agentModel ?? null) : null,
+          agentModel: shownResult
+            ? (otherModelOf(shownResult) ?? (opens ? shownResult.agentModel : null))
+            : null,
           runOn: shownResult?.runOn ?? null,
           agentChecked: false,
         };
@@ -548,7 +551,9 @@ export function App() {
             agentModels: modelsForMore(
               d.agentModels,
               here ? listedAgent : null,
-              shownResult?.agentModel ?? how.agentModel ?? null,
+              (shownResult && (otherModelOf(shownResult) ?? shownResult.agentModel)) ??
+                how.agentModel ??
+                null,
             ),
           }));
           compose({ agent: sameAgent, evalId });
@@ -743,8 +748,8 @@ export function App() {
             catalog={entries}
             open={agentOpen}
             onOpen={setAgentOpen}
-            onOpenPair={(name, evalId) => {
-              setPlace({ at: 'pair', agent: name, evalId });
+            onOpenPair={(name, evalId, onModel) => {
+              setPlace({ at: 'pair', agent: name, evalId, onModel });
               setSection('results');
             }}
             onFindAgain={() => {
@@ -775,7 +780,12 @@ export function App() {
             }}
             onChoose={() => void chooseRepo()}
             onSection={goTo}
-            onCompose={(name, evalId) => {
+            onCompose={(name, evalId, onModel) => {
+              if (listed.find((a) => a.name === name)?.type !== 'claude-code')
+                setDraft((d) => ({
+                  ...d,
+                  agentModels: { ...d.agentModels, [name]: onModel ?? '' },
+                }));
               compose({ agent: name, evalId });
             }}
             onOpenRun={(log) => {

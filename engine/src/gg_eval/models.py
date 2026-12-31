@@ -468,6 +468,13 @@ def cloud_of(provider: str, model: str) -> Cloud | None:
     return CLOUDS.get(f"{provider}/{first}" if deeper or first == "vertex" else provider) or CLOUDS.get(provider)
 
 
+def on_a_cloud_account(provider: str, model: str) -> bool:
+    """Whether Inspect signs in with the user's account with a cloud, as it can for Google's own API too."""
+    keyless = not any(os.environ.get(name) for name in ("GOOGLE_API_KEY", "VERTEX_API_KEY"))
+    adc = os.environ.get(own_keys.GOOGLE_ADC, "").lower() in ("true", "1", "yes")
+    return cloud_of(provider, model) is not None or (provider == "google" and adc and keyless)
+
+
 def _address(*names: str, after: tuple[str, ...] = ()) -> tuple[str, str] | None:
     """The first of these variables that gives an address, and the address. Inspect's own for every provider comes after
     a provider's, and before what only its library reads."""

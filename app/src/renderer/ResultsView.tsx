@@ -23,6 +23,7 @@ import {
   modelsText,
   movedText,
   noScoreShort,
+  onModelName,
   type Pair,
   pairKey,
   pairsOf,
@@ -38,7 +39,7 @@ import { BackButton, Failure, formatCount, Loading } from './ui';
 /** Where the Results screen is: the list, one agent's history on one eval, or two runs side by side. */
 export type ResultsPlace =
   | { at: 'list' }
-  | { at: 'pair'; agent: string; evalId: string }
+  | { at: 'pair'; agent: string; evalId: string; onModel?: string | null }
   | { at: 'compare'; a: string; b: string; back: ResultsPlace };
 
 interface Props {
@@ -53,7 +54,7 @@ interface Props {
   onChoose: () => void;
   onSection: (section: Section) => void;
   /** To the Run screen with these filled in. */
-  onCompose: (agent: string, evalId: string | null) => void;
+  onCompose: (agent: string, evalId: string | null, onModel: string | null) => void;
   /** Opens a run on the Run screen. */
   onOpenRun: (log: string) => void;
   /** A run in its card, as the Run screen shows it. */
@@ -115,13 +116,14 @@ export function ResultsView(props: Props) {
   }
   const pairs = pairsOf(runs);
   if (place.at === 'pair') {
-    const pair = pairs.find((p) => p.agent === place.agent && p.evalId === place.evalId);
+    const key = pairKey(place.agent, place.evalId, place.onModel);
+    const pair = pairs.find((p) => pairKey(p.agent, p.evalId, p.onModel) === key);
     if (pair) {
       return (
         <PairHistory
           {...props}
           pair={pair}
-          others={pairs.filter((p) => p.evalId === pair.evalId && p.agent !== pair.agent)}
+          others={pairs.filter((p) => p.evalId === pair.evalId && p !== pair)}
           entry={catalog.find((e) => e.id === pair.evalId) ?? null}
         />
       );
@@ -170,7 +172,12 @@ function ResultsList(
         const published = comparable(entry);
         const rows = pairs
           .filter((p) => p.evalId === evalId)
-          .sort((x, y) => rank(agents, x.agent) - rank(agents, y.agent));
+          // An agent's own model before any other that it was put on.
+          .sort(
+            (x, y) =>
+              rank(agents, x.agent) - rank(agents, y.agent) ||
+              Number(x.onModel !== null) - Number(y.onModel !== null),
+          );
         return (
           <section key={evalId} className="result-group" aria-label={titleOf(evalId)}>
             <h2 className="result-group-title">
@@ -180,14 +187,14 @@ function ResultsList(
             </h2>
             <ul className="sheet pair-rows">
               {rows.map((p) => (
-                <li key={pairKey(p.agent, p.evalId)}>
+                <li key={pairKey(p.agent, p.evalId, p.onModel)}>
                   <PairRow
                     pair={p}
                     name={p.agent}
                     tag={agents.includes(p.agent) ? null : 'not saved'}
                     published={published}
                     onOpen={() => {
-                      props.onPlace({ at: 'pair', agent: p.agent, evalId: p.evalId });
+                      props.onPlace({ ...p, at: 'pair' });
                     }}
                   />
                 </li>
@@ -219,7 +226,8 @@ function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: Catalog
   const models = modelsText(pair.runs);
   const [newest, before] = pair.runs;
   if (!newest) return null;
-  const here: ResultsPlace = { at: 'pair', agent: pair.agent, evalId: pair.evalId };
+  const { agent, evalId, onModel } = pair;
+  const here: ResultsPlace = { at: 'pair', agent, evalId, onModel };
   const compare = (a: string, b: string) => {
     onPlace({ at: 'compare', a, b, back: here });
   };
@@ -228,13 +236,20 @@ function PairHistory(props: Props & { pair: Pair; others: Pair[]; entry: Catalog
   };
   const withAnother = others.length > 0 && (
     <Picker
-      name="Compare with another agent"
-      label="Compare with another agent"
+      name="Compare with another"
+      label="Compare with another"
       items={others.map((o) => {
         const top = o.runs[0];
         return {
           value: top?.log ?? o.agent,
-          label: top ? withModel(o.agent, modelOf(top)) : o.agent,
+          label:
+            o.onModel !== null || o.agent === agent
+              ? onModelName(
+                  o.agent,
+                  o.onModel,
+                  [pair, ...others].map((p) => p.onModel),
+                )
+              : withModel(o.agent, top ? modelOf(top) : null),
           hint: top ? `${percentText(top)}, ${shortDate(top.when)}` : undefined,
         };
       })}

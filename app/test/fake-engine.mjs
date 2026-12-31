@@ -653,6 +653,7 @@ function result({
   agentModel,
   runOn = null,
   attackName = null,
+  onModel = null,
   notRun = 0,
   seconds = null,
 }) {
@@ -720,7 +721,13 @@ function result({
     // As the run's log has them; none for a result kept before they were recorded.
     agent_on: agentOn,
     run_on: runOn,
+    // As the engine finds it: which model the agent's code asks for, and what it sets that the other wasn't given.
+    other_model:
+      onModel === null
+        ? null
+        : { model: onModel, asked_for: ['gpt-4.1'], changed: ['temperature', 'token limit'] },
     paid_by: {
+      ...(onModel === null ? {} : { agent: 'api_key' }),
       ...(agentOn === null ? {} : { agent: agentOn === 'api-key' ? 'api_key' : 'plan' }),
       ...(customer
         ? { customer: userModel?.startsWith('claude-code/') ? 'plan' : 'api_key' }
@@ -887,7 +894,11 @@ function check(evalId, agent, userModel, grader, agentOn, runOn) {
     };
     if (agentOn !== undefined && agent !== 'claude-code')
       refuse(`${agent} chooses its model in its own code. Leave out --agent-on.`);
-    if (option('agent-model') !== undefined && env.FAKE_OPEN_MODEL !== '1')
+    if (
+      agent === 'claude-code' &&
+      option('agent-model') !== undefined &&
+      env.FAKE_OPEN_MODEL !== '1'
+    )
       refuse(`${agent} runs on claude-sonnet-5-5, as gg-eval.yaml says. Leave out --agent-model.`);
     if (agentOn === 'api-key' && env.FAKE_ANTHROPIC_KEY !== '1' && !given('ANTHROPIC_API_KEY'))
       refuse(NO_ANTHROPIC_KEY);
@@ -968,6 +979,7 @@ async function run() {
   const grader = option('grader');
   const agentOn = option('agent-on');
   const runOn = option('run-on');
+  const onModel = agent === 'claude-code' ? undefined : option('agent-model');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
   stopToAgree(progress);
@@ -1046,6 +1058,7 @@ async function run() {
     agentOn: agent === 'claude-code' ? (agentOn ?? 'sign-in') : null,
     runOn,
     attackName: attacks(evalId) ? 'the AI language model' : null,
+    onModel: onModel ?? null,
     notRun,
     seconds: Math.round((Date.now() - started) / 1000),
   });

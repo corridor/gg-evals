@@ -161,6 +161,15 @@ def _in_settings(home: Path, keys: tuple[str, ...]) -> bool:
     return False
 
 
+def in_dotenv(home: Path, name: str) -> str | None:
+    """What the nearest .env, from the agent's folder up, gives a variable that isn't set."""
+    for folder in (home.resolve(), *home.resolve().parents):
+        with suppress(OSError):
+            if (folder / ".env").is_file():
+                return _settings(folder / ".env").get(name)
+    return None
+
+
 def _has(env: Mapping[str, str], keys: tuple[str, ...]) -> bool:
     return any(env.get(name, "").strip() for name in keys)
 

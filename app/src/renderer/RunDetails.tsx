@@ -85,7 +85,7 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
 }
 
 function Facts({ result: r }: { result: RunResult }) {
-  const models = modelsOf(r).join(', ');
+  const models = r.otherModel?.model ?? modelsOf(r).join(', ');
   const grader =
     r.grader !== null && !sameGrader(r.publishedGrader, r.grader) ? r.publishedGrader : null;
   const customer = sameGrader(r.publishedUserModel, r.userModel) ? null : r.publishedUserModel;
@@ -132,6 +132,7 @@ function Facts({ result: r }: { result: RunResult }) {
               model={r.agentOn === 'sign-in' ? `claude-code/${r.agentModel ?? ''}` : null}
             />
           )}
+          {r.otherModel && <Paid by={r.paidBy.agent} model={r.otherModel.model} />}
         </dd>
         {r.attacks?.name && (
           <>

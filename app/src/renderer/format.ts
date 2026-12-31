@@ -1,4 +1,5 @@
 import type { Attacks, RunResult } from '../shared/api';
+import { shortModel } from '../shared/other-model';
 
 /**
  * A share as a whole percent, the same as the engine's Python `f"{share:.0%}"`: the share times 100, rounded half
@@ -39,11 +40,16 @@ export function modelNames(models: string[] | null | undefined): string | null {
   return `${first} and ${models?.length === 2 ? second : `${String((models?.length ?? 0) - 1)} more`}`;
 }
 
-type AgentRan = Pick<RunResult, 'agentModel' | 'agentModels'>;
+type AgentRan = Pick<RunResult, 'agentModel' | 'agentModels' | 'otherModel'>;
 
-/** The models a run's agent used: the one Claude Code ran on, or those its own code said it called. Empty when not known. */
-export const modelsOf = (r: AgentRan): string[] =>
-  r.agentModel === null ? (r.agentModels ?? []) : [r.agentModel];
+/**
+ * The models a run's agent used: the one it was put on, the one Claude Code ran on, or those its own code said it called.
+ * Empty when not known.
+ */
+export function modelsOf(r: AgentRan): string[] {
+  if (r.otherModel) return [shortModel(r.otherModel.model)];
+  return r.agentModel === null ? (r.agentModels ?? []) : [r.agentModel];
+}
 
 export const modelOf = (r: AgentRan): string | null => modelNames(modelsOf(r));
 

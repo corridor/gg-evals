@@ -1,0 +1,17 @@
+/* That a run's agent was on another model than its own, beside each of its scores. */
+
+.other-model {
+  max-width: 680px;
+  color: var(--ink-2);
+}
+
+.run-card > .other-model,
+.history-card > .other-model {
+  margin: 0 28px 18px;
+}
+
+.pair-row .other-model {
+  grid-column: 1 / -1;
+  margin-top: -8px;
+  font-size: 12.5px;
+}

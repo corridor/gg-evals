@@ -37,7 +37,9 @@ from gg_eval.agents import (
     nearest_python,
 )
 from gg_eval.failures import IN_THE_AGENT, MODULE, Failure, _raised, why
+from gg_eval.first_tasks import FirstTasks
 from gg_eval.propose import ProposalError, shown
+from gg_eval.run import put_on, with_model
 from gg_eval.run_on import AgentOn
 
 QUESTION = "What can you help with? Answer in one or two sentences."
@@ -115,6 +117,7 @@ def try_agent(
     question: str = QUESTION,
     *,
     proposal: str | None = None,
+    agent_model: str | None = None,
     agent_on: AgentOn | None = None,
     agree: str | None = None,
     agree_folder: bool = False,
@@ -125,13 +128,20 @@ def try_agent(
     they say is remembered for both."""
     claude_codex.for_agents_of(repo)
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
+    agent = with_model(agent, agent_model)
     if agent_on and not isinstance(agent, ClaudeCodeAgent):
         raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    other = (
+        put_on(agent, agent_model, FirstTasks(agent.name))
+        if agent_model and not isinstance(agent, ClaudeCodeAgent)
+        else None
+    )
     now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
+        assert agent.model
         on_key = agent_on == "api-key"
         try:
-            claude_codex.check("claude", agent.model or claude_codex.AGENT_MODEL, repo, tools=True, api_key=on_key)
+            claude_codex.check("claude", agent.model, repo, tools=True, api_key=on_key)
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, failure=why(str(err), agent.name))
         ask = agent.connect(repo, api_key=on_key)
@@ -141,13 +151,16 @@ def try_agent(
     if isinstance(agent, CommandAgent | HttpAgent):
         ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
         return _asked(agent, repo, ask, question)
-    launch = agent.launch(repo, now.still)
-    if warn and (missing := missing_key(repo, agent)):
+    launch = agent.launch(repo, now.still, other)
+    # On another model, it needs no key for its own.
+    if warn and not other and (missing := missing_key(repo, agent)):
         warn(missing)
     if proposal is not None:
         # Python would keep what it compiled next to the project's own code.
         launch = replace(launch, new_file=new_file, env={**(launch.env or {}), "PYTHONDONTWRITEBYTECODE": "1"})
-    return _asked(agent, repo, ask_launched(agent.name, launch), question, _interpreter(agent, repo, launch))
+    tried = _asked(agent, repo, ask_launched(agent.name, launch, other), question, _interpreter(agent, repo, launch))
+    # The answer has no model's name then, as the agent was told that its own answered.
+    return replace(tried, models=(other.name,)) if other and tried.answer is not None else tried
 
 
 def _proposed(repo: Path, name: str, id_: str) -> tuple[Agent, tuple[str, str] | None]:

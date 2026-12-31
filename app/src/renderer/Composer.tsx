@@ -13,8 +13,10 @@ import {
   type SuggestResult,
   type TaskCount,
 } from '../shared/api';
+import { goingOn } from '../shared/other-model';
 import { AgentSetup } from './AgentSetup';
 import type { RunChoice } from './App';
+import { canChangeModel, chosenFor } from './agent-model';
 import { ConnectModel } from './ConnectModel';
 import { cliNames, setUp } from './cli-setup';
 import { Differs } from './Differs';
@@ -44,7 +46,10 @@ export interface Draft {
   graders: Record<string, string>;
   /** What each Claude Code agent runs on; until the person chooses, its sign-in. */
   agentsOn: Record<string, AgentOn>;
-  /** The model the person chose for each Claude Code agent that names none. */
+  /**
+   * The model the person chose for each Claude Code agent that names none, and the one that any other agent is put on in
+   * place of its own. Empty for neither.
+   */
   agentModels: Record<string, string>;
   /** What the person chose for each eval that could look adversarial. */
   runsOn: Record<string, RunOn>;
@@ -144,11 +149,9 @@ export function Composer(props: ComposerProps) {
   const reader = readerOf(status);
   const agent = agents.find((a) => a.name === choice.agent) ?? null;
   const agentOn =
-    agent?.type === 'claude-code' ? agentOnOr(draft.agentsOn[agent.name], runOn) : null;
+    agent?.type === 'claude-code' ? agentOnOr(chosenFor(draft.agentsOn, agent.name), runOn) : null;
   const agentModel =
-    agent?.type === 'claude-code' && agent.model === null
-      ? (draft.agentModels[agent.name] ?? null)
-      : null;
+    (agent && canChangeModel(agent) && chosenFor(draft.agentModels, agent.name)) || null;
   const agentChecked =
     props.repo !== null &&
     agent !== null &&
@@ -334,7 +337,13 @@ export function Composer(props: ComposerProps) {
                 </div>
               </div>
             ) : entry ? (
-              <Chosen entry={entry} agent={choice.agent} tasks={tasks} results={props.results} />
+              <Chosen
+                entry={entry}
+                agent={choice.agent}
+                onModel={goingOn({ agentModel })}
+                tasks={tasks}
+                results={props.results}
+              />
             ) : (
               <EvalSearch
                 key={`${props.repo ?? ''} ${choice.agent ?? ''}`}
@@ -433,15 +442,23 @@ function Chosen({
   agent,
   tasks,
   results,
+  onModel,
 }: {
   entry: CatalogEntry;
   agent: string | null;
+  onModel: string | null;
   tasks: TaskCount;
   results: RunResult[];
 }) {
-  const estimate = tokensPerTask(results, entry.id, agent, entry.publishedUserModel !== null);
+  const estimate = tokensPerTask(
+    results,
+    entry.id,
+    agent,
+    entry.publishedUserModel !== null,
+    onModel,
+  );
   const count = tasks === 'all' ? entry.tasks : tasks;
-  const earlier = earlierTime(results, entry.id, agent, count);
+  const earlier = earlierTime(results, entry.id, agent, count, onModel);
   const published = bestFirst(entry.published);
   const some =
     tasks === 'all' ? 'All tasks' : count === 1 ? '1 task' : `${formatCount(count)} tasks`;

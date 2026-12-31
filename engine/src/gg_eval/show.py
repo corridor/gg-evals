@@ -129,14 +129,15 @@ def _show(
             asked = _question(s, messages, runner.customer)
             tasks.append({**about, "input": _text(asked, MOST_QUESTION), "left_out": True})
             continue
-        said = _task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS))
-        shown = {**about, **said, **_failed(ending.error, agent_name), "left_out": False}
+        went = _task(s, messages, did, runner.customer, min(left, MOST_TASK_CHARS))
+        shown = {**about, **went, **_failed(ending.error, agent_name), "left_out": False}
         left -= len(json.dumps(shown))
         tasks.append(shown)
     return {
         "log": str(file),
         "eval": eval_id,
         "agent": _name(agent_name) if isinstance(agent_name, str) else None,
+        "on_model": _name(on_model) if isinstance(on_model := said.get("other_model"), str) else None,
         "tasks": tasks,
     }
 

@@ -8,7 +8,7 @@ import { api, Failure, Message } from './ui';
 export const ALWAYS_SHARED = [
   "The eval's name and version",
   "The agent's name and type",
-  "The agent's model, if gg-eval knows it",
+  "The agent's model, if gg-eval knows it, and any other it ran on",
   'The grader, or the model that played the customer',
   'When it ran, and how many tasks',
   'The score, and how many tasks ended each way',

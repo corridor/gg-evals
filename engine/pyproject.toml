@@ -9,6 +9,8 @@ requires-python = ">=3.12"
 dependencies = [
     # MIT. The eval itself, so pinned, with its tasks and checks. It loads slowly, so only AgentDojo's runs import it.
     "agentdojo==0.1.35",
+    # Apache-2.0. The server that answers an agent on another model than its own.
+    "aiohttp>=3.14",
     "anthropic>=0.80",
     # Apache-2.0. Inspect needs it to call DeepSearchQA's published grader.
     "google-genai>=3.3.0",

@@ -18,6 +18,8 @@ MOST_FAILURES = 20
 IN_THE_AGENT = "The problem is in your agent, not in gg-eval."
 CHECK_COMMAND = "Check its `command` and `folder` in gg-eval.yaml, then run again."
 STOPPED = "Your agent stopped with an error: "
+NO_ANSWER = " didn't answer the agent: "
+"""After the name of the model that a run put the agent on, and before its error. See other_model.py."""
 
 TRACEBACK = "Traceback (most recent call last):"
 FRAME = re.compile(r'^ *File "(.*)", line \d+.*$', re.MULTILINE)
@@ -138,6 +140,8 @@ def _raised(text: str) -> tuple[re.Match, int] | None:
 
 def why(error: str, agent: str) -> Failure:
     """`error` is one that `plain` gave, for a task of the agent with this name."""
+    if put_on := re.match(rf"(\S+){NO_ANSWER}(.*)", error, re.DOTALL):
+        return _put_on(*put_on.groups())
     if not error.startswith(f"{agent} "):
         return Failure(_short(error))
     said = error.removeprefix(f"{agent} ")
@@ -176,6 +180,26 @@ def why(error: str, agent: str) -> Failure:
     if ended not in ("failed:", "stopped:"):
         return Failure(_short(error))
     return _in_the_agent(printed)
+
+
+def _put_on(model: str, said: str) -> Failure:
+    """For the model that the agent was put on, which is gg-eval's to ask."""
+    if REFUSED_KEY.search(said) or NO_KEY.search(said):
+        return Failure(
+            f"{model} turned down its API key.",
+            "The problem isn't in your agent. Check the key, or choose another model.",
+            setup=True,
+        )
+    if any(pattern.search(said) for pattern in NO_MODEL):
+        return Failure(
+            f"{model} doesn't exist, or its API key isn't allowed to use it.",
+            "The problem isn't in your agent. Choose another model.",
+            setup=True,
+        )
+    return Failure(
+        _short(f"{model}{NO_ANSWER}{said}"),
+        "The problem is in the model, not in your agent. Check it, or choose another.",
+    )
 
 
 def _its_error(printed: str) -> str:

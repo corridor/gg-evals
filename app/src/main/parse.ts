@@ -35,6 +35,7 @@ import {
   type WhyFailed,
 } from '../shared/api';
 import type { Checked } from '../shared/connect';
+import type { OnOtherModel } from '../shared/other-model';
 
 // Checks the shape of the engine's JSON, so the window never gets a value of the wrong type.
 
@@ -494,8 +495,29 @@ export function parseRun(doc: unknown, at = ''): RunResult {
     ggEvalVersion: optionalText(o.gg_eval_version, f('gg_eval_version')),
     agentOn: optional(oneOf(AGENT_ON))(o.agent_on, f('agent_on')),
     runOn: optional(oneOf(RUN_ON))(o.run_on, f('run_on')),
+    ...given('otherModel', otherModel(o.other_model, f('other_model'))),
     paidBy: paidBy(o.paid_by, f('paid_by')),
     ...given('seconds', optional(seconds)(o.seconds, f('seconds'))),
+  };
+}
+
+// As the engine has them.
+const MAX_OTHER_NAMES = 20;
+
+/** The model that the agent was put on in place of its own, or null for its own or an older engine. */
+function otherModel(v: unknown, at: string): OnOtherModel | null {
+  if (v === undefined || v === null) return null;
+  const o = object(v, at);
+  const names = (value: unknown, where: string): string[] => {
+    const all = list(name)(value, where);
+    return all.length > MAX_OTHER_NAMES
+      ? fail(where, `at most ${String(MAX_OTHER_NAMES)} names`)
+      : all;
+  };
+  return {
+    model: name(o.model, `${at}.model`),
+    askedFor: names(o.asked_for, `${at}.asked_for`),
+    changed: names(o.changed, `${at}.changed`),
   };
 }
 
