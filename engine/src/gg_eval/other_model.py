@@ -14,9 +14,11 @@ import secrets
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn, TypedDict
+from urllib.parse import urlsplit
 
 import anyio
 from aiohttp import web
@@ -25,12 +27,13 @@ from inspect_ai.model import ChatMessageAssistant, GenerateConfig, Model, ModelO
 from inspect_ai.solver._task_state import sample_state
 from pydantic import ConfigDict, Field, with_config
 
-from gg_eval import local_server, models, own_keys, run_on
+from gg_eval import agent_key, local_server, models, own_keys, run_on
 from gg_eval.agents import MOST_ERROR_CHARS, AgentError, redact
 from gg_eval.claude_codex import Answer
 from gg_eval.failures import NO_ANSWER
+from gg_eval.first_tasks import FirstTasks, RunEnded
 from gg_eval.model_calls import DIALECTS, CantPassOn, Dialect
-from gg_eval.redirect import DEPLOYMENT, SERVER, STOPPED, TOKEN, TOKEN_HEADER, TRACES
+from gg_eval.redirect import DEPLOYMENT, SEARCHES, SERVER, STOPPED, TOKEN, TOKEN_HEADER, TRACES
 
 if TYPE_CHECKING:
     from gg_eval.agents import Ask, Launch
@@ -120,24 +123,38 @@ class OtherModel:
 
     name: str
     agent: str
-    stopped: str | None = None
-    """Why the run can't have a score, once that is known. No more is asked of the model then."""
-    over: anyio.Event = field(default_factory=anyio.Event)
+    tasks: FirstTasks
+
+    @property
+    def stopped(self) -> str | None:
+        """Why the run can't have a score, once that is known. No more is asked of the model then."""
+        return self.tasks.ended
 
     @cached_property
     def model(self) -> Model:
         model = get_model(self.name)
-        return local_server.Watched(model, self._gone, self.over) if local_server.is_here(model) else model
+        return local_server.Watched(model, self._gone, self.tasks.over) if local_server.is_here(model) else model
 
     def _gone(self, where: str) -> NoReturn:
         self.stop(f"the server at {where} stopped answering.", None, "Start it, and run again.")
         raise RuntimeError(self.stopped)
 
     def stop(self, why: str, env: Mapping[str, str] | None, then: str = "It can only run on its own model.") -> None:
-        """With the agent's environment, as the reason can have a secret of its in it."""
-        why = f"{redact(why, env)} {then}"
-        self.stopped = self.stopped or f"{self.agent} can't be scored on {short(self.name)}: {why}"
-        self.over.set()
+        """Ends the run. With the agent's environment, as the reason can have a secret of its in it."""
+        with suppress(RunEnded):
+            self.tasks.end(f"{self.agent} can't be scored on {short(self.name)}: {redact(why, env)} {then}")
+
+    def without_keys(self, env: dict[str, str], instead: str = "none") -> dict[str, str]:
+        """The agent's variables, with another value for every key of a model, this one's too."""
+        key = getattr(self.model.api, "api_key", None) or ""
+        return {
+            name: instead
+            if (own_keys.is_models_key(name) and name.endswith(own_keys.KEY))
+            or (len(key) >= own_keys.SHORTEST_SECRET and key in value)
+            else value
+            for name, value in env.items()
+            if name not in NOT_FOR_IT
+        }
 
     def ask(self, launch: "Launch", ask_with: "Callable[[Launch], Ask]") -> "Ask":
         """How the agent is asked a question, given how it is with its own model."""
@@ -213,24 +230,18 @@ class Serving:
 
     async def close(self) -> None:
         if self.runner:
-            await self.runner.cleanup()
+            # Also when the task was ended.
+            with anyio.CancelScope(shield=True):
+                await self.runner.cleanup()
 
     def _environment(self, env: dict[str, str], port: int) -> dict[str, str]:
         """The agent's, with every model's key in it swapped for the token, and the server as OpenAI's and Anthropic's
         address. A library that asks another service then gets no answer there."""
-        key = getattr(self.other.model.api, "api_key", None) or ""
         # Without a proxy, which would be sent what is for this computer.
         direct = {
             name: _with(env.get(name) or env.get(name.swapcase()), models.HERE) for name in ("NO_PROXY", "no_proxy")
         }
-        kept = {
-            name: self.token
-            if (own_keys.is_models_key(name) and name.endswith(own_keys.KEY))
-            or (len(key) >= own_keys.SHORTEST_SECRET and key in value)
-            else value
-            for name, value in env.items()
-            if name not in NOT_FOR_IT
-        }
+        kept = self.other.without_keys(env, self.token)
         server = f"http://{models.HERE}:{port}"
         openai, anthropic = dict.fromkeys(("OPENAI_BASE_URL", "OPENAI_API_BASE"), f"{server}/v1"), server
         keys = dict.fromkeys(("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AZURE_OPENAI_API_KEY"), self.token)
@@ -238,9 +249,13 @@ class Serving:
         azure = {"AZURE_OPENAI_ENDPOINT": server, "OPENAI_API_VERSION": "2024-10-21"}
         # And `openai.chat`, with no client made, doesn't start with a key for each and nothing to say which to use.
         azure["OPENAI_API_TYPE"] = "openai"
-        return (
-            azure | kept | direct | openai | {"ANTHROPIC_BASE_URL": anthropic, SERVER: server, TOKEN: self.token} | keys
-        )
+        addresses = openai | {"ANTHROPIC_BASE_URL": anthropic}
+        # Left as it is, a call there is stopped: the model that answers here in its place doesn't search.
+        for name in addresses:
+            own = env.get(name) or agent_key.in_dotenv(self.launch.folder, name) or ""
+            if (urlsplit(own).hostname or "").endswith(SEARCHES):
+                addresses[name] = own
+        return azure | kept | direct | addresses | {SERVER: server, TOKEN: self.token} | keys
 
     @web.middleware
     async def _only_the_agent(self, request: web.Request, handler: Any) -> web.StreamResponse:
@@ -313,6 +328,10 @@ class Serving:
         self.used = self.used + output.usage if self.used and output.usage else None
         if output.error or not output.choices:
             raise RuntimeError(output.error or "it sent nothing back")
+        for made in output.choices[0].message.tool_calls or []:
+            if made.parse_error:
+                # Inspect has no arguments for it then, and an agent would take that as a call without any.
+                raise RuntimeError(f"it called {made.function} with arguments that aren't JSON")
         # As Inspect says that a model doesn't take a choice of tool that must be used.
         if "tool_choice_degraded" in (output.metadata or {}):
             self.changed |= {"having to use a tool": None}

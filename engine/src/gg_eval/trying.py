@@ -37,6 +37,7 @@ from gg_eval.agents import (
     nearest_python,
 )
 from gg_eval.failures import IN_THE_AGENT, MODULE, Failure, _raised, why
+from gg_eval.first_tasks import FirstTasks
 from gg_eval.propose import ProposalError, shown
 from gg_eval.run import put_on, with_model
 from gg_eval.run_on import AgentOn
@@ -130,7 +131,11 @@ def try_agent(
     agent = with_model(agent, agent_model)
     if agent_on and not isinstance(agent, ClaudeCodeAgent):
         raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
-    other = put_on(agent, agent_model) if agent_model and not isinstance(agent, ClaudeCodeAgent) else None
+    other = (
+        put_on(agent, agent_model, FirstTasks(agent.name))
+        if agent_model and not isinstance(agent, ClaudeCodeAgent)
+        else None
+    )
     now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
         assert agent.model
@@ -146,7 +151,7 @@ def try_agent(
     if isinstance(agent, CommandAgent | HttpAgent):
         ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
         return _asked(agent, repo, ask, question)
-    launch = agent.launch(repo, now.still)
+    launch = agent.launch(repo, now.still, other)
     # On another model, it needs no key for its own.
     if warn and not other and (missing := missing_key(repo, agent)):
         warn(missing)

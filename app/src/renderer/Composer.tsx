@@ -457,7 +457,7 @@ function Chosen({
     onModel,
   );
   const count = tasks === 'all' ? entry.tasks : tasks;
-  const earlier = earlierTime(results, entry.id, agent, count);
+  const earlier = earlierTime(results, entry.id, agent, count, onModel);
   const published = bestFirst(entry.published);
   const ofThem = tasks === 'all' ? 'All of them' : `${formatCount(count)} of them`;
   return (

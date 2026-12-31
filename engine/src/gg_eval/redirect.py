@@ -42,6 +42,8 @@ OTHER_CALL = re.compile(
     r"|/images/(generations|edits|variations)$|/audio/(speech|transcriptions|translations)$",
     re.IGNORECASE,
 )
+# The same over a WebSocket, which no answer of gg-eval's goes over.
+TALKS = re.compile(r"/(responses|realtime(/translations)?|live/sessions(/[^/]+(/fork)?)?)$")
 # Models that search as they answer, which another in their place wouldn't.
 SEARCHES = ("perplexity.ai",)
 MODELS_AT = re.compile(
@@ -79,8 +81,8 @@ def install() -> None:
         to = _answered(request.method, host, path)
         # Azure's libraries put more in front of the path, at gg-eval's address too.
         if (host, url.port) != ours or (to and to != path):
-            if to is None or (to != TRACES and not _asks(request)):
-                if (host, url.port) != ours and _asks_a_model(request.method, host, path):
+            if to is None or (to != TRACES and not _asks(to, request)):
+                if (host, url.port) != ours and (_is_theirs(request) or _asks_a_model(request.method, host, path)):
                     stop(host, path)
                 return
             if deployment := re.search(r"/deployments/([^/]+)/", path):
@@ -111,6 +113,9 @@ def install() -> None:
     with suppress(ImportError):
         _watch_aiohttp(importlib.import_module("aiohttp").ClientSession, check, stop)
 
+    with suppress(ImportError):
+        _watch_websockets(importlib.import_module("websockets.client").ClientProtocol, stop)
+
     def watch(event, args) -> None:
         if event in ("socket.getaddrinfo", "socket.gethostbyname"):
             host = args[0].decode("ascii", "replace") if isinstance(args[0], bytes) else args[0]
@@ -137,13 +142,22 @@ def _answered(method, host, path):
     return next((to for end, to in ANSWERED.items() if path.endswith(end)), None)
 
 
-def _asks(request) -> bool:
+def _asks(to, request) -> bool:
     """Whether it is what a model is sent, and not what another service has at an address that ends the same."""
     try:
         said = json.loads(request.content)
     except ValueError:
         return False
-    return isinstance(said, dict) and ("messages" in said or ("input" in said and "model" in said))
+    fields = ("input", "prompt", "previous_response_id", "conversation") if to == "/v1/responses" else ("messages",)
+    return isinstance(said, dict) and any(field in said for field in fields)
+
+
+def _is_theirs(request) -> bool:
+    """Whether OpenAI's or Anthropic's own library sends it, whatever it is for and wherever to: they have hundreds of
+    calls, and many have a model work, such as those for batches and assistants."""
+    said = request.headers.get("user-agent", "")
+    theirs = "x-stainless-lang" in request.headers and re.search("openai|anthropic", said, re.IGNORECASE)
+    return request.method != "GET" and bool(theirs)
 
 
 def _asks_a_model(method, host, path) -> bool:
@@ -168,6 +182,19 @@ def _wrap(client, async_client, redirect, needs_reading) -> None:
         return await send_async(self, request, *args, **kwargs)
 
     client.send, async_client.send = redirected, redirected_async
+
+
+def _watch_websockets(protocol, stop) -> None:
+    """What OpenAI's library asks a model over one connection with. Each connection makes one before it sends."""
+    start = protocol.__init__
+
+    @functools.wraps(start)
+    def checked(self, uri, *args, **kwargs):
+        if TALKS.search(uri.path.rstrip("/")):
+            stop(uri.host, uri.path)
+        start(self, uri, *args, **kwargs)
+
+    protocol.__init__ = checked
 
 
 def _watch_aiohttp(session, check, stop) -> None:

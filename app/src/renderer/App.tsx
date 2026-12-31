@@ -9,7 +9,7 @@ import type {
   SuggestResult,
   TaskCount,
 } from '../shared/api';
-import { otherModelOf } from '../shared/other-model';
+import { goingOn, otherModelOf } from '../shared/other-model';
 import { AgentsView } from './AgentsView';
 import { Composer, type ComposerProps, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
@@ -349,7 +349,7 @@ export function App() {
       progress: STARTING,
       tiles: [],
       timing: NOT_TIMED,
-      expected: earlierTime(saved, evalId, agentName, count)?.seconds ?? null,
+      expected: earlierTime(saved, evalId, agentName, count, goingOn(how))?.seconds ?? null,
     };
     const before = { ...whereNow.current, top: mainRef.current?.scrollTop ?? 0 };
     setRuns((list) => [entry, ...list]);

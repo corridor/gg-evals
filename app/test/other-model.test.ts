@@ -9,6 +9,7 @@ import { tokensPerTask } from '../src/renderer/evals';
 import { modelsOf } from '../src/renderer/format';
 import { agentsDiffer, namesOf, pairsOf, partnerOf } from '../src/renderer/history';
 import { agentSetUpOn, NEW_DRAFT } from '../src/renderer/recent';
+import { earlierTime } from '../src/renderer/time-left';
 import type { RunResult, Status } from '../src/shared/api';
 import { agentOnProblem, goingOn, otherModelText, shortModel } from '../src/shared/other-model';
 
@@ -265,6 +266,15 @@ describe('a run on another model', () => {
     expect(estimate(runs, null)).toBe(own(7).when);
     expect(estimate(runs, CLAUDE)).toBe(other.when);
     expect(estimate(runs, 'openai/gpt-4.1')).toBeUndefined();
+    const time = (onModel: string | null) =>
+      earlierTime(
+        runs.map((r) => ({ ...r, seconds: r === other ? 900 : 60 })),
+        'simpleqa_verified',
+        'research',
+        5,
+        onModel,
+      )?.seconds;
+    expect([time(null), time(CLAUDE), time('openai/gpt-4.1')]).toEqual([60, 900, undefined]);
     expect(namesOf(other, own(7))).toEqual([
       'research on claude-sonnet-5-6',
       'research on its own model',

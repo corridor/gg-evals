@@ -145,6 +145,7 @@ def _plain_schema(call: Call, schema: dict[str, Any]) -> dict[str, Any]:
         if "const" in node:
             node["enum"] = [node.pop("const")]
         if "oneOf" in node and "anyOf" not in node:
+            _changed(call, "part of a schema")
             node["anyOf"] = node.pop("oneOf")
             node.pop("discriminator", None)
         for name in [name for name in node if name not in kept]:

@@ -127,17 +127,17 @@ class PythonAgent(_RunsInPython):
 
     def connect(self, repo: Path, still: Callable[[], None] = lambda: None, other: "OtherModel | None" = None) -> Ask:
         """`still` is as in Launch. With `other`, on that model and not its own."""
-        return ask_launched(self.name, self.launch(repo, still), other)
+        return ask_launched(self.name, self.launch(repo, still, other), other)
 
-    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
-        return _launch(self, repo, still, "python", self.entry)
+        return _launch(self, repo, still, other, "python", self.entry)
 
-    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
-        return _launch(self, repo, still, "python-tools", self.with_tools)
+        return _launch(self, repo, still, other, "python-tools", self.with_tools)
 
 
 class LangGraphEntry(BaseModel):
@@ -172,20 +172,20 @@ class LangGraphAgent(_RunsInPython):
 
     def connect(self, repo: Path, still: Callable[[], None] = lambda: None, other: "OtherModel | None" = None) -> Ask:
         """`still` is as in Launch. With `other`, on that model and not its own."""
-        return ask_launched(self.name, self.launch(repo, still), other)
+        return ask_launched(self.name, self.launch(repo, still, other), other)
 
-    def launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for one question. See python_runner.py."""
         entry, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, still, "langgraph", entry, folders=folders, env=env)
+        return _launch(self, repo, still, other, "langgraph", entry, folders=folders, env=env)
 
-    def with_tools_launch(self, repo: Path, still: Callable[[], None]) -> "Launch":
+    def with_tools_launch(self, repo: Path, still: Callable[[], None], other: "OtherModel | None" = None) -> "Launch":
         """How to start the agent for a conversation with an eval's tools. See python_runner.py."""
         if self.with_tools is None:
             raise AgentError(NEEDS_WITH_TOOLS.format(name=self.name))
         # The graph's own folders and variables from langgraph.json, which the code that builds it needs too.
         _, folders, env = self._from_langgraph_file(repo)
-        return _launch(self, repo, still, "langgraph-tools", self.with_tools, folders=folders, env=env)
+        return _launch(self, repo, still, other, "langgraph-tools", self.with_tools, folders=folders, env=env)
 
     def _from_langgraph_file(self, repo: Path) -> tuple[str, list[str], dict[str, str] | None]:
         """Where the graph is, and the folders to import from and the variables it gets, as `langgraph dev` has them."""
@@ -239,6 +239,7 @@ def _launch(
     agent: PythonAgent | LangGraphAgent,
     repo: Path,
     still: Callable[[], None],
+    other: "OtherModel | None",
     kind: str,
     entry: str,
     *,
@@ -259,7 +260,7 @@ def _launch(
         # A .env that adds to PATH has all of gg-eval's in it.
         env = {"PATH": path} | (env or {})
         env["PATH"] = env["PATH"].replace(os.environ["PATH"], path)
-    launch = Launch([], home, env, still=still)
+    launch = Launch([], home, env, given=other.without_keys if other else dict, still=still)
     return replace(launch, command=[_interpreter(agent, repo, launch), str(RUNNER), kind, entry, *folders])
 
 

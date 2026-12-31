@@ -547,13 +547,13 @@ def run(
     elif agent_on:
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     paid_by = PaidBy()
+    first = FirstTasks(agent.name)
     other = None
     if agent_model is not None and not isinstance(agent, ClaudeCodeAgent):
         check_model(e, run_on, "agent", agent_model)
-        other = put_on(agent, agent_model)
+        other = put_on(agent, agent_model, first)
         paid_by["agent"] = models.payer(agent_model)
     now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
-    first = FirstTasks(agent.name)
     still = first.stop_if(now.still)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
@@ -566,7 +566,7 @@ def run(
             user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
         assert isinstance(agent, PythonAgent | LangGraphAgent)
-        model, api = as_a_model(agent.name, agent.with_tools_launch(repo, still), other)
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo, still, other), other)
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
@@ -674,8 +674,6 @@ def run(
         raise RunError(first.ended)
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
-    if other and other.stopped:
-        raise RunError(other.stopped)
     # As a path of this system: on Windows, Inspect joins the file's name on with a `/`.
     location = str(Path(log.location))
     samples = read_eval_log_samples(
@@ -702,10 +700,10 @@ def with_model(agent: Agent, agent_model: str | None) -> Agent:
     return agent.model_copy(update={"model": agent.model or agent_model or claude_codex.AGENT_MODEL})
 
 
-def put_on(agent: Agent, model: str) -> OtherModel:
+def put_on(agent: Agent, model: str, tasks: FirstTasks) -> OtherModel:
     other_model.check(model)
     _check_model(model, "answer for the agent")
-    return OtherModel(model, agent.name)
+    return OtherModel(model, agent.name, tasks)
 
 
 def _until_it_stops(name: str, does: str, tasks: FirstTasks) -> str | Model:

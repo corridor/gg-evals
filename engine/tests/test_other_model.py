@@ -4,11 +4,14 @@ computer."""
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import anyio
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
@@ -21,7 +24,8 @@ from typer.testing import CliRunner
 from gg_eval import agents, agreed, local_server, other_model, own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
-from gg_eval.first_tasks import TASKS_AT_ONCE
+from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks
+from gg_eval.model_calls import DIALECTS
 from gg_eval.other_model import Tally
 
 KEY = "made-up-key-0123456789"
@@ -175,6 +179,58 @@ def own_embeddings(q):
     client = openai.OpenAI(base_url=os.environ["ELSEWHERE"])
     return _then_asks(q, lambda: client.embeddings.create(model="mine", input="x"))
 
+def _elsewhere():
+    return openai.OpenAI(base_url=os.environ["ELSEWHERE"])
+
+def stored_prompt(q):
+    return _then_asks(q, lambda: _elsewhere().responses.create(prompt={"id": "pmpt_1"}))
+
+def goes_on(q):
+    import httpx
+    body = {"previous_response_id": "resp_1"}
+    return _then_asks(q, lambda: httpx.post(os.environ["ELSEWHERE"] + "/responses", json=body))
+
+def batches(q):
+    how = {"input_file_id": "file_1", "endpoint": "/v1/responses", "completion_window": "24h"}
+    return _then_asks(q, lambda: _elsewhere().batches.create(**how))
+
+def assistants(q):
+    return _then_asks(q, lambda: _elsewhere().beta.threads.create_and_run(assistant_id="asst_1"))
+
+def anthropic_batches(q):
+    import anthropic
+    client = anthropic.Anthropic(base_url=os.environ["ELSEWHERE"].removesuffix("/v1"))
+    return _then_asks(q, lambda: client.messages.batches.create(requests=[]))
+
+def over_a_websocket(q):
+    def talk():
+        with _elsewhere().responses.connect():
+            pass
+    return _then_asks(q, talk)
+
+def later_over_a_websocket(q):
+    import asyncio
+    async def talk():
+        async with openai.AsyncOpenAI(base_url=os.environ["ELSEWHERE"]).realtime.connect(model="gpt-realtime"):
+            pass
+    return _then_asks(q, lambda: asyncio.run(talk()))
+
+def first_escapes(q):
+    """The first of four that go at once. The others wait for something else."""
+    import time
+    turn = 1
+    while True:
+        try:
+            open(f"{turn}.asked", "x").close()
+            break
+        except OSError:
+            turn += 1
+    if turn > 1:
+        time.sleep(300)
+    while not os.path.exists("4.asked"):
+        time.sleep(0.01)
+    return own_embeddings(q)
+
 def embeddings(q):
     return _then_asks(q, lambda: openai.OpenAI().embeddings.create(model="text-embedding-3-small", input="x"))
 
@@ -253,6 +309,9 @@ def anthropic_stream(q): return _as_anthropic(q, True)
 def reads_gives_up(tools, system_prompt):
     return gives_up
 
+def reads_escapes(tools, system_prompt):
+    return own_embeddings
+
 def reads(tools, system_prompt):
     use = {tool.name: tool for tool in tools}
     def answer(message):
@@ -268,6 +327,13 @@ ESCAPES = {
     "ollama": "it called 127.0.0.1/api/chat,",
     "aiohttp_": "it called 127.0.0.1/v1/embeddings,",
     "own_embeddings": "it called 127.0.0.1/v1/embeddings,",
+    "stored_prompt": "it uses prompt, which its own model's provider keeps for it,",
+    "goes_on": "it uses previous_response_id, which its own model's provider keeps for it,",
+    "batches": "it called 127.0.0.1/v1/batches,",
+    "assistants": "it called 127.0.0.1/v1/threads/runs,",
+    "over_a_websocket": "it called 127.0.0.1/v1/responses,",
+    "later_over_a_websocket": "it called 127.0.0.1/v1/realtime,",
+    "anthropic_batches": "it called 127.0.0.1/v1/messages/batches,",
     "embeddings": "it asked its model's service for /v1/embeddings,",
     "web_search": "it uses web_search, a tool that its own model's provider runs,",
     "web_search_options": "it has its own model's provider search the web,",
@@ -283,6 +349,7 @@ class Llama:
         self.keys: set[str | None] = set()
         self.status = 200
         self.error = "Too long"
+        self.arguments = '{"place": {"city": "Rome"}}'
         self.url = ""
         self.over = threading.Event()
         self.stops_after: int | None = None
@@ -291,7 +358,7 @@ class Llama:
         self.asked.append(body)
         message: dict = {"role": "assistant", "content": "Paris"}
         if body.get("tools") and body["messages"][-1]["role"] != "tool":
-            call = {"name": "go", "arguments": '{"place": {"city": "Rome"}}'}
+            call = {"name": "go", "arguments": self.arguments}
             message = {"role": "assistant", "content": None, "reasoning_content": "Rome, I think"}
             message["tool_calls"] = [{"id": "call_1", "type": "function", "function": call}]
         reason = "tool_calls" if "tool_calls" in message else "stop"
@@ -463,6 +530,71 @@ def test_no_score_once_a_call_goes_elsewhere(repo, llama, agent):
     assert llama.asked == [] and "No runs yet" in _ask("results", "--repo", str(repo)).output
 
 
+@pytest.mark.parametrize("tasks", [8])
+def test_a_call_that_goes_elsewhere_ends_the_whole_run(repo, llama, monkeypatch):
+    monkeypatch.setattr(agents, "TASK_TIMEOUT_S", 100)
+    began = time.monotonic()
+    ran = run(repo, "first_escapes", "--full")
+    assert ran.exit_code == 1 and "it called 127.0.0.1/v1/embeddings," in words(ran)
+    # Without waiting for the agents that are at work, or starting them for the tasks left.
+    assert time.monotonic() - began < 60 and len([*repo.glob("*.asked")]) == TASKS_AT_ONCE
+    assert llama.asked == [] and "No runs yet" in _ask("results", "--repo", str(repo)).output
+
+
+def test_so_does_one_in_an_eval_with_tools(repo, llama, monkeypatch):
+    only(monkeypatch, VISIT)
+    ran = run(repo, "reads_escapes", *ON_A_KEY, eval="agentdojo")
+    assert ran.exit_code == 1 and "it called 127.0.0.1/v1/embeddings," in words(ran)
+    assert llama.asked == [] and "No runs yet" in _ask("results", "--repo", str(repo)).output
+
+
+@pytest.mark.parametrize("kept_in", ["the environment", ".env"])
+def test_a_model_that_searches_isnt_swapped_for_one_that_doesnt(repo, llama, monkeypatch, kept_in):
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    if kept_in == ".env":
+        # The agent's own code would load it.
+        (repo / ".env").write_text("OPENAI_BASE_URL=https://api.perplexity.ai\n")
+    else:
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://api.perplexity.ai")
+    ran = run(repo, "no_client")
+    assert ran.exit_code == 1 and "it called api.perplexity.ai/chat/completions," in words(ran)
+    assert llama.asked == []
+
+
+def test_a_choice_between_schemas_that_is_passed_on_as_another_is_said():
+    parameters = {"type": "object", "properties": {"x": {"oneOf": [{"type": "string"}, {"type": "integer"}]}}}
+    tools = [{"type": "function", "function": {"name": "go", "parameters": parameters}}]
+    body = {"model": "gpt-4.1", "messages": [{"role": "user", "content": "Q"}], "tools": tools}
+    call = anyio.run(DIALECTS["/v1/chat/completions"].read, body)
+    assert call.changed == ["part of a schema"]
+
+
+def test_a_tool_call_that_cant_be_read_isnt_passed_on_as_another(repo, llama):
+    llama.arguments = '{"place": {"city": '
+    ran = json_run(repo, "openai_whole")
+    [error] = ran["errors"]
+    assert "called go with arguments that aren't JSON" in error and ran["graded"] == 0
+
+
+@pytest.mark.parametrize("how", ["run", "try"])
+def test_nothing_that_is_started_has_the_key(repo, monkeypatch, how):
+    monkeypatch.setenv("A_COPY_OF_IT", KEY)
+    ran, given = subprocess.run, []
+
+    def recorded(command, **more):
+        # Only the names, as a test that fails shows what it compares.
+        given.append([name for name, value in (more.get("env") or os.environ).items() if value == KEY])
+        return ran(command, **more)
+
+    monkeypatch.setattr(subprocess, "run", recorded)
+    save(repo, "chat")
+    agent = {"name": "chat", "type": "python", "entry": "bots:chat"}
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [agent]}))
+    command = ["run", "simpleqa_verified"] if how == "run" else ["try"]
+    _ask(*command, "--repo", str(repo), "--agent", "chat", "--agent-model", MODEL)
+    assert given and not any(given)
+
+
 @pytest.mark.parametrize("part", ["embeddings", "/embeddings", "chat/completions", "/chat/completions"])
 @pytest.mark.parametrize("library", ["aiohttp", "httpx", "requests"])
 def test_a_call_is_known_by_its_whole_address(repo, llama, monkeypatch, library, part):
@@ -609,7 +741,7 @@ def test_a_password_in_the_servers_address_is_never_shown_or_kept(repo, llama, m
 
 def test_what_a_run_is_stopped_for_has_no_secret(monkeypatch):
     monkeypatch.setenv("SOME_API_KEY", "made-up-secret-in-a-path")
-    other = other_model.OtherModel(MODEL, "chat")
+    other = other_model.OtherModel(MODEL, "chat", FirstTasks("chat"))
     other.stop(
         "it called http://ann:hunter2pass@x.com/made-up-secret-in-a-path/given-to-the-agent.",
         {"A_KEY": "given-to-the-agent"},
