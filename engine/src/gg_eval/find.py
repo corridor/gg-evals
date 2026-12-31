@@ -14,7 +14,6 @@ from itertools import chain, count
 from pathlib import Path, PurePath
 
 import yaml
-from pydantic import ValidationError
 
 from gg_eval import find_python, store
 from gg_eval.agents import (
@@ -667,7 +666,7 @@ def addition(repo: Path, listed: list[Agent], added: list[Agent]) -> str:
         addition = addition.replace("\n", "\r\n")
     try:
         fits = parse_agents(text + addition) == [*listed, *added]
-    except (AgentError, ValidationError):
+    except AgentError:
         fits = False
     if not fits:
         raise AgentError(f"Can't extend {AGENTS_FILE} as it's laid out. Add this to its agents yourself:\n\n{entries}")
