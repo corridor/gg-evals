@@ -78,11 +78,11 @@ def command_problem(command: list[str], is_own_file: Callable[[str], bool] = lam
         return None
     if any(QUESTION in part for part in later):
         return (
-            f"can't have {QUESTION} after {program}, which starts another program with it. Leave it out, and the"
-            " question comes on standard input"
+            f"can't have {QUESTION} after {_shown(program)}, which starts another program with it. Leave it out, and"
+            " the question comes on standard input"
         )
     if all(re.match("-.", part) or part in STARTERS_OWN_WORDS for part in later):
-        return f"doesn't say what {program} starts"
+        return f"doesn't say what {_shown(program)} starts"
     for n, part in enumerate(later):
         if STANDARD_INPUT.fullmatch(part):
             return f"could run the question as code, by the {part} in it. Name your own program's file instead"
@@ -104,13 +104,13 @@ def _program_problem(command: list[str], is_own_file: Callable[[str], bool]) -> 
     program, *later = command
     name = _name(program)
     if name in RUNS_CODE_ANYWAY or name in NEVER:
-        return f"can't start {program}. Put that in a script, and start the script by its file"
+        return f"can't start {_shown(program)}. Put that in a script, and start the script by its file"
     if name not in INTERPRETERS or _runs_own_file(name, later, is_own_file):
         return None
     module = " or `-m` and your own module" if name in PYTHONS else ""
     return (
-        f"needs a file in your repository{module} right after {program}, as anything else could run the question as"
-        " code. Put the options in a script, or start the program by its file"
+        f"needs a file in your repository{module} right after {_shown(program)}, as anything else could run the"
+        " question as code. Put the options in a script, or start the program by its file"
     )
 
 
@@ -137,6 +137,12 @@ def _name(part: str) -> str:
     """A program's name without its folder, its version and what Windows adds."""
     name = re.sub(r"\.(exe|com|cmd|bat)$", "", re.split(r"[\\/]", part)[-1].lower())
     return re.sub(r"(?<=[a-z])-?\d[\d.]*t?$", "", name)
+
+
+def _shown(program: str) -> str:
+    """Without its folder, which can have a key in it, or characters that act on a terminal."""
+    last = re.split(r"[\\/]", program)[-1]
+    return last if last.isprintable() and not key_problem([last]) else "the program"
 
 
 def with_question(command: list[str], question: str) -> tuple[list[str], str]:

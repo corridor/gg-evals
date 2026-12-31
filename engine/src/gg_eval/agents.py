@@ -983,7 +983,7 @@ def _mistake(error: Mapping[str, Any], loaded: Any) -> str:
         can = ", ".join(dict.fromkeys(["name", "type", *fields]))
         return f"{who}: {field} isn't a field of a {at[2]} agent. It can have {can}."
     field = f"`{at[3]}`"
-    if said:
+    if _can_be_shown(said):
         return f"{who}: {field} {said}."
     if len(at) > 4:
         field = f"{'the name of ' if at[-1] == '[key]' else ''}part {_place_of(at[4:], agent[at[3]])} of {field}"
