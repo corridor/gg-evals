@@ -101,7 +101,7 @@ def test_only_its_api_keys_are_used(started_in, repo, clis, monkeypatch, command
         "GROQ_API_KEY": "a${HOME}b",
     }
     assert not {name for name in added if name in THEIRS}
-    assert started and all("theirs" not in str(env) and PLAN not in str(env) and KEY not in str(env) for env in started)
+    assert started and not [env.having(text) for env in started for text in ("theirs", PLAN, KEY) if env.having(text)]
 
 
 def test_what_is_set_is_never_replaced(started_in, clis, monkeypatch):
@@ -175,8 +175,8 @@ def test_a_key_for_another_address_is_left_there(dotenv, clis, monkeypatch, key,
     dotenv(f"{address}=https://gateway.example.com\n{key}={KEY}\nOTHER_API_KEY={KEY}\n")
     assert CliRunner().invoke(app, ["status"]).exit_code == 0
     # Not to the provider's own address, which it isn't for, nor to the file's, which can be anyone's.
-    assert key not in os.environ and address not in os.environ
-    assert ("OTHER_API_KEY" in os.environ) is (address != "INSPECT_EVAL_MODEL_BASE_URL")
+    assert not {key, address} & {*os.environ}
+    assert ("OTHER_API_KEY" in [*os.environ]) is (address != "INSPECT_EVAL_MODEL_BASE_URL")
 
 
 def test_an_address_for_something_else_or_none_doesnt_matter(dotenv, clis, monkeypatch):
