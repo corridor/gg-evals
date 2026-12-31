@@ -1,9 +1,9 @@
 import { type ReactNode, useContext, useRef } from 'react';
 import { whatIs } from '../agent-groups';
-import { canChangeModel } from '../agent-model';
 import { folderName } from '../format';
 import { frameworkName } from '../history';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
+import { canGoAround } from '../missing-key';
 import { NeedLine } from '../NeedLine';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
@@ -287,11 +287,13 @@ function Run({ first }: { first: First }) {
           <button type="button" className="go" onClick={chooseModel}>
             {run.rows.agent?.problem ? 'Choose its model' : 'Choose a grader'}
           </button>
-        ) : agent.missingKey && canChangeModel(agent) ? (
+        ) : agent.missingKey?.provider ? (
           <>
-            <button type="button" className="go" onClick={chooseModel}>
-              Choose another model
-            </button>
+            {canGoAround(agent) && (
+              <button type="button" className="go" onClick={chooseModel}>
+                Choose another model
+              </button>
+            )}
             <button type="button" className="pill" disabled={!first.canStart} onClick={first.start}>
               Run anyway
             </button>

@@ -2,12 +2,13 @@ import { type RefObject, useContext, useEffect, useState } from 'react';
 import type { CatalogEntry, FoundAgent, Status, TaskCount } from '../../shared/api';
 import { AddHelp, MissingAgent } from '../AddHelp';
 import { AgentGroups, AgentWhere } from '../AgentGroups';
+import { AgentRuns } from '../AgentRuns';
 import { AgentSetup } from '../AgentSetup';
 import { agentGroups } from '../agent-groups';
 import { ConnectModel } from '../ConnectModel';
 import { folderName, rangeText } from '../format';
 import { CheckIcon, ChevronIcon, FrameworkIcon } from '../icons';
-import { missingKeyText } from '../ModelsSection';
+import { missingKeyText } from '../missing-key';
 import type { ModelRow } from '../models';
 import { AddHelpContext, afterFinding } from '../proposal';
 import { comparable } from '../published';
@@ -184,20 +185,8 @@ export function RunAbout({
           <dd>
             {agent.type === 'claude-code' && rows.agent ? (
               <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
-            ) : agent.runs && agent.type === 'command' ? (
-              <>
-                Starts <code>{agent.runs}</code> on this computer for each task. That can cost
-                money.
-              </>
-            ) : agent.runs ? (
-              <>
-                Each question goes to <code>{agent.runs}</code>. That can cost money.
-              </>
             ) : (
-              <>
-                <strong>Runs its own code</strong> on this computer. Its models and tools can cost
-                money.
-              </>
+              <AgentRuns agent={agent} />
             )}
           </dd>
         </div>

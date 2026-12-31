@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { type FoundAgent, MAX_QUESTION, type Outcome, type Tried } from '../shared/api';
-import { missingKeyText } from './ModelsSection';
+import { missingKeyText } from './missing-key';
 import { claudeOn, claudeUses } from './models';
 import { AddHelpContext } from './proposal';
 import { api, Failure, Message } from './ui';
@@ -71,7 +71,7 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
       </form>
       {agent.missingKey && (
         <p className="model-problem">
-          {missingKeyText(agent.missingKey, status?.ok ? status.value : null, true)}
+          {missingKeyText(agent.missingKey, status?.ok ? status.value : null, { trying: true })}
         </p>
       )}
       <p className="add-note" id="try-note">

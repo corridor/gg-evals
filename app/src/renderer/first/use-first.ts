@@ -2,7 +2,7 @@ import { useContext, useState } from 'react';
 import type { CatalogEntry, FoundAgent, Outcome } from '../../shared/api';
 import type { ComposerProps } from '../Composer';
 import { canSave } from '../finding';
-import { cantRun } from '../ModelsSection';
+import { surelyFails } from '../missing-key';
 import { AddHelpContext } from '../proposal';
 import type { Adding } from '../saving';
 import { useStart } from '../use-start';
@@ -94,7 +94,7 @@ export function useFirst(props: FirstProps): First {
   };
 
   const canStart =
-    moment === 'ready' && run !== null && !run.blocked && !cantRun(agent) && !props.running;
+    moment === 'ready' && run !== null && !run.blocked && !surelyFails(agent) && !props.running;
   const start = () => {
     if (agent && run && canStart)
       props.onStart(run.entry.id, agent.name, run.tasks, null, run.grader, run.how);

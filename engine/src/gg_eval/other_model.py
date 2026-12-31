@@ -83,7 +83,7 @@ def said(on: OnOtherModel) -> str:
     if not on["asked_for"]:
         return f"Put on {used}, but failed before asking it anything."
     own = [name for name in on["asked_for"] if name != used]
-    text = ran_on(used, own) if own else f"Ran on {used}, as far as gg-eval can see."
+    text = ran_on(used, own) if own else f"Ran on {used} through gg-eval, as far as gg-eval can see."
     if on["changed"]:
         text += f" Not passed on to {used}: {_and(on['changed'])}."
     return text

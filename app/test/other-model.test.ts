@@ -97,7 +97,7 @@ describe('what is said of a run on another model', () => {
       'Ran on llama instead of gpt-4.1 and gpt-4.1-mini, as far as gg-eval can see. Not passed on to llama: temperature, token limit and JSON mode.',
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      'Ran on gpt-4.1, as far as gg-eval can see.',
+      'Ran on gpt-4.1 through gg-eval, as far as gg-eval can see.',
     );
   });
 

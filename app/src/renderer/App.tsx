@@ -596,6 +596,7 @@ export function App() {
           type: a.type,
           model: a.model,
           missingKey: a.missingKey,
+          runs: a.runs,
         })),
         catalog,
         onReloadCatalog: loadCatalog,

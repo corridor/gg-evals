@@ -11,10 +11,12 @@ import {
   type RunOn,
   type Status,
 } from '../shared/api';
+import { AgentRuns } from './AgentRuns';
 import { canChangeModel, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
+import { canGoAround, missingKeyText } from './missing-key';
 import {
   agentChoices,
   agentModels,
@@ -42,7 +44,12 @@ export interface ModelsProps {
   /** The folder that is open, whose own CLIs aren't asked for their models. */
   repo?: string | null;
   entry: CatalogEntry;
-  agent: { type: string; model: string | null; missingKey?: MissingKey } | null;
+  agent: {
+    type: string;
+    model: string | null;
+    missingKey?: MissingKey;
+    runs?: string | null;
+  } | null;
   agentOn: AgentOn | null;
   /**
    * What the person chose for a Claude Code agent that names no model, or the model that another agent is put on in place
@@ -144,6 +151,7 @@ export function ModelsSection(props: ModelsProps) {
       },
     };
   };
+  const uses = props.agent && !claude && !props.agentModel && <AgentRuns agent={props.agent} />;
   const note = rows.grader && graderNote(props.grader || null, entry.publishedGrader);
   const played = rows.customer && customerNote(props.customer, entry.publishedUserModel);
   const customerOffer = offer('customer', entry.publishedUserModel, props.onCustomer);
@@ -170,7 +178,7 @@ export function ModelsSection(props: ModelsProps) {
             // On another model, it needs no key for its own.
             props.agentModel || !props.agent?.missingKey
               ? undefined
-              : missingKeyText(props.agent.missingKey, status)
+              : missingKeyText(props.agent.missingKey, status, { runOn })
           }
           note={
             claude ? (
@@ -178,22 +186,25 @@ export function ModelsSection(props: ModelsProps) {
             ) : runOn === null ? (
               props.agentModel ? (
                 'Not its own model.'
-              ) : props.agent?.missingKey ? null : (
-                'Paid for by its own account or key.'
+              ) : (
+                uses
               )
             ) : (
-              <label className="model-confirm">
-                <input
-                  type="checkbox"
-                  checked={props.agentChecked}
-                  onChange={(e) => {
-                    props.onAgentChecked(e.target.checked);
-                  }}
-                />
-                {runOn === 'local'
-                  ? "It uses only models on this computer, and no Claude or ChatGPT subscription. gg-eval can't check."
-                  : "It doesn't use a Claude or ChatGPT subscription. gg-eval can't check."}
-              </label>
+              <>
+                {uses}
+                <label className="model-confirm">
+                  <input
+                    type="checkbox"
+                    checked={props.agentChecked}
+                    onChange={(e) => {
+                      props.onAgentChecked(e.target.checked);
+                    }}
+                  />
+                  {runOn === 'local'
+                    ? "It uses only models on this computer, and no Claude or ChatGPT subscription. gg-eval can't check."
+                    : "It doesn't use a Claude or ChatGPT subscription. gg-eval can't check."}
+                </label>
+              </>
             )
           }
         >
@@ -240,7 +251,11 @@ export function ModelsSection(props: ModelsProps) {
                 status={status}
                 runOn={runOn}
                 model={props.agentModel ?? ''}
-                say={props.agent.missingKey && !props.agentModel ? 'Choose another model' : 'Model'}
+                say={
+                  props.agent.missingKey && !props.agentModel && canGoAround(props.agent)
+                    ? 'Choose another model'
+                    : 'Model'
+                }
                 lists={now}
                 {...listed}
                 onPick={props.onAgentModel}
@@ -342,28 +357,6 @@ function RunsOn({
       </fieldset>
     </div>
   );
-}
-
-/** Whether it can't run at all. Without a model's key it may, as its code can have one that gg-eval didn't find. */
-export const cantRun = (agent: { missingKey?: MissingKey } | null): boolean =>
-  agent?.missingKey?.provider === null;
-
-const setIt = (variable: string): string => `set ${variable} and open gg-eval again.`;
-
-export function missingKeyText(
-  { provider, variable }: MissingKey,
-  status: Status | null,
-  /** For one question, which is always on the agent's own model. */
-  trying = false,
-): string {
-  if (provider === null)
-    return `This agent can't run without ${variable}. To fix that, ${setIt(variable)}`;
-  const added = status?.keys.some((k) => k.variable === variable && k.set && k.from === 'app');
-  if (trying)
-    return `This agent needs ${provider === 'Google' ? 'a' : 'an'} ${provider} API key${added ? " of its own, as its code can't use the one you added here" : ", and gg-eval didn't find one"}. It most likely can't answer. To fix that, ${setIt(variable)}`;
-  return added
-    ? `This agent's own code can't use the ${provider} key you added here, so the run will most likely fail. Choose another model to run it on your key.`
-    : `This agent needs ${provider === 'Google' ? 'a' : 'an'} ${provider} API key, and gg-eval didn't find one. The run will most likely fail. Choose another model, or ${setIt(variable)}`;
 }
 
 function Row({

@@ -23,7 +23,7 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
   if (askedFor.length === 0) return `Put on ${used}, but failed before asking it anything.`;
   const own = askedFor.filter((name) => name !== used);
   return [
-    `Ran on ${used}${own.length > 0 ? ` instead of ${and(own)}` : ''}, as far as gg-eval can see.`,
+    `Ran on ${used} ${own.length > 0 ? `instead of ${and(own)}` : 'through gg-eval'}, as far as gg-eval can see.`,
     ...(changed.length > 0 ? [`Not passed on to ${used}: ${and(changed)}.`] : []),
   ].join(' ');
 }

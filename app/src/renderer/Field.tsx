@@ -40,7 +40,8 @@ function Own({ result, among = false }: { result: RunResult; among?: boolean }) 
         <span className="field-mark" style={{ left: at(scored) }} />
       </span>
       <span className="field-score">
-        {percent(scored)}
+        {/* As exact as the others are, or it could look out of its place. */}
+        {among ? publishedPercent(scored) : percent(scored)}
         <AttackPart share={attackShare(result)} />
       </span>
     </div>
