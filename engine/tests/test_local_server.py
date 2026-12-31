@@ -32,12 +32,18 @@ __all__ = ["started", "tasks_file"]
 MODEL = "openai-api/my-box/llama"
 TASKS = 12
 OWN = {**run_module.TASKS}
-# Has to be stopped from the fourth task on, where a test says so.
+# Where a test says so, all but the two that ask first have to be stopped.
 BOT = """
-import os, pathlib, time
+import os, time
 def answer(q):
-    pathlib.Path(f"{os.getpid()}.asked").touch()
-    if os.environ.get("GETS_STUCK") and len([*pathlib.Path().glob("*.asked")]) > 3:
+    turn = 1
+    while True:
+        try:
+            open(f"{turn}.asked", "x").close()
+            break
+        except OSError:
+            turn += 1
+    if os.environ.get("GETS_STUCK") and turn > 2:
         time.sleep(300)
     return "A"
 """
@@ -146,7 +152,7 @@ def test_a_run_ends_without_a_score_once_its_graders_server_has_stopped(repo, se
     ran = graded(repo)
     assert ran.exit_code == 1
     # Without waiting for the agents that are at work, or starting them for the tasks left.
-    assert time.monotonic() - began < 120 and len([*repo.glob("*.asked")]) < TASKS
+    assert time.monotonic() - began < 60 and len([*repo.glob("*.asked")]) < TASKS
     assert words(ran).endswith(
         f"The server at {server.address} stopped, so {MODEL} can't grade and the run has no score. Start the server, "
         "then run again."
@@ -312,7 +318,8 @@ def test_a_refusal_is_told_from_a_server_that_is_there():
     with socket.create_server(("127.0.0.1", 0)) as there:
         url = f"http://ann:pass@127.0.0.1:{there.getsockname()[1]}/v1"
         assert not local_server._refuses(url)
-    assert local_server._refuses(url)
+    # Windows takes about 2 seconds to refuse, for each of the two addresses of localhost.
+    assert local_server._refuses(url) and local_server._refuses(url.replace("127.0.0.1", "localhost"))
 
 
 def test_only_a_model_on_this_computer_is_watched(monkeypatch):
