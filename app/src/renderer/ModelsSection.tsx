@@ -11,8 +11,7 @@ import {
   type RunOn,
   type Status,
 } from '../shared/api';
-import { NOT_USUAL } from '../shared/other-model';
-import { otherModelRow } from './agent-model';
+import { canChangeModel, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
@@ -171,7 +170,7 @@ export function ModelsSection(props: ModelsProps) {
             // On another model, it needs no key for its own.
             props.agentModel || !props.agent?.missingKey
               ? undefined
-              : `${missingKeyText(props.agent.missingKey)} Or choose another model for this run.`
+              : `${missingKeyText(props.agent.missingKey)}${canChangeModel(props.agent) ? ' Or choose another model for this run.' : ''}`
           }
           note={
             claude ? (
@@ -179,7 +178,7 @@ export function ModelsSection(props: ModelsProps) {
               'gg-eval.yaml names its model. Without one there, choose it here.'
             ) : runOn === null ? (
               props.agentModel ? (
-                NOT_USUAL
+                'Not its own model.'
               ) : props.agent?.missingKey ? null : (
                 'The account or key it uses there pays.'
               )
@@ -232,17 +231,21 @@ export function ModelsSection(props: ModelsProps) {
               />
             </div>
           )}
-          {status && props.agent && !claude && props.onAgentModel && (
-            <AgentModelPicker
-              onConnect={props.onConnect}
-              status={status}
-              runOn={runOn}
-              model={props.agentModel ?? ''}
-              lists={now}
-              {...listed}
-              onPick={props.onAgentModel}
-            />
-          )}
+          {status &&
+            props.agent &&
+            !claude &&
+            canChangeModel(props.agent) &&
+            props.onAgentModel && (
+              <AgentModelPicker
+                onConnect={props.onConnect}
+                status={status}
+                runOn={runOn}
+                model={props.agentModel ?? ''}
+                lists={now}
+                {...listed}
+                onPick={props.onAgentModel}
+              />
+            )}
         </Row>
       )}
       {shown && rows.grader && (
@@ -341,11 +344,10 @@ function RunsOn({
   );
 }
 
-export const missingKeyText = (
-  { provider, variable }: MissingKey,
-  then = 'every task will fail',
-): string =>
-  `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then}. A key added in this app isn't given to your agent.`;
+export const missingKeyText = ({ provider, variable }: MissingKey, then?: string): string =>
+  provider === null
+    ? `It is sent ${variable} in a header, but that isn't set in your environment, so ${then ?? "an eval won't start"}. A key added in this app isn't given to your agent.`
+    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless your code gets the key some other way, ${then ?? 'every task will fail'}. A key added in this app isn't given to your agent.`;
 
 function Row({
   label,

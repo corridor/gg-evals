@@ -23,8 +23,6 @@ be on this computer, whoever pays for it."""
 
 HERE = "127.0.0.1"
 OLLAMA_PORT = 11434
-# Where programs that serve models as OpenAI does listen unless told otherwise. Another can be named by its port.
-OTHER_SERVERS = {1234: "LM Studio", 8000: "vLLM", 8080: "llama.cpp"}
 LOOK_TIMEOUT_S = 0.5
 REACH_TIMEOUT_S = 10
 MOST_BYTES = 1_000_000
@@ -56,6 +54,36 @@ AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
 """What Inspect signs in to Anthropic with before the API key. Whose it is can't be told, so it counts as a plan's."""
 OTHER_KEYS = {"google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "grok": ("XAI_API_KEY",), "meta": ("MODEL_API_KEY",)}
 """Where Inspect looks for a provider's key besides PROVIDER_API_KEY."""
+
+
+@dataclass(frozen=True)
+class Program:
+    """One that serves models as OpenAI does, and where it listens unless told otherwise."""
+
+    name: str
+    port: int
+    says: str | None = None
+    """Whom it says its models are owned by, if that names it. One without is known by its port, if that's its alone."""
+
+
+# Each port is from the program's own documentation or code. Not here: GPT4All, which lists other services' models with
+# nothing that tells them apart; text-generation-webui, as its port 5000 is AirPlay's on a Mac; and what is there to
+# pass questions on, such as LiteLLM.
+PROGRAMS = (
+    Program("LM Studio", 1234),
+    Program("Jan", 1337),
+    Program("llama.cpp", 9931, "llamacpp"),
+    Program("llama.cpp", 8080, "llamacpp"),  # Its older versions, and its containers.
+    Program("llamafile", 8080),
+    Program("LocalAI", 8080, "localai"),
+    Program("mlx-lm", 8080),
+    Program("vLLM", 8000, "vllm"),
+    Program("SGLang", 30000, "sglang"),
+    Program("KoboldCpp", 5001, "koboldcpp"),
+    Program("Docker Model Runner", 12434, "docker"),
+)
+ELSEWHERE = "remote"
+"""Whom Jan says a model is owned by that it passes questions on to, at another service."""
 
 
 @dataclass(frozen=True)
@@ -186,9 +214,10 @@ def keys() -> list[dict]:
 
 def local_servers() -> list[dict]:
     """The servers of models that answer on this computer. No other computer is asked."""
-    with ThreadPoolExecutor(max_workers=len(OTHER_SERVERS) + 1) as pool:
+    ports = dict.fromkeys(program.port for program in PROGRAMS)
+    with ThreadPoolExecutor(max_workers=len(ports) + 1) as pool:
         ollama = pool.submit(_ollama)
-        others = {port: pool.submit(_served, port) for port in OTHER_SERVERS}
+        others = {port: pool.submit(_look, port) for port in ports}
     found = []
     if (there := ollama.result()) is not None:
         found.append(
@@ -197,13 +226,40 @@ def local_servers() -> list[dict]:
                 "address": f"{HERE}:{_ollama_port()}",
                 "models": [f"ollama/{name}" for name, remote in there.items() if not remote],
                 "problem": _ollama_elsewhere(),
+                "needs_key": False,
             }
         )
     for port, asked in others.items():
-        if (names := asked.result()) is not None:
-            models = [f"openai-api/local-{port}/{name}" for name in names]
-            found.append({"name": OTHER_SERVERS[port], "address": f"{HERE}:{port}", "models": models, "problem": None})
+        if there is not None and port == _ollama_port():
+            continue
+        if (server := asked.result()) is not None:
+            found.append(
+                {
+                    "name": _called(port, server),
+                    "address": f"{HERE}:{port}",
+                    "models": [f"openai-api/local-{port}/{name}" for name in server.models],
+                    "problem": f"It {_wants_key(port)}" if server.needs_key else None,
+                    "needs_key": server.needs_key,
+                }
+            )
     return found
+
+
+def _called(port: int, server: "_Server") -> str:
+    said = {next((p.name for p in PROGRAMS if p.says == owner), None) for owner in server.owners}
+    if len(said) == 1 and (name := said.pop()):
+        return name
+    at_port = [p for p in PROGRAMS if p.port == port]
+    alone = len(at_port) == 1 and at_port[0].says is None and not server.as_ollama
+    return at_port[0].name if alone else f"Server on port {port}"
+
+
+def _wants_key(port: int) -> str:
+    return (
+        f"wants its API key. Add it with the key under Other server in the app, at http://{HERE}:{port}/v1. Or set"
+        " GG_EVAL_ONLY_MINE_BASE_URL to that address and GG_EVAL_ONLY_MINE_API_KEY to the key, and name a model"
+        " openai-api/mine/MODEL."
+    )
 
 
 def _ollama_elsewhere() -> str | None:
@@ -225,13 +281,17 @@ def _ollama_port() -> int:
 def _ollama() -> dict[str, bool] | None:
     """The models Ollama has, and whether each runs on another computer, as its cloud models do. None if it isn't
     running."""
-    said = _get(_ollama_port(), "/api/tags")
-    models = said.get("models") if isinstance(said, dict) else None
+    there = _ollamas(*_ask(_ollama_port(), "/api/tags"))
+    return None if there is None else dict([*there.items()][:MOST_MODELS])
+
+
+def _ollamas(status: int, said: object) -> dict[str, bool] | None:
+    models = said.get("models") if status == 200 and isinstance(said, dict) else None
     if not isinstance(models, list):
         return None
     return {
         m["name"]: bool(m.get("remote_host") or m.get("remote_model")) or _is_cloud(m["name"])
-        for m in models[:MOST_MODELS]
+        for m in models
         if isinstance(m, dict) and _is_name(m.get("name"))
     }
 
@@ -240,13 +300,43 @@ def _is_cloud(name: str) -> bool:
     return name.rpartition(":")[2] == "cloud" or name.endswith("-cloud")
 
 
-def _served(port: int) -> list[str] | None:
-    """The models of a server that lists them as OpenAI does, or None if none is there."""
-    said = _get(port, "/v1/models")
-    models = said.get("data") if isinstance(said, dict) else None
-    if not isinstance(models, list):
+@dataclass(frozen=True)
+class _Server:
+    """One that lists its models as OpenAI does, or would with its key."""
+
+    models: list[str]
+    owners: set[str]
+    """Whom it says they are owned by, which can be the program itself."""
+    as_ollama: bool = False
+    """Whether it can also be asked as Ollama is."""
+    needs_key: bool = False
+
+
+def _look(port: int) -> _Server | None:
+    status, said = _ask(port, "/v1/models")
+    if not isinstance(said, dict):
         return None
-    return [m["id"] for m in models[:MOST_MODELS] if isinstance(m, dict) and _is_name(m.get("id"))]
+    if status == 401:
+        # Anything can be on these ports, and many programs refuse with an error. Only this is how OpenAI does.
+        no = said.get("error")
+        as_openai = isinstance(no, dict) and isinstance(no.get("message"), str) and {"type", "code"} <= no.keys()
+        return _Server([], set(), needs_key=True) if as_openai else None
+    models = said.get("data")
+    if status != 200 or not isinstance(models, list):
+        return None
+    listed = [m for m in models if isinstance(m, dict) and _is_name(m.get("id"))]
+    ollamas = None
+    # Ollama can be on any port, and its names all have a tag. Only at its own address does it say what it asks
+    # elsewhere for. Others aren't asked, as some write each question that they don't know to their log.
+    if any(":" in m["id"] for m in listed):
+        status, said = _ask(port, "/api/tags")
+        if not status:
+            return None
+        ollamas = _ollamas(status, said)
+    away = {name for name, remote in (ollamas or {}).items() if remote}
+    here = [m for m in listed if m.get("owned_by") != ELSEWHERE and m["id"] not in away and not _is_cloud(m["id"])]
+    here = here[:MOST_MODELS]
+    return _Server([m["id"] for m in here], {str(m.get("owned_by")) for m in here}, as_ollama=ollamas is not None)
 
 
 def _is_name(value: object) -> bool:
@@ -254,8 +344,9 @@ def _is_name(value: object) -> bool:
     return isinstance(value, str) and MODEL_NAME.fullmatch(value) is not None and "embed" not in value.lower()
 
 
-def _get(port: int, path: str) -> object:
-    """What a server on this computer says, or None. Straight to it: no proxy, and nowhere that it redirects to."""
+def _ask(port: int, path: str) -> tuple[int, object]:
+    """The status that a server on this computer answers with, or 0 without an answer, and the JSON, or None. Straight
+    to it: no proxy, and nowhere that it redirects to."""
     connection, out_of_time = http.client.HTTPConnection(HERE, port, timeout=LOOK_TIMEOUT_S), None
     try:
         connection.connect()
@@ -265,9 +356,14 @@ def _get(port: int, path: str) -> object:
         connection.request("GET", path, headers={"Accept": "application/json"})
         response = connection.getresponse()
         data = response.read(MOST_BYTES + 1)
-        return json.loads(data) if response.status == 200 and len(data) <= MOST_BYTES else None
-    except (OSError, http.client.HTTPException, ValueError, RecursionError):
-        return None
+        if len(data) > MOST_BYTES:
+            return 0, None
+        try:
+            return response.status, json.loads(data)
+        except (ValueError, RecursionError):
+            return response.status, None
+    except (OSError, http.client.HTTPException):
+        return 0, None
     finally:
         if out_of_time:
             out_of_time.cancel()
@@ -318,13 +414,15 @@ def payer(name: str) -> Payer:
         has = _ollama() or {}
         return "elsewhere" if has.get(model) or has.get(f"{model}:latest") else "local"
     if LOCAL_SERVER.fullmatch(name):
-        return "local"
+        return "elsewhere" if _is_cloud(name) else "local"
     if provider in RUNS_HERE:
         there = _address_for(provider)
         return "local" if there is None or is_here(there[1]) else "elsewhere"
     if provider in SERVICES:
         there = _address(f"{_variable(model.partition('/')[0])}_BASE_URL")
-        return "local" if there and is_here(there[1]) else "api_key"
+        if there and is_here(there[1]):
+            return "elsewhere" if _is_cloud(name) else "local"
+        return "api_key"
     return "elsewhere" if other_address(provider, model) else "api_key"
 
 
@@ -416,11 +514,13 @@ def prepare(name: str) -> None:
         port = int(server[1])
         if not 0 < port < 65536:
             raise ModelError(f"{port} isn't a port.")
-        there = _served(port)
+        there = _look(port)
         if there is None:
             raise ModelError(f"Nothing that serves models as OpenAI does answers at {HERE}:{port}.")
-        if server[2] not in there:
-            raise ModelError(f"The server at {HERE}:{port} doesn't have {server[2]}. It has: {some(there)}.")
+        if there.needs_key:
+            raise ModelError(f"The server at {HERE}:{port} {_wants_key(port)}")
+        if server[2] not in there.models:
+            raise ModelError(f"The server at {HERE}:{port} doesn't have {server[2]}. It has: {some(there.models)}.")
         # Inspect reads these by the name of the service. Only this one's, and it needs some key.
         os.environ[f"LOCAL_{port}_BASE_URL"] = f"http://{HERE}:{port}/v1"
         os.environ[f"LOCAL_{port}_API_KEY"] = "none"

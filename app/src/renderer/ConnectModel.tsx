@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import type { CliName, Outcome, Status } from '../shared/api';
+import type { CliName, LocalServer, Outcome, Status } from '../shared/api';
 import {
   type Checked,
   KEY_SERVICES,
@@ -9,7 +9,15 @@ import {
   type Target,
 } from '../shared/connect';
 import { cliNames, setUp } from './cli-setup';
-import { type Connection, cliToSetUp, connections, WAYS, type Way } from './connect';
+import {
+  type Connection,
+  cliToSetUp,
+  connections,
+  localFound,
+  lockedServers,
+  WAYS,
+  type Way,
+} from './connect';
 import { CloseIcon } from './icons';
 import { connectedAny } from './models';
 import { CliSteps, usePolling } from './SetupGuide';
@@ -34,7 +42,7 @@ export interface ConnectProps {
 const WAY_WORDS: Record<Way, { title: string; about: string }> = {
   cli: { title: 'Claude Code or Codex', about: 'On the subscription you already have' },
   key: { title: 'API key', about: 'OpenAI, Anthropic, Google and others' },
-  local: { title: 'Local model', about: 'Ollama, LM Studio, vLLM or llama.cpp' },
+  local: { title: 'Local model', about: 'Ollama, LM Studio and others' },
   server: { title: 'Other server', about: "Anything that works like OpenAI's API" },
 };
 
@@ -45,6 +53,8 @@ const SESSION_ONLY =
 interface Open {
   way: Way;
   change: Target | null;
+  /** What a new server's form starts with. */
+  start?: LocalServer;
 }
 
 /**
@@ -159,10 +169,19 @@ export function ConnectModel(props: ConnectProps) {
               onSaved={changed}
             />
           )}
-          {open.way === 'local' && <LocalHelp status={status.value} />}
+          {open.way === 'local' && (
+            <LocalHelp
+              status={status.value}
+              onAdd={(start) => {
+                ways.current?.querySelector<HTMLElement>('[data-way="server"]')?.focus();
+                show({ way: 'server', change: null, start });
+              }}
+            />
+          )}
           {open.way === 'server' && (
             <ServerForm
-              key={open.change?.id}
+              key={open.change?.id ?? open.start?.address}
+              start={open.start}
               server={status.value.added?.servers.find((s) => s.id === open.change?.id) ?? null}
               onSaved={changed}
             />
@@ -278,7 +297,10 @@ function Row({
 type Saved = (text: string, kept: Kept) => Promise<void>;
 
 /** Saves with a button or Enter, and says what is wrong with what was typed, in the main process's words. */
-function useSaving(save: () => Promise<Outcome<Kept>>, then: (kept: Kept) => Promise<void>) {
+export function useSaving<T>(
+  save: () => Promise<Outcome<T>>,
+  then: (kept: T) => Promise<void> | void,
+) {
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const go = () => {
@@ -303,7 +325,7 @@ function useSaving(save: () => Promise<Outcome<Kept>>, then: (kept: Kept) => Pro
   return { saving, problem, go, onKeyDown };
 }
 
-function SaveRow({
+export function SaveRow({
   saving,
   problem,
   onSave,
@@ -328,7 +350,7 @@ function SaveRow({
   );
 }
 
-function Field({
+export function Field({
   label,
   hint,
   children,
@@ -351,7 +373,7 @@ function Field({
   );
 }
 
-const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
+export const PLAIN = { autoComplete: 'off', spellCheck: false } as const;
 
 /** Said by both forms that take a key. */
 const NOT_THE_AGENTS =
@@ -458,7 +480,15 @@ export function KeyForm({
   );
 }
 
-function ServerForm({ server, onSaved }: { server: OtherServer | null; onSaved: Saved }) {
+export function ServerForm({
+  server,
+  start,
+  onSaved,
+}: {
+  server: OtherServer | null;
+  start?: LocalServer;
+  onSaved: Saved;
+}) {
   const name = useRef<HTMLInputElement>(null);
   const address = useRef<HTMLInputElement>(null);
   const model = useRef<HTMLInputElement>(null);
@@ -490,7 +520,7 @@ function ServerForm({ server, onSaved }: { server: OtherServer | null; onSaved: 
               ref={name}
               type="text"
               placeholder="Work gateway"
-              defaultValue={server?.name}
+              defaultValue={server?.name ?? start?.name}
             />
           )}
         </Field>
@@ -519,7 +549,7 @@ function ServerForm({ server, onSaved }: { server: OtherServer | null; onSaved: 
             type="text"
             inputMode="url"
             placeholder="https://models.example.com/v1"
-            defaultValue={server?.address}
+            defaultValue={server?.address ?? (start && `http://${start.address}/v1`)}
             aria-describedby={hint}
           />
         )}
@@ -564,32 +594,35 @@ const PROGRAMS = [
     how: 'Load a model, then start its server under Developer.',
     command: null,
   },
-  {
-    name: 'vLLM',
-    href: 'https://docs.vllm.ai',
-    how: 'Start it on its usual port, 8000.',
-    command: null,
-  },
-  {
-    name: 'llama.cpp',
-    href: 'https://github.com/ggml-org/llama.cpp',
-    how: 'Start llama-server on its usual port, 8080.',
-    command: null,
-  },
 ];
 
-function LocalHelp({ status }: { status: Status }) {
-  const running = status.local.filter((s) => s.models.length > 0 && s.problem === null);
-  const empty = status.local.filter((s) => s.models.length === 0);
+export function LocalHelp({
+  status,
+  onAdd,
+}: {
+  status: Status;
+  onAdd: (server?: LocalServer) => void;
+}) {
+  const found = localFound(status);
   return (
     <>
-      <p className="connect-note" role="status">
-        {running.length > 0
-          ? `Found ${running.map((s) => s.name).join(' and ')} running. There's nothing else to do: choose a model when you run.`
-          : empty.length > 0
-            ? `${empty.map((s) => s.name).join(' and ')} is running, but has no model that can grade yet.`
-            : 'Start one of these and it shows up here on its own.'}
-      </p>
+      <div role="status">
+        {found && <p className="connect-note">{found}</p>}
+        {lockedServers(status).map((s) => (
+          <p key={s.address} className="connect-note">
+            {s.name} is running, but wants its API key.{' '}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                onAdd(s);
+              }}
+            >
+              Add its key
+            </button>
+          </p>
+        ))}
+      </div>
       <dl className="connect-programs">
         {PROGRAMS.map((p) => (
           <div key={p.name}>
@@ -608,7 +641,20 @@ function LocalHelp({ status }: { status: Status }) {
           </div>
         ))}
       </dl>
-      <p className="connect-note">For one on another port, use Other server.</p>
+      <p className="connect-note">
+        Other programs that work like OpenAI's API show up too, such as Jan, vLLM and llama.cpp, if
+        they're on their usual port. If yours doesn't,{' '}
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            onAdd();
+          }}
+        >
+          add its address
+        </button>
+        .
+      </p>
     </>
   );
 }

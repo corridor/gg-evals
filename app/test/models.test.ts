@@ -310,6 +310,16 @@ describe('modelGroups', () => {
       "ANTHROPIC_API_KEY isn't set.",
     ]);
     expect(groups.at(-1)?.empty).toMatch(/was found running/);
+    const locked = {
+      name: 'Server on port 8000',
+      address: '127.0.0.1:8000',
+      models: [],
+      problem: 'Its key.',
+    };
+    const local = [{ ...locked, needsKey: true as const }];
+    expect(modelGroups('grader', PUBLISHED, status({ local })).at(-1)?.empty).toMatch(
+      /^Server on port 8000 is running, but wants its API key/,
+    );
   });
 
   it('puts a CLI that is signed in with an API key with the API keys', () => {
@@ -645,6 +655,11 @@ describe('the Models section', () => {
     const warns = 'OPENAI_API_KEY isn&#x27;t set in your environment or its .env.';
     expect(section({}, { ...python, missingKey })).toContain(warns);
     expect(section({}, python)).not.toContain(warns);
+    // Of an address, whose code gg-eval doesn't see.
+    const address = { type: 'http', model: null };
+    const sent = section({}, { ...address, missingKey: { provider: null, variable: 'BOT_ENTRY' } });
+    expect(sent).toContain('It is sent BOT_ENTRY in a header, but that isn&#x27;t set');
+    expect(sent).not.toContain('Its code');
     // Beside what they are to confirm, for an eval that could look adversarial.
     const bait = { couldLookAdversarial: 'It has instructions planted in web pages.' };
     const both = section(bait, { ...python, missingKey }, { runOn: 'api-key', grader: PUBLISHED });

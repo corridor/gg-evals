@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass
@@ -144,6 +145,13 @@ READING_TOOLS = ("Read", "Glob", "Grep")
 """Claude Code's tools that only look at files."""
 CODEX_TOOLS = ("shell_tool", "view_image", "multi_agent", "apps")
 """Codex's features that could read the user's files, even when it can't write any, or use their connected apps."""
+SKILL_FOLDERS_DEEP = 6
+"""How far down its folders for skills Codex looks."""
+MOST_SKILL_FOLDERS = 10_000
+MOST_SKILLS_CHARS = defaultdict(lambda: 100_000, win32=30_000, shell=6_000)
+"""Room for the user's skills in Codex's arguments. Linux has 131,072 bytes for one argument, macOS 1,048,576 for all of
+them and the environment, Windows 32,767 characters for a command, and its shell 8,191."""
+TOO_MANY_SKILLS = "You have more Codex skills than gg-eval can turn off for a run, which it has to. Use another model."
 CLAUDE_ALIASES = ("sonnet", "opus", "haiku", "fable")
 """Claude Code's names for its current model of each kind, which change with it. It has no command that lists its own:
 https://code.claude.com/docs/en/model-config#model-aliases"""
@@ -249,6 +257,8 @@ def check(key: str, model: str, repo: Path, *, tools: bool = False, api_key: boo
             raise CliError(f"The agent can't run on your API key: {problem}")
     elif _look_at_sign_in(key).signed_in is False:
         raise CliError(_signed_out(cli))
+    if key == "codex":
+        _without_skills()
 
 
 def first_usable(repo: Path) -> str:
@@ -257,6 +267,8 @@ def first_usable(repo: Path) -> str:
     found = [key for key, cli in CLIS.items() if _find(cli)]
     for key in found:
         if _look_at_sign_in(key).signed_in is not False:
+            if key == "codex":
+                _without_skills()
             return key
     raise CliError(_signed_out(CLIS[found[0]]) if found else _missing("Claude Code or Codex"))
 
@@ -421,13 +433,17 @@ async def ask(
     of agent_steps.AGENT_STEPS, so that a run that fails part-way still has what it did."""
     _check_model(model)
     title = CLIS[cli].title
+    prompt = prompt.encode("utf-8", errors="replace").decode()
     if copy_of and (cli != "claude" or tools or web):
         raise CliError(f"{title} can't be kept to reading files.")
     if cli == "claude":
         args = _claude_reading_args(model, copy_of) if copy_of else _claude_args(model, tools, web)
     else:
-        args = _codex_args(model, tools, web)
+        args = [*_codex_args(model, tools, web), *_without_skills(), "-"]
     env = environment(CLIS[cli], api_key=api_key)
+    if cli == "claude" and not tools:
+        # Besides what _message does. An agent's own skills can name files this way.
+        env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] = "1"
     steps = Steps(keep_steps) if keep_steps and cli == "claude" else None
     lines: list[dict] = []
     message = None
@@ -455,7 +471,7 @@ async def ask(
             args,
             hear,
             env=env,
-            prompt=prompt,
+            prompt=json.dumps(_message(prompt)) + "\n" if cli == "claude" else prompt,
             files=files,
             programs=programs,
             some_will_do=copy_of is not None,
@@ -562,7 +578,8 @@ class Conversation:
 def _message(text: str) -> dict:
     """What Claude Code reads as the user's message, in two parts that together are the text.
 
-    It looks for its own commands, such as /help, and for files to add only in the last part. Split before its last
+    Much of the text is an eval's, an agent's or a repository's, which has no say in what is read or run. Claude Code
+    looks for its own commands, such as /help, and for files to add only in the last part. Split before its last
     character, the text has neither there."""
     cut = len(text.rstrip()) - 1
     parts = [text[:cut], text[cut:]] if text[: max(cut, 0)].strip() else [text]
@@ -573,6 +590,78 @@ def _message(text: str) -> dict:
     }
 
 
+def _without_skills() -> list[str]:
+    """Options that turn off every skill of Codex's, and of the user's own by its file.
+
+    Codex adds the instructions of any skill that its prompt names with a $, whoever wrote that, and has no setting for
+    not doing so. These don't depend on the prompt: a program's arguments can be seen by every user of the computer, and
+    can only be so long."""
+    files = _skills_of_the_user()
+    for file in files:
+        try:
+            str(file).encode()
+        except UnicodeEncodeError:
+            folder = str(file.parent).encode(errors="backslashreplace").decode()
+            raise CliError(
+                f"gg-eval can't turn off the Codex skill in {folder}, which it has to, as the name isn't UTF-8."
+                " Rename the folder, or use another model."
+            ) from None
+    skills = ",".join(f"{{path={_toml(file.as_posix())},enabled=false}}" for file in files)
+    own = f"skills.config=[{skills}]"
+    if len(own) > MOST_SKILLS_CHARS["shell" if _in_a_shell(_find(CLIS["codex"]) or "") else sys.platform]:
+        raise CliError(TOO_MANY_SKILLS)
+    return ["--disable", "plugins", "-c", "skills.bundled.enabled=false", "-c", own]
+
+
+def _skill_folders() -> list[Path]:
+    """Where Codex looks for the user's skills."""
+    home, temp = Path.home(), Path(tempfile.gettempdir()).resolve()
+    everyones = Path("/etc/codex")
+    if sys.platform == "win32":
+        everyones = Path(os.environ.get("ProgramData", "C:/ProgramData"), "OpenAI/Codex")
+    # With a repository around the temporary folder, Codex takes those on the way to it too.
+    around = [folder / name for folder in (temp, *temp.parents) for name in (".agents", ".codex")]
+    own = [Path(os.environ.get("CODEX_HOME") or home / ".codex"), home / ".agents"]
+    return [folder / "skills" for folder in (*own, everyones, *around)]
+
+
+def _skills_of_the_user() -> list[Path]:
+    """The files of all of the user's skills. Codex's own are elsewhere, in a folder that starts with a dot."""
+    left = [(folder, 0) for folder in _skill_folders()]
+    found: set[Path] = set()
+    seen: dict[Path, int] = {}
+    while left:
+        path, depth = left.pop()
+        try:
+            real = Path(os.path.realpath(path, strict=True))
+            if path.name == "SKILL.md":
+                found.add(real)
+                continue
+            # As deep as Codex goes, and through links as it does, which can lead back.
+            if depth > SKILL_FOLDERS_DEEP or seen.get(real, depth + 1) <= depth:
+                continue
+            names = os.listdir(real)
+        except OSError as err:
+            # Not there, not a folder, or not for this user to read, so not for Codex either.
+            if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM, errno.ELOOP):
+                continue
+            where = str(path).encode(errors="backslashreplace").decode()
+            raise CliError(
+                f"gg-eval couldn't look for Codex skills, which it has to turn off, in {where}: {err.strerror or err}."
+                " Try again, or use another model."
+            ) from None
+        seen[real] = depth
+        if len(seen) > MOST_SKILL_FOLDERS:
+            raise CliError(TOO_MANY_SKILLS)
+        left += [(real / name, depth + 1) for name in names if not name.startswith(".")]
+    return sorted(found)
+
+
+def _toml(text: str) -> str:
+    """The text in TOML's quotes, with whatever TOML or a shell on Windows would act on by its number."""
+    return '"' + re.sub(r"[^A-Za-z0-9_:/.-]", lambda c: f"\\U{ord(c[0]):08X}", text) + '"'
+
+
 def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     # Denied, which nothing can allow again, such as a skill's allowed-tools.
     denied = [*(() if web else ("WebFetch", "WebSearch")), *(() if agents_can_run_commands() else SHELL_TOOLS)]
@@ -580,7 +669,8 @@ def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
     allowed = ["Skill", *(("WebSearch", "WebFetch") if web else ())]
     limits = ("--allowedTools", ",".join(allowed), *(("--disallowedTools", ",".join(denied)) if denied else ()))
     return [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", model),
         # It edits files only in its folder, and runs commands only in its own sandbox.
         *("--permission-mode", "acceptEdits", "--settings", _claude_settings(tools)),
         # Without the user's own settings, hooks and MCP servers, and without adding to their sessions.
@@ -592,7 +682,8 @@ def _claude_args(model: str, tools: bool, web: bool) -> list[str]:
 def _claude_reading_args(model: str, copy_of: Path) -> list[str]:
     denied = (*SHELL_TOOLS, "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Skill")
     return [
-        *("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model),
+        *("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
+        *("--include-partial-messages", "--model", model),
         # Nobody is there to approve anything, such as reading a file outside its folder.
         *("--permission-mode", "default", "--settings", _claude_settings(False, copy_of)),
         *("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"),
@@ -675,7 +766,7 @@ def _codex_args(model: str, tools: bool, web: bool) -> list[str]:
         *(() if web else ("-c", 'web_search="disabled"')),
         *(() if tools else (part for feature in CODEX_TOOLS for part in ("--disable", feature))),
         # Nobody is there to approve anything, so what the sandbox doesn't allow fails.
-        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only", "-"),
+        *("-c", 'approval_policy="never"', "-m", model, "--sandbox", "workspace-write" if tools else "read-only"),
     ]
 
 
@@ -699,9 +790,9 @@ def _without_keys(raw: bytes, env: dict[str, str]) -> bytes:
 
 def _redacted(text: str) -> str:
     """What a CLI says about itself, without the secrets in gg-eval's environment."""
-    from gg_eval.agents import MOST_REDACTED_CHARS, redact
+    from gg_eval.agents import redact_part
 
-    return redact(text[:MOST_REDACTED_CHARS])
+    return redact_part(text, start=True)
 
 
 @dataclass
@@ -719,7 +810,9 @@ class _Ended:
 
     def last_words(self) -> str:
         """The end of what it printed as errors, for when it said nothing about why it failed."""
-        said = Paths(self.folder)(_redacted(self.stderr.strip()))[-MOST_ERROR_CHARS:]
+        from gg_eval.agents import redact_part
+
+        said = Paths(self.folder)(redact_part(self.stderr))[-MOST_ERROR_CHARS:]
         return said or f"It stopped with exit code {self.code}."
 
 
@@ -923,9 +1016,14 @@ def _on_path(command: str) -> str | None:
     return None
 
 
+def _in_a_shell(path: str) -> bool:
+    return path.lower().endswith((".cmd", ".bat"))
+
+
 def _command_line(path: str, args: list[str]) -> list[str] | str:
-    if path.lower().endswith((".cmd", ".bat")):
-        # Windows runs these in a shell. No argument has a character it would act on: see MODEL and _claude_settings.
+    if _in_a_shell(path):
+        # Windows runs these in a shell. No argument has a character it would act on: see MODEL, _claude_settings and
+        # _toml.
         return f'"{path}" {subprocess.list2cmdline(args)}'
     return [path, *args]
 

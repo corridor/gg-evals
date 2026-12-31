@@ -127,7 +127,7 @@ def test_find(repo):
         "listed": [
             {"name": "bot", "type": "python", "about": "Adds numbers.", "model": None}
             | {"file": "bot.py", "example": False, "worktree": None}
-            | {"id": found["listed"][0]["id"], "by_hand": None, "missing_key": None}
+            | {"id": found["listed"][0]["id"], "by_hand": None, "missing_key": None, "runs": None}
         ],
         "new": [
             {"name": "agent", "type": "langgraph", "about": "Deep Agents, agent in found.py"}

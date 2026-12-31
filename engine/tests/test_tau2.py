@@ -1,7 +1,9 @@
 """τ²-bench, with made-up tasks and a scripted customer, and agents that take the eval's own tools."""
 
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,7 @@ import time
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -16,7 +19,7 @@ from inspect_ai.model import ChatMessageAssistant, ModelOutput, ModelUsage, mode
 from inspect_ai.model._model import ModelAPI
 from typer.testing import CliRunner
 
-from gg_eval import agent_model, claude_codex
+from gg_eval import agent_model, agreed, claude_codex
 from gg_eval import run as run_module
 from gg_eval.agents import AgentError, parse_agents
 from gg_eval.cli import app
@@ -171,6 +174,19 @@ def says_tau(tools, system_prompt):
 def tells_its_key(tools, system_prompt):
     def agent(state):
         raise RuntimeError(f"Refused: {os.environ['MADE_UP_API_KEY']}")
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def starts_with_its_key(tools, system_prompt):
+    def agent(state):
+        raise RuntimeError(os.environ["MADE_UP_API_KEY"] + " " + "b" * 19_000)
+
+    return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
+
+def ends_in_a_long_line(tools, system_prompt):
+    def agent(state):
+        key = os.environ["MADE_UP_API_KEY"]
+        raise RuntimeError("Too big: " + "a" * 1_900 + key + "a" * 1_100_000 + key)
 
     return StateGraph(MessagesState).add_node(agent).add_edge(START, "agent").compile()
 
@@ -368,6 +384,7 @@ def repo(tmp_path, tasks_file, started):
     (tmp_path / "plain.py").write_text(PLAIN, encoding="utf-8")
     python = f"python: '{sys.executable}'"
     graphs = ["with_tools", "idle", "broken", "noisy", "unrun", "fails_later", "tells_its_key", "says_tau", "saving"]
+    graphs += ["starts_with_its_key", "ends_in_a_long_line"]
     plain = [
         "make_chat",
         "make_async_chat",
@@ -605,11 +622,6 @@ def says(*lines: str):
     return answer
 
 
-def heard(spec: dict) -> str:
-    content = json.loads(spec["prompt"])["message"]["content"]
-    return "".join(part["text"] for part in content)
-
-
 def test_claude_code_plays_the_customer(repo, clis):
     clis.newest["haiku"] = "claude-haiku-5-5"
     clis.answer = says("Hi, I need a sum.", "Please add 2 and 3.", "Thanks. ###STOP###")
@@ -635,7 +647,7 @@ def test_claude_code_plays_the_customer(repo, clis):
         sample = prompts[instructions]
         args = talk[0]["args"]
         assert args[args.index("--system-prompt-file") + 1] == name and args[args.index("--tools") + 1] == ""
-        assert [heard(spec) for spec in talk] == [m.text for m in sample.messages if m.role == "user"]
+        assert [spec["prompt"] for spec in talk] == [m.text for m in sample.messages if m.role == "user"]
         assert [m.text for m in sample.messages if m.role == "assistant"][0] == "Hi, I need a sum."
         assert talk[0]["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1"
         assert Path(talk[0]["folder"]).exists() is False
@@ -899,7 +911,40 @@ def test_an_agent_without_with_tools_cant_be_started_with_them(tmp_path):
     [agent] = parse_agents("agents: [{name: a, type: python, entry: 'a:b'}]")
     assert agent.type == "python"
     with pytest.raises(AgentError, match="a needs `with_tools`"):
-        agent.with_tools_launch(tmp_path)
+        agent.with_tools_launch(tmp_path, lambda: None)
+
+
+@pytest.mark.parametrize("agent", ["make_chat", "with_tools"])
+@pytest.mark.parametrize("names_python", [True, False])
+def test_no_agent_is_started_in_a_folder_that_was_replaced_since_the_yes(
+    repo, monkeypatch, started, agent, names_python
+):
+    listed, pythons, start = repo / "gg-eval.yaml", [], subprocess.run
+    if not names_python:
+        # It is then looked for in PATH, by starting each one there.
+        text = listed.read_text(encoding="utf-8").replace(f", python: '{sys.executable}'", "")
+        listed.write_text(text, encoding="utf-8")
+
+    def recorded(command, **more):
+        if more.get("cwd") and Path(more["cwd"]).resolve() == repo.resolve():
+            pythons.append(command)
+        return start(command, **more)
+
+    monkeypatch.setattr(subprocess, "run", recorded)
+    check, made = agreed.check, agreed._made
+
+    def then_replaced(*args, **more):
+        try:
+            return check(*args, **more)
+        finally:
+            monkeypatch.setattr(agreed, "_made", lambda *folder: f"{made(*folder)} later")
+
+    monkeypatch.setattr(agreed, "check", then_replaced)
+    args = ["run", "tau2_airline", "--repo", str(repo), "--agent", agent, "--user-model", "customer/one-turn"]
+    result = CliRunner().invoke(app, [*args, "--full", "--json"])
+    assert result.exit_code == 1 and result.stdout == ""
+    assert f"{repo.name} isn't the folder that you agreed to any more" in result.stderr
+    assert started == [] and pythons == []
 
 
 def json_run(repo, agent, *args):
@@ -946,7 +991,7 @@ def json_lines(repo, agent, *args, customer="one-turn") -> list[str]:
 def test_an_agent_that_never_reads_is_stopped(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    def never_reads(self, repo):
+    def never_reads(self, repo, still):
         return Launch([sys.executable, "-c", "import time; time.sleep(600)"], repo, None)
 
     monkeypatch.setattr(PythonAgent, "with_tools_launch", never_reads)
@@ -1049,6 +1094,44 @@ def test_the_agents_secrets_are_left_out_of_its_errors(repo, monkeypatch):
     assert key not in json.dumps(run)
 
 
+def test_an_error_with_a_very_long_last_line_keeps_its_start(repo, monkeypatch):
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    run = json_run(repo, "ends_in_a_long_line", "--user-model", "customer/one-turn", "--limit", "1")
+    [error] = run["errors"]
+    assert "RuntimeError: Too big: aaaa" in error and error.rstrip().endswith("… [cut]")
+    assert key[:6] not in json.dumps(run)
+
+
+def test_an_agent_that_printed_one_very_long_line_doesnt_just_stop_without_a_word():
+    errors = io.BytesIO(b"a" * (agent_model.MOST_PRINTED_BYTES + 10))
+    none: Any = None
+    assert agent_model._Runner(none, none, errors, None).printed() == "It printed a line too long to show."
+
+
+def logged(run: dict) -> str:
+    """The traceback that Inspect logs with INSPECT_TRACEBACK_LOCALS=1, without its colors and frames."""
+    traceback = only_sample(f"Log: {run['log']}").error.traceback_ansi
+    assert "locals" in traceback
+    return re.sub(r"\x1b\[[\d;]*m|[\s\u2502]", "", traceback)
+
+
+def test_what_an_agent_wrote_or_was_given_isnt_in_a_log_of_the_variables(repo, monkeypatch):
+    from gg_eval.agents import Launch
+
+    key = "made-up-key-0123456789"
+    monkeypatch.setenv("MADE_UP_API_KEY", key)
+    monkeypatch.setenv("INSPECT_TRACEBACK_LOCALS", "1")
+    options = ("--user-model", "customer/one-turn", "--limit", "1")
+    run = json_run(repo, "starts_with_its_key", *options)
+    assert "bbb" in run["errors"][0] and key not in logged(run)
+
+    # First, as only the first few are shown.
+    monkeypatch.setattr(Launch, "environment", lambda self: {"A_KEY": key, **os.environ, "BAD": "\x00"})
+    run = json_run(repo, "make_chat", *options)
+    assert "couldn't start" in run["errors"][0] and key not in logged(run)
+
+
 def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
     from pydantic import ValidationError
 
@@ -1069,13 +1152,13 @@ def test_with_tools_in_a_file_must_be_inside_the_repository(tmp_path):
     [agent] = parse_agents("agents: [{name: a, type: python, entry: 'a:b', with_tools: 'agent.py:build'}]")
     assert agent.type == "python"
     with pytest.raises(AgentError, match="doesn't lead into the repository"):
-        agent.with_tools_launch(repo)
+        agent.with_tools_launch(repo, lambda: None)
 
 
 def test_an_agent_that_cant_be_started_is_an_error(repo, monkeypatch):
     from gg_eval.agents import Launch, PythonAgent
 
-    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo: Launch(["python\x00"], repo, None))
+    monkeypatch.setattr(PythonAgent, "with_tools_launch", lambda self, repo, still: Launch(["python\x00"], repo, None))
     result = gg_eval(repo, "make_chat", "--user-model", "customer/one-turn", "--limit", "1")
     assert result.exit_code == 1
     assert "1 task failed and was not graded." in result.output
@@ -1151,7 +1234,7 @@ def test_code_that_shows_in_a_tasks_traceback_is_ascii():
     """Inspect writes each task error's traceback, with lines of the code around each step, in the system's encoding."""
     import gg_eval
 
-    for name in ("agent_model.py", "agents.py", "run.py"):
+    for name in ("agent_model.py", "agents.py", "asking.py", "run.py"):
         (Path(gg_eval.__file__).parent / name).read_text(encoding="utf-8").encode("ascii")
 
 

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { connectedText, connections } from '../src/renderer/connect';
+import { connectedText, connections, localFound, lockedServers } from '../src/renderer/connect';
 import { connectNeeded } from '../src/renderer/grader';
 import {
   connectedAny,
@@ -330,5 +330,40 @@ describe('an eval that could look adversarial', () => {
     const s = status({ clis: { claude: IN, codex: IN } });
     expect(firstChoice('grader', PUBLISHED, s, 'api-key')).toBeNull();
     expect(firstChoice('grader', PUBLISHED, only.key, 'local')).toBeNull();
+  });
+});
+
+describe('what is found on this computer', () => {
+  const locked = {
+    ...{ name: 'Server on port 8000', address: '127.0.0.1:8000', models: [] },
+    ...{ problem: 'It wants its API key.', needsKey: true as const },
+  };
+  const added = (address: string, more: Partial<OtherServer> = {}) => {
+    const servers = [server({ address, here: true, ...more })];
+    return lockedServers(status({ local: [locked], added: { saves: true, keys: [], servers } }));
+  };
+
+  it('has a server want its key until it was added with it', () => {
+    expect(lockedServers(status({ local: [OLLAMA, locked] }))).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1')).toEqual([]);
+    expect(added('http://localhost:8000/v1')).toEqual([]);
+    expect(added('http://127.0.0.1:8001/v1')).toEqual([locked]);
+    expect(added('https://models.example.com:8000/v1', { here: false })).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1/')).toEqual([]);
+    // Another place on it, or one without a key that can be used.
+    expect(added('http://127.0.0.1:8000/other/v1')).toEqual([locked]);
+    expect(added('https://127.0.0.1:8000/v1')).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1', { hasKey: false })).toEqual([locked]);
+    expect(added('http://127.0.0.1:8000/v1', { problem: "It can't be read." })).toEqual([locked]);
+  });
+
+  it("doesn't say of one that wants its key that it has no model", () => {
+    const empty = { ...OLLAMA, models: [] };
+    expect(localFound(status({ local: [locked] }))).toBe('');
+    expect(localFound(status())).toMatch(/^Start one of these/);
+    expect(localFound(status({ local: [OLLAMA, locked] }))).toMatch(/^Found Ollama running/);
+    expect(localFound(status({ local: [empty, locked] }))).toBe(
+      'Ollama is running, but has no model that can grade yet.',
+    );
   });
 });

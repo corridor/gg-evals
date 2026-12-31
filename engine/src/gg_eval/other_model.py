@@ -63,6 +63,9 @@ class OnOtherModel(TypedDict):
     """What its code set for its model that the other wasn't given."""
 
 
+UNSEEN = "Calls by gRPC or another program aren't seen, so part of the score can be from its own model."
+
+
 class OtherModelError(AgentError):
     pass
 
@@ -102,7 +105,7 @@ def said(on: OnOtherModel) -> str:
         return f"Put on {used}, but it failed before it asked its model anything."
     own = [name for name in on["asked_for"] if name != used]
     text = f"On {used}, not its own {_and(own)}." if own else f"On {used}, asked through gg-eval."
-    text += " This isn't your agent's usual score."
+    text += f" {UNSEEN}"
     if on["changed"]:
         text += f" Not passed on to {used}: {_and(on['changed'])}."
     return text

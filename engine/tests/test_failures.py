@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from gg_eval import first_tasks
 from gg_eval import run as run_module
+from gg_eval.agents import for_an_error
 from gg_eval.cli import app
 from gg_eval.failures import IN_THE_AGENT, MOST_FAILURES, end_of, grouped, plain, why
 from gg_eval.first_tasks import TASKS_AT_ONCE, FirstTasks
@@ -190,6 +191,10 @@ def test_the_start_of_a_long_error_is_kept():
     printed = f"{FRAMES}ValueError: no luck {'x' * 5000}"
     kept = '  File "/repo/bot.py", line 3, in answer\nValueError: no luck xxx'
     assert end_of(printed, 2000).startswith(kept) and len(end_of(printed, 2000)) == 2000
+    assert end_of(printed, 2000).endswith("x … [cut]")
+    # Also past what is looked through for secrets.
+    long = for_an_error(f"{'printed ' * 1000}\n{FRAMES}ValueError: no luck {'x' * 300_000}\n", None)
+    assert long.startswith(kept) and long.endswith("x … [cut]")
     assert end_of("x" * 5000 + FRAMES + "ValueError: odd", 2000).endswith("ValueError: odd")
 
 

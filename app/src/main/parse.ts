@@ -166,6 +166,7 @@ function localServer(v: unknown, at: string): LocalServer {
     address: text(o.address, `${at}.address`),
     models: textsOrNone(o.models, `${at}.models`),
     problem: optionalText(o.problem, `${at}.problem`),
+    ...given('needsKey', o.needs_key === true ? true : null),
   };
 }
 
@@ -278,6 +279,7 @@ function foundAgent(v: unknown, at: string): FoundAgent {
     example: o.example === true,
     worktree: optional(worktree)(o.worktree, `${at}.worktree`),
     byHand: o.by_hand === undefined ? [] : optional(list(text))(o.by_hand, `${at}.by_hand`),
+    ...given('runs', optionalText(o.runs, `${at}.runs`)),
     ...given('missingKey', optional(missingKey)(o.missing_key, `${at}.missing_key`)),
   };
 }
@@ -285,7 +287,7 @@ function foundAgent(v: unknown, at: string): FoundAgent {
 function missingKey(v: unknown, at: string): MissingKey {
   const o = object(v, at);
   return {
-    provider: text(o.provider, `${at}.provider`),
+    provider: optionalText(o.provider, `${at}.provider`),
     variable: text(o.variable, `${at}.variable`),
   };
 }

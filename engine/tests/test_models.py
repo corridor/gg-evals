@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -13,10 +14,12 @@ import pytest
 from inspect_ai.model import get_model
 from typer.testing import CliRunner
 
-from gg_eval import claude_codex, models
+from gg_eval import claude_codex, models, run_on
 from gg_eval.cli import app
 
 KEY = "made-up-key-0123456789"
+# Before conftest has none looked for.
+PROGRAMS = models.PROGRAMS
 VARIABLES = [variable for p in models.KEY_PROVIDERS for variable in (p.variable, *p.others)]
 
 
@@ -45,6 +48,8 @@ class Server:
         """What came with each question to a model."""
         self.port = 0
         self.folder = Path()
+        self.refuses: dict[str, object] = {}
+        """What it says with a 401, by path."""
 
 
 @pytest.fixture
@@ -58,6 +63,14 @@ def server():
         def do_GET(self):
             fake.asked.append(self.path)
             answer = fake.answers.get(self.path)
+            if self.path in fake.refuses:
+                self.send_response(401)
+                self.end_headers()
+                self.wfile.write(json.dumps(fake.refuses[self.path]).encode())
+                return
+            if answer == "hang up":
+                self.close_connection = True
+                return
             if isinstance(answer, str):
                 self.send_response(302)
                 self.send_header("Location", answer)
@@ -164,6 +177,7 @@ def test_ollamas_models_on_this_computer_are_found_and_its_cloud_ones_left_out(o
         "address": f"127.0.0.1:{ollama.port}",
         "models": ["ollama/qwen4:8b", "ollama/gemma4:latest"],
         "problem": None,
+        "needs_key": False,
     }
     assert [models.payer(f"ollama/{name}") for name in ("qwen4:8b", "gemma4", "glm-6:cloud", "mine")] == [
         *("local", "local"),
@@ -191,7 +205,7 @@ def test_ollama_on_a_port_of_its_own_is_found(ollama, monkeypatch):
 
 
 def test_another_server_is_found_and_used_by_its_port(server, monkeypatch):
-    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: "LM Studio"})
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("LM Studio", server.port),))
     server.answers["/v1/models"] = {"object": "list", "data": [{"id": "qwen/qwen4"}, {"id": "a b"}]}
     name = f"openai-api/local-{server.port}/qwen/qwen4"
     [found] = models.local_servers()
@@ -212,15 +226,159 @@ def test_another_server_is_found_and_used_by_its_port(server, monkeypatch):
     assert os.environ["NO_PROXY"].startswith("example.com,")
 
 
+def at(port: int, listens_at: int) -> tuple[models.Program, ...]:
+    """The programs of one port, as if they listened at another."""
+    return tuple(replace(p, port=listens_at if p.port == port else p.port) for p in PROGRAMS)
+
+
+@pytest.mark.parametrize(
+    ("port", "owners", "name"),
+    [
+        (8000, ["vllm", "vllm"], "vLLM"),
+        (8000, ["sglang"], "SGLang"),
+        (8080, ["llamacpp"], "llama.cpp"),
+        (8080, ["localai"], "LocalAI"),
+        (12434, ["docker"], "Docker Model Runner"),
+        # One that says nothing of use, on a port that is one program's alone, or that isn't.
+        (1234, ["organization_owner"], "LM Studio"),
+        (1337, ["llama.cpp", "mlx"], "Jan"),
+        (8080, [None], "Server on port"),
+        # vLLM would say so.
+        (8000, ["someone"], "Server on port"),
+        (8000, ["vllm", "me"], "Server on port"),
+        (8000, [], "Server on port"),
+    ],
+)
+def test_a_server_is_called_what_it_says_it_is(server, monkeypatch, port, owners, name):
+    monkeypatch.setattr(models, "PROGRAMS", at(port, server.port))
+    monkeypatch.setattr(models, "_look", lambda p, look=models._look: look(p) if p == server.port else None)
+    server.answers["/v1/models"] = {"data": [{"id": f"m{n}", "owned_by": owner} for n, owner in enumerate(owners)]}
+    [found] = models.local_servers()
+    name = f"{name} {server.port}" if name == "Server on port" else name
+    assert (found["name"], found["problem"], found["needs_key"]) == (name, None, False)
+    assert server.asked == ["/v1/models"]
+
+
+def test_a_port_that_two_programs_use_tells_neither(server, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", tuple(models.Program(name, server.port) for name in ("One", "Other")))
+    server.answers["/v1/models"] = {"data": [{"id": "m"}]}
+    assert [found["name"] for found in models.local_servers()] == [f"Server on port {server.port}"]
+
+
+def test_what_a_server_passes_on_to_another_service_isnt_on_this_computer(server, monkeypatch):
+    """As Jan lists them, beside its own."""
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("Jan", server.port),))
+    listed = [{"id": "qwen4", "owned_by": "llama.cpp"}, {"id": "mistral-large", "owned_by": "remote"}]
+    server.answers["/v1/models"] = {"data": listed}
+    [found] = models.local_servers()
+    assert found["models"] == [f"openai-api/local-{server.port}/qwen4"]
+    with pytest.raises(models.ModelError, match="doesn't have mistral-large"):
+        models.prepare(f"openai-api/local-{server.port}/mistral-large")
+
+
+# As Ollama lists the same models at its two addresses. Only its own says which are asked for elsewhere, so one that was
+# given another name can't be told by that.
+OLLAMAS = [{"id": name, "owned_by": "library"} for name in ("qwen4:8b", "kimi-k4:cloud", "mine:latest")]
+OLLAMAS_OWN = [{"name": "qwen4:8b"}, {"name": "kimi-k4:cloud"}, {"name": "mine:latest", "remote_host": "ollama.com"}]
+
+
+def test_ollama_on_the_port_of_another_program_is_listed_once(server, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("Jan", server.port),))
+    monkeypatch.setenv("OLLAMA_BASE_URL", f"http://127.0.0.1:{server.port}/v1")
+    server.answers |= {"/v1/models": {"data": OLLAMAS}, "/api/tags": {"models": OLLAMAS_OWN}}
+    [found] = models.local_servers()
+    assert (found["name"], found["models"]) == ("Ollama", ["ollama/qwen4:8b"])
+
+
+def test_ollamas_cloud_models_arent_on_this_computer_wherever_it_listens(server, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("Jan", server.port),))
+    server.answers |= {"/v1/models": {"data": OLLAMAS}, "/api/tags": {"models": OLLAMAS_OWN}}
+    [found] = models.local_servers()
+    # It isn't Jan, which doesn't have Ollama's own address.
+    assert found["name"] == f"Server on port {server.port}"
+    assert found["models"] == [f"openai-api/local-{server.port}/qwen4:8b"]
+    # Nor can one be used by a name typed by hand.
+    for name in ("kimi-k4:cloud", "mine:latest"):
+        with pytest.raises(models.ModelError, match=f"doesn't have {name}"):
+            models.prepare(f"openai-api/local-{server.port}/{name}")
+    # When it can't say, it isn't listed.
+    server.answers["/api/tags"] = "hang up"
+    assert models.local_servers() == []
+
+
+def test_only_what_can_be_ollama_is_asked_as_ollama(server, monkeypatch):
+    """As others write each question that they don't know to their log."""
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("LM Studio", server.port),))
+    server.answers["/v1/models"] = {"data": [{"id": "qwen/qwen4", "owned_by": "organization_owner"}]}
+    assert models.local_servers()[0]["name"] == "LM Studio" and server.asked == ["/v1/models"]
+
+
+def test_a_name_that_says_cloud_is_never_on_this_computer(monkeypatch):
+    monkeypatch.setenv("MY_BOX_BASE_URL", "http://127.0.0.1:1/v1")
+    for start in ("openai-api/local-1337", "openai-api/my-box"):
+        assert models.payer(f"{start}/kimi-k4:cloud") == models.payer(f"{start}/gpt-oss:120b-cloud") == "elsewhere"
+        assert models.payer(f"{start}/qwen4:8b") == "local"
+
+
+def test_a_server_that_wants_a_key_says_so_and_where_to_give_it(server, clis, monkeypatch):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port, "vllm"),))
+    # Word for word what oMLX 0.4.4 answers.
+    no = {"message": "API key required", "type": "authentication_error", "param": None, "code": None}
+    server.refuses["/v1/models"] = {"error": no}
+    [found] = status()["local"]
+    assert (found["name"], found["models"], found["needs_key"]) == (f"Server on port {server.port}", [], True)
+    for said in ("wants its API key", f"http://127.0.0.1:{server.port}/v1", "GG_EVAL_ONLY_MINE_API_KEY"):
+        assert said in found["problem"]
+    line = f"{found['name']} at 127.0.0.1:{server.port}: {found['problem']}"
+    assert line in CliRunner().invoke(app, ["status"]).output
+    with pytest.raises(models.ModelError, match=f"The server at 127.0.0.1:{server.port} wants its API key"):
+        models.prepare(f"openai-api/local-{server.port}/m")
+    assert set(server.asked) == {"/v1/models"}
+
+
+@pytest.mark.parametrize(
+    "no",
+    [
+        *({"detail": "Not signed in"}, "x", [], {"status": 401, "error": "Unauthorized"}),
+        *({"error": {"message": "Sign in first"}}, {"error": {"type": "auth", "code": 401, "message": None}}),
+    ],
+)
+def test_a_refusal_that_isnt_as_openais_is_no_server_of_models(server, monkeypatch, no):
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port),))
+    server.refuses["/v1/models"] = no
+    assert models.local_servers() == [] and server.asked == ["/v1/models"]
+
+
+@pytest.mark.parametrize("port", sorted({p.port for p in PROGRAMS}))
+def test_a_model_that_can_be_a_subscriptions_is_barred_on_each_port(port):
+    """From what could look adversarial."""
+    for model in ("claude-sonnet-5-6", "openai/gpt-5.6-sol", "ChatGPT-4"):
+        assert run_on.on_a_subscription(f"openai-api/local-{port}/{model}")
+    assert run_on.on_a_subscription(f"openai-api/local-{port}/qwen4") is None
+
+
+def test_all_are_asked_at_once(monkeypatch):
+    """However many there are, a slow one is all that is waited for."""
+    ports = {p.port for p in PROGRAMS}
+    monkeypatch.setattr(models, "PROGRAMS", PROGRAMS)
+    all_here = threading.Barrier(len(ports), timeout=20)
+
+    def look(port):
+        all_here.wait()
+
+    monkeypatch.setattr(models, "_look", look)
+    assert models.local_servers() == []
+
+
 def test_nothing_is_followed_to_another_place(server, monkeypatch):
-    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: "vLLM"})
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port),))
     server.answers = {"/v1/models": "/elsewhere", "/elsewhere": {"data": [{"id": "m"}]}}
     assert models.local_servers() == [] and server.asked == ["/v1/models"]
 
 
 @pytest.mark.parametrize("answer", [None, [], {}, {"data": "x"}, "x"])
 def test_what_isnt_a_server_of_models_is_left_out(server, monkeypatch, answer):
-    monkeypatch.setattr(models, "OTHER_SERVERS", {server.port: "vLLM"})
+    monkeypatch.setattr(models, "PROGRAMS", (models.Program("vLLM", server.port),))
     server.answers = {"/v1/models": answer}
     assert models.local_servers() == []
 
@@ -538,5 +696,5 @@ def test_a_server_that_answers_a_little_at_a_time_isnt_waited_for(monkeypatch, s
 
         threading.Thread(target=drip, daemon=True).start()
         started = time.monotonic()
-        assert models._served(listening.getsockname()[1]) is None
+        assert models._look(listening.getsockname()[1]) is None
         assert time.monotonic() - started < 3

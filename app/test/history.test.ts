@@ -188,6 +188,15 @@ describe('canRun', () => {
     expect(abilities(agent('claude-code'))).toEqual(['question yes', 'tools no', 'container no']);
   });
 
+  it("knows a command and a web address can't be given an eval's tools, whatever ran before", () => {
+    for (const type of ['command', 'http'])
+      expect(abilities(agent(type), [run(3, 5, { evalId: 'tau2_retail' })])).toEqual([
+        'question yes',
+        'tools no',
+        'container no',
+      ]);
+  });
+
   it('knows a Python agent takes tools once it has run a tools eval with a grade', () => {
     expect(abilities(agent('python'), [run(3, 5, { evalId: 'tau2_retail' })])[1]).toBe('tools yes');
     expect(abilities(agent('python'), [run(0, 0, { evalId: 'tau2_retail' })])[1]).toBe(

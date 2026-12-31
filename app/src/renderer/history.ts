@@ -283,6 +283,10 @@ export function canRun(agent: FoundAgent, runs: RunResult[], catalog: CatalogEnt
     if (kind === 'tools' && agent.type === 'claude-code') {
       return { kind, ability: 'no', why: "Claude Code can't be given an eval's tools" };
     }
+    if (kind === 'tools' && (agent.type === 'command' || agent.type === 'http')) {
+      const what = agent.type === 'command' ? 'a command' : 'a web address';
+      return { kind, ability: 'no', why: `${what} can't be given an eval's tools` };
+    }
     if (ran(kind)) return { kind, ability: 'yes', why: 'it has run one' };
     if (kind === 'tools')
       return { kind, ability: 'maybe', why: 'needs with_tools in gg-eval.yaml' };
@@ -294,6 +298,8 @@ const FRAMEWORKS: Record<string, string> = {
   langgraph: 'LangGraph',
   python: 'Python',
   'claude-code': 'Claude Code',
+  command: 'Command',
+  http: 'Web address',
 };
 
 export const frameworkName = (type: string): string => FRAMEWORKS[type] ?? type;

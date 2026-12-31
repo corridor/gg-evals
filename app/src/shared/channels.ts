@@ -9,6 +9,7 @@ export const CHANNELS = {
   forgetRepo: 'gg-eval:forget-repo',
   find: 'gg-eval:find',
   add: 'gg-eval:add',
+  addOther: 'gg-eval:add-other',
   remove: 'gg-eval:remove',
   openAgentsFile: 'gg-eval:open-agents-file',
   propose: 'gg-eval:propose',

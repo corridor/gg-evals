@@ -17,12 +17,13 @@ import { type FirstRun, tasksOf } from './moments';
 import type { First } from './use-first';
 
 /** Reading the folder, that it couldn't be read, or that it has no agent: as on the screen with every choice. */
-export const Reading = ({ first: { props } }: { first: First }) => (
+export const Reading = ({ first: { props, onAccept } }: { first: First }) => (
   <AgentSetup
     {...props}
     onOpen={props.onOpenRepo}
     onChoose={props.onChooseRepo}
     onFindAgain={props.onFindAgain}
+    onAccept={onAccept}
   />
 );
 
@@ -38,7 +39,7 @@ export function Unsure({ first }: { first: First }) {
   return (
     <div className="setup">
       {idle && any ? (
-        <NothingSure repo={repo} help={help} />
+        <NothingSure repo={repo} help={help} onAccept={first.onAccept} />
       ) : (
         <AddHelp
           repo={repo}
@@ -175,6 +176,15 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           <dd>
             {agent.type === 'claude-code' && rows.agent ? (
               <>Your Claude Code in a copy of the project: {onAccount(rows.agent)}</>
+            ) : agent.runs && agent.type === 'command' ? (
+              <>
+                Starts <code>{agent.runs}</code> on this computer for each task, which can cost
+                money
+              </>
+            ) : agent.runs ? (
+              <>
+                Each task&apos;s question goes to <code>{agent.runs}</code>, which can cost money
+              </>
             ) : (
               <>
                 <strong>Runs its own code</strong> on this computer, with the models and tools it

@@ -81,10 +81,10 @@ const CodeIcon = () => (
   </Svg>
 );
 
-/** How an agent is built: a graph for LangGraph, a prompt for Claude Code, code for the rest. */
+/** How an agent is built: a graph for LangGraph, a prompt for Claude Code or a command, code for the rest. */
 export function FrameworkIcon({ type }: { type: string }) {
   if (type === 'langgraph') return <GraphIcon />;
-  if (type === 'claude-code') return <TerminalIcon />;
+  if (type === 'claude-code' || type === 'command') return <TerminalIcon />;
   return <CodeIcon />;
 }
 

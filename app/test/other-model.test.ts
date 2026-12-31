@@ -21,7 +21,8 @@ const { AgentsView } = await import('../src/renderer/AgentsView');
 const { CompareView } = await import('../src/renderer/CompareView');
 
 const CLAUDE = 'anthropic/claude-sonnet-5-6';
-const SAYS = "On claude-sonnet-5-6, not its own gpt-4.1. This isn't your agent's usual score.";
+const SAYS =
+  "On claude-sonnet-5-6, not its own gpt-4.1. Calls by gRPC or another program aren't seen, so part of the score can be from its own model.";
 const doc = {
   eval: 'simpleqa_verified',
   agent: 'research',
@@ -93,10 +94,10 @@ describe('what is said of a run on another model', () => {
         changed: ['temperature', 'token limit', 'JSON mode'],
       }),
     ).toBe(
-      "On llama, not its own gpt-4.1 and gpt-4.1-mini. This isn't your agent's usual score. Not passed on to llama: temperature, token limit and JSON mode.",
+      "On llama, not its own gpt-4.1 and gpt-4.1-mini. Calls by gRPC or another program aren't seen, so part of the score can be from its own model. Not passed on to llama: temperature, token limit and JSON mode.",
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      "On gpt-4.1, asked through gg-eval. This isn't your agent's usual score.",
+      "On gpt-4.1, asked through gg-eval. Calls by gRPC or another program aren't seen, so part of the score can be from its own model.",
     );
   });
 
@@ -156,6 +157,7 @@ describe('the choice', () => {
     const can = (type: string, model: string | null) => canChangeModel({ type, model });
     expect([can('langgraph', null), can('claude-code', null)]).toEqual([true, true]);
     expect(can('claude-code', 'claude-sonnet-5-5')).toBe(false);
+    expect([can('command', null), can('http', null)]).toEqual([false, false]);
   });
 
   it('has its own model first, and none on a subscription', () => {
@@ -189,9 +191,11 @@ describe('the choice', () => {
       );
     expect(section('langgraph')).toMatch(/Chosen in its own code.*Change the agent's model/);
     expect(section('claude-code')).toMatch(/newest Sonnet.*Change the agent's model/);
-    expect(section('claude-code')).not.toContain('usual score');
+    expect(section('claude-code')).not.toContain('Not its own model');
+    expect(section('command')).not.toContain("Change the agent's model");
+    expect(section('http')).not.toContain("Change the agent's model");
     expect(section('python', CLAUDE)).toMatch(
-      /Agent claude-sonnet-5-6 on your Anthropic API key This isn't your agent's usual score\./,
+      /Agent claude-sonnet-5-6 on your Anthropic API key Not its own model\./,
     );
   });
 
@@ -302,7 +306,7 @@ describe('a run on another model', () => {
 
   it("leaves the agent's own history as it was", () => {
     const html = shown(ResultsView, results({ at: 'pair', agent: 'research', evalId: doc.eval }));
-    expect(text(html)).not.toContain('usual score');
+    expect(text(html)).not.toContain('not its own');
     expect(text(shown(AgentsView, agents(null, [other])))).toContain('No runs on its own model');
   });
 

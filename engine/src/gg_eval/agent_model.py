@@ -17,7 +17,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO, Any, NoReturn, cast
 
 import anyio
@@ -50,7 +50,7 @@ WINDOWS = sys.platform == "win32"
 END_WAIT_S = 5
 MOST_LINE_BYTES = 50_000_000
 # Read from the end of what the agent printed, before secrets are taken out and it is cut to MOST_ERROR_CHARS.
-MOST_PRINTED_BYTES = 50_000
+MOST_PRINTED_BYTES = 1_000_000
 
 # Kept in each task's store, which Inspect writes to the log.
 RUNNER = "gg-eval:runner"
@@ -69,7 +69,7 @@ class _Runner:
     lines: BufferedByteReceiveStream
     errors: IO[bytes]
     """What the agent printed, which python_runner.py sends to stderr."""
-    env: dict[str, str] | None
+    env: dict[str, str] | None = field(repr=False)
     seen: int = 0
     """How many of the conversation's messages the agent has been sent, the system prompt included."""
     tools: list[dict] | None = None
@@ -91,8 +91,11 @@ class _Runner:
         return json.loads(own_keys.without_models_keys(line.decode(), self.env))
 
     def printed(self) -> str:
-        self.errors.seek(max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES))
-        return self.said(self.errors.read().decode("utf-8", "replace"))
+        skipped = max(0, self.errors.seek(0, os.SEEK_END) - MOST_PRINTED_BYTES)
+        self.errors.seek(skipped)
+        text = self.errors.read().decode("utf-8", "replace")
+        # Not half a line, which can start with half a key.
+        return self.said(text.partition("\n")[2] or "It printed a line too long to show." if skipped else text)
 
     def said(self, text: str) -> str:
         """Something the agent wrote, fit to go in an error."""
@@ -224,8 +227,10 @@ class AgentModel(ModelAPI):
                 output.metadata = {AGENT_MODELS: None if runner.on else event["models"]}
                 return output
             case _:
-                message = event.get("message")
-                self._fail(f"{self.model_name} failed:\n{runner.said(message) if message else runner.printed()}")
+                why = runner.said(event["message"]) if event.get("message") else runner.printed()
+                # INSPECT_TRACEBACK_LOCALS=1 would log it, with any key that is in it.
+                del event
+                self._fail(f"{self.model_name} failed:\n{why}")
 
     async def _exchange(self, runner: _Runner, messages: list[dict]) -> dict:
         with anyio.fail_after(max(0.0, runner.deadline - anyio.current_time())):
@@ -251,8 +256,7 @@ class AgentModel(ModelAPI):
         try:
             process = await anyio.open_process(
                 launch.command,
-                cwd=launch.folder,
-                env=launch.environment(),
+                **launch.there(),
                 stderr=errors,
                 # So that what the agent starts can be ended with it. Windows ends the whole tree instead.
                 start_new_session=not WINDOWS,
@@ -261,6 +265,8 @@ class AgentModel(ModelAPI):
             errors.close()
             if on:
                 await on.close()
+            if isinstance(err, AgentError):
+                self._fail(str(err))
             self._fail(f"{self.model_name} couldn't start: {redact(str(err), self.launch.env)}")
         assert process.stdout
         runner = _Runner(process, BufferedByteReceiveStream(process.stdout), errors, self.launch.env, on=on)
@@ -305,7 +311,8 @@ def end_task(message: str) -> NoReturn:
     active = sample_active()
     if active is not None:
         active.sentinel_failed(error)
-    raise error
+    # Not what it came from, which went through functions with all of the environment in their variables.
+    raise error from None
 
 
 class _Failed(AgentError):

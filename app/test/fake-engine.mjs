@@ -38,6 +38,7 @@
 // FAKE_ADVERSARIAL=1: the catalog has a made-up eval that could look adversarial and has a grader, as no real one does
 // FAKE_ATTACKS=1: the catalog has AgentDojo, which attacks the agent, and there are two runs of it
 // FAKE_LOCAL=1: Ollama runs on this computer with two models
+// FAKE_AGREE: a file with what `run` and `try` stop for until its `agree` is given as --agree, as the real engine says it
 // FAKE_NO_KEY=1: the agents' code uses OpenAI and has no key for it: `find` says so, and a run's first tasks all fail
 // FAKE_ENGINE_HISTORY=off: list no runs from before this session
 
@@ -93,14 +94,24 @@ const old = env.FAKE_ENGINE_OLD === '1';
 function state() {
   try {
     const s = JSON.parse(fs.readFileSync(env.FAKE_ENGINE_STATE, 'utf8'));
-    return { saved: s.saved ?? [], runs: s.runs ?? [] };
+    return { saved: s.saved ?? [], runs: s.runs ?? [], others: s.others ?? [] };
   } catch {
-    return { saved: [], runs: [] };
+    return { saved: [], runs: [], others: [] };
   }
 }
 
 function keep(next) {
   if (env.FAKE_ENGINE_STATE) fs.writeFileSync(env.FAKE_ENGINE_STATE, JSON.stringify(next));
+}
+
+/** Stops for what the person hasn't agreed to, as `run` and `try` do. */
+function stopToAgree(progress) {
+  if (!env.FAKE_AGREE) return;
+  const toAgree = JSON.parse(fs.readFileSync(env.FAKE_AGREE, 'utf8'));
+  if (option('agree') === toAgree.agree) return;
+  if (progress) printLine({ event: 'agree', ...toAgree });
+  process.stderr.write(`If you agree, add --agree ${toAgree.agree}\n`);
+  process.exit(1);
 }
 
 const inPlace = (file, more) => ({ file, example: false, worktree: null, ...more });
@@ -971,6 +982,7 @@ async function run() {
   const onModel = agent === 'claude-code' ? undefined : option('agent-model');
   check(evalId, agent, userModel, grader, agentOn, runOn);
   const progress = options.includes('--progress') && options.includes('--json');
+  stopToAgree(progress);
   const started = Date.now();
   // The eval's dataset loads before the first task.
   await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
@@ -1336,26 +1348,34 @@ async function answer() {
       await sleep(Number(env.FAKE_FIND_MS ?? 0));
       const names = new Set(state().saved);
       if (env.FAKE_AGENTS === 'none') {
-        const listed = names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : [];
+        const listed = [
+          ...(names.has('support') ? [{ ...PROPOSAL.agents[0], by_hand: null }] : []),
+          ...state().others,
+        ];
         return print({ listed, new: [], out_of_reach: [], problems: [], skipped: [], help: HELP });
       }
       return print({
         help: HELP,
         // `about` of a saved agent is the person's own description in gg-eval.yaml, which they rarely write.
-        listed: found
-          .filter((a) => names.has(a.name))
-          .map((a) => ({
-            ...a,
-            id: idOf(a),
-            by_hand: byHand[a.name] ?? [],
-            about: saidAbout[a.name] ?? null,
-            model:
-              a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1' ? 'claude-sonnet-5-5' : null,
-            missing_key:
-              env.FAKE_NO_KEY === '1' && a.type !== 'claude-code'
-                ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
-                : null,
-          })),
+        listed: [
+          ...found
+            .filter((a) => names.has(a.name))
+            .map((a) => ({
+              ...a,
+              id: idOf(a),
+              by_hand: byHand[a.name] ?? [],
+              about: saidAbout[a.name] ?? null,
+              model:
+                a.type === 'claude-code' && env.FAKE_OPEN_MODEL !== '1'
+                  ? 'claude-sonnet-5-5'
+                  : null,
+              missing_key:
+                env.FAKE_NO_KEY === '1' && a.type !== 'claude-code'
+                  ? { provider: 'OpenAI', variable: 'OPENAI_API_KEY' }
+                  : null,
+            })),
+          ...state().others,
+        ],
         new: found
           .filter((a) => !names.has(a.name))
           .map((a) => {
@@ -1390,6 +1410,22 @@ async function answer() {
       keep({ ...s, saved: [...new Set([...s.saved, ...positional])] });
       return;
     }
+    case 'add-command':
+    case 'add-http': {
+      const s = state();
+      const [name, ...rest] = positional;
+      const [type, does] = command === 'add-http' ? ['http', 'Asks'] : ['command', 'Starts'];
+      const other = {
+        name,
+        type,
+        about: `${does} ${rest.join(' ')}`,
+        runs: rest.join(' '),
+        model: option('model') ?? null,
+        by_hand: null,
+      };
+      keep({ ...s, others: [...s.others, other] });
+      return;
+    }
     case 'remove': {
       if (env.FAKE_REMOVE === 'fail') {
         process.stderr.write(
@@ -1398,7 +1434,11 @@ async function answer() {
         process.exit(1);
       }
       const s = state();
-      keep({ ...s, saved: s.saved.filter((name) => !positional.includes(name)) });
+      keep({
+        ...s,
+        saved: s.saved.filter((name) => !positional.includes(name)),
+        others: s.others.filter((a) => !positional.includes(a.name)),
+      });
       return;
     }
     case 'results':
@@ -1420,9 +1460,12 @@ async function answer() {
       return tell ? printLine({ event: 'result', ...said }) : print(said);
     }
     case 'try': {
+      const tell = options.includes('--progress');
+      stopToAgree(tell);
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
       const failed = env.FAKE_TRY === 'fail';
-      return print({
+      return (tell ? printLine : print)({
+        ...(tell && { event: 'result' }),
         agent: option('agent'),
         question: option('question') ?? 'What can you help with? Answer in one or two sentences.',
         ok: !failed,

@@ -16,6 +16,7 @@ MOST_FAILURES = 20
 """Different ones that a result lists. Errors that each have an id of their own could be as many as the tasks."""
 
 IN_THE_AGENT = "The problem is in your agent, not in gg-eval."
+CHECK_COMMAND = "Check its `command` and `folder` in gg-eval.yaml, then run again."
 STOPPED = "Your agent stopped with an error: "
 NO_ANSWER = " didn't answer the agent: "
 """After the name of the model that a run put the agent on, and before its error. See other_model.py."""
@@ -23,6 +24,7 @@ NO_ANSWER = " didn't answer the agent: "
 TRACEBACK = "Traceback (most recent call last):"
 FRAME = re.compile(r'^ *File "(.*)", line \d+.*$', re.MULTILINE)
 RAISED = re.compile(r"((?:\w+\.)*)(\w+)(?:: (.*))?", re.DOTALL)
+CUT = " … [cut]"
 # What Python prints while it ends, after the error that ended it.
 AFTERWARDS = re.compile(r"^Exception ignored ", re.MULTILINE)
 # How the errors inside an exception group are set off.
@@ -65,6 +67,14 @@ NO_MODEL = (
     # Google.
     re.compile(r"\bmodels/([\w.-]+) is not found"),
 )
+# What agents.py and asking.py say of a command or a web address, and never of what one of those answered.
+NOT_STARTED = re.compile(r"couldn't start ([^\n]+): ")
+EXITED = re.compile(r"failed\. It ended with exit code (-?\d+):")
+NOT_REACHED = re.compile(r"failed\. (https?://\S+) couldn't be reached: (.*)", re.DOTALL)
+TURNED_DOWN = re.compile(r"failed\. (https?://\S+) answered with error (401|403)\b")
+SHELLS_NOT_FOUND = "127"
+"""How a shell, `env` and others end when there is no program with the name that they were to start."""
+SAYS_AN_ERROR = re.compile(r"^(?:[\w.]*(?:error|exception)|panic|fatal)\b.*$", re.IGNORECASE | re.MULTILINE)
 TIMEOUT = re.compile(r".*(?:Timeout|TimeoutError|TimeoutException|TimeoutExpired|DeadlineExceeded)")
 
 
@@ -107,8 +117,14 @@ def end_of(printed: str, most: int) -> str:
     found = _raised(printed)
     if found is None or found[0].start() >= start:
         return printed[start:]
-    place, raised = found
-    return f"{place[0]}\n{printed[raised:]}"[:most]
+    error = last_error(printed) or ""
+    return error if len(error) <= most else f"{error[: most - len(CUT)]}{CUT}"
+
+
+def last_error(printed: str) -> str | None:
+    """The error of the last traceback, after the last place in the code that it names."""
+    found = _raised(printed)
+    return f"{found[0][0]}\n{printed[found[1] :]}" if found else None
 
 
 def _raised(text: str) -> tuple[re.Match, int] | None:
@@ -141,7 +157,26 @@ def why(error: str, agent: str) -> Failure:
             setup=True,
             python=True,
         )
+    if NOT_STARTED.match(said):
+        return Failure(f"Your agent {_short(said)}", CHECK_COMMAND, setup=True)
+    if reached := NOT_REACHED.match(said):
+        return Failure(
+            f"gg-eval couldn't reach your agent at {reached[1]}: {_short(reached[2])}",
+            "Check that it is running, and its `url` in gg-eval.yaml, then run again.",
+            setup=True,
+        )
+    if refused := TURNED_DOWN.match(said):
+        return Failure(
+            f"{refused[1]} turned gg-eval down with error {refused[2]}, as an address does without the right key.",
+            "Check its `headers` in gg-eval.yaml, and the key in the environment variable that they name.",
+            setup=True,
+        )
     ended, _, printed = said.partition("\n")
+    if exited := EXITED.fullmatch(ended):
+        shown = _short(_its_error(printed)) or "It didn't say why."
+        if exited[1] == SHELLS_NOT_FOUND:
+            return Failure(f"Your agent starts a program that wasn't found: {shown}", CHECK_COMMAND, setup=True)
+        return Failure(f"Your agent ended with exit code {exited[1]}: {shown}", IN_THE_AGENT)
     if ended not in ("failed:", "stopped:"):
         return Failure(_short(error))
     return _in_the_agent(printed)
@@ -165,6 +200,12 @@ def _put_on(model: str, said: str) -> Failure:
         _short(f"{model}{NO_ANSWER}{said}"),
         "The problem isn't in your agent, but in the model that you put it on. Check that one, or choose another.",
     )
+
+
+def _its_error(printed: str) -> str:
+    """The line that says what went wrong, of what a program in any language printed. Some print more after it."""
+    said = SAYS_AN_ERROR.findall(printed) or [line for line in printed.splitlines() if line.strip()]
+    return said[-1] if said else ""
 
 
 def _in_the_agent(printed: str) -> Failure:

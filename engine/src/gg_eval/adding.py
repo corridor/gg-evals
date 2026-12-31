@@ -4,7 +4,7 @@ The app shows and copies these, so that they are only written once. What the pro
 from the models that read it.
 """
 
-from gg_eval.agents import AGENTS_FILE, LangGraphAgent, PythonAgent
+from gg_eval.agents import AGENTS_FILE, CommandAgent, HttpAgent, LangGraphAgent, PythonAgent
 
 NEW_FILE = "gg_eval_agent.py"
 
@@ -81,6 +81,31 @@ COPIED = """\
 Find the AI agent in this repository and set it up for gg-eval (https://github.com/corridor/gg-evals).
 
 {what_to_add}
+# When it isn't Python
+
+An agent that a command starts, or that answers at a web address, needs no Python function:
+
+```yaml
+agents:
+  - name: cli-bot
+    type: command
+    command: [node, bot.js]
+  - name: service
+    type: http
+    url: http://127.0.0.1:8000/ask
+    body: {{input: "{{question}}"}}
+    answer: output.text
+    headers: {{Authorization: "Bearer {{MY_API_KEY}}"}}
+```
+
+For `type: command`:
+
+{command}
+
+For `type: http`:
+
+{http}
+
 # What to do
 
 1. Look for an agent. If there is none, say so plainly in a sentence, with why, and stop without writing anything.
@@ -92,6 +117,11 @@ Find the AI agent in this repository and set it up for gg-eval (https://github.c
 eval: that costs money.
 6. Say what you added, how the agent is called, and which environment variables it needs.
 """
+
+
+def _fields(agent: type[CommandAgent] | type[HttpAgent]) -> str:
+    said = {name: field.description for name, field in agent.model_fields.items() if name != "about"}
+    return "\n".join(f"- `{name}`: {text}." for name, text in said.items() if text)
 
 
 def what_to_add(*, leave_out: tuple[str, ...] = (), new_file: str = NEW_FILE) -> str:
@@ -112,4 +142,11 @@ def what_to_add(*, leave_out: tuple[str, ...] = (), new_file: str = NEW_FILE) ->
 def prompt() -> str:
     """For any coding agent that can change files, started in the repository."""
     another = NEW_FILE.replace(".py", "_2.py")
-    return COPIED.format(what_to_add=what_to_add(), file=AGENTS_FILE, new_file=NEW_FILE, another_file=another)
+    return COPIED.format(
+        what_to_add=what_to_add(),
+        command=_fields(CommandAgent),
+        http=_fields(HttpAgent),
+        file=AGENTS_FILE,
+        new_file=NEW_FILE,
+        another_file=another,
+    )

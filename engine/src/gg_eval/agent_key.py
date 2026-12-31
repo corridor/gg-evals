@@ -17,7 +17,7 @@ from dotenv.parser import parse_stream
 from pydantic import ValidationError
 
 from gg_eval import own_keys, store
-from gg_eval.agents import LANGGRAPH_FILE, Agent, ClaudeCodeAgent, LangGraphAgent, LangGraphFile
+from gg_eval.agents import LANGGRAPH_FILE, Agent, HttpAgent, LangGraphAgent, LangGraphFile, PythonAgent
 from gg_eval.suggest import MOST_FILES, MOST_IN_ALL, MOST_PER_FILE, read_agent
 
 
@@ -68,9 +68,14 @@ SETTINGS = re.compile(r"\.env(?!.*(?:example|sample|template)).*")
 MOST_SETTINGS_BYTES = 100_000
 
 
-def missing_key(repo: Path, agent: Agent) -> dict[str, str] | None:
-    """The provider of the agent's model and the variable for its key, if the agent has no key for it."""
-    if isinstance(agent, ClaudeCodeAgent):
+def missing_key(repo: Path, agent: Agent) -> dict[str, str | None] | None:
+    """The provider of the agent's model and the variable for its key, if the agent has no key for it. For a web
+    address, a variable that its headers name and that isn't set, with no provider."""
+    if isinstance(agent, HttpAgent):
+        env = own_keys.for_agents()
+        unset = [name for name in agent.variables if not _has(env, (name,))]
+        return {"provider": None, "variable": unset[0]} if unset else None
+    if not isinstance(agent, PythonAgent | LangGraphAgent):
         return None
     try:
         env = own_keys.for_agents()

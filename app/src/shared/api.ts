@@ -52,6 +52,8 @@ export interface LocalServer {
   models: string[];
   /** Why its models can't be used, or null when they can. */
   problem: string | null;
+  /** Whether it tells no one its models without its key. */
+  needsKey?: true;
 }
 
 export interface Status {
@@ -147,9 +149,9 @@ export interface FoundAgent {
   /** Another one once the name means another agent, as it can after a change to gg-eval.yaml or to the code. */
   id?: string | null;
   type: string;
-  /** For a saved agent, the person's own description, if they wrote one. */
+  /** For a saved agent, the person's own description if they wrote one, or what a command starts or an address is. */
   about: string | null;
-  /** For a saved Claude Code agent. Another chooses its model in its own code. */
+  /** For a saved agent that names one, as a Claude Code agent does. Another chooses its model in its own code. */
   model: string | null;
   /** The file it is in, relative to the repository. Null when that isn't clear. */
   file?: string | null;
@@ -163,15 +165,43 @@ export interface FoundAgent {
   sure?: boolean;
   /** Why not, when that is for more than where it is. */
   why?: string | null;
-  /** For a saved agent whose code uses this provider's models, when it has no key for them as far as gg-eval sees. */
+  /** For a saved command, all of it, and for a web address, where the questions go. */
+  runs?: string | null;
+  /** For a saved agent, when it has no key for its model or its address as far as gg-eval sees. */
   missingKey?: MissingKey;
 }
 
 export interface MissingKey {
-  provider: string;
-  /** The variable that its libraries read the key from. */
+  /** Null for an agent at a web address, whose headers name the variable. */
+  provider: string | null;
+  /** The variable that the key is read from. */
   variable: string;
 }
+
+/** An agent in any language, as the person describes it. What is left empty isn't used. */
+export type OtherAgent = {
+  name: string;
+  /** Where the answer is in JSON that comes back, such as output.0.text. */
+  answer: string;
+} & (
+  | {
+      type: 'command';
+      /** As it is typed: split on spaces, with quotes around what belongs together. */
+      command: string;
+      /** Where it runs, from the top of the repository. */
+      folder: string;
+    }
+  | {
+      type: 'http';
+      address: string;
+      /** For an address that is asked as OpenAI's chat API is, which one without a body is. */
+      model: string;
+      /** The JSON to send, with {question} in it, or null for an address like OpenAI's. */
+      body: string | null;
+      /** The environment variable that has its key. Never the key. */
+      variable: string;
+    }
+);
 
 /** An agent to save, which the engine refuses if the name means another one by then. */
 export type Meant = Pick<FoundAgent, 'name' | 'id'>;
@@ -479,6 +509,8 @@ export interface GgEvalApi extends ConnectApi {
   forgetRepo(repo: string): Promise<string[]>;
   find(repo: string): Promise<Outcome<FindResult>>;
   add(repo: string, agents: Meant[]): Promise<Outcome<null>>;
+  /** Saves an agent that the person describes, once they agreed to what it starts or where it sends questions. */
+  addOther(repo: string, agent: OtherAgent): Promise<Outcome<null>>;
   /** Takes agents out of gg-eval.yaml. */
   remove(repo: string, names: string[]): Promise<Outcome<null>>;
   /** Opens the repository's gg-eval.yaml in the person's own editor. */

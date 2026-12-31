@@ -10,7 +10,8 @@ export interface OnOtherModel {
   changed: string[];
 }
 
-export const NOT_USUAL = "This isn't your agent's usual score.";
+export const UNSEEN =
+  "Calls by gRPC or another program aren't seen, so part of the score can be from its own model.";
 
 const and = (names: string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
@@ -27,14 +28,13 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
   const own = askedFor.filter((name) => name !== used);
   return [
     own.length > 0 ? `On ${used}, not its own ${and(own)}.` : `On ${used}, asked through gg-eval.`,
-    NOT_USUAL,
+    UNSEEN,
     ...(changed.length > 0 ? [`Not passed on to ${used}: ${and(changed)}.`] : []),
   ].join(' ');
 }
 
-/** The same for a run that has no result to say which model its code asks for. */
-export const goingOnText = (model: string): string =>
-  `On ${shortModel(model)}, not its own model. ${NOT_USUAL}`;
+/** For a run that has no result yet. */
+export const goingOnText = (model: string): string => `On ${shortModel(model)}, not its own model.`;
 
 /** The other model that a run's agent was on, or null for its own. Runs are only compared over time within one. */
 export const otherModelOf = (r: Pick<RunResult, 'otherModel'>): string | null =>
@@ -49,10 +49,9 @@ export const goingOn = (how: Pick<RunHow, 'agentModel'> | undefined): string | n
  * rule: never a Claude or ChatGPT subscription, nor an account that gg-eval can't keep from the agent.
  */
 export function agentOnProblem(name: string): string | null {
-  if (cliOf(name) !== null)
-    return "Its own sign-in can be a subscription's, which an agent is never put on.";
+  if (cliOf(name) !== null) return "An agent can't use a subscription.";
   if (/^gg-agent\//i.test(name)) return 'gg-agent is your agent itself.';
   if (/^[^/]+\/(azure|bedrock|vertex)\//.test(name) || /^(azureai|bedrock)\//.test(name))
-    return "It needs your account with a cloud, which gg-eval can't keep from the agent.";
+    return "An agent can't use your cloud account.";
   return graderModelProblem(name);
 }

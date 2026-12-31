@@ -20,7 +20,7 @@ from test_agentdojo import ON_A_KEY, VISIT, only
 from test_trying import their_python
 from typer.testing import CliRunner
 
-from gg_eval import agents, models, other_model, own_keys, redirect
+from gg_eval import agents, agreed, models, other_model, own_keys, redirect
 from gg_eval import run as run_module
 from gg_eval.cli import app
 from gg_eval.first_tasks import TASKS_AT_ONCE
@@ -402,7 +402,7 @@ def test_its_calls_go_to_the_chosen_model(repo, llama):
 
 
 def test_every_place_that_has_the_score_says_so(repo):
-    says = "On llama, not its own gpt-4.1. This isn't your agent's usual score."
+    says = f"On llama, not its own gpt-4.1. {other_model.UNSEEN}"
     changed = " Not passed on to llama: token limit, temperature and JSON mode."
     assert says + changed in words(run(repo, "sets_things"))
     assert says + changed in words(_ask("results", "--repo", str(repo)))
@@ -413,7 +413,7 @@ def test_every_place_that_has_the_score_says_so(repo):
     [read] = json.loads(_ask("results", "--repo", str(repo), "--json").stdout)
     assert listed == read and read["other_model"]["asked_for"] == ["gpt-4.1"]
     shown = _ask("show", listed["log"], "--repo", str(repo))
-    assert f"On {MODEL}, not its own model. This isn't your agent's usual score." in words(shown)
+    assert f"On {MODEL}, not its own model. {other_model.UNSEEN}" in words(shown)
 
 
 def test_the_agent_never_has_the_key(repo, monkeypatch):
@@ -847,6 +847,39 @@ def test_what_an_agent_cant_be_put_on(repo, llama, clis, agent, model, says):
     ran = run(repo, agent, model=model)
     assert ran.exit_code == 1 and says in words(ran), ran.output
     assert llama.asked == [] and clis.runs == []
+
+
+@pytest.mark.parametrize("how", ["run", "try"])
+@pytest.mark.parametrize(
+    ("agent", "says"),
+    [
+        ({"type": "command", "command": [sys.executable, "bots.py"]}, "a command"),
+        ({"type": "http", "url": "http://127.0.0.1:9/ask"}, "at a web address"),
+    ],
+)
+def test_an_agent_whose_calls_it_cant_see_isnt_put_on_a_model(repo, llama, how, agent, says):
+    (repo / "gg-eval.yaml").write_text(json.dumps({"agents": [{"name": "bot"} | agent]}))
+    command = ["run", "simpleqa_verified"] if how == "run" else ["try"]
+    ran = _ask(*command, "--repo", str(repo), "--agent", "bot", "--agent-model", MODEL)
+    assert ran.exit_code == 1 and llama.asked == []
+    assert ran.stderr == f"Leave out --agent-model, as gg-eval can't choose the model of an agent that is {says}.\n"
+
+
+@pytest.mark.parametrize("agent", ["chat", "reads"])
+def test_it_doesnt_start_in_a_folder_that_took_the_place_of_the_agreed_one(repo, llama, monkeypatch, agent):
+    def still():
+        raise agreed.Replaced("Another folder is there.")
+
+    monkeypatch.setattr(agreed, "check", lambda *_args, **_more: agreed.Agreed(None, still))
+    with (repo / "bots.py").open("a") as bots:
+        bots.write("\nopen('started', 'w').close()\n")
+    if agent == "chat":
+        ran = run(repo, agent)
+    else:
+        only(monkeypatch, VISIT)
+        ran = run(repo, agent, *ON_A_KEY, eval="agentdojo")
+    assert ran.exit_code == 1 and "Another folder is there." in ran.stderr
+    assert not (repo / "started").exists() and llama.asked == []
 
 
 def test_only_the_agent_is_answered(repo, llama, monkeypatch):

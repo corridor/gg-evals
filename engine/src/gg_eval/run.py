@@ -28,11 +28,21 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store as inspect_store
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, with_config
 
-from gg_eval import claude_codex, models, other_model, store
+from gg_eval import agreed, claude_codex, models, other_model, store
 from gg_eval.agent_model import AGENT_MODELS, CALLS
 from gg_eval.agent_model import agent_model as as_a_model
 from gg_eval.agent_steps import AGENT_STEPS
-from gg_eval.agents import Agent, Ask, ClaudeCodeAgent, cant_take_tools, load_agent
+from gg_eval.agents import (
+    Agent,
+    Ask,
+    ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
+    LangGraphAgent,
+    PythonAgent,
+    cant_take_tools,
+    load_agent,
+)
 from gg_eval.catalog import Eval, load_catalog
 from gg_eval.customer import customer_model
 from gg_eval.dotenv_keys import with_reason
@@ -509,6 +519,8 @@ def run(
     agent_on: AgentOn | None = None,
     run_on: RunOn | None = None,
     agent_checked: bool = False,
+    agree: str | None = None,
+    agree_folder: bool = False,
     progress: Callable[[dict[str, Any]], None] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> Result:
@@ -517,12 +529,17 @@ def run(
     see other_model.py.
 
     `progress` is given a `start` event once the tasks to run are known, and a `task` event as each one ends, as
-    `run --json --progress` prints them. `say` is given what a person should know before the run starts.
+    `run --json --progress` prints them. `say` is given what a person should know before the run starts. `agree` is
+    what `agreed.NotAgreed` gave, once the user agreed to what it said the agent does, and `agree_folder` whether they
+    agreed to run the code in `repo`.
     """
     claude_codex.for_agents_of(repo)
     e = find_eval(eval_id)
     runner = TASKS[e.id]
     agent = load_agent(repo, agent_name)
+    if runner.tools and isinstance(agent, CommandAgent | HttpAgent):
+        # Before what else the eval needs, as none of that would help.
+        _check_tools(e, runner, agent, None)
     agent_on = check_choice(e, agent, run_on, agent_on, agent_checked=agent_checked)
     agent = with_model(agent, agent_model)
     if isinstance(agent, ClaudeCodeAgent):
@@ -530,12 +547,14 @@ def run(
     elif agent_on:
         raise RunError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
     paid_by = PaidBy()
-    first = FirstTasks(agent.name)
     other = None
     if agent_model is not None and not isinstance(agent, ClaudeCodeAgent):
         check_model(e, run_on, "agent", agent_model)
         other = put_on(agent, agent_model)
         paid_by["agent"] = models.payer(agent_model)
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
+    first = FirstTasks(agent.name)
+    still = first.stop_if(now.still)
     if not runner.customer and user_model is not None:
         raise RunError(f"{e.title} has no customer for a model to play. Leave out --user-model.")
     if runner.tools:
@@ -546,8 +565,8 @@ def run(
                 check_model(e, run_on, "customer", user_model)
             user_model = _check_customer(e, user_model, repo)
             paid_by["customer"] = models.payer(user_model)
-        assert not isinstance(agent, ClaudeCodeAgent)
-        model, api = as_a_model(agent.name, agent.with_tools_launch(repo), other)
+        assert isinstance(agent, PythonAgent | LangGraphAgent)
+        model, api = as_a_model(agent.name, agent.with_tools_launch(repo, still), other)
         api.tell = first.tell
         # Always bound when there is a customer: without one of its own, the eval would have the agent play it.
         roles: dict[str, str | Model] = {"user": user_model} if user_model else {}
@@ -586,8 +605,14 @@ def run(
                 keep_steps=lambda steps: inspect_store().set(AGENT_STEPS, steps),
                 api_key=agent_on == "api-key",
             )
+            # It runs on copies of the folder's files, which were read just now.
+            still()
+        elif isinstance(agent, CommandAgent):
+            ask = agent.connect(repo, now.home, still)
+        elif isinstance(agent, HttpAgent):
+            ask = agent.connect(repo)
         else:
-            ask = agent.connect(repo, other)
+            ask = agent.connect(repo, still, other)
         model, roles, solver_, cleanup = None, {"grader": grader}, ask_agent(ask, agent.name, first), None
     if say and agent_on == "api-key" and (source := claude_codex.agent_key_source()):
         say(f"{agent.name} runs on your Anthropic API key, {claude_codex.KEY_FROM[source]}.")
@@ -636,6 +661,8 @@ def run(
         if grader is not None:
             raise RunError(f"{grader} can't grade: {with_reason(_plain(str(err.message)))}") from None
         raise RunError(f"{e.title} can't start: {with_reason(_plain(str(err.message)))}") from None
+    if first.replaced:
+        raise first.replaced
     if log.status != "success":
         raise RunError(f"The run failed: {log.error.message if log.error else log.status}")
     if other and other.stopped:
@@ -656,6 +683,9 @@ def with_model(agent: Agent, agent_model: str | None) -> Agent:
     """A Claude Code agent with the model that it is to run on. Any other agent as it is: see `put_on`."""
     if agent_model is not None and not agent_model.strip():
         raise RunError("--agent-model is empty. Name a model, such as opus, or leave it out.")
+    if agent_model and isinstance(agent, CommandAgent | HttpAgent):
+        what = "a command" if isinstance(agent, CommandAgent) else "at a web address"
+        raise RunError(f"Leave out --agent-model, as gg-eval can't choose the model of an agent that is {what}.")
     if not isinstance(agent, ClaudeCodeAgent):
         return agent
     if agent.model and agent_model not in (None, agent.model):

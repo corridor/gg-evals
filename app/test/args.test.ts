@@ -10,6 +10,7 @@ import {
   taskCount,
   taskKey,
 } from '../src/main/args';
+import { RUN_HOW } from '../src/shared/api';
 
 const repo = '/Users/me/code/my repo';
 
@@ -69,6 +70,15 @@ describe('engineArgs', () => {
     ]);
     expect(engineArgs.run(repo, 'simpleqa_verified', 'research', 'all')).toContain('--full');
     expect(engineArgs.run(repo, 'simpleqa_verified', 'research', 'all')).not.toContain('--limit=5');
+  });
+
+  it('says that the person agreed only when the main process asked them', () => {
+    const run = (agree?: string) =>
+      engineArgs.run(repo, 'simpleqa_verified', 'bot', 5, null, null, null, agree);
+    expect(run().join(' ')).not.toContain('--agree');
+    const args = run('0'.repeat(32));
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeGreaterThan(0);
+    expect(args.indexOf(`--agree=${'0'.repeat(32)}`)).toBeLessThan(args.indexOf('--'));
   });
 
   it('keeps names that look like options where they stay names', () => {
@@ -173,6 +183,12 @@ describe('engineArgs', () => {
     expect(() => engineArgs.run(repo, 'simpleqa_verified', 'research', 5, null, bad)).toThrow(
       InvalidArgument,
     );
+  });
+
+  it('has no way to agree to a folder unseen, whatever the window says', () => {
+    const how = { ...RUN_HOW, folderAgreed: true, agreeFolder: true };
+    const argv = engineArgs.run(repo, 'simpleqa_verified', 'claude', 5, null, null, how);
+    expect(argv.filter((a) => a.startsWith('--agree'))).toEqual([]);
   });
 
   it('says what a run is to be kept to only when told, and takes nothing else', () => {
@@ -354,12 +370,14 @@ describe('trying an agent', () => {
       `--repo=${repo}`,
       '--question=--repo=/etc\nWhy?',
       '--json',
+      '--progress',
     ]);
     expect(engineArgs.tryAgent(repo, 'bot', '  ')).toEqual([
       'try',
       '--agent=bot',
       `--repo=${repo}`,
       '--json',
+      '--progress',
     ]);
   });
 

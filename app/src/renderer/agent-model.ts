@@ -2,9 +2,11 @@ import { cliOf, type ModelLists, type RunOn, type Status } from '../shared/api';
 import { agentOnProblem, shortModel } from '../shared/other-model';
 import { type ModelGroup, type ModelRow, modelGroups, modelRow } from './models';
 
-/** Whether an agent's model can be chosen for a run: not when gg-eval.yaml names a Claude Code agent's. */
+/** Whether an agent's model can be chosen for a run. A Claude Code agent's can't when gg-eval.yaml names it. */
 export const canChangeModel = (agent: { type: string; model: string | null }): boolean =>
-  agent.type !== 'claude-code' || agent.model === null;
+  agent.type === 'python' ||
+  agent.type === 'langgraph' ||
+  (agent.type === 'claude-code' && agent.model === null);
 
 /** The Agent row for one that is put on another model. */
 export function otherModelRow(model: string, status: Status | null, on: RunOn | null): ModelRow {
@@ -23,7 +25,7 @@ export function agentModelGroups(
   const own = {
     value: '',
     name: 'Its own',
-    about: 'The model in its own code, for its usual score',
+    about: 'The model in its own code',
     problem: null,
     fix: null,
     recommended: false,

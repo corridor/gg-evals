@@ -311,7 +311,19 @@ app(sys.argv[1:])
 
 
 def fresh(repo, *args) -> list[str]:
-    return [sys.executable, "-c", FRESH, "run", "simpleqa_verified", "--agent", "bot", "--repo", str(repo), *args]
+    return [
+        sys.executable,
+        "-c",
+        FRESH,
+        "run",
+        "simpleqa_verified",
+        "--agent",
+        "bot",
+        "--repo",
+        str(repo),
+        "--agree-folder",
+        *args,
+    ]
 
 
 def test_inspect_says_nothing_of_its_own_in_a_python_that_has_just_started(repo, clis):

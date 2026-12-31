@@ -25,6 +25,7 @@ from gg_eval.agents import (
     AGENTS_FILE,
     Agent,
     AgentError,
+    HttpAgent,
     LangGraphAgent,
     PythonAgent,
     _leads_inside,
@@ -366,7 +367,10 @@ def _as_listed(files: dict[str, bytes]) -> str:
 def _as_added(listed: list[Agent]) -> str:
     if not listed:
         return ""
-    entries = "\n".join(json.dumps(_entry(a)) for a in listed)
+    # Not where one answers, which is sometimes all that keeps others from it.
+    entries = "\n".join(
+        json.dumps({"name": a.name, "type": a.type} if isinstance(a, HttpAgent) else _entry(a)) for a in listed
+    )
     return f"\n{AGENTS_FILE} has these agents already, so leave them out, and any function that asks them:\n{entries}\n"
 
 

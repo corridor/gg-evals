@@ -18,7 +18,7 @@ from typing import Literal
 import anyio
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from gg_eval import claude_codex
+from gg_eval import agreed, claude_codex
 from gg_eval.agent_key import missing_key
 from gg_eval.agents import (
     AGENTS_FILE,
@@ -27,6 +27,8 @@ from gg_eval.agents import (
     AgentError,
     Ask,
     ClaudeCodeAgent,
+    CommandAgent,
+    HttpAgent,
     LangGraphAgent,
     Launch,
     PythonAgent,
@@ -89,7 +91,7 @@ class Tried:
     details: str | None = None
     """The end of what it printed, without the secrets in its environment."""
     python: Interpreter | None = None
-    """None for a Claude Code agent."""
+    """None for an agent that gg-eval doesn't start with one."""
 
     def as_json(self) -> dict:
         failure = self.failure and {"reason": self.failure.reason, "help": self.failure.help}
@@ -116,13 +118,20 @@ def try_agent(
     proposal: str | None = None,
     agent_model: str | None = None,
     agent_on: AgentOn | None = None,
-    warn: Callable[[dict[str, str]], None] | None = None,
+    agree: str | None = None,
+    agree_folder: bool = False,
+    warn: Callable[[dict[str, str | None]], None] | None = None,
 ) -> Tried:
     """With `proposal`, the id of what Claude Code proposed, an agent in that, without saving anything. `warn` is given
-    what `missing_key` says of the agent, before it's asked."""
+    what `missing_key` says of the agent, before it's asked. `agree` and `agree_folder` are as for a run, and what
+    they say is remembered for both."""
     claude_codex.for_agents_of(repo)
     agent, new_file = _proposed(repo, name, proposal) if proposal is not None else (load_agent(repo, name), None)
     agent = with_model(agent, agent_model)
+    if agent_on and not isinstance(agent, ClaudeCodeAgent):
+        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
+    other = put_on(agent, agent_model) if agent_model and not isinstance(agent, ClaudeCodeAgent) else None
+    now = agreed.check(agent, repo, agree, agree_folder=agree_folder)
     if isinstance(agent, ClaudeCodeAgent):
         assert agent.model
         on_key = agent_on == "api-key"
@@ -130,11 +139,14 @@ def try_agent(
             claude_codex.check("claude", agent.model, repo, tools=True, api_key=on_key)
         except claude_codex.CliError as err:
             return Tried(agent.name, question, 0, failure=why(str(err), agent.name))
-        return _asked(agent, repo, agent.connect(repo, api_key=on_key), question)
-    if agent_on:
-        raise AgentError(f"{agent.name} chooses its model in its own code. Leave out --agent-on.")
-    other = put_on(agent, agent_model) if agent_model else None
-    launch = agent.launch(repo)
+        ask = agent.connect(repo, api_key=on_key)
+        # It runs on copies of the folder's files, which were read just now.
+        now.still()
+        return _asked(agent, repo, ask, question)
+    if isinstance(agent, CommandAgent | HttpAgent):
+        ask = agent.connect(repo, now.home, now.still) if isinstance(agent, CommandAgent) else agent.connect(repo)
+        return _asked(agent, repo, ask, question)
+    launch = agent.launch(repo, now.still)
     # On another model, it needs no key for its own.
     if warn and not other and (missing := missing_key(repo, agent)):
         warn(missing)
@@ -160,6 +172,8 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
     error, answer = "", None
     try:
         answer = anyio.run(ask, question)
+    except agreed.Replaced:
+        raise
     except (AgentError, claude_codex.CliError) as err:
         error = str(err)
     except (OSError, ValueError, KeyError) as err:
@@ -167,8 +181,12 @@ def _asked(agent: Agent, repo: Path, ask: Ask, question: str, python: Interprete
     seconds = time.monotonic() - began
     if answer is None:
         failure = _why(error, agent, repo, python)
-        # Its first line is gg-eval's own.
-        details = error.partition("\n")[2] or None
+        if isinstance(agent, CommandAgent | HttpAgent):
+            # Whole, as for a run: an address can answer on the line that is gg-eval's own.
+            details = error if error != failure.reason else None
+        else:
+            # Its first line is gg-eval's own.
+            details = error.partition("\n")[2] or None
         return Tried(agent.name, question, seconds, failure=failure, details=details, python=python)
     # What it was run with can be anyone's, so the names it gives are kept short and plain.
     named = [answer.ran_on] if answer.ran_on else answer.models or []
@@ -191,8 +209,7 @@ def _interpreter(agent: PythonAgent | LangGraphAgent, repo: Path, launch: Launch
             text=True,
             timeout=VERSION_TIMEOUT_S,
             # As the agent is run: pyenv and others choose a Python by the folder it's started in.
-            cwd=launch.folder,
-            env=environment,
+            **launch.there(),
         ).stdout.strip()
         version = said if re.fullmatch(r"\d+\.\d+\.\d+", said) else None
     if agent.python:

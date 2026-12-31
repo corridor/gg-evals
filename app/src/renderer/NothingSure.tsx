@@ -14,14 +14,16 @@ export function NothingSure({
   help,
   onChoose,
   more,
+  onAccept,
 }: {
   repo: string;
   help: AgentHelp | null;
   onChoose?: () => void;
   more?: ReactNode;
+  onAccept?: (name: string) => void;
 }) {
   return (
-    <AddHelp repo={repo} help={help} others onChoose={onChoose} more={more}>
+    <AddHelp repo={repo} help={help} others onChoose={onChoose} more={more} onAccept={onAccept}>
       <h2>
         gg-eval isn&apos;t sure which agent is yours in <Whole>{folderName(repo)}</Whole>
       </h2>
