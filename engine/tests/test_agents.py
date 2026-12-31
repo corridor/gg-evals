@@ -315,6 +315,24 @@ def test_two_agents_with_one_name_are_refused(tmp_path):
 NO_LIST = "The file has to have `agents:` with a list of agents under it, and nothing else."
 NOT_A_LIST = "`agents` has to be a list, with each agent as `- name: my-agent` and its other fields."
 KEY, OTHER_KEY = "sk-made-up-0123456789", "made-up-value-of-another-form"
+IN_A_SCRIPT = "Put that in a script, and start the script by its file"
+COMMANDS = [
+    (
+        "sh",
+        "-c, x",
+        "needs a file in your repository right after sh, as anything else could run the question as code. Put the"
+        " options in a script, or start the program by its file",
+    ),
+    ("ssh", "box", f"can't start ssh. {IN_A_SCRIPT}"),
+    ("env", "ssh", f"can't start ssh. {IN_A_SCRIPT}"),
+    ("env", "-i", "doesn't say what env starts"),
+    (
+        "env",
+        "bot, '{question}'",
+        "can't have {question} after env, which starts another program with it. Leave it out, and the question comes on"
+        " standard input",
+    ),
+]
 GRAPH = LangGraphAgent.model_fields["graph"].description
 NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command, http."
 
@@ -395,6 +413,15 @@ NO_TYPE = "bot: `type` has to be one of python, langgraph, claude-code, command,
             "agents: [{name: bot, type: command, command: !!set {1: null}}]",
             ["bot: part 1 of `command` has to be text."],
         ),
+        # Nor is the folder that a program is in, which can have a key or act on a terminal.
+        *(
+            (
+                f"agents: [{{name: bot, type: command, command: ['{folder}/{program}', {rest}]}}]".replace("'", '"'),
+                [f"bot: `command` {problem}."],
+            )
+            for folder in (f"/{KEY}", "/\\e[31m")
+            for program, rest, problem in COMMANDS
+        ),
         # Each mistake has its own line, also where two are alike.
         (
             "agents: [{name: bot, type: langgraph}, {name: bot, type: langgraph}]",
@@ -426,6 +453,14 @@ def test_a_mistake_in_the_file_is_told_in_plain_words(tmp_path, monkeypatch, tex
     with pytest.raises(AgentError) as failed:
         load_agent(tmp_path, "bot")
     assert str(failed.value) == "gg-eval.yaml has something to put right:\n\n" + "\n".join(f"  {w}" for w in wrong)
+
+
+def test_what_a_check_says_of_a_field_is_looked_at_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents.asking, "command_problem", lambda command: f"can't start {command[0]}")
+    write(tmp_path, {"gg-eval.yaml": f"agents: [{{name: bot, type: command, command: [{KEY}]}}]"})
+    with pytest.raises(AgentError, match="bot: `command` isn't written as it has to be") as failed:
+        load_agent(tmp_path, "bot")
+    assert KEY not in str(failed.value)
 
 
 @pytest.mark.parametrize(
