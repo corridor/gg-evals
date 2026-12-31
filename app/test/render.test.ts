@@ -164,7 +164,7 @@ describe('RunDetails', () => {
 
 const NO_KEY = {
   reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
-  help: 'The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY.',
+  help: 'The problem is in your agent. Set OPENAI_API_KEY.',
 };
 const KEYLESS = "Traceback (most recent call last): KeyError: 'OPENAI_API_KEY'";
 
@@ -1017,7 +1017,9 @@ describe('ConnectModel', () => {
           }),
         ),
       );
-    expect(form(true)).toContain('Saved on this computer, encrypted');
+    expect(form(true)).toContain(
+      "Saved encrypted on this computer. Your agent's own code can't use this key.",
+    );
     expect(form(false)).not.toMatch(/encrypted|Saved/);
     expect(form(false)).toContain('forgets it when you close the app');
     expect(text(screen({}))).toContain(

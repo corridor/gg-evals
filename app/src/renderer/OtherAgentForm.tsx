@@ -173,7 +173,7 @@ export const fieldsFor = (
       </div>
       <Field
         label="Environment variable with its key, if it needs one"
-        hint="The variable's name, not the key. gg-eval sends the key as a bearer token and never shows or saves it."
+        hint="The variable's name, not the key. gg-eval sends the key as a bearer token."
       >
         {(id, hint) => (
           <input

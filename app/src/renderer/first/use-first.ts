@@ -2,6 +2,7 @@ import { useContext, useState } from 'react';
 import type { CatalogEntry, FoundAgent, Outcome } from '../../shared/api';
 import type { ComposerProps } from '../Composer';
 import { canSave } from '../finding';
+import { cantRun } from '../ModelsSection';
 import { AddHelpContext } from '../proposal';
 import type { Adding } from '../saving';
 import { useStart } from '../use-start';
@@ -12,7 +13,7 @@ import {
   likelyAgents,
   type Moment,
   momentOf,
-  starterEval,
+  onlyOne,
 } from './moments';
 
 /** Its choice has the agent that the person said it is from when they say so, before it is saved. */
@@ -27,7 +28,7 @@ export interface FirstProps extends ComposerProps {
 export interface First {
   props: FirstProps;
   moment: Moment;
-  /** The agent it is about: the one chosen, or the likeliest. */
+  /** The agent it is about: the one chosen, or the only one. */
   agent: FoundAgent | null;
   name: string | null;
   saved: boolean;
@@ -37,10 +38,8 @@ export interface First {
   options: FoundAgent[];
   /** The ones found that may not be the person's own. */
   others: FoundAgent[];
-  /** The eval that the person chose. Without one, the run is of the starter. */
+  /** The eval that the person chose. */
   chosen: CatalogEntry | null;
-  /** The one chosen, or the starter. */
-  entry: CatalogEntry | null;
   run: FirstRun | null;
   saving: boolean;
   /** Why it couldn't be saved. */
@@ -68,9 +67,11 @@ export function useFirst(props: FirstProps): First {
   const likely = result ? likelyAgents(result) : [];
   const every = result ? [...result.listed, ...result.found] : [];
   const chosen = every.find((a) => a.name === props.choice.agent) ?? null;
-  const about = chosen ?? likely[0] ?? null;
+  // Among several, the person says which.
+  const about = chosen ?? onlyOne(result?.listed ?? []) ?? onlyOne(likely);
   const moment = momentOf({
     ...{ starting: props.starting, repo, found, finding, looked, agent: about, choosing },
+    several: likely.length > 1,
     chosen: props.choice.agent,
   });
   // One that Claude Code proposed isn't among those found until the folder is read again.
@@ -84,9 +85,7 @@ export function useFirst(props: FirstProps): First {
     mine !== null && (mine.outcome === null || (mine.outcome.ok && finding === 'saved'));
 
   const entries = catalog?.ok ? catalog.value : [];
-  const chosenEval =
-    entries.find((e) => e.id === props.choice.evalId && e.cantRun === null) ?? null;
-  const entry = chosenEval ?? starterEval(entries);
+  const entry = entries.find((e) => e.id === props.choice.evalId && e.cantRun === null) ?? null;
   const run =
     agent && entry && firstRun(agent, entry, status?.ok ? status.value : null, props.draft.tasks);
   const goOnWith = (next: string) => {
@@ -94,7 +93,8 @@ export function useFirst(props: FirstProps): First {
     setChoosing(false);
   };
 
-  const canStart = moment === 'ready' && run !== null && !run.blocked && !props.running;
+  const canStart =
+    moment === 'ready' && run !== null && !run.blocked && !cantRun(agent) && !props.running;
   const start = () => {
     if (agent && run && canStart)
       props.onStart(run.entry.id, agent.name, run.tasks, null, run.grader, run.how);
@@ -102,11 +102,11 @@ export function useFirst(props: FirstProps): First {
   useStart(canStart, start, props.onCanStart);
 
   return {
-    ...{ props, moment, agent, name, saved, options, entry, run, saving, canStart, start },
+    ...{ props, moment, agent, name, saved, options, run, saving, canStart, start },
     typed: agent
       ? agent.type === 'command' || agent.type === 'http'
       : adding?.typed === true && name !== null && adding.names.includes(name),
-    chosen: chosenEval,
+    chosen: entry,
     others: (result?.found ?? []).filter((a) => !options.some((o) => o.name === a.name)),
     problem: mine?.outcome && !mine.outcome.ok ? mine.outcome : null,
     notKept: mine?.outcome?.ok === true && finding === null,

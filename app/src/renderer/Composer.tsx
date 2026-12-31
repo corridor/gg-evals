@@ -28,7 +28,7 @@ import { shortDate } from './format';
 import { cliNeeds, clisBlock, connectNeeded, hasGrader } from './grader';
 import { HowItWorks } from './HowItWorks';
 import { ArrowIcon, CloseIcon } from './icons';
-import { ModelsSection, modelRows } from './ModelsSection';
+import { cantRun, ModelsSection, modelRows } from './ModelsSection';
 import { agentOnOr, connectedAny, graderOr, readerOf } from './models';
 import { Picker, type PickerItem } from './Picker';
 import { publishedCaption } from './PublishedScores';
@@ -204,11 +204,13 @@ export function Composer(props: ComposerProps) {
   else if (needed && known && !connectedAny(known)) waiting = 'Connect a model';
   else if (clis !== null && clisBlock(clis, needs)) waiting = 'Choose a grader';
   else if (rows?.agent?.problem) waiting = "The agent's model needs a look";
+  else if (cantRun(agent)) waiting = `Set ${agent?.missingKey?.variable ?? 'its key'} first`;
   else if (runOn !== null && agentOn === null && !agentChecked)
     waiting = 'Check what the agent uses';
   else if (rows?.grader?.problem) waiting = 'The grader needs a look';
   else if (rows?.customer?.problem) waiting = 'Choose who plays the customer';
   const canStart = waiting === null && !running;
+  const likelyFails = entry !== null && Boolean(agent?.missingKey) && !agentModel;
 
   const start = () => {
     if (canStart && entry && choice.agent !== null)
@@ -421,12 +423,18 @@ export function Composer(props: ComposerProps) {
               </span>
               <button
                 type="submit"
-                className="go"
+                className={likelyFails && canStart ? 'pill' : 'go'}
                 disabled={!canStart}
                 aria-describedby="start-wait"
               >
-                Start
-                <ArrowIcon />
+                {likelyFails && canStart ? (
+                  'Run anyway'
+                ) : (
+                  <>
+                    Start
+                    <ArrowIcon />
+                  </>
+                )}
               </button>
             </footer>
           </>

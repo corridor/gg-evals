@@ -43,10 +43,10 @@ export function FirstScreen(props: FirstProps) {
 }
 
 function Sentence({ first }: { first: First }) {
-  const { moment, saved, chosen, run, saving, props } = first;
+  const { moment, saved, chosen, saving, props } = first;
   const known = moment === 'found' || stepOf(moment) === 3 ? first.name : null;
-  const ready = moment === 'ready' ? run : null;
-  const evalName = (ready?.entry ?? chosen)?.title ?? '';
+  const ready = moment === 'ready';
+  const evalName = chosen?.title ?? '';
   return (
     <Question
       agent={
@@ -82,13 +82,13 @@ function Sentence({ first }: { first: First }) {
         ready && known ? (
           <button
             type="button"
-            className="blank filled"
-            aria-label={`Eval: ${evalName}. Choose another`}
+            className={`blank${chosen ? ' filled' : ''}`}
+            aria-label={chosen ? `Eval: ${evalName}. Choose another` : 'Eval: none yet. Choose one'}
             onClick={() => {
               props.onEveryChoice(known, null);
             }}
           >
-            <span className="picker-label">{evalName}</span>
+            <span className="picker-label">{chosen ? evalName : 'an eval'}</span>
             <ChevronIcon />
           </button>
         ) : chosen ? (
@@ -122,10 +122,7 @@ function Start({ first: { moment, props } }: { first: First }) {
   return (
     <div className="sheet setup" data-now="">
       <h2>Start with the folder your agent is in</h2>
-      <p>
-        gg-eval looks for your agent there and only reads files. Then your agent answers a few
-        questions, and you see its score.
-      </p>
+      <p>gg-eval looks for your agent there. Then you choose an eval and see how it scores.</p>
       <div className="setup-actions">
         <button type="button" className="go" onClick={props.onChooseRepo}>
           Choose folder…
@@ -153,7 +150,7 @@ const stepOf = (moment: Moment): 2 | 3 =>
   moment === 'ready' || moment === 'saved' || moment === 'unlisted' ? 3 : 2;
 
 function Steps({ first }: { first: First }) {
-  const { moment, agent, name, saved, entry, saving, problem, props } = first;
+  const { moment, agent, name, saved, chosen: entry, saving, problem, props } = first;
   const { tasks } = props.draft;
   const { looked } = useContext(AddHelpContext);
   const repo = folderName(props.repo ?? '');
@@ -201,7 +198,7 @@ function Steps({ first }: { first: First }) {
         }
         change={change('the agent', first.chooseAgain)}
       >
-        {moment === 'found' && agent ? (
+        {moment === 'found' ? (
           <>
             <AgentOptions first={first} />
             {problem && !problem.ok && <Failure outcome={problem} />}
@@ -214,22 +211,20 @@ function Steps({ first }: { first: First }) {
               <button
                 type="button"
                 className="go"
-                disabled={saved ? saving : !first.canSave}
+                disabled={!agent || (saved ? saving : !first.canSave)}
                 onClick={first.goOn}
               >
-                {saving
-                  ? 'Saving…'
-                  : saved
-                    ? `Continue with ${agent.name}`
-                    : `Yes, save ${agent.name}`}
+                {!agent
+                  ? 'Continue'
+                  : saving
+                    ? 'Saving…'
+                    : saved
+                      ? `Continue with ${agent.name}`
+                      : `Yes, save ${agent.name}`}
               </button>
             </div>
-            {!saved && (
-              <p className="add-note">
-                Saving adds it to gg-eval.yaml in {repo}. It doesn&apos;t run anything.
-              </p>
-            )}
-            <NotThisOne key={agent.name} first={first} />
+            {agent && !saved && <p className="add-note">Saves it to gg-eval.yaml in {repo}.</p>}
+            <NotThisOne key={agent?.name} first={first} />
           </>
         ) : moment === 'unsure' || moment === 'helped' ? (
           <Unsure first={first} />
@@ -237,7 +232,7 @@ function Steps({ first }: { first: First }) {
           <Reading first={first} />
         )}
       </Step>
-      <Step n={3} now={now} title={`Run ${tasksText(tasks, entry)}`}>
+      <Step n={3} now={now} title={entry ? `Run ${tasksText(tasks, entry)}` : 'Choose an eval'}>
         {moment === 'ready' ? <Run first={first} /> : <Unlisted first={first} />}
       </Step>
     </ol>
@@ -251,7 +246,7 @@ function Run({ first }: { first: First }) {
   const another = (
     <button
       type="button"
-      className="pill"
+      className={run ? 'pill' : 'go'}
       onClick={() => {
         props.onEveryChoice(agent.name, null);
       }}
@@ -280,7 +275,7 @@ function Run({ first }: { first: First }) {
   return (
     <>
       <h3>{run.entry.title}</h3>
-      <RunAbout run={run} agent={agent} />
+      <RunAbout run={run} agent={agent} status={props.status?.ok ? props.status.value : null} />
       {run.connect && props.status?.ok && (
         <p className="first-need">
           <NeedLine entry={run.entry} status={props.status.value} />
@@ -292,15 +287,19 @@ function Run({ first }: { first: First }) {
           <button type="button" className="go" onClick={chooseModel}>
             {run.rows.agent?.problem ? 'Choose its model' : 'Choose a grader'}
           </button>
+        ) : agent.missingKey && canChangeModel(agent) ? (
+          <>
+            <button type="button" className="go" onClick={chooseModel}>
+              Choose another model
+            </button>
+            <button type="button" className="pill" disabled={!first.canStart} onClick={first.start}>
+              Run anyway
+            </button>
+          </>
         ) : (
           <button type="button" className="go" disabled={!first.canStart} onClick={first.start}>
             Start
             <ArrowIcon />
-          </button>
-        )}
-        {agent.missingKey && canChangeModel(agent) && !run.blocked && (
-          <button type="button" className="pill" onClick={chooseModel}>
-            Choose another model
           </button>
         )}
         {another}

@@ -15,7 +15,7 @@ MOST_REASON_CHARS = 300
 MOST_FAILURES = 20
 """Different ones that a result lists. Errors that each have an id of their own could be as many as the tasks."""
 
-IN_THE_AGENT = "The problem is in your agent, not in gg-eval."
+IN_THE_AGENT = "The problem is in your agent."
 CHECK_COMMAND = "Check its `command` and `folder` in gg-eval.yaml, then run again."
 STOPPED = "Your agent stopped with an error: "
 NO_ANSWER = " didn't answer the agent: "
@@ -290,8 +290,8 @@ def _known(kind: str, message: str) -> Failure | None:
 
 def _set_a_key(name: str) -> str:
     return (
-        f"{IN_THE_AGENT} Set {name} in your environment or in the .env that your agent reads, then run again."
-        " Your agent doesn't get keys added in the app."
+        f"Set {name} in your environment or in the .env that your agent reads, then run again."
+        " Your agent's own code can't use a key added in the app."
     )
 
 

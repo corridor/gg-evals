@@ -71,7 +71,7 @@ export function TryAgent({ repo, agent }: { repo: string; agent: FoundAgent }) {
       </form>
       {agent.missingKey && (
         <p className="model-problem">
-          {missingKeyText(agent.missingKey, "it won't be able to answer")}
+          {missingKeyText(agent.missingKey, status?.ok ? status.value : null, true)}
         </p>
       )}
       <p className="add-note" id="try-note">

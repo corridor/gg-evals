@@ -22,12 +22,8 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
   const used = shortModel(model);
   if (askedFor.length === 0) return `Put on ${used}, but failed before asking it anything.`;
   const own = askedFor.filter((name) => name !== used);
-  const still = own.length > 1 ? 'its own models' : (own[0] ?? 'its own model');
   return [
-    own.length > 0
-      ? `Ran on ${used} instead of ${and(own)}.`
-      : `Ran on ${used}, asked through gg-eval.`,
-    `gg-eval can't see every call, so part of this score may still come from ${still}.`,
+    `Ran on ${used}${own.length > 0 ? ` instead of ${and(own)}` : ''}, as far as gg-eval can see.`,
     ...(changed.length > 0 ? [`Not passed on to ${used}: ${and(changed)}.`] : []),
   ].join(' ');
 }

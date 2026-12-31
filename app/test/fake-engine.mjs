@@ -770,11 +770,11 @@ const reasonFor = (error) =>
   noKey(error)
     ? {
         reason: "Your agent stopped with an error: OPENAI_API_KEY isn't set.",
-        help: "The problem is in your agent, not in gg-eval. Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. Your agent doesn't get keys added in the app.",
+        help: "Set OPENAI_API_KEY in your environment or in the .env that your agent reads, then run again. Your agent's own code can't use a key added in the app.",
       }
     : {
         reason: `Your agent stopped with an error: ${error.split('\n').at(-1)}`,
-        help: 'The problem is in your agent, not in gg-eval.',
+        help: 'The problem is in your agent.',
       };
 
 // Runs from before this session, newest first.
@@ -1477,7 +1477,7 @@ async function answer() {
           ? {
               reason: "Your agent stopped with an error: Python can't find the module tavily.",
               help:
-                "The problem is in your agent, not in gg-eval. If it's a package, install it in the Python that your " +
+                "The problem is in your agent. If it's a package, install it in the Python that your " +
                 'agent runs in, or set `python` in gg-eval.yaml to one that has it. gg-eval ran it with ' +
                 '/usr/bin/python3, which is Python 3.9.6. The project has no .venv, so that is the one on your PATH.',
             }

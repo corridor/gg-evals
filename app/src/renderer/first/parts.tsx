@@ -1,5 +1,5 @@
 import { type RefObject, useContext, useEffect, useState } from 'react';
-import type { CatalogEntry, FoundAgent, TaskCount } from '../../shared/api';
+import type { CatalogEntry, FoundAgent, Status, TaskCount } from '../../shared/api';
 import { AddHelp, MissingAgent } from '../AddHelp';
 import { AgentGroups, AgentWhere } from '../AgentGroups';
 import { AgentSetup } from '../AgentSetup';
@@ -96,11 +96,10 @@ function Others({ first }: { first: First }) {
   );
 }
 
-/** The agent it is about, or the ones it could be, with the likeliest chosen. */
+/** The agent it is about, or the ones it could be. */
 export function AgentOptions({ first }: { first: First }) {
   const { agent, options } = first;
-  if (!agent) return null;
-  if (options.length === 1) return <AgentLine agent={agent} saved={first.saved} />;
+  if (agent && options.length === 1) return <AgentLine agent={agent} saved={first.saved} />;
   return (
     <fieldset className="first-options" disabled={first.saving}>
       <legend className="visually-hidden">Which agent</legend>
@@ -110,7 +109,7 @@ export function AgentOptions({ first }: { first: First }) {
             type="radio"
             name="first-agent"
             className="visually-hidden"
-            checked={a.name === agent.name}
+            checked={a.name === agent?.name}
             onChange={() => {
               first.pick(a.name);
             }}
@@ -120,7 +119,7 @@ export function AgentOptions({ first }: { first: First }) {
             saved={first.props.found?.ok === true && first.props.found.value.listed.includes(a)}
           />
           <span className="first-tick" aria-hidden="true">
-            {a.name === agent.name && <CheckIcon />}
+            {a.name === agent?.name && <CheckIcon />}
           </span>
         </label>
       ))}
@@ -161,7 +160,15 @@ export function NotThisOne({ first }: { first: First }) {
 }
 
 /** What the first run is made of, what it runs, and who pays for each part of it. */
-export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
+export function RunAbout({
+  run,
+  agent,
+  status,
+}: {
+  run: FirstRun;
+  agent: FoundAgent;
+  status: Status | null;
+}) {
   const { entry, rows } = run;
   const others = comparable(entry).map((s) => s.score);
   return (
@@ -207,7 +214,9 @@ export function RunAbout({ run, agent }: { run: FirstRun; agent: FoundAgent }) {
           </div>
         )}
       </dl>
-      {agent.missingKey && <p className="model-problem">{missingKeyText(agent.missingKey)}</p>}
+      {agent.missingKey && (
+        <p className="model-problem">{missingKeyText(agent.missingKey, status)}</p>
+      )}
       {entry.note && <p className="add-note">{entry.note}</p>}
     </>
   );
@@ -288,7 +297,8 @@ export function momentText({ moment, name: known, saving, options, run }: First)
     return options.length > 1 ? `Found ${formatCount(options.length)} agents` : `Found ${name}`;
   if (moment === 'unlisted') return `Couldn't read ${name}`;
   if (moment === 'unsure') return 'Nothing sure was found';
-  if (moment === 'ready' && run) return `${name} is saved. Next, ${run.entry.title}`;
+  if (moment === 'ready')
+    return `${name} is saved. Next, ${run ? run.entry.title : 'choose an eval'}`;
   return '';
 }
 

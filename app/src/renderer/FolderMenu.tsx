@@ -100,45 +100,40 @@ export function FolderList({
       }}
     >
       {recent.length > 0 && (
-        <>
-          <ul className="folder-list" aria-label="Recent folders">
-            {recent.map((p) => (
-              <li key={p} className="folder-row">
-                <button
-                  type="button"
-                  className="folder-pick"
-                  aria-current={p === repo ? 'true' : undefined}
-                  title={p}
-                  onClick={then(() => {
-                    if (p !== repo) onPick(p);
-                  })}
-                >
-                  <span className="picker-tick">{p === repo && <CheckIcon />}</span>
-                  <span className="picker-text">
-                    <span className="picker-name">{folderName(p)}</span>
-                    <span className="picker-hint">{p}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Remove ${folderName(p)} from this list`}
-                  title="Remove from this list"
-                  onClick={() => {
-                    // The one that is open closes, so there is nothing to stay here for.
-                    if (p === repo) close();
-                    onForget(p);
-                  }}
-                >
-                  <CloseIcon />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="folder-note">
-            Removing a folder from this list doesn&apos;t delete anything.
-          </p>
-        </>
+        <ul className="folder-list" aria-label="Recent folders">
+          {recent.map((p) => (
+            <li key={p} className="folder-row">
+              <button
+                type="button"
+                className="folder-pick"
+                aria-current={p === repo ? 'true' : undefined}
+                title={p}
+                onClick={then(() => {
+                  if (p !== repo) onPick(p);
+                })}
+              >
+                <span className="picker-tick">{p === repo && <CheckIcon />}</span>
+                <span className="picker-text">
+                  <span className="picker-name">{folderName(p)}</span>
+                  <span className="picker-hint">{p}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Remove ${folderName(p)} from this list`}
+                title="Remove from this list"
+                onClick={() => {
+                  // The one that is open closes, so there is nothing to stay here for.
+                  if (p === repo) close();
+                  onForget(p);
+                }}
+              >
+                <CloseIcon />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       <div className="picker-foot">
         <button type="button" className="picker-action" onClick={then(onChoose)}>

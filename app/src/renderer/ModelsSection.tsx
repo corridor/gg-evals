@@ -170,7 +170,7 @@ export function ModelsSection(props: ModelsProps) {
             // On another model, it needs no key for its own.
             props.agentModel || !props.agent?.missingKey
               ? undefined
-              : `${missingKeyText(props.agent.missingKey)}${canChangeModel(props.agent) ? ' Or choose another model for this run.' : ''}`
+              : missingKeyText(props.agent.missingKey, status)
           }
           note={
             claude ? (
@@ -240,6 +240,7 @@ export function ModelsSection(props: ModelsProps) {
                 status={status}
                 runOn={runOn}
                 model={props.agentModel ?? ''}
+                say={props.agent.missingKey && !props.agentModel ? 'Choose another model' : 'Model'}
                 lists={now}
                 {...listed}
                 onPick={props.onAgentModel}
@@ -343,10 +344,27 @@ function RunsOn({
   );
 }
 
-export const missingKeyText = ({ provider, variable }: MissingKey, then?: string): string =>
-  provider === null
-    ? `It needs ${variable}, which isn't set in your environment, so ${then ?? "an eval won't start"}. Your agent doesn't get keys added in this app.`
-    : `Its code uses ${provider}, but ${variable} isn't set in your environment or its .env. Unless it gets the key another way, ${then ?? 'every task will fail'}. Your agent doesn't get keys added in this app.`;
+/** Whether it can't run at all. Without a model's key it may, as its code can have one that gg-eval didn't find. */
+export const cantRun = (agent: { missingKey?: MissingKey } | null): boolean =>
+  agent?.missingKey?.provider === null;
+
+const setIt = (variable: string): string => `set ${variable} and open gg-eval again.`;
+
+export function missingKeyText(
+  { provider, variable }: MissingKey,
+  status: Status | null,
+  /** For one question, which is always on the agent's own model. */
+  trying = false,
+): string {
+  if (provider === null)
+    return `This agent can't run without ${variable}. To fix that, ${setIt(variable)}`;
+  const added = status?.keys.some((k) => k.variable === variable && k.set && k.from === 'app');
+  if (trying)
+    return `This agent needs ${provider === 'Google' ? 'a' : 'an'} ${provider} API key${added ? " of its own, as its code can't use the one you added here" : ", and gg-eval didn't find one"}. It most likely can't answer. To fix that, ${setIt(variable)}`;
+  return added
+    ? `This agent's own code can't use the ${provider} key you added here, so the run will most likely fail. Choose another model to run it on your key.`
+    : `This agent needs ${provider === 'Google' ? 'a' : 'an'} ${provider} API key, and gg-eval didn't find one. The run will most likely fail. Choose another model, or ${setIt(variable)}`;
+}
 
 function Row({
   label,

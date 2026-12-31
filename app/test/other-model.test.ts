@@ -22,8 +22,7 @@ const { AgentsView } = await import('../src/renderer/AgentsView');
 const { CompareView } = await import('../src/renderer/CompareView');
 
 const CLAUDE = 'anthropic/claude-sonnet-5-6';
-const SAYS =
-  "Ran on claude-sonnet-5-6 instead of gpt-4.1. gg-eval can't see every call, so part of this score may still come from gpt-4.1.";
+const SAYS = 'Ran on claude-sonnet-5-6 instead of gpt-4.1, as far as gg-eval can see.';
 const doc = {
   eval: 'simpleqa_verified',
   agent: 'research',
@@ -95,10 +94,10 @@ describe('what is said of a run on another model', () => {
         changed: ['temperature', 'token limit', 'JSON mode'],
       }),
     ).toBe(
-      "Ran on llama instead of gpt-4.1 and gpt-4.1-mini. gg-eval can't see every call, so part of this score may still come from its own models. Not passed on to llama: temperature, token limit and JSON mode.",
+      'Ran on llama instead of gpt-4.1 and gpt-4.1-mini, as far as gg-eval can see. Not passed on to llama: temperature, token limit and JSON mode.',
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      "Ran on gpt-4.1, asked through gg-eval. gg-eval can't see every call, so part of this score may still come from its own model.",
+      'Ran on gpt-4.1, as far as gg-eval can see.',
     );
   });
 
@@ -216,7 +215,7 @@ describe('the choice', () => {
           onAgentModel: () => {},
         }),
       );
-    expect(section(null)).toMatch(/OPENAI_API_KEY isn't set.* Or choose another model/);
+    expect(section(null)).toMatch(/most likely fail\. Choose another model, or set OPENAI_API_KEY/);
     expect(section(CLAUDE)).not.toContain('OPENAI_API_KEY');
   });
 

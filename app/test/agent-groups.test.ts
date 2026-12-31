@@ -195,7 +195,7 @@ describe('the lists of agents', () => {
     }
   });
 
-  it('offer to remove a saved one, and say what stays and what is lost', () => {
+  it('offer to remove a saved one, and say what is lost', () => {
     expect(agents(null)).toContain('aria-label="Remove saved.py from gg-eval.yaml"');
     const asks = (byHand: string[] | null) =>
       text(
@@ -209,17 +209,16 @@ describe('the lists of agents', () => {
           }),
         ),
       );
-    expect(asks([])).toContain('Its code and results stay. You can save it again.');
     expect(asks([])).not.toContain('Open gg-eval.yaml');
     const lost = asks(['about', 'with_tools']);
-    expect(lost).toContain('but you&#x27;ll lose what the file says for about and with_tools.');
+    expect(lost).toContain('You&#x27;ll lose what the file says for about and with_tools.');
     expect(asks(null)).toContain('can&#x27;t find this one on its own');
-    expect(asks(null)).not.toContain('You can save it again');
+    expect(asks([])).not.toContain('lose');
     // To copy the lines first.
     for (const html of [lost, asks(null)]) expect(html).toContain('Open gg-eval.yaml');
   });
 
-  it('let a folder be removed from the list, or closed, and say what stays', () => {
+  it('let a folder be removed from the list, or closed', () => {
     const html = (repo: string | null) =>
       renderToStaticMarkup(
         createElement(FolderList, {
@@ -234,7 +233,6 @@ describe('the lists of agents', () => {
       );
     expect(html('/x/work')).toContain('aria-label="Remove other from this list"');
     expect(html('/x/work')).toContain('aria-label="Remove work from this list"');
-    expect(text(html('/x/work'))).toContain('doesn&#x27;t delete anything');
     expect(text(html('/x/work'))).toContain('Close work');
     expect(text(html(null))).not.toContain('Close');
   });
