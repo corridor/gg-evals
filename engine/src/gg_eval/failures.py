@@ -67,6 +67,9 @@ NO_MODEL = (
     # Google.
     re.compile(r"\bmodels/([\w.-]+) is not found"),
 )
+RETIRED = re.compile(r"[Mm]odel [`'\"]?[^`'\"\s]+[`'\"]? has been (?:deprecated|retired|shut down|removed)")
+TITLES = {"openai": "OpenAI", "anthropic": "Anthropic"}
+"""Those with a key of the person's own, as the app calls them."""
 # What agents.py and asking.py say of a command or a web address, and never of what one of those answered.
 NOT_STARTED = re.compile(r"couldn't start ([^\n]+): ")
 EXITED = re.compile(r"failed\. It ended with exit code (-?\d+):")
@@ -184,13 +187,27 @@ def why(error: str, agent: str) -> Failure:
 
 def _put_on(model: str, said: str) -> Failure:
     """For the model that the agent was put on, which is gg-eval's to ask."""
+    service, _, name = model.partition("/")
+    title = TITLES.get(service)
     if REFUSED_KEY.search(said) or NO_KEY.search(said):
+        if title:
+            return Failure(
+                f"{title} didn't accept your API key.",
+                f"Any {title} model would fail the same way. Replace the key, or choose another company's model.",
+                setup=True,
+            )
         return Failure(
-            f"{model} turned down its API key.",
+            f"{model} didn't accept its API key.",
             "The problem isn't in your agent. Check the key, or choose another model.",
             setup=True,
         )
-    if any(pattern.search(said) for pattern in NO_MODEL):
+    if any(pattern.search(said) for pattern in (*NO_MODEL, RETIRED)):
+        if title:
+            return Failure(
+                f"Your {title} API key can't use {name}.",
+                f"{title} may have retired the model, or your account may not have it. Choose another model.",
+                setup=True,
+            )
         return Failure(
             f"{model} doesn't exist, or its API key isn't allowed to use it.",
             "The problem isn't in your agent. Choose another model.",

@@ -354,6 +354,26 @@ describe('a run on another model', () => {
   });
 });
 
+describe('a run that failed', () => {
+  const failed: RunResult = { ...other, graded: 0, errors: ['openai/x said no.'] };
+  const card = (result: RunResult, more: object = {}) =>
+    text(
+      shown(RunCard, {
+        ...{ run: null, result, entry, openRepo: '/repo', onAgain: () => {} },
+        ...{ onModel: () => {}, ...more },
+      }),
+    );
+
+  it('can be run again on another model', () => {
+    expect(card(failed)).toMatch(/Run again on another model Run again /);
+  });
+
+  it('offers that only where it helps and can be done', () => {
+    expect(card(other)).not.toContain('on another model');
+    expect(card(failed, { onModel: null })).not.toContain('on another model');
+  });
+});
+
 const results = (place: object) => ({
   repo: '/repo',
   results: { ok: true, value: runs },

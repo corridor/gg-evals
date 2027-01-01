@@ -692,7 +692,7 @@ def test_a_run_stops_once_the_first_tasks_fail_the_same_way(repo, llama):
 @pytest.mark.parametrize(
     ("status", "error", "reason"),
     [
-        (401, "Incorrect API key provided", f"{MODEL} turned down its API key."),
+        (401, "Incorrect API key provided", f"{MODEL} didn't accept its API key."),
         (404, "The model `llama` does not exist", f"{MODEL} doesn't exist, or its API key isn't allowed to use it."),
     ],
 )

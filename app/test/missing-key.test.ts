@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { engineArgs, InvalidArgument } from '../src/main/args';
 import { agentModelGroups } from '../src/renderer/agent-model';
-import { missingKeyText, ownModelOnKey } from '../src/renderer/missing-key';
+import { canAddKey, missingKeyText, ownModelOnKey } from '../src/renderer/missing-key';
 import type { KeyProvider, MissingKey, Status } from '../src/shared/api';
 
 const OPENAI: MissingKey = { provider: 'OpenAI', variable: 'OPENAI_API_KEY', model: 'gpt-4.1' };
@@ -52,7 +52,14 @@ describe('an agent without a key of its own', () => {
 
   it('is told only of what helps', () => {
     const none = status({ set: false, from: null });
-    expect(missingKeyText(OPENAI, none)).toContain('Choose another model, or set OPENAI_API_KEY');
+    expect(missingKeyText(OPENAI, none)).toMatch(/fail\. Add one, or choose another model\.$/);
+    expect(missingKeyText({ ...OPENAI, model: null }, none)).toContain('or set OPENAI_API_KEY');
+    // Only where the key would be used.
+    expect(canAddKey(agent(OPENAI), none)).toBe(true);
+    expect(canAddKey(agent(OPENAI), status())).toBe(false);
+    expect(canAddKey(agent(OPENAI), none, 'local')).toBe(false);
+    expect(canAddKey(agent({ ...OPENAI, model: null }), none)).toBe(false);
+    expect(canAddKey(agent(GOOGLE), none)).toBe(false);
     expect(missingKeyText({ ...OPENAI, model: null }, status())).toContain('run it on your key');
     // gg-eval can't answer calls in Google's own format.
     for (const s of [none, status({}, 'GOOGLE_API_KEY')])

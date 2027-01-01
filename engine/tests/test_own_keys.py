@@ -944,7 +944,7 @@ def test_a_server_is_asked_what_it_has_only_when_it_is_checked(clis, monkeypatch
         (200, {"data": [{"id": "other"}, {"id": "x\ny"}]}, False, "llama isn't among its models. It has: other."),
         (200, "hello", True, "no list of its models"),
         (404, {}, True, "no list of its models"),
-        (401, {"error": f"bad key {ADDED}"}, False, "didn't take the key"),
+        (401, {"error": f"bad key {ADDED}"}, False, "didn't accept the key"),
         (500, {}, False, "error 500"),
     ],
 )
@@ -958,7 +958,7 @@ def test_what_a_check_says(clis, monkeypatch, box, status, said, ok, words):
 def test_a_check_knows_googles_answer_to_a_bad_key(clis, monkeypatch, box):
     monkeypatch.setitem(own_keys.OWN_API, "GOOGLE", box.url)
     reason = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}
-    for details, words in (([reason], "Google didn't take the key."), ([], "Google answered with error 400.")):
+    for details, words in (([reason], "Google didn't accept the key."), ([], "Google answered with error 400.")):
         box.status, box.models = 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "details": details}}
         give(monkeypatch, GOOGLE_API_KEY=ADDED)
         assert check("google") == (False, words)
@@ -986,7 +986,7 @@ def test_a_providers_key_is_checked_where_the_provider_is(clis, monkeypatch, box
     base = f"http://127.0.0.1:{box.port}" + ("" if provider in ("anthropic", "google") else "/v1")
     monkeypatch.setitem(own_keys.OWN_API, known.variable.removesuffix("_API_KEY"), base)
     give(monkeypatch, **{known.variable: ADDED})
-    assert check(provider) == (True, f"{known.title} takes the key.")
+    assert check(provider) == (True, f"{known.title} accepts the key.")
     [(asked, headers)] = box.asked
     assert asked == path and headers[header] == value
 

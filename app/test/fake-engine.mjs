@@ -1339,7 +1339,7 @@ async function answer() {
         });
       return print({
         ok: !bad,
-        said: bad ? "The server didn't take the key." : `The server answers, and has ${model}.`,
+        said: bad ? "The server didn't accept the key." : `The server answers, and has ${model}.`,
       });
     }
     case 'catalog':

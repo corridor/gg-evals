@@ -16,7 +16,7 @@ import { canChangeModel, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
-import { canGoAround, missingKeyText, ownModelOnKey } from './missing-key';
+import { canAddKey, canGoAround, missingKeyText, ownModelOnKey } from './missing-key';
 import {
   agentChoices,
   agentModels,
@@ -172,7 +172,9 @@ export function ModelsSection(props: ModelsProps) {
                       ? 'Add a key'
                       : 'Set up Claude Code',
                 }
-              : null
+              : props.agent && !props.agentModel && canAddKey(props.agent, status, runOn)
+                ? { ...connect, say: 'Add a key' }
+                : null
           }
           warning={
             // On another model, it needs no key for its own.

@@ -74,6 +74,8 @@ export function ConnectModel(props: ConnectProps) {
   /** Counts what was added, changed or removed here, as the answer to a check is about what there was before. */
   const [changes, setChanges] = useState(0);
   const [said, setSaid] = useState<{ text: string; warn: boolean } | null>(null);
+  /** The provider whose key was just saved, which is asked whether it accepts it. */
+  const [fresh, setFresh] = useState<string | null>(null);
   const ways = useRef<HTMLFieldSetElement>(null);
   const id = useId();
 
@@ -89,13 +91,15 @@ export function ConnectModel(props: ConnectProps) {
   }
 
   const list = connections(status.value);
-  const changed = async (text: string, kept: Kept = 'saved') => {
+  const changed = async (text: string, kept: Kept = 'saved', provider: string | null = null) => {
+    setFresh(null);
     // The form goes with the key that was in it, so the focus goes on to the way it was under.
     if (open) ways.current?.querySelector<HTMLElement>(`[data-way="${open.way}"]`)?.focus();
     setOpen(null);
     setChanges((n) => n + 1);
     setSaid({ text: kept === 'saved' ? text : `${text} ${SESSION_ONLY}`, warn: kept !== 'saved' });
     await props.onChanged();
+    setFresh(provider);
   };
   const show = (next: Open) => {
     setSaid(null);
@@ -119,6 +123,7 @@ export function ConnectModel(props: ConnectProps) {
             <Row
               key={`${c.id} ${String(changes)}`}
               connection={c}
+              fresh={c.check?.kind === 'key' && c.check.id === fresh}
               onChange={(target) => {
                 show({ way: target.kind === 'key' ? 'key' : 'server', change: target });
               }}
@@ -209,10 +214,13 @@ export function ConnectModel(props: ConnectProps) {
 
 function Row({
   connection: c,
+  fresh,
   onChange,
   onRemoved,
 }: {
   connection: Connection;
+  /** Whether its key was saved just now. */
+  fresh: boolean;
   onChange: (target: Target) => void;
   onRemoved: () => Promise<void>;
 }) {
@@ -222,6 +230,11 @@ function Row({
     setChecked('asking');
     void api.checkConnection(target).then(setChecked);
   };
+  const target = c.check;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for a key, however often this is drawn.
+  useEffect(() => {
+    if (fresh && target) check(target);
+  }, [fresh]);
   const remove = (target: Target) => {
     void api.removeConnection(target).then((outcome) => {
       if (outcome.ok) void onRemoved();
@@ -234,7 +247,7 @@ function Row({
       : checked.ok
         ? checked.value
         : { ok: false, said: checked.error };
-  const { check: target, added } = c;
+  const { added } = c;
   return (
     <li className="connect-row">
       <span className={`dot ${c.problem === null ? 'dot-on' : 'dot-off'}`} aria-hidden="true" />
@@ -294,7 +307,7 @@ function Row({
   );
 }
 
-type Saved = (text: string, kept: Kept) => Promise<void>;
+type Saved = (text: string, kept: Kept, provider?: string) => Promise<void>;
 
 /** Saves with a button or Enter, and says what is wrong with what was typed, in the main process's words. */
 export function useSaving<T>(
@@ -399,7 +412,7 @@ export function KeyForm({
     () => api.saveKey(provider, key.current?.value ?? '', model.current?.value ?? null),
     (kept) => {
       if (key.current) key.current.value = '';
-      return onSaved(`${service?.title ?? ''} API key added.`, kept);
+      return onSaved(`${service?.title ?? ''} API key added.`, kept, provider);
     },
   );
   if (!service) return null;

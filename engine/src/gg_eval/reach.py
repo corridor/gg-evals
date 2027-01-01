@@ -1,4 +1,4 @@
-"""Asks a provider or a server, when the user says so, whether it takes the key and has the model. No model is run."""
+"""Asks a provider or a server, when the user says so, whether it accepts the key and has the model. No model is run."""
 
 import json
 import os
@@ -71,11 +71,11 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
         return False, f"{who} didn't answer at {url}."
     status, data = found
     if status in (401, 403) or (status == 400 and _is_googles_no(data)):
-        return False, f"{who} {'needs a key' if keyless else "didn't take the key"}."
+        return False, f"{who} {'needs a key' if keyless else "didn't accept the key"}."
     if 300 <= status < 400:
         return False, f"{who} sends gg-eval on to another address, so gg-eval stopped there. Use that address instead."
     if status == 200 and not model:
-        return True, f"{who} takes the key."
+        return True, f"{who} accepts the key."
     if status != 200 and not (model and status in (404, 405)):
         return False, f"{who} answered with error {status}."
     names = _names(data)

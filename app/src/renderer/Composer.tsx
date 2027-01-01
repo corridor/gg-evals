@@ -107,6 +107,8 @@ export interface ComposerProps {
   /** The person asked for the screen that connects a model, whatever the run needs. */
   guideAsked: boolean;
   onGuideAsked: (asked: boolean) => void;
+  /** Whether the person came to choose the agent's model, which is further down. */
+  toModel?: boolean;
   running: boolean;
   onShowRunning: () => void;
   onStart: (
@@ -199,6 +201,13 @@ export function Composer(props: ComposerProps) {
     shown?.scrollIntoView({ block: 'nearest' });
     shown?.querySelector<HTMLElement>('button')?.focus();
   }, [asks]);
+  const { toModel = false } = props;
+  useEffect(() => {
+    if (!toModel) return;
+    const models = top.current?.querySelector('.models');
+    models?.scrollIntoView({ block: 'center' });
+    models?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  }, [toModel]);
   const guide = needed || (known !== null && (guided || props.guideAsked));
 
   let waiting: string | null = null;

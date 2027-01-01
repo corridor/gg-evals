@@ -1,6 +1,6 @@
 import { createElement, isValidElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { sharedRun } from '../src/main/share';
 import type { Draft } from '../src/renderer/Composer';
 import { advance, STARTING } from '../src/renderer/progress';
@@ -17,6 +17,9 @@ import {
   type TaskStep,
   type TaskTranscript,
 } from '../src/shared/api';
+
+// A date is shown without its year only in that year.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T12:00:00Z') });
 
 // The page's modules reach for the preload's API when they load.
 let HowDialog: typeof import('../src/renderer/HowItWorks').HowDialog;

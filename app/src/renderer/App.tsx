@@ -11,6 +11,7 @@ import type {
 } from '../shared/api';
 import { goingOn, otherModelOf } from '../shared/other-model';
 import { AgentsView } from './AgentsView';
+import { canChangeModel } from './agent-model';
 import { Composer, type ComposerProps, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
@@ -168,6 +169,8 @@ export function App() {
   const [clisLost, setClisLost] = useState(false);
   // Asked for from the bar: the Run card then shows the guide whatever the run needs.
   const [guideAsked, setGuideAsked] = useState(false);
+  /** Whether the person came to the Run screen to choose the agent's model. */
+  const [toModel, setToModel] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
@@ -445,6 +448,7 @@ export function App() {
    * for most of them, unless `all` is false.
    */
   const compose = (next: Partial<RunChoice>, all = true) => {
+    setToModel(false);
     if (all) setEvery(true);
     setChoice((c) => ({ ...c, ...next }));
     setShown(null);
@@ -523,6 +527,25 @@ export function App() {
       tasks,
       how,
     });
+    /** The Run screen as this run was, with this many tasks. */
+    const composeAgain = (count: TaskCount | null) => {
+      setDraft((d) => ({
+        ...d,
+        tasks: count ?? d.tasks,
+        customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
+        graders: { ...d.graders, [evalId]: grader ?? '' },
+        runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
+        agentsOn: how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
+        agentModels: modelsForMore(
+          d.agentModels,
+          here ? listedAgent : null,
+          (shownResult && (otherModelOf(shownResult) ?? shownResult.agentModel)) ??
+            how.agentModel ??
+            null,
+        ),
+      }));
+      compose({ agent: sameAgent, evalId });
+    };
     return (
       <RunCard
         key={shownRun ? shownRun.id : shownResult?.log}
@@ -538,25 +561,16 @@ export function App() {
             : null
         }
         onMore={() => {
-          const more = shownResult ? moreTasks(ran, shownResult.evalTasks) : null;
-          setDraft((d) => ({
-            ...d,
-            tasks: more ?? d.tasks,
-            customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
-            graders: { ...d.graders, [evalId]: grader ?? '' },
-            runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
-            agentsOn:
-              how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
-            agentModels: modelsForMore(
-              d.agentModels,
-              here ? listedAgent : null,
-              (shownResult && (otherModelOf(shownResult) ?? shownResult.agentModel)) ??
-                how.agentModel ??
-                null,
-            ),
-          }));
-          compose({ agent: sameAgent, evalId });
+          composeAgain(shownResult ? moreTasks(ran, shownResult.evalTasks) : null);
         }}
+        onModel={
+          here && listedAgent && canChangeModel(listedAgent)
+            ? () => {
+                composeAgain(tasks === 0 ? null : tasks);
+                setToModel(true);
+              }
+            : null
+        }
         onOther={() => {
           compose({ agent: sameAgent, evalId: null });
         }}
@@ -619,6 +633,7 @@ export function App() {
         onConnected: checkChanged,
         guideAsked,
         onGuideAsked: setGuideAsked,
+        toModel,
         running: running !== null,
         onShowRunning: () => {
           if (running) setShown({ id: running.id });

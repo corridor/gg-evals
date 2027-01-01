@@ -3,7 +3,7 @@ import { whatIs } from '../agent-groups';
 import { folderName } from '../format';
 import { frameworkName } from '../history';
 import { ArrowIcon, CheckIcon, ChevronIcon, CloseIcon, FolderIcon } from '../icons';
-import { canGoAround } from '../missing-key';
+import { canAddKey, canGoAround } from '../missing-key';
 import { NeedLine } from '../NeedLine';
 import { AddHelpContext } from '../proposal';
 import { Question } from '../Question';
@@ -268,6 +268,7 @@ function Run({ first }: { first: First }) {
       </>
     );
   if (!run) return <div className="setup-actions">{another}</div>;
+  const addKey = canAddKey(agent, props.status?.ok ? props.status.value : null);
   const chooseModel = () => {
     props.onDraft(gradedAs(run, props.draft));
     props.onEveryChoice(agent.name, run.entry.id);
@@ -289,8 +290,19 @@ function Run({ first }: { first: First }) {
           </button>
         ) : agent.missingKey?.provider && !run.how.agentModel ? (
           <>
+            {addKey && (
+              <button
+                type="button"
+                className="go"
+                onClick={() => {
+                  props.onGuideAsked(true);
+                }}
+              >
+                Add a key
+              </button>
+            )}
             {canGoAround(agent) && (
-              <button type="button" className="go" onClick={chooseModel}>
+              <button type="button" className={addKey ? 'pill' : 'go'} onClick={chooseModel}>
                 Choose another model
               </button>
             )}
