@@ -341,11 +341,11 @@ export function registerIpc(ctx: IpcContext): void {
       for (const slot of slots.keys())
         if (/^\[\["(status|check-model|models)"/.test(slot)) slots.delete(slot);
     },
-    check: (name) =>
+    check: (name, alone = false) =>
       call(ctx, () => engineArgs.checkModel(name()), {
         parse: parseCheckModel,
         timeoutMs: SHORT,
-        slot: sameQuestion,
+        ...(!alone && { slot: sameQuestion }),
       }),
   });
   handle(CHANNELS.catalog, () =>

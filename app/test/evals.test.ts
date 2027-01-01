@@ -19,7 +19,7 @@ import {
 import type { CatalogEntry, RunResult } from '../src/shared/api';
 
 // A date is shown without its year only in that year.
-vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T12:00:00Z') });
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T12:00:00Z') });
 
 const entry = (id: string, over: Partial<CatalogEntry> = {}): CatalogEntry => ({
   id,

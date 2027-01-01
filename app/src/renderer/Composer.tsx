@@ -201,12 +201,17 @@ export function Composer(props: ComposerProps) {
     shown?.scrollIntoView({ block: 'nearest' });
     shown?.querySelector<HTMLElement>('button')?.focus();
   }, [asks]);
+  const connect = () => {
+    props.onGuideAsked(true);
+    setAsks((n) => n + 1);
+  };
   const { toModel = false } = props;
   useEffect(() => {
     if (!toModel) return;
-    const models = top.current?.querySelector('.models');
-    models?.scrollIntoView({ block: 'center' });
-    models?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    top.current?.querySelector('.models')?.scrollIntoView({ block: 'center' });
+    top.current
+      ?.querySelector<HTMLElement>('button[aria-label="Change the agent\'s model"]')
+      ?.focus({ preventScroll: true });
   }, [toModel]);
   const guide = needed || (known !== null && (guided || props.guideAsked));
 
@@ -406,9 +411,14 @@ export function Composer(props: ComposerProps) {
                 onGrader={(model) => {
                   onDraft({ graders: { ...draft.graders, [entry.id]: model } });
                 }}
-                onConnect={() => {
-                  props.onGuideAsked(true);
-                  setAsks((n) => n + 1);
+                onConnect={connect}
+                onAddKey={() => {
+                  // One that was set to run as its code asks would go on without the key.
+                  if (agent && chosenFor(draft.agentModels, agent.name) === '') {
+                    const { [agent.name]: _, ...others } = draft.agentModels;
+                    onDraft({ agentModels: others });
+                  }
+                  connect();
                 }}
                 onAnother={() => {
                   onChoice({ evalId: null });

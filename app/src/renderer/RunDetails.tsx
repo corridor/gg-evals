@@ -31,6 +31,8 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
   const { errors } = result;
   // Without a score there is nothing to compare, or to say how to read.
   const scored = result.graded > 0;
+  /** The one reason why there is no score is at the top. See Scores.tsx. */
+  const saidFirst = result.likely === null && result.failures?.length === 1;
   const about = entry?.note ?? null;
   // The eval's own note is said before the run. Here it is under Details, and what is only true of this run is not.
   const [told, note] =
@@ -53,12 +55,12 @@ export function RunDetails({ result, hero = true, entry = null, ran = 0, repo = 
       {/* For an attack, it also says when what is said of the failed tasks can be wrong. */}
       {(scored || result.attacks) && <Differs entry={entry} />}
       {errors.length > 0 && (
-        <details className="disclosure" open={!scored}>
+        <details className="disclosure" open={!scored && !saidFirst}>
           <summary className="pill">
             {failedTasks(errors)}
             <ChevronIcon />
           </summary>
-          <Failures result={result} />
+          <Failures result={result} said={saidFirst} />
         </details>
       )}
       <details className="disclosure">
@@ -234,21 +236,29 @@ function Paid({ by, model }: { by: Payer | null; model: string | null }) {
   return words && <span className="muted"> {words}</span>;
 }
 
-function Failures({ result: { errors, failures } }: { result: RunResult }) {
+function Failures({
+  result: { errors, failures },
+  said = false,
+}: {
+  result: RunResult;
+  said?: boolean;
+}) {
   if (failures?.length) {
     const others = errors.length - failures.reduce((n, f) => n + f.tasks, 0);
     return (
       <Message tone="warning">
         {failures.map((f) => (
           <div className="failure" key={`${f.reason} ${f.error}`}>
-            <p>
-              <strong>
-                {f.reason}
-                {failures.length > 1 && !f.reason.endsWith('.') && '.'}
-              </strong>
-              {failures.length > 1 && ` ${tasksText(f.tasks)}.`}
-            </p>
-            {f.help && <p>{f.help}</p>}
+            {!said && (
+              <p>
+                <strong>
+                  {f.reason}
+                  {failures.length > 1 && !f.reason.endsWith('.') && '.'}
+                </strong>
+                {failures.length > 1 && ` ${tasksText(f.tasks)}.`}
+              </p>
+            )}
+            {!said && f.help && <p>{f.help}</p>}
             <details>
               <summary>Full error</summary>
               <pre className="plain">{f.error}</pre>

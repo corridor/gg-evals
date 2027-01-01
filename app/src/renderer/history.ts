@@ -159,8 +159,7 @@ export function noScoreText(r: RunResult, ran = 0): string {
  */
 export function noScoreCounts(r: RunResult, ran = 0): string {
   const { failed, ungraded } = resultCounts(r, ran);
-  if (r.notRun)
-    return `The first ${tasks(failed)} all failed the same way, so gg-eval didn't start the other ${r.notRun === 1 ? 'one' : formatCount(r.notRun)}.`;
+  if (r.notRun) return `The first ${tasks(failed)} all failed this way, so gg-eval stopped there.`;
   if (failed === 0 && ungraded === 0) return 'No task was graded.';
   if (ungraded === 0)
     return failed === 1 ? 'The only task failed.' : `All ${tasks(failed)} failed.`;

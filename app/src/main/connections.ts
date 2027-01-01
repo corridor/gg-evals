@@ -88,6 +88,8 @@ export class Connections {
   private keys: KeyEntry[] = [];
   private servers: ServerEntry[] = [];
   private revisions = 0;
+  /** A key that is checked before it is saved. */
+  private tried: { provider: string; key: string } | null = null;
   /** Whether the system couldn't save a key when it was asked to. */
   private refused = false;
 
@@ -127,7 +129,7 @@ export class Connections {
    * What the engine is sent, with the keys or only whether there is one. A key that can't be read is held: another for
    * the same service, such as one from the shell, would have someone else pay without the person knowing.
    */
-  forEngine(keys: boolean): Record<string, Sent> {
+  forEngine(keys: boolean, checking = false): Record<string, Sent> {
     const sent: Record<string, Sent> = {};
     const add = (service: string, entry: Entry, about: { address?: string }, hasKey = true) => {
       const key = hasKey ? this.keyOf(entry) : undefined;
@@ -139,10 +141,26 @@ export class Connections {
       if (service) add(service.variable.replace(/_API_KEY$/, ''), k, {});
     }
     for (const s of this.servers) add(serviceVariable(s.id), s, { address: s.address }, s.hasKey);
+    const tried = checking ? this.tried : null;
+    const service = tried && keyService(tried.provider);
+    if (service) sent[service.variable.replace(/_API_KEY$/, '')] = { key: tried.key };
     return sent;
   }
 
-  saveKey(provider: unknown, key: unknown, model: unknown): Kept {
+  /** Gives `check-model` a key that isn't saved, until what this gives is called. Throws as saveKey does. */
+  tryKey(provider: unknown, key: unknown, model: unknown): { title: string; done: () => void } {
+    const { service, secret } = this.checkKey(provider, key, model);
+    const mine = { provider: service.provider, key: secret };
+    this.tried = mine;
+    return {
+      title: service.title,
+      done: () => {
+        if (this.tried === mine) this.tried = null;
+      },
+    };
+  }
+
+  private checkKey(provider: unknown, key: unknown, model: unknown) {
     const service = keyService(provider);
     if (!service) throw new InvalidArgument("gg-eval doesn't know that provider.");
     const secret = plainText(key, 'key', apiKeyProblem);
@@ -150,6 +168,11 @@ export class Connections {
       service.suggests && (model === null || model === '')
         ? null
         : ownName(service.provider, plainText(model, 'model', modelNameProblem));
+    return { service, secret, named };
+  }
+
+  saveKey(provider: unknown, key: unknown, model: unknown): Kept {
+    const { service, secret, named } = this.checkKey(provider, key, model);
     const boundTo = service.provider;
     const entry: KeyEntry = { provider: boundTo, model: named, ...this.keep(boundTo, secret) };
     this.change([...this.keys.filter((k) => k.provider !== boundTo), entry], this.servers);

@@ -130,7 +130,11 @@ const cameFrom = (v: unknown): 'shell' | 'dotenv' | null =>
 
 export function parseCheckModel(doc: unknown): Checked {
   const o = object(doc, 'check');
-  return { ok: o.ok === true, said: text(o.said, 'said') };
+  return {
+    ok: o.ok === true,
+    said: text(o.said, 'said'),
+    ...(o.refused === true && { refused: true }),
+  };
 }
 
 const MAX_LISTED = 1000;

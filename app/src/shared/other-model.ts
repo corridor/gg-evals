@@ -23,13 +23,16 @@ export function otherModelText({ model, askedFor, changed }: OnOtherModel): stri
   if (askedFor.length === 0) return `Put on ${used}, but failed before asking it anything.`;
   const own = askedFor.filter((name) => name !== used);
   return [
-    `Ran on ${used} ${own.length > 0 ? `instead of ${and(own)}` : 'through gg-eval'}, as far as gg-eval can see.`,
+    own.length > 0
+      ? `Ran on ${used} instead of ${and(own)}, as far as gg-eval can see.`
+      : `gg-eval asked ${used} for the agent.`,
     ...(changed.length > 0 ? [`Not passed on to ${used}: ${and(changed)}.`] : []),
   ].join(' ');
 }
 
 /** For a run that has no result yet. */
-export const goingOnText = (model: string): string => `On ${shortModel(model)}, through gg-eval.`;
+export const goingOnText = (model: string): string =>
+  `gg-eval asks ${shortModel(model)} for the agent.`;
 
 /** The other model that a run's agent was on, or null for its own. Runs are only compared over time within one. */
 export const otherModelOf = (r: Pick<RunResult, 'otherModel'>): string | null =>

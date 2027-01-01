@@ -10,6 +10,8 @@ import httpx2
 from gg_eval import models, own_keys
 
 TIMEOUT_S = 15
+REFUSED = "didn't accept the key"
+"""Only of a key that is wrong, which the app then doesn't save."""
 HOW = {
     "anthropic": ("/v1/models", "x-api-key"),
     "google": ("/v1beta/models", "x-goog-api-key"),
@@ -70,8 +72,11 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
     if found is None:
         return False, f"{who} didn't answer at {url}."
     status, data = found
-    if status in (401, 403) or (status == 400 and _is_googles_no(data)):
-        return False, f"{who} {'needs a key' if keyless else "didn't accept the key"}."
+    if status == 401 or (status == 400 and _is_googles_no(data)):
+        return False, f"{who} {'needs a key' if keyless else REFUSED}."
+    if status == 403:
+        # As for a key that is only allowed to ask models, and not to list them.
+        return False, f"{who} {'needs a key' if keyless else "didn't let the key list its models. It may still work"}."
     if 300 <= status < 400:
         return False, f"{who} sends gg-eval on to another address, so gg-eval stopped there. Use that address instead."
     if status == 200 and not model:

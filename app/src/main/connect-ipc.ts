@@ -20,7 +20,7 @@ export function withKeys(
   connections: Connections,
 ): EngineCommand {
   if (command === undefined || !['status', ...USES_KEYS].includes(command)) return engine;
-  const sent = connections.forEngine(USES_KEYS.includes(command));
+  const sent = connections.forEngine(USES_KEYS.includes(command), command === 'check-model');
   if (Object.keys(sent).length === 0) return engine;
   const args = [...engine.args, '--keys-on-stdin'];
   return { ...engine, args, input: `${JSON.stringify(sent)}\n` };
@@ -32,8 +32,8 @@ interface Context {
   connections: Connections;
   /** Hears that what the engine is given has changed. */
   changed: () => void;
-  /** Has the engine ask a provider or server. */
-  check: (name: () => string) => Promise<Outcome<Checked>>;
+  /** Has the engine ask a provider or server: `alone` for one whose answer isn't that of another being asked now. */
+  check: (name: () => string, alone?: boolean) => Promise<Outcome<Checked>>;
 }
 
 /**
@@ -65,9 +65,20 @@ export function registerConnect({ handle, connections, changed, check }: Context
     if (outcome.ok) changed();
     return outcome;
   };
-  handle(CHANNELS.saveKey, (provider, key, model) =>
-    doing(() => connections.saveKey(provider, key, model)),
-  );
+  handle(CHANNELS.saveKey, async (provider, key, model): Promise<Outcome<Kept>> => {
+    const trying = attempt(() => connections.tryKey(provider, key, model));
+    if (!trying.ok) return trying;
+    const { title, done } = trying.value;
+    const checked = await check(() => String(provider), true).finally(done);
+    // Only a plain no keeps it out: the provider may not answer now, or may not be one that can be checked.
+    if (checked.ok && checked.value.refused)
+      return {
+        ok: false,
+        reason: 'invalid',
+        error: `${title} didn't accept this key, so it wasn't saved. Check that you copied all of it.`,
+      };
+    return doing(() => connections.saveKey(provider, key, model));
+  });
   handle(CHANNELS.saveServer, async (server): Promise<Outcome<Kept>> => {
     const address = attempt(() => connections.addressToConfirm(server));
     if (!address.ok) return address;

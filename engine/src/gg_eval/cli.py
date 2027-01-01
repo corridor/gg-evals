@@ -139,7 +139,7 @@ def check_model(
 
     ok, said = reach.check(name)
     if as_json:
-        return _print_json({"ok": ok, "said": said})
+        return _print_json({"ok": ok, "said": said, "refused": not ok and reach.REFUSED in said})
     typer.echo(said, err=not ok)
     if not ok:
         raise typer.Exit(1)

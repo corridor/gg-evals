@@ -17,7 +17,7 @@ import {
 import type { CatalogEntry, FoundAgent, RunResult, TaskOutcome } from '../src/shared/api';
 
 // A date is shown without its year only in that year.
-vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T12:00:00Z') });
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T12:00:00Z') });
 
 // The engine's Wilson interval at 95%.
 function wilson(k: number, n: number): [number, number] {

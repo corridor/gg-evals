@@ -97,7 +97,7 @@ describe('what is said of a run on another model', () => {
       'Ran on llama instead of gpt-4.1 and gpt-4.1-mini, as far as gg-eval can see. Not passed on to llama: temperature, token limit and JSON mode.',
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      'Ran on gpt-4.1 through gg-eval, as far as gg-eval can see.',
+      'gg-eval asked gpt-4.1 for the agent.',
     );
   });
 
@@ -158,6 +158,15 @@ describe('the choice', () => {
     expect([can('langgraph', null), can('claude-code', null)]).toEqual([true, true]);
     expect(can('claude-code', 'claude-sonnet-5-5')).toBe(false);
     expect([can('command', null), can('http', null)]).toEqual([false, false]);
+  });
+
+  it('needs the key of the provider that it is put on', () => {
+    const none = { ...status, keys: [{ ...status.keys[0], set: false }] } as Status;
+    expect(otherModelRow(CLAUDE, none, null)).toMatchObject({
+      pays: null,
+      problem: 'It needs an Anthropic API key.',
+    });
+    expect(otherModelRow(CLAUDE, status, null).problem).toBeNull();
   });
 
   it('has its own model first, and none on a subscription', () => {

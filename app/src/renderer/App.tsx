@@ -78,11 +78,16 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   // Each section opens at its top, but for one that the person is taken back to.
   const scrolled = useRef(0);
+  /** Whether the person came to the Run screen to choose the agent's model. */
+  const [toModel, setToModel] = useState(false);
+  const toModelNow = useRef(toModel);
+  toModelNow.current = toModel;
   const whereNow = useRef<Where>({ section, shown });
   whereNow.current = { section, shown };
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or what it shows changes.
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: scrolled.current });
+    // The Run screen goes to the agent's model by itself.
+    if (!toModelNow.current) mainRef.current?.scrollTo({ top: scrolled.current });
     scrolled.current = 0;
   }, [section, shown, place, agentOpen]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
@@ -169,8 +174,6 @@ export function App() {
   const [clisLost, setClisLost] = useState(false);
   // Asked for from the bar: the Run card then shows the guide whatever the run needs.
   const [guideAsked, setGuideAsked] = useState(false);
-  /** Whether the person came to the Run screen to choose the agent's model. */
-  const [toModel, setToModel] = useState(false);
   const wasReady = useRef(false);
   useEffect(() => {
     if (ready === null) return;
@@ -456,6 +459,7 @@ export function App() {
   };
 
   const goTo = (next: Section) => {
+    setToModel(false);
     setShown(shownAfter(next, shown, running));
     // A section's own item goes back to its start.
     if (next === 'results') setPlace({ at: 'list' });
@@ -564,7 +568,7 @@ export function App() {
           composeAgain(shownResult ? moreTasks(ran, shownResult.evalTasks) : null);
         }}
         onModel={
-          here && listedAgent && canChangeModel(listedAgent)
+          here && entry?.cantRun === null && listedAgent && canChangeModel(listedAgent)
             ? () => {
                 composeAgain(tasks === 0 ? null : tasks);
                 setToModel(true);
