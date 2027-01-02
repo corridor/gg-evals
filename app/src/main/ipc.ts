@@ -19,7 +19,7 @@ import { agreeQuestion } from './agent-to-add';
 import { engineArgs, httpsUrl, InvalidArgument, shareOptions, shareToken } from './args';
 import { ASKING, askPerson } from './ask-person';
 import { registerConnect } from './connect-ipc';
-import type { Connections } from './connections';
+import type { Connections, Sent } from './connections';
 import { callEngine, type EngineCall, type StdoutReader, UV_MISSING } from './engine';
 import { type EngineCommand, UvMissing } from './engine-command';
 import { addOther } from './other-agents';
@@ -50,7 +50,7 @@ import {
 
 export interface IpcContext {
   /** The engine, given what the command it is started for needs. */
-  engine: (command?: string) => EngineCommand;
+  engine: (command?: string, trying?: Record<string, Sent>) => EngineCommand;
   /** Settles once the environment the engine is given is complete. A call that passes it waits first. */
   ready?: Promise<unknown>;
   repos: RepoStore;
@@ -170,6 +170,8 @@ interface Options<T> {
   onStop?: Tracked['onStop'];
   /** Names the question the arguments ask, for calls where a repeat shares the answer already coming. */
   slot?: (argv: string[]) => string;
+  /** A key that isn't saved, to be checked alone. */
+  trying?: Record<string, Sent>;
 }
 
 function failure(err: unknown): Outcome<never> {
@@ -191,7 +193,7 @@ function start<T>(
   try {
     // One question needs what was added in the app only for an agent that is put on a model.
     const own = argv[0] === 'try' && !argv.some((a) => a.startsWith('--agent-model='));
-    c = callEngine(ctx.engine(own ? undefined : argv[0]), argv, {
+    c = callEngine(ctx.engine(own ? undefined : argv[0], options.trying), argv, {
       cwd: os.homedir(),
       parse: options.parse,
       reader: options.reader,
@@ -341,11 +343,12 @@ export function registerIpc(ctx: IpcContext): void {
       for (const slot of slots.keys())
         if (/^\[\["(status|check-model|models)"/.test(slot)) slots.delete(slot);
     },
-    check: (name, alone = false) =>
+    check: (name, trying) =>
       call(ctx, () => engineArgs.checkModel(name()), {
         parse: parseCheckModel,
         timeoutMs: SHORT,
-        ...(!alone && { slot: sameQuestion }),
+        // The answer for a key that isn't saved isn't that of another check.
+        ...(trying ? { trying } : { slot: sameQuestion }),
       }),
   });
   handle(CHANNELS.catalog, () =>

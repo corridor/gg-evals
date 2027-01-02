@@ -88,11 +88,12 @@ function connect() {
     },
   });
   registerIpc({
-    engine: (command) => {
+    engine: (command, trying) => {
       const made = withKeys(
         { file: process.execPath, args: [fake], env: { ...process.env, ...env }, viaUv: false },
         command,
         connections,
+        trying,
       );
       // What any other program of the person's can read.
       expect(JSON.stringify([made.args, made.env])).not.toMatch(/sk-made-up|GG_EVAL_ONLY/);
@@ -205,6 +206,31 @@ describe('connecting over IPC', () => {
     env.FAKE_CHECK = 'crash';
     expect(await invoke(CHANNELS.saveKey, 'openai', KEY, null)).toMatchObject({ ok: true });
     expect(await keys()).toBe(1);
+  });
+
+  it('leaves a key out that was removed or replaced while it was checked', async () => {
+    const saved = async () =>
+      ((await invoke(CHANNELS.status, null)) as { value: Status }).value.added?.keys.length;
+    const checks = () => lines('argv').filter((a) => a.includes('check-model')).length;
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    env.FAKE_ENGINE_DELAY_MS = '300';
+    const slow = invoke(CHANNELS.saveKey, 'openai', `${KEY}-slow`, null);
+    await vi.waitFor(() => expect(checks()).toBe(2), 5000);
+    // The saved key is checked as itself meanwhile.
+    await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
+    expect(sentTo()['check-model']).toEqual({ OPENAI: { key: KEY } });
+    await slow;
+    const removed = invoke(CHANNELS.saveKey, 'openai', `${KEY}-late`, null);
+    await vi.waitFor(() => expect(checks()).toBe(4), 5000);
+    await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
+    expect(await removed).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(await saved()).toBe(0);
+    const first = invoke(CHANNELS.saveKey, 'openai', `${KEY}-first`, null);
+    const second = invoke(CHANNELS.saveKey, 'openai', `${KEY}-second`, null);
+    expect(await first).toMatchObject({ reason: 'cancelled' });
+    expect(await second).toMatchObject({ ok: true });
+    await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
+    expect(sentTo()['check-model']).toEqual({ OPENAI: { key: `${KEY}-second` } });
   });
 
   it('asks no provider or server but when it is told to check one', async () => {

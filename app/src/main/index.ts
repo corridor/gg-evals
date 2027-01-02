@@ -18,7 +18,7 @@ import squirrelEvent from 'electron-squirrel-startup';
 import { CHANNELS } from '../shared/channels';
 import { NO_WINDOW, type WindowCommand, type WindowState } from '../shared/window';
 import { withKeys } from './connect-ipc';
-import { Connections, systemSafe } from './connections';
+import { Connections, type Sent, systemSafe } from './connections';
 import { resolveEngine } from './engine-command';
 import { feedbackUrl } from './feedback';
 import { killAll, openHttps, registerIpc, runGoing, stopAll, stopRun } from './ipc';
@@ -341,7 +341,7 @@ void app.whenReady().then(() => {
     path.join(app.getPath('userData'), 'connections.json'),
     systemSafe(safeStorage, process.platform),
   );
-  const engine = (command?: string) => {
+  const engine = (command?: string, trying?: Record<string, Sent>) => {
     const found = resolveEngine({
       env: engineEnv,
       packaged: app.isPackaged,
@@ -352,7 +352,7 @@ void app.whenReady().then(() => {
       home: os.homedir(),
       isExecutable,
     });
-    return withKeys(found, command, connections);
+    return withKeys(found, command, connections, trying);
   };
   registerIpc({
     engine,

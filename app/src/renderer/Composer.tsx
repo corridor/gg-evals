@@ -109,6 +109,8 @@ export interface ComposerProps {
   onGuideAsked: (asked: boolean) => void;
   /** Whether the person came to choose the agent's model, which is further down. */
   toModel?: boolean;
+  /** Hears that they are there. */
+  onAtModel?: () => void;
   running: boolean;
   onShowRunning: () => void;
   onStart: (
@@ -206,12 +208,14 @@ export function Composer(props: ComposerProps) {
     setAsks((n) => n + 1);
   };
   const { toModel = false } = props;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the person comes.
   useEffect(() => {
     if (!toModel) return;
     top.current?.querySelector('.models')?.scrollIntoView({ block: 'center' });
     top.current
       ?.querySelector<HTMLElement>('button[aria-label="Change the agent\'s model"]')
       ?.focus({ preventScroll: true });
+    props.onAtModel?.();
   }, [toModel]);
   const guide = needed || (known !== null && (guided || props.guideAsked));
 

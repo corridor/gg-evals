@@ -10,6 +10,8 @@ import httpx2
 from gg_eval import models, own_keys
 
 TIMEOUT_S = 15
+LIMITED = re.compile(rb"missing scopes|insufficient permissions", re.IGNORECASE)
+"""What a provider says of a key that is right but can't do all that there is."""
 REFUSED = "didn't accept the key"
 """Only of a key that is wrong, which the app then doesn't save."""
 HOW = {
@@ -72,9 +74,10 @@ def _ask(url: str, path: str, headers: dict[str, str], who: str, model: str = ""
     if found is None:
         return False, f"{who} didn't answer at {url}."
     status, data = found
-    if status == 401 or (status == 400 and _is_googles_no(data)):
+    limited = status == 403 or (status == 401 and LIMITED.search(data))
+    if (status == 401 and not limited) or (status == 400 and _is_googles_no(data)):
         return False, f"{who} {'needs a key' if keyless else REFUSED}."
-    if status == 403:
+    if limited:
         # As for a key that is only allowed to ask models, and not to list them.
         return False, f"{who} {'needs a key' if keyless else "didn't let the key list its models. It may still work"}."
     if 300 <= status < 400:

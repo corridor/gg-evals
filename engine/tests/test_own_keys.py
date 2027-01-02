@@ -947,7 +947,8 @@ def test_a_server_is_asked_what_it_has_only_when_it_is_checked(clis, monkeypatch
         (200, "hello", True, "no list of its models"),
         (404, {}, True, "no list of its models"),
         (401, {"error": f"bad key {ADDED}"}, False, "didn't accept the key"),
-        (403, {"error": "missing scopes"}, False, "It may still work"),
+        (403, {"error": "no"}, False, "It may still work"),
+        (401, {"error": {"message": "Missing scopes: api.model.read"}}, False, "It may still work"),
         (500, {}, False, "error 500"),
     ],
 )

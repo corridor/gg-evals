@@ -88,8 +88,6 @@ export class Connections {
   private keys: KeyEntry[] = [];
   private servers: ServerEntry[] = [];
   private revisions = 0;
-  /** A key that is checked before it is saved. */
-  private tried: { provider: string; key: string } | null = null;
   /** Whether the system couldn't save a key when it was asked to. */
   private refused = false;
 
@@ -129,7 +127,7 @@ export class Connections {
    * What the engine is sent, with the keys or only whether there is one. A key that can't be read is held: another for
    * the same service, such as one from the shell, would have someone else pay without the person knowing.
    */
-  forEngine(keys: boolean, checking = false): Record<string, Sent> {
+  forEngine(keys: boolean): Record<string, Sent> {
     const sent: Record<string, Sent> = {};
     const add = (service: string, entry: Entry, about: { address?: string }, hasKey = true) => {
       const key = hasKey ? this.keyOf(entry) : undefined;
@@ -141,23 +139,16 @@ export class Connections {
       if (service) add(service.variable.replace(/_API_KEY$/, ''), k, {});
     }
     for (const s of this.servers) add(serviceVariable(s.id), s, { address: s.address }, s.hasKey);
-    const tried = checking ? this.tried : null;
-    const service = tried && keyService(tried.provider);
-    if (service) sent[service.variable.replace(/_API_KEY$/, '')] = { key: tried.key };
     return sent;
   }
 
-  /** Gives `check-model` a key that isn't saved, until what this gives is called. Throws as saveKey does. */
-  tryKey(provider: unknown, key: unknown, model: unknown): { title: string; done: () => void } {
+  /** What to send the engine to check a key that isn't saved. Throws as saveKey does. */
+  toTry(provider: unknown, key: unknown, model: unknown) {
     const { service, secret } = this.checkKey(provider, key, model);
-    const mine = { provider: service.provider, key: secret };
-    this.tried = mine;
-    return {
-      title: service.title,
-      done: () => {
-        if (this.tried === mine) this.tried = null;
-      },
+    const sent: Record<string, Sent> = {
+      [service.variable.replace(/_API_KEY$/, '')]: { key: secret },
     };
+    return { provider: service.provider, title: service.title, sent };
   }
 
   private checkKey(provider: unknown, key: unknown, model: unknown) {
@@ -239,7 +230,7 @@ export class Connections {
     return entry.kept;
   }
 
-  remove(target: unknown): void {
+  remove(target: unknown): Target {
     const { kind, id } = this.find(target);
     if (kind === 'key')
       this.change(
@@ -251,6 +242,7 @@ export class Connections {
         this.keys,
         this.servers.filter((s) => s.id !== id),
       );
+    return { kind, id };
   }
 
   /** What the engine calls one of these to check it. A key from elsewhere can be checked too. */

@@ -11,7 +11,6 @@ import type {
 } from '../shared/api';
 import { goingOn, otherModelOf } from '../shared/other-model';
 import { AgentsView } from './AgentsView';
-import { canChangeModel } from './agent-model';
 import { Composer, type ComposerProps, type Draft } from './Composer';
 import { lostText, readyFrom } from './cli-setup';
 import { EvalsView } from './EvalsView';
@@ -22,6 +21,7 @@ import { runScreen as screenFor } from './first/moments';
 import { folderName } from './format';
 import { againGrader } from './grader';
 import { partnerOf } from './history';
+import { canGoAround } from './missing-key';
 import { connectedAny } from './models';
 import { advance, STARTING } from './progress';
 import { AddHelpContext, useProposal } from './proposal';
@@ -568,7 +568,7 @@ export function App() {
           composeAgain(shownResult ? moreTasks(ran, shownResult.evalTasks) : null);
         }}
         onModel={
-          here && entry?.cantRun === null && listedAgent && canChangeModel(listedAgent)
+          here && entry?.cantRun === null && listedAgent && canGoAround(listedAgent)
             ? () => {
                 composeAgain(tasks === 0 ? null : tasks);
                 setToModel(true);
@@ -638,6 +638,9 @@ export function App() {
         guideAsked,
         onGuideAsked: setGuideAsked,
         toModel,
+        onAtModel: () => {
+          setToModel(false);
+        },
         running: running !== null,
         onShowRunning: () => {
           if (running) setShown({ id: running.id });
