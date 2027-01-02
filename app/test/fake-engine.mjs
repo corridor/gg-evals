@@ -30,7 +30,7 @@
 // FAKE_GOOGLE_DOTENV=1: run as if a .env had GOOGLE_API_KEY
 // FAKE_KEYS_FILE: a file to add a line to, with each command and the keys that it was sent on stdin, or null, as JSON
 // --keys-on-stdin: what the app sends for its own models, as the real engine takes it. No key is ever printed
-// FAKE_CHECK=fail: what is checked with `check-model` can't be used
+// FAKE_CHECK=fail: what is checked with `check-model` can't be used; crash: `check-model` ends with an error
 // FAKE_LISTS=fail: no provider's list of its models can be read. It takes FAKE_ENGINE_DELAY_MS
 // FAKE_OPEN_MODEL=1: the saved Claude Code agent names no model, so it is chosen for each run
 // FAKE_ANTHROPIC_TOKEN=1: run as if ANTHROPIC_AUTH_TOKEN were set too, which is used before the key
@@ -1330,16 +1330,18 @@ async function answer() {
     }
     case 'check-model': {
       await sleep(Number(env.FAKE_ENGINE_DELAY_MS ?? 0));
+      if (env.FAKE_CHECK === 'crash') process.exit(1);
       const bad = env.FAKE_CHECK === 'fail';
       const model = positional[0].split('/').slice(2).join('/');
       if (model === '')
         return print({
           ok: !bad,
-          said: `${keys().find((k) => k.provider === positional[0])?.title} ${bad ? "didn't take" : 'takes'} the key.`,
+          refused: bad,
+          said: `${keys().find((k) => k.provider === positional[0])?.title} ${bad ? "didn't accept" : 'accepts'} the key.`,
         });
       return print({
         ok: !bad,
-        said: bad ? "The server didn't take the key." : `The server answers, and has ${model}.`,
+        said: bad ? "The server didn't accept the key." : `The server answers, and has ${model}.`,
       });
     }
     case 'catalog':

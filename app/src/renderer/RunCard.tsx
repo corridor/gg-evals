@@ -35,6 +35,8 @@ interface Props {
   openRepo: string | null;
   /** Null when it can't be run again as it was. */
   onAgain: (() => void) | null;
+  /** To the Run screen with the same run, to choose another model for it. Null when its agent's can't be chosen. */
+  onModel?: (() => void) | null;
   onMore: () => void;
   onOther: () => void;
   /** To where the agent can be asked a question. Null when it isn't one of the open folder's. */
@@ -56,6 +58,10 @@ export function RunCard(props: Props) {
   const tasks = result ? total(counts) : (run?.progress.tasks ?? asked);
   const failure = run?.outcome && !run.outcome.ok ? run.outcome : null;
   const more = result && result.graded > 0 ? moreTasks(total(counts), result.evalTasks) : null;
+  const failed = result
+    ? result.graded === 0 && result.errors.length > 0
+    : failure?.reason === 'engine';
+  const onModel = failed ? (props.onModel ?? null) : null;
   const model = result
     ? modelOf(result)
     : (run?.agentModel ?? modelNames(run?.progress.agentModels));
@@ -161,8 +167,13 @@ export function RunCard(props: Props) {
 
         {!live && (
           <footer className="sheet-foot">
+            {onModel && (
+              <button type="button" className="go" onClick={onModel}>
+                Run again on another model
+              </button>
+            )}
             {onAgain && (
-              <button type="button" className={more ? 'pill' : 'go'} onClick={onAgain}>
+              <button type="button" className={more || onModel ? 'pill' : 'go'} onClick={onAgain}>
                 Run again
               </button>
             )}

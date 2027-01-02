@@ -97,7 +97,7 @@ describe('what is said of a run on another model', () => {
       'Ran on llama instead of gpt-4.1 and gpt-4.1-mini, as far as gg-eval can see. Not passed on to llama: temperature, token limit and JSON mode.',
     );
     expect(otherModelText({ model: 'openai/gpt-4.1', askedFor: ['gpt-4.1'], changed: [] })).toBe(
-      'Ran on gpt-4.1 through gg-eval, as far as gg-eval can see.',
+      'gg-eval asked gpt-4.1 for the agent.',
     );
   });
 
@@ -158,6 +158,15 @@ describe('the choice', () => {
     expect([can('langgraph', null), can('claude-code', null)]).toEqual([true, true]);
     expect(can('claude-code', 'claude-sonnet-5-5')).toBe(false);
     expect([can('command', null), can('http', null)]).toEqual([false, false]);
+  });
+
+  it('needs the key of the provider that it is put on', () => {
+    const none = { ...status, keys: [{ ...status.keys[0], set: false }] } as Status;
+    expect(otherModelRow(CLAUDE, none, null)).toMatchObject({
+      pays: null,
+      problem: 'It needs an Anthropic API key.',
+    });
+    expect(otherModelRow(CLAUDE, status, null).problem).toBeNull();
   });
 
   it('has its own model first, and none on a subscription', () => {
@@ -351,6 +360,26 @@ describe('a run on another model', () => {
     const html = shareHtml(sharedRun(result, null, null, '/repo', { repository: false }));
     expect(html).toContain(`Ran on ${on} instead of ${own}, as far as gg-eval can see.`);
     expect(html).not.toMatch(/jane|acme|2025-13/);
+  });
+});
+
+describe('a run that failed', () => {
+  const failed: RunResult = { ...other, graded: 0, errors: ['openai/x said no.'] };
+  const card = (result: RunResult, more: object = {}) =>
+    text(
+      shown(RunCard, {
+        ...{ run: null, result, entry, openRepo: '/repo', onAgain: () => {} },
+        ...{ onModel: () => {}, ...more },
+      }),
+    );
+
+  it('can be run again on another model', () => {
+    expect(card(failed)).toMatch(/Run again on another model Run again /);
+  });
+
+  it('offers that only where it helps and can be done', () => {
+    expect(card(other)).not.toContain('on another model');
+    expect(card(failed, { onModel: null })).not.toContain('on another model');
   });
 });
 

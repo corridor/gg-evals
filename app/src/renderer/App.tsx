@@ -21,6 +21,7 @@ import { runScreen as screenFor } from './first/moments';
 import { folderName } from './format';
 import { againGrader } from './grader';
 import { partnerOf } from './history';
+import { canGoAround } from './missing-key';
 import { connectedAny } from './models';
 import { advance, STARTING } from './progress';
 import { AddHelpContext, useProposal } from './proposal';
@@ -77,11 +78,16 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   // Each section opens at its top, but for one that the person is taken back to.
   const scrolled = useRef(0);
+  /** Whether the person came to the Run screen to choose the agent's model. */
+  const [toModel, setToModel] = useState(false);
+  const toModelNow = useRef(toModel);
+  toModelNow.current = toModel;
   const whereNow = useRef<Where>({ section, shown });
   whereNow.current = { section, shown };
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the section or what it shows changes.
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: scrolled.current });
+    // The Run screen goes to the agent's model by itself.
+    if (!toModelNow.current) mainRef.current?.scrollTo({ top: scrolled.current });
     scrolled.current = 0;
   }, [section, shown, place, agentOpen]);
   const [status, setStatus] = useState<Outcome<Status> | null>(null);
@@ -445,6 +451,7 @@ export function App() {
    * for most of them, unless `all` is false.
    */
   const compose = (next: Partial<RunChoice>, all = true) => {
+    setToModel(false);
     if (all) setEvery(true);
     setChoice((c) => ({ ...c, ...next }));
     setShown(null);
@@ -452,6 +459,7 @@ export function App() {
   };
 
   const goTo = (next: Section) => {
+    setToModel(false);
     setShown(shownAfter(next, shown, running));
     // A section's own item goes back to its start.
     if (next === 'results') setPlace({ at: 'list' });
@@ -523,6 +531,25 @@ export function App() {
       tasks,
       how,
     });
+    /** The Run screen as this run was, with this many tasks. */
+    const composeAgain = (count: TaskCount | null) => {
+      setDraft((d) => ({
+        ...d,
+        tasks: count ?? d.tasks,
+        customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
+        graders: { ...d.graders, [evalId]: grader ?? '' },
+        runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
+        agentsOn: how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
+        agentModels: modelsForMore(
+          d.agentModels,
+          here ? listedAgent : null,
+          (shownResult && (otherModelOf(shownResult) ?? shownResult.agentModel)) ??
+            how.agentModel ??
+            null,
+        ),
+      }));
+      compose({ agent: sameAgent, evalId });
+    };
     return (
       <RunCard
         key={shownRun ? shownRun.id : shownResult?.log}
@@ -538,25 +565,16 @@ export function App() {
             : null
         }
         onMore={() => {
-          const more = shownResult ? moreTasks(ran, shownResult.evalTasks) : null;
-          setDraft((d) => ({
-            ...d,
-            tasks: more ?? d.tasks,
-            customers: userModel === null ? d.customers : { ...d.customers, [evalId]: userModel },
-            graders: { ...d.graders, [evalId]: grader ?? '' },
-            runsOn: how.runOn === null ? d.runsOn : { ...d.runsOn, [evalId]: how.runOn },
-            agentsOn:
-              how.agentOn === null ? d.agentsOn : { ...d.agentsOn, [agentName]: how.agentOn },
-            agentModels: modelsForMore(
-              d.agentModels,
-              here ? listedAgent : null,
-              (shownResult && (otherModelOf(shownResult) ?? shownResult.agentModel)) ??
-                how.agentModel ??
-                null,
-            ),
-          }));
-          compose({ agent: sameAgent, evalId });
+          composeAgain(shownResult ? moreTasks(ran, shownResult.evalTasks) : null);
         }}
+        onModel={
+          here && entry?.cantRun === null && listedAgent && canGoAround(listedAgent)
+            ? () => {
+                composeAgain(tasks === 0 ? null : tasks);
+                setToModel(true);
+              }
+            : null
+        }
         onOther={() => {
           compose({ agent: sameAgent, evalId: null });
         }}
@@ -619,6 +637,10 @@ export function App() {
         onConnected: checkChanged,
         guideAsked,
         onGuideAsked: setGuideAsked,
+        toModel,
+        onAtModel: () => {
+          setToModel(false);
+        },
         running: running !== null,
         onShowRunning: () => {
           if (running) setShown({ id: running.id });

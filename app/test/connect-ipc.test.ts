@@ -88,11 +88,12 @@ function connect() {
     },
   });
   registerIpc({
-    engine: (command) => {
+    engine: (command, trying) => {
       const made = withKeys(
         { file: process.execPath, args: [fake], env: { ...process.env, ...env }, viaUv: false },
         command,
         connections,
+        trying,
       );
       // What any other program of the person's can read.
       expect(JSON.stringify([made.args, made.env])).not.toMatch(/sk-made-up|GG_EVAL_ONLY/);
@@ -178,7 +179,7 @@ describe('connecting over IPC', () => {
       status: { OPENAI: { key: true }, MY_BOX: { ...box, key: true } },
       ...{ suggest: all, run: all, 'check-model': all, models: all },
     });
-    expect(lines('argv')).toHaveLength(10);
+    expect(lines('argv')).toHaveLength(11);
     expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
     expect(lines('argv').find((a) => a[1] === 'suggest')).toContain('--model=openai/gpt-6.2-sol');
   });
@@ -188,6 +189,48 @@ describe('connecting over IPC', () => {
     expect(await asksOnce(null)).toBeNull();
     expect(await asksOnce('openai/gpt-4.1')).toEqual({ OPENAI: { key: KEY } });
     expect(JSON.stringify(lines('argv'))).not.toContain(KEY);
+  });
+
+  it('checks a key before it is saved, and keeps out only one that is wrong', async () => {
+    const keys = async () =>
+      ((await invoke(CHANNELS.status, null)) as { value: Status }).value.added?.keys.length;
+    env.FAKE_CHECK = 'fail';
+    expect(await invoke(CHANNELS.saveKey, 'openai', KEY, null)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("didn't accept this key, so it wasn't saved"),
+    });
+    expect(sentTo()['check-model']).toEqual({ OPENAI: { key: KEY } });
+    expect(await keys()).toBe(0);
+    expect(sentTo().status).toBeNull();
+    // An engine or a provider that doesn't answer isn't a no.
+    env.FAKE_CHECK = 'crash';
+    expect(await invoke(CHANNELS.saveKey, 'openai', KEY, null)).toMatchObject({ ok: true });
+    expect(await keys()).toBe(1);
+  });
+
+  it('leaves a key out that was removed or replaced while it was checked', async () => {
+    const saved = async () =>
+      ((await invoke(CHANNELS.status, null)) as { value: Status }).value.added?.keys.length;
+    const checks = () => lines('argv').filter((a) => a.includes('check-model')).length;
+    await invoke(CHANNELS.saveKey, 'openai', KEY, null);
+    env.FAKE_ENGINE_DELAY_MS = '300';
+    const slow = invoke(CHANNELS.saveKey, 'openai', `${KEY}-slow`, null);
+    await vi.waitFor(() => expect(checks()).toBe(2), 5000);
+    // The saved key is checked as itself meanwhile.
+    await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
+    expect(sentTo()['check-model']).toEqual({ OPENAI: { key: KEY } });
+    await slow;
+    const removed = invoke(CHANNELS.saveKey, 'openai', `${KEY}-late`, null);
+    await vi.waitFor(() => expect(checks()).toBe(4), 5000);
+    await invoke(CHANNELS.removeConnection, { kind: 'key', id: 'openai' });
+    expect(await removed).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(await saved()).toBe(0);
+    const first = invoke(CHANNELS.saveKey, 'openai', `${KEY}-first`, null);
+    const second = invoke(CHANNELS.saveKey, 'openai', `${KEY}-second`, null);
+    expect(await first).toMatchObject({ reason: 'cancelled' });
+    expect(await second).toMatchObject({ ok: true });
+    await invoke(CHANNELS.checkConnection, { kind: 'key', id: 'openai' });
+    expect(sentTo()['check-model']).toEqual({ OPENAI: { key: `${KEY}-second` } });
   });
 
   it('asks no provider or server but when it is told to check one', async () => {
@@ -264,12 +307,13 @@ describe('connecting over IPC', () => {
     await invoke(CHANNELS.saveKey, 'openai', KEY, null);
     const target = { kind: 'key', id: 'openai' };
     const old = invoke(CHANNELS.checkConnection, target);
-    await vi.waitFor(() => expect(lines('names')).toHaveLength(1), 5000);
+    await vi.waitFor(() => expect(lines('names')).toHaveLength(2), 5000);
     await invoke(CHANNELS.saveKey, 'openai', `${KEY}-next`, null);
     await Promise.all([old, invoke(CHANNELS.checkConnection, target)]);
     expect(lines('names').map((l) => (l as unknown as [string, Sent])[1]?.OPENAI?.key)).toEqual([
-      KEY,
-      `${KEY}-next`,
+      // Each is checked as it is saved too.
+      ...[KEY, KEY],
+      ...[`${KEY}-next`, `${KEY}-next`],
     ]);
   });
 
@@ -296,7 +340,7 @@ describe('connecting over IPC', () => {
     const now = (await invoke(CHANNELS.status, null)) as { value: Status };
     expect(now.value.keys[0]?.set).toBe(true);
     await old;
-    expect(lines('argv')).toHaveLength(2);
+    expect(lines('argv').filter((a) => a.includes('status'))).toHaveLength(2);
   });
 });
 

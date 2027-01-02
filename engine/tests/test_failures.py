@@ -140,6 +140,42 @@ def test_an_error_inside_a_group_is_the_reason():
     assert why(f"bot failed:\n{printed}", "bot").reason.endswith("error: ValueError: no luck")
 
 
+@pytest.mark.parametrize(
+    ("model", "said", "reason"),
+    [
+        (
+            "openai/gpt-4.1",
+            "Error code: 401 - Incorrect API key provided: key_ABCD********WXYZ.",
+            "OpenAI didn't accept your API key.",
+        ),
+        (
+            "openai/gpt-4.1",
+            "The model `gpt-4.1` does not exist or you do not have access to it.",
+            "Your OpenAI API key can't use gpt-4.1.",
+        ),
+        (
+            "openai/gpt-4.1",
+            "The model `gpt-4.1` has been deprecated, learn more here: https://example.com",
+            "Your OpenAI API key can't use gpt-4.1.",
+        ),
+        (
+            "anthropic/claude-none",
+            "authentication_error: invalid x-api-key",
+            "Anthropic didn't accept your API key.",
+        ),
+        (
+            "openai-api/box/m",
+            "Incorrect API key provided",
+            "openai-api/box/m didn't accept its API key.",
+        ),
+    ],
+)
+def test_a_refusal_of_the_model_an_agent_was_put_on_says_whether_it_is_the_key(model, said, reason):
+    failure = why(f"{model} didn't answer the agent: {said}", "bot")
+    assert failure.reason == reason and failure.setup
+    assert "hoose another" in (failure.help or "")
+
+
 def test_what_gg_eval_says_of_an_agent_isnt_put_on_its_code():
     raised = FRAMES.partition('  File "/repo')[0] + "TypeError: bot:answer returned int, not text"
     failure = why(f"bot failed:\n{raised}", "bot")

@@ -129,6 +129,8 @@ export interface ServerInput {
 export interface Checked {
   ok: boolean;
   said: string;
+  /** Whether the key is wrong, and not only that the answer was something else. */
+  refused?: boolean;
 }
 
 /** A key goes to the main process once, and never comes back. */

@@ -1,4 +1,4 @@
-import { cliOf, type ModelLists, type RunOn, type Status } from '../shared/api';
+import { cliOf, type KeyProvider, type ModelLists, type RunOn, type Status } from '../shared/api';
 import { agentOnProblem, shortModel } from '../shared/other-model';
 import { type ModelGroup, type ModelRow, modelGroups, modelRow } from './models';
 
@@ -12,12 +12,26 @@ export const canChangeModel = (agent: { type: string; model: string | null }): b
 export const chosenFor = <T>(all: Record<string, T>, name: string): T | undefined =>
   Object.hasOwn(all, name) ? all[name] : undefined;
 
+/** The key that a model can't be asked without, for the two that have no other way to sign in, when it isn't set. */
+export const keyLacked = (model: string, status: Status | null): KeyProvider | undefined =>
+  status?.keys.find(
+    (k) =>
+      !k.set &&
+      ['openai', 'anthropic'].includes(k.provider) &&
+      model.split('/').length === 2 &&
+      model.startsWith(`${k.provider}/`),
+  );
+
 /** The Agent row for one that is put on another model. */
 export function otherModelRow(model: string, status: Status | null, on: RunOn | null): ModelRow {
   const problem = agentOnProblem(model);
   if (problem !== null) return { name: shortModel(model), pays: null, problem, note: null };
   // No agent is put on a subscription, whatever the eval.
-  return modelRow('customer', model, status, true, on ?? 'api-key');
+  const row = modelRow('customer', model, status, true, on ?? 'api-key');
+  const key = keyLacked(model, status);
+  return key && row.problem === null
+    ? { ...row, pays: null, problem: `It needs an ${key.title} API key.`, note: null }
+    : row;
 }
 
 /** What the agent can run on: its own model first, then those on a key, a server or this computer. */

@@ -27,8 +27,20 @@ export function ownModelOnKey(
     : null;
 }
 
+/** Whether a key that the person adds here would run it on its own model. See `ownModelOnKey`. */
+export const canAddKey = (
+  agent: Agent,
+  status: Status | null,
+  runOn: RunOn | null = null,
+): boolean =>
+  Boolean(agent.missingKey?.model) &&
+  canGoAround(agent) &&
+  runOn !== 'local' &&
+  status !== null &&
+  !status.keys.some((k) => k.variable === agent.missingKey?.variable && k.set);
+
 export function missingKeyText(
-  { provider, variable }: MissingKey,
+  { provider, variable, model }: MissingKey,
   status: Status | null,
   /** `trying` for one question, which is always on the agent's own model. */
   { trying = false, runOn = null }: { trying?: boolean; runOn?: RunOn | null } = {},
@@ -39,7 +51,8 @@ export function missingKeyText(
   const lacks = added
     ? `This agent's own code can't use the ${provider} key you added here.`
     : `This agent needs ${provider === 'Google' ? 'a' : 'an'} ${provider} API key, and gg-eval didn't find one.`;
-  if (trying) return `${lacks} It most likely can't answer. To fix that, ${setIt}`;
+  if (trying)
+    return `${lacks} It most likely can't answer. To fix that, ${model && !added && provider !== 'Google' ? 'add one in gg-eval, or ' : ''}${setIt}`;
   return `${lacks} The run will most likely fail. ${
     provider === 'Google'
       ? `To fix that, ${setIt}`
@@ -47,6 +60,8 @@ export function missingKeyText(
         ? 'Choose a model on this computer.'
         : added
           ? 'Choose another model to run it on your key.'
-          : `Choose another model, or ${setIt}`
+          : model
+            ? 'Add one, or choose another model.'
+            : `Choose another model, or ${setIt}`
   }`;
 }

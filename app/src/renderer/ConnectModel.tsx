@@ -329,10 +329,14 @@ export function SaveRow({
   saving,
   problem,
   onSave,
+  say = 'Save',
+  doing = 'Saving…',
 }: {
   saving: boolean;
   problem: string | null;
   onSave: () => void;
+  say?: string;
+  doing?: string;
 }) {
   return (
     <>
@@ -343,7 +347,7 @@ export function SaveRow({
       )}
       <div className="guide-actions">
         <button type="button" className="pill pill-on" disabled={saving} onClick={onSave}>
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? doing : say}
         </button>
       </div>
     </>
@@ -474,7 +478,13 @@ export function KeyForm({
           : 'Saved encrypted on this computer.'}{' '}
         {NOT_THE_AGENTS}
       </p>
-      <SaveRow saving={saving} problem={problem} onSave={go} />
+      <SaveRow
+        saving={saving}
+        problem={problem}
+        onSave={go}
+        say="Check and save"
+        doing="Checking…"
+      />
     </div>
   );
 }

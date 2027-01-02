@@ -12,11 +12,11 @@ import {
   type Status,
 } from '../shared/api';
 import { AgentRuns } from './AgentRuns';
-import { canChangeModel, otherModelRow } from './agent-model';
+import { canChangeModel, keyLacked, otherModelRow } from './agent-model';
 import { graderNote, hasGrader } from './grader';
 import { type Listed, listLooks, listsFrom } from './list-looks';
 import { ModelPicker } from './ModelPicker';
-import { canGoAround, missingKeyText, ownModelOnKey } from './missing-key';
+import { canAddKey, canGoAround, missingKeyText, ownModelOnKey } from './missing-key';
 import {
   agentChoices,
   agentModels,
@@ -76,6 +76,8 @@ export interface ModelsProps {
   onCustomer: (model: string) => void;
   /** Opens the screen that connects a model. */
   onConnect: () => void;
+  /** The same, for a key that the agent then runs on. */
+  onAddKey?: () => void;
   /** Takes the eval away, to choose another. */
   onAnother?: () => void;
 }
@@ -172,7 +174,12 @@ export function ModelsSection(props: ModelsProps) {
                       ? 'Add a key'
                       : 'Set up Claude Code',
                 }
-              : null
+              : runOn !== 'local' &&
+                  (props.agentModel
+                    ? keyLacked(props.agentModel, status)
+                    : props.agent && canAddKey(props.agent, status, runOn))
+                ? { say: 'Add a key', onPick: props.onAddKey ?? props.onConnect }
+                : null
           }
           warning={
             // On another model, it needs no key for its own.

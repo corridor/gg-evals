@@ -71,9 +71,15 @@ export function Scores({
 function OwnScore({ result: r, ran, title }: { result: RunResult; ran: number; title: string }) {
   if (!r.likely) {
     const failed = failedAttacksText(r.errors.length, r.attacks?.failed);
+    const [why, ...others] = r.failures ?? [];
     return (
       <div className="likely">
-        <p>{r.failures?.length ? noScoreCounts(r, ran) : noScoreText(r, ran)}</p>
+        {why && others.length === 0 && (
+          <p className="why">
+            <strong>{why.reason}</strong> {why.help}
+          </p>
+        )}
+        <p>{why ? noScoreCounts(r, ran) : noScoreText(r, ran)}</p>
         {failed && <p>{failed}</p>}
       </div>
     );

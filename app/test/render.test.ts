@@ -1,6 +1,6 @@
 import { createElement, isValidElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { sharedRun } from '../src/main/share';
 import type { Draft } from '../src/renderer/Composer';
 import { advance, STARTING } from '../src/renderer/progress';
@@ -17,6 +17,9 @@ import {
   type TaskStep,
   type TaskTranscript,
 } from '../src/shared/api';
+
+// A date is shown without its year only in that year.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T12:00:00Z') });
 
 // The page's modules reach for the preload's API when they load.
 let HowDialog: typeof import('../src/renderer/HowItWorks').HowDialog;
@@ -359,15 +362,13 @@ describe('RunCard', () => {
     const shown = text(html);
     expect(shown).toContain('No score all 2 tasks failed');
     expect(shown).toContain('All 2 tasks failed.');
-    expect(shown).toContain(`${NO_KEY.reason} ${NO_KEY.help} Full error Traceback`);
+    expect(shown).toContain(`${NO_KEY.reason} ${NO_KEY.help} All 2 tasks failed.`);
     expect(shown.split(NO_KEY.reason)).toHaveLength(2);
     // The whole error is there to open.
     expect(html).toMatch(/<details><summary>Full error<\/summary><pre class="plain">Traceback/);
     expect(shown).not.toContain('0 of 0');
     const early = text(card(null, { ...failed, notRun: 6 }));
-    expect(early).toContain(
-      "The first 2 tasks all failed the same way, so gg-eval didn't start the other 6.",
-    );
+    expect(early).toContain('The first 2 tasks all failed this way, so gg-eval stopped there.');
   });
 
   it('says what each different failure was, and how many tasks failed so', () => {

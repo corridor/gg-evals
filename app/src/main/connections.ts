@@ -142,7 +142,16 @@ export class Connections {
     return sent;
   }
 
-  saveKey(provider: unknown, key: unknown, model: unknown): Kept {
+  /** What to send the engine to check a key that isn't saved. Throws as saveKey does. */
+  toTry(provider: unknown, key: unknown, model: unknown) {
+    const { service, secret } = this.checkKey(provider, key, model);
+    const sent: Record<string, Sent> = {
+      [service.variable.replace(/_API_KEY$/, '')]: { key: secret },
+    };
+    return { provider: service.provider, title: service.title, sent };
+  }
+
+  private checkKey(provider: unknown, key: unknown, model: unknown) {
     const service = keyService(provider);
     if (!service) throw new InvalidArgument("gg-eval doesn't know that provider.");
     const secret = plainText(key, 'key', apiKeyProblem);
@@ -150,6 +159,11 @@ export class Connections {
       service.suggests && (model === null || model === '')
         ? null
         : ownName(service.provider, plainText(model, 'model', modelNameProblem));
+    return { service, secret, named };
+  }
+
+  saveKey(provider: unknown, key: unknown, model: unknown): Kept {
+    const { service, secret, named } = this.checkKey(provider, key, model);
     const boundTo = service.provider;
     const entry: KeyEntry = { provider: boundTo, model: named, ...this.keep(boundTo, secret) };
     this.change([...this.keys.filter((k) => k.provider !== boundTo), entry], this.servers);
@@ -216,7 +230,7 @@ export class Connections {
     return entry.kept;
   }
 
-  remove(target: unknown): void {
+  remove(target: unknown): Target {
     const { kind, id } = this.find(target);
     if (kind === 'key')
       this.change(
@@ -228,6 +242,7 @@ export class Connections {
         this.keys,
         this.servers.filter((s) => s.id !== id),
       );
+    return { kind, id };
   }
 
   /** What the engine calls one of these to check it. A key from elsewhere can be checked too. */

@@ -4,7 +4,7 @@ import type { Checked, Kept } from '../shared/connect';
 import { shownHost } from './agent-to-add';
 import { InvalidArgument } from './args';
 import { ASKING, askPerson } from './ask-person';
-import type { Connections } from './connections';
+import type { Connections, Sent } from './connections';
 import type { EngineCommand } from './engine-command';
 
 /** The engine's commands that ask a model or its provider. `status` is told which keys there are, and no other command anything. */
@@ -18,9 +18,11 @@ export function withKeys(
   engine: EngineCommand,
   command: string | undefined,
   connections: Connections,
+  /** A key that isn't saved yet, to be checked alone. */
+  trying: Record<string, Sent> | null = null,
 ): EngineCommand {
   if (command === undefined || !['status', ...USES_KEYS].includes(command)) return engine;
-  const sent = connections.forEngine(USES_KEYS.includes(command));
+  const sent = trying ?? connections.forEngine(USES_KEYS.includes(command));
   if (Object.keys(sent).length === 0) return engine;
   const args = [...engine.args, '--keys-on-stdin'];
   return { ...engine, args, input: `${JSON.stringify(sent)}\n` };
@@ -32,8 +34,8 @@ interface Context {
   connections: Connections;
   /** Hears that what the engine is given has changed. */
   changed: () => void;
-  /** Has the engine ask a provider or server. */
-  check: (name: () => string) => Promise<Outcome<Checked>>;
+  /** Has the engine ask a provider or server, with a key that isn't saved if one is given. */
+  check: (name: () => string, trying?: Record<string, Sent>) => Promise<Outcome<Checked>>;
 }
 
 /**
@@ -65,9 +67,30 @@ export function registerConnect({ handle, connections, changed, check }: Context
     if (outcome.ok) changed();
     return outcome;
   };
-  handle(CHANNELS.saveKey, (provider, key, model) =>
-    doing(() => connections.saveKey(provider, key, model)),
-  );
+  /** The last thing that was asked for each provider's key. */
+  const asked = new Map<string, symbol>();
+  const newest = (provider: string): symbol => {
+    const mine = Symbol(provider);
+    asked.set(provider, mine);
+    return mine;
+  };
+  handle(CHANNELS.saveKey, async (provider, key, model): Promise<Outcome<Kept>> => {
+    const trying = attempt(() => connections.toTry(provider, key, model));
+    if (!trying.ok) return trying;
+    const { provider: id, title, sent } = trying.value;
+    const mine = newest(id);
+    const checked = await check(() => id, sent);
+    // Another was given or removed meanwhile, and that is what the person wants now.
+    if (asked.get(id) !== mine) return { ok: false, reason: 'cancelled', error: 'Not saved.' };
+    // Only a plain no keeps it out: the provider may not answer now, or may not be one that can be checked.
+    if (checked.ok && checked.value.refused)
+      return {
+        ok: false,
+        reason: 'invalid',
+        error: `${title} didn't accept this key, so it wasn't saved. Check that you copied all of it.`,
+      };
+    return doing(() => connections.saveKey(provider, key, model));
+  });
   handle(CHANNELS.saveServer, async (server): Promise<Outcome<Kept>> => {
     const address = attempt(() => connections.addressToConfirm(server));
     if (!address.ok) return address;
@@ -80,7 +103,8 @@ export function registerConnect({ handle, connections, changed, check }: Context
   });
   handle(CHANNELS.removeConnection, (target) =>
     doing(() => {
-      connections.remove(target);
+      const { kind, id } = connections.remove(target);
+      if (kind === 'key') newest(id);
       return null;
     }),
   );

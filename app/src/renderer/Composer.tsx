@@ -107,6 +107,10 @@ export interface ComposerProps {
   /** The person asked for the screen that connects a model, whatever the run needs. */
   guideAsked: boolean;
   onGuideAsked: (asked: boolean) => void;
+  /** Whether the person came to choose the agent's model, which is further down. */
+  toModel?: boolean;
+  /** Hears that they are there. */
+  onAtModel?: () => void;
   running: boolean;
   onShowRunning: () => void;
   onStart: (
@@ -199,6 +203,20 @@ export function Composer(props: ComposerProps) {
     shown?.scrollIntoView({ block: 'nearest' });
     shown?.querySelector<HTMLElement>('button')?.focus();
   }, [asks]);
+  const connect = () => {
+    props.onGuideAsked(true);
+    setAsks((n) => n + 1);
+  };
+  const { toModel = false } = props;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the person comes.
+  useEffect(() => {
+    if (!toModel) return;
+    top.current?.querySelector('.models')?.scrollIntoView({ block: 'center' });
+    top.current
+      ?.querySelector<HTMLElement>('button[aria-label="Change the agent\'s model"]')
+      ?.focus({ preventScroll: true });
+    props.onAtModel?.();
+  }, [toModel]);
   const guide = needed || (known !== null && (guided || props.guideAsked));
 
   let waiting: string | null = null;
@@ -397,9 +415,14 @@ export function Composer(props: ComposerProps) {
                 onGrader={(model) => {
                   onDraft({ graders: { ...draft.graders, [entry.id]: model } });
                 }}
-                onConnect={() => {
-                  props.onGuideAsked(true);
-                  setAsks((n) => n + 1);
+                onConnect={connect}
+                onAddKey={() => {
+                  // One that was set to run as its code asks would go on without the key.
+                  if (agent && chosenFor(draft.agentModels, agent.name) === '') {
+                    const { [agent.name]: _, ...others } = draft.agentModels;
+                    onDraft({ agentModels: others });
+                  }
+                  connect();
                 }}
                 onAnother={() => {
                   onChoice({ evalId: null });
